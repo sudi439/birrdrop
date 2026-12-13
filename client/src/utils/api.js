@@ -1,0 +1,61 @@
+const API_BASE = "/api";
+
+async function request(path, options = {}) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {})
+    },
+    ...options
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export function authTelegram(payload) {
+  return request("/auth/telegram", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function fetchProducts(category = "All", query = "") {
+  const params = new URLSearchParams();
+  if (category && category !== "All") params.set("category", category);
+  if (query.trim()) params.set("q", query.trim());
+  const qs = params.toString();
+  return request(`/products${qs ? `?${qs}` : ""}`);
+}
+
+export function lookupAccount(productId, accountId) {
+  return request("/lookup-account", {
+    method: "POST",
+    body: JSON.stringify({ productId, accountId })
+  });
+}
+
+export function createOrder(payload) {
+  return request("/orders", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function fetchOrders(telegramId) {
+  return request(`/orders/${encodeURIComponent(telegramId)}`);
+}
+
+export function createDeposit(payload) {
+  return request("/deposits", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function fetchDeposits(telegramId) {
+  return request(`/deposits/${encodeURIComponent(telegramId)}`);
+}

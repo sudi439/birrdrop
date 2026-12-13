@@ -1,0 +1,220 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Vercel serverless bundles are read-only; use /tmp there so writes succeed.
+const DB_PATH = process.env.VERCEL
+  ? path.join(os.tmpdir(), "birrdrop-db.json")
+  : path.join(__dirname, "db.json");
+
+const DEFAULT_STOCK_BY_ID = {
+  "pubg-uc": 25,
+  "ff-diamonds": 18,
+  "xbox-gpu": 12,
+  "psn-10": 8,
+  "steam-10": 15,
+  "canva-pro": 20,
+  "chatgpt-plus": 10,
+  "netflix-4k": 14
+};
+
+const SEED_DATA = {
+  users: [],
+  orders: [],
+  deposits: [],
+  products: [
+    {
+      id: "pubg-uc",
+      name: "PUBG Mobile UC",
+      category: "Game Currencies",
+      badge: "Popular",
+      deliveryType: "UID Top-Up",
+      requiresId: true,
+      inputType: "uid",
+      inputLabel: "Player ID (UID)",
+      inputPlaceholder: "e.g. 5123456789",
+      stock: 25,
+      accent: "#f59e0b",
+      voucherPrefix: null,
+      description: "Direct UC top-up to your PUBG Mobile Global account via Player ID.",
+      packages: [
+        { id: "pubg-60", label: "60 UC", priceEtb: 220, tag: "Starter" },
+        { id: "pubg-325", label: "325 UC", priceEtb: 1000, tag: "Best Value" },
+        { id: "pubg-660", label: "660 UC", priceEtb: 1950, tag: "Royale Pass" }
+      ]
+    },
+    {
+      id: "ff-diamonds",
+      name: "Free Fire Diamonds",
+      category: "Game Currencies",
+      badge: "Fast",
+      deliveryType: "UID Top-Up",
+      requiresId: true,
+      inputType: "uid",
+      inputLabel: "Player ID (UID)",
+      inputPlaceholder: "e.g. 2481920341",
+      stock: 18,
+      accent: "#ef4444",
+      voucherPrefix: null,
+      description: "Fast Free Fire Diamonds credited directly to your Player UID.",
+      packages: [
+        { id: "ff-100", label: "100 Diamonds", priceEtb: 190, tag: "Starter" },
+        { id: "ff-310", label: "310 Diamonds", priceEtb: 550, tag: "Popular" }
+      ]
+    },
+    {
+      id: "xbox-gpu",
+      name: "Xbox Game Pass Ultimate",
+      category: "Game Passes",
+      badge: "Instant",
+      deliveryType: "Instant Code",
+      requiresId: false,
+      inputType: "none",
+      inputLabel: null,
+      inputPlaceholder: null,
+      stock: 12,
+      accent: "#10b981",
+      voucherPrefix: "XBOX",
+      description: "1-Month digital redeem code delivered instantly in your Orders tab.",
+      packages: [
+        { id: "xbox-1m", label: "Xbox Game Pass Ultimate 1 Month", priceEtb: 1850, tag: "Global Key" }
+      ]
+    },
+    {
+      id: "psn-10",
+      name: "PSN Gift Card",
+      category: "Game Passes",
+      badge: "Instant",
+      deliveryType: "Instant Code",
+      requiresId: false,
+      inputType: "none",
+      inputLabel: null,
+      inputPlaceholder: null,
+      stock: 8,
+      accent: "#3b82f6",
+      voucherPrefix: "PSN",
+      description: "US Region PlayStation Store $10 digital code delivered immediately.",
+      packages: [
+        { id: "psn-10-usd", label: "PSN $10 Gift Card", priceEtb: 2100, tag: "US Store" }
+      ]
+    },
+    {
+      id: "steam-10",
+      name: "Steam Wallet",
+      category: "Game Passes",
+      badge: "Instant",
+      deliveryType: "Instant Code",
+      requiresId: false,
+      inputType: "none",
+      inputLabel: null,
+      inputPlaceholder: null,
+      stock: 15,
+      accent: "#6366f1",
+      voucherPrefix: "STM",
+      description: "Steam $10 Wallet digital gift code with instant order delivery.",
+      packages: [
+        { id: "steam-10-usd", label: "Steam $10 Wallet", priceEtb: 2100, tag: "USD Key" }
+      ]
+    },
+    {
+      id: "canva-pro",
+      name: "Canva Pro",
+      category: "Subscriptions",
+      badge: "Team Invite",
+      deliveryType: "Account Invite",
+      requiresId: true,
+      inputType: "email",
+      inputLabel: "Account Email",
+      inputPlaceholder: "you@example.com",
+      stock: 20,
+      accent: "#06b6d4",
+      voucherPrefix: null,
+      description: "Canva Pro invitation sent straight to your personal Canva email.",
+      packages: [
+        { id: "canva-1m", label: "Canva Pro 1 Month", priceEtb: 450, tag: "Pro Access" }
+      ]
+    },
+    {
+      id: "chatgpt-plus",
+      name: "ChatGPT Plus",
+      category: "Subscriptions",
+      badge: "AI Pro",
+      deliveryType: "Account Activation",
+      requiresId: true,
+      inputType: "email",
+      inputLabel: "Account Email",
+      inputPlaceholder: "you@example.com",
+      stock: 10,
+      accent: "#14b8a6",
+      voucherPrefix: null,
+      description: "ChatGPT Plus shared or private workspace activation via email.",
+      packages: [
+        { id: "gpt-1m", label: "ChatGPT Plus Shared/Private (1 Month)", priceEtb: 1200, tag: "Monthly" }
+      ]
+    },
+    {
+      id: "netflix-4k",
+      name: "Netflix 4K",
+      category: "Subscriptions",
+      badge: "UHD",
+      deliveryType: "Account Activation",
+      requiresId: true,
+      inputType: "email",
+      inputLabel: "Account Email",
+      inputPlaceholder: "you@example.com",
+      stock: 14,
+      accent: "#e11d48",
+      voucherPrefix: null,
+      description: "Private PIN-locked 4K UHD profile credentials sent to your email.",
+      packages: [
+        { id: "nf-1m", label: "Netflix 4K 1 Profile (1 Month)", priceEtb: 650, tag: "4K HDR" }
+      ]
+    }
+  ]
+};
+
+function normalizeDb(db) {
+  let migrated = false;
+  if (!Array.isArray(db.products)) {
+    db.products = structuredClone(SEED_DATA.products);
+    migrated = true;
+  }
+  for (const p of db.products) {
+    if (typeof p.stock !== "number" || !Number.isFinite(p.stock)) {
+      p.stock = DEFAULT_STOCK_BY_ID[p.id] ?? 15;
+      migrated = true;
+    }
+    if (typeof p.requiresId !== "boolean") {
+      p.requiresId = p.inputType !== "none";
+      migrated = true;
+    }
+  }
+  return migrated;
+}
+
+/**
+ * Load JSON database from disk, seeding or migrating missing fields on first run.
+ */
+export function loadDb() {
+  if (!fs.existsSync(DB_PATH)) {
+    fs.writeFileSync(DB_PATH, JSON.stringify(SEED_DATA, null, 2), "utf-8");
+    return structuredClone(SEED_DATA);
+  }
+  const raw = fs.readFileSync(DB_PATH, "utf-8");
+  const db = JSON.parse(raw);
+  if (normalizeDb(db)) {
+    saveDb(db);
+  }
+  return db;
+}
+
+/**
+ * Persist JSON database atomically to disk.
+ */
+export function saveDb(db) {
+  const tmpPath = `${DB_PATH}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), "utf-8");
+  fs.renameSync(tmpPath, DB_PATH);
+}

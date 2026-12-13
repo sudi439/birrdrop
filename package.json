@@ -1,0 +1,17 @@
+{
+  "name": "birrdrop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "BirrDrop Telegram Mini App storefront and admin dashboard",
+  "scripts": {
+    "build": "npm --prefix client run build",
+    "dev:server": "npm --prefix server start",
+    "dev:client": "npm --prefix client run dev"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  }
+}

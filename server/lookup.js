@@ -1,0 +1,164 @@
+import crypto from "crypto";
+
+const KNOWN_UIDS = {
+  "5123456789": { nickname: "Sudais_ET", region: "Global" },
+  "51890234446": { nickname: "AddisSniper", region: "Middle East" },
+  "2481920341": { nickname: "KalebFF_09", region: "MEA" },
+  "1234567890": { nickname: "AbyssiniaPro", region: "Europe" }
+};
+
+const NAME_PREFIXES = [
+  "Addis",
+  "Habesha",
+  "Sheger",
+  "Buna",
+  "Abay",
+  "Ras",
+  "Tena",
+  "Zema",
+  "Kora",
+  "Nile",
+  "Omo",
+  "Bale"
+];
+
+const NAME_SUFFIXES = [
+  "Sniper",
+  "Ace",
+  "Pro",
+  "King",
+  "Viper",
+  "Shadow",
+  "Blaze",
+  "Wolf",
+  "Nova",
+  "Ghost",
+  "Strike",
+  "Legend"
+];
+
+const REGIONS = ["Global", "Middle East", "Europe", "MEA"];
+
+function deterministicUidProfile(product, uid) {
+  if (KNOWN_UIDS[uid]) {
+    return KNOWN_UIDS[uid];
+  }
+  const digest = crypto.createHash("sha256").update(`${product.id}:${uid}`).digest();
+  const prefix = NAME_PREFIXES[digest[0] % NAME_PREFIXES.length];
+  const suffix = NAME_SUFFIXES[digest[1] % NAME_SUFFIXES.length];
+  const tag = String((digest[2] * 256 + digest[3]) % 90 + 10);
+  const region = REGIONS[digest[4] % REGIONS.length];
+  return { nickname: `${prefix}${suffix}_${tag}`, region };
+}
+
+/**
+ * Look up a buyer's Player ID or Account ID/Email so they can verify their
+ * nickname before checkout. Uses ACCOUNT_LOOKUP_URL if configured in server/.env,
+ * otherwise falls back to a deterministic built-in lookup service.
+ */
+export async function lookupAccount(product, rawAccountId) {
+  const accountId = String(rawAccountId || "").trim();
+  const inputType = product.inputType || (product.requiresId ? "uid" : "none");
+
+  if (!accountId) {
+    return { ok: false, status: 400, error: `Please enter your ${product.inputLabel || "Account ID"}.` };
+  }
+
+  if (inputType === "email") {
+    const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+    if (!emailRe.test(accountId)) {
+      return { ok: false, status: 400, error: "Enter a valid email address (e.g. you@example.com)." };
+    }
+  } else {
+    // Player ID / numeric UID or handle (accepts 6-15 digits for standard game UIDs, or 3+ chars for custom handles)
+    const isGameUid =
+      product.category === "Game Currencies" ||
+      /uid|player\s*id/i.test(product.inputLabel || "");
+    if (isGameUid) {
+      if (!/^\d{6,15}$/.test(accountId)) {
+        return { ok: false, status: 400, error: "Player ID must be 6 to 15 digits." };
+      }
+      if (/^0+$/.test(accountId)) {
+        return { ok: false, status: 404, error: "Player account not found. Check your Player ID." };
+      }
+    } else if (accountId.length < 3) {
+      return { ok: false, status: 400, error: "Account ID must be at least 3 characters." };
+    }
+  }
+
+  const externalUrl = (process.env.ACCOUNT_LOOKUP_URL || "").trim();
+  if (externalUrl) {
+    try {
+      const headers = { "Content-Type": "application/json" };
+      const apiKey = (process.env.ACCOUNT_LOOKUP_KEY || "").trim();
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      const res = await fetch(externalUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          productId: product.id,
+          productName: product.name,
+          inputType,
+          accountId
+        }),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { ok: false, status: res.status === 404 ? 404 : 502, error: data.error || "Account lookup failed." };
+      }
+      if (data.nickname) {
+        return {
+          ok: true,
+          status: 200,
+          account: {
+            accountId,
+            nickname: String(data.nickname),
+            region: data.region ? String(data.region) : null,
+            provider: data.provider ? String(data.provider) : product.name,
+            source: "live"
+          }
+        };
+      }
+    } catch {
+      return { ok: false, status: 502, error: "Could not reach account verification service. Try again." };
+    }
+  }
+
+  // Built-in lookup fallback for local/dev mode
+  if (inputType === "email") {
+    const [localPart, domain] = accountId.split("@");
+    const cleanName = localPart
+      .replace(/[._-]+/g, " ")
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+    return {
+      ok: true,
+      status: 200,
+      account: {
+        accountId,
+        nickname: cleanName || localPart,
+        region: domain.toLowerCase(),
+        provider: `${product.name} Account`,
+        source: "directory"
+      }
+    };
+  }
+
+  const profile = deterministicUidProfile(product, accountId);
+  return {
+    ok: true,
+    status: 200,
+    account: {
+      accountId,
+      nickname: profile.nickname,
+      region: profile.region,
+      provider: product.name,
+      source: "directory"
+    }
+  };
+}

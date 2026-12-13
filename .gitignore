@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+
+# Build outputs
+dist/
+client/dist/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+!server/.env.example
+server/.env
+
+# Local runtime JSON database
+server/db.json
+server/db.json.tmp
+
+# Vercel & local tooling
+.vercel/
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,354 @@
+import { useState } from "react";
+import { X } from "lucide-react";
+
+const CATEGORIES = ["Game Currencies", "Game Passes", "Subscriptions"];
+const DELIVERY_TYPES = ["UID Top-Up", "Instant Code", "Account Invite", "Account Activation"];
+
+export default function ProductEditorModal({ product, saving, onClose, onSave }) {
+  const isEdit = Boolean(product);
+  const initialRequiresId = product ? Boolean(product.requiresId ?? product.inputType !== "none") : true;
+
+  const [name, setName] = useState(product?.name || "");
+  const [category, setCategory] = useState(product?.category || "Game Currencies");
+  const [deliveryType, setDeliveryType] = useState(product?.deliveryType || "UID Top-Up");
+  const [stock, setStock] = useState(String(product?.stock ?? 10));
+  const [description, setDescription] = useState(product?.description || "");
+  const [requiresId, setRequiresId] = useState(initialRequiresId);
+  const [inputType, setInputType] = useState(
+    product?.inputType === "email" ? "email" : "uid"
+  );
+  const [inputLabel, setInputLabel] = useState(
+    product?.inputLabel || (product?.inputType === "email" ? "Account Email" : "Player ID (UID)")
+  );
+  const [inputPlaceholder, setInputPlaceholder] = useState(
+    product?.inputPlaceholder || (product?.inputType === "email" ? "you@example.com" : "e.g. 5123456789")
+  );
+  const [packages, setPackages] = useState(() =>
+    product?.packages?.length
+      ? product.packages.map((pkg) => ({
+          id: pkg.id,
+          label: pkg.label,
+          priceEtb: String(pkg.priceEtb),
+          tag: pkg.tag || "Standard"
+        }))
+      : [{ id: "", label: "Standard", priceEtb: "500", tag: "Popular" }]
+  );
+  const [error, setError] = useState("");
+
+  const handleToggleRequiresId = (checked) => {
+    setRequiresId(checked);
+    if (!checked) {
+      if (deliveryType === "UID Top-Up") setDeliveryType("Instant Code");
+    } else {
+      const nextType = category === "Subscriptions" ? "email" : "uid";
+      setInputType(nextType);
+      setInputLabel(nextType === "email" ? "Account Email" : "Player ID (UID)");
+      setInputPlaceholder(nextType === "email" ? "you@example.com" : "e.g. 5123456789");
+      if (deliveryType === "Instant Code") {
+        setDeliveryType(category === "Subscriptions" ? "Account Activation" : "UID Top-Up");
+      }
+    }
+  };
+
+  const handleInputTypeChange = (nextType) => {
+    setInputType(nextType);
+    if (nextType === "email") {
+      if (!inputLabel || inputLabel === "Player ID (UID)") setInputLabel("Account Email");
+      if (!inputPlaceholder || inputPlaceholder === "e.g. 5123456789") setInputPlaceholder("you@example.com");
+    } else {
+      if (!inputLabel || inputLabel === "Account Email") setInputLabel("Player ID (UID)");
+      if (!inputPlaceholder || inputPlaceholder === "you@example.com") setInputPlaceholder("e.g. 5123456789");
+    }
+  };
+
+  const updatePkg = (idx, field, value) => {
+    setPackages((prev) => prev.map((row, i) => (i === idx ? { ...row, [field]: value } : row)));
+  };
+
+  const addPkg = () => {
+    setPackages((prev) => [...prev, { id: "", label: "", priceEtb: "", tag: "Standard" }]);
+  };
+
+  const removePkg = (idx) => {
+    setPackages((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError("Enter a product title.");
+      return;
+    }
+
+    const numericStock = Math.floor(Number(stock));
+    if (!Number.isFinite(numericStock) || numericStock < 0) {
+      setError("Stock count must be 0 or greater.");
+      return;
+    }
+
+    const cleanedPackages = [];
+    for (let i = 0; i < packages.length; i++) {
+      const row = packages[i];
+      const label = row.label.trim();
+      const priceEtb = Math.round(Number(row.priceEtb));
+      if (!label) {
+        setError(`Package #${i + 1} needs a label.`);
+        return;
+      }
+      if (!Number.isFinite(priceEtb) || priceEtb <= 0) {
+        setError(`Package "${label}" needs a price greater than 0 ETB.`);
+        return;
+      }
+      cleanedPackages.push({
+        ...(row.id ? { id: row.id } : {}),
+        label,
+        priceEtb,
+        tag: row.tag.trim() || "Standard"
+      });
+    }
+
+    try {
+      await onSave({
+        name: trimmedName,
+        category,
+        deliveryType,
+        stock: numericStock,
+        description: description.trim(),
+        requiresId,
+        inputType: requiresId ? inputType : "none",
+        inputLabel: requiresId ? inputLabel.trim() : null,
+        inputPlaceholder: requiresId ? inputPlaceholder.trim() : null,
+        packages: cleanedPackages
+      });
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  return (
+    <div className="scrim adm-scrim" role="dialog" aria-modal="true" aria-label={isEdit ? "Edit product" : "New product"}>
+      <div className="sheet adm-modal">
+        <div className="sheet-head">
+          <div className="sheet-title">
+            <h2>{isEdit ? `Edit ${product.name}` : "New product"}</h2>
+            <p>Set pricing, available stock, and whether buyers must verify a Player or Account ID.</p>
+          </div>
+          <button type="button" className="close" onClick={onClose} aria-label="Close">
+            <X size={16} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit}>
+          <div className="adm-form-grid">
+            <div className="field">
+              <label className="label" htmlFor="prod-name">
+                Product title
+              </label>
+              <input
+                id="prod-name"
+                type="text"
+                className="input"
+                placeholder="e.g. Valorant Points"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label className="label" htmlFor="prod-category">
+                Category
+              </label>
+              <select
+                id="prod-category"
+                className="input"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+              >
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label className="label" htmlFor="prod-delivery">
+                Delivery type
+              </label>
+              <select
+                id="prod-delivery"
+                className="input"
+                value={deliveryType}
+                onChange={(e) => setDeliveryType(e.target.value)}
+              >
+                {DELIVERY_TYPES.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label className="label" htmlFor="prod-stock">
+                Available stock
+              </label>
+              <input
+                id="prod-stock"
+                type="number"
+                min="0"
+                step="1"
+                className="input"
+                value={stock}
+                onChange={(e) => setStock(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="label" htmlFor="prod-desc">
+              Description
+            </label>
+            <input
+              id="prod-desc"
+              type="text"
+              className="input"
+              placeholder="Short description shown in the purchase sheet"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </div>
+
+          <div className="adm-toggle-box">
+            <label className="adm-switch">
+              <input
+                type="checkbox"
+                checked={requiresId}
+                onChange={(e) => handleToggleRequiresId(e.target.checked)}
+              />
+              <span>
+                <strong>Require Player ID / Account ID verification</strong>
+                <small>
+                  Buyers must enter and verify their ID before checkout can be completed.
+                </small>
+              </span>
+            </label>
+
+            {requiresId && (
+              <div className="adm-form-grid adm-id-fields">
+                <div className="field">
+                  <label className="label" htmlFor="prod-id-type">
+                    ID format
+                  </label>
+                  <select
+                    id="prod-id-type"
+                    className="input"
+                    value={inputType}
+                    onChange={(e) => handleInputTypeChange(e.target.value)}
+                  >
+                    <option value="uid">Player ID / Account ID</option>
+                    <option value="email">Account Email</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label className="label" htmlFor="prod-id-label">
+                    Field label
+                  </label>
+                  <input
+                    id="prod-id-label"
+                    type="text"
+                    className="input"
+                    value={inputLabel}
+                    onChange={(e) => setInputLabel(e.target.value)}
+                  />
+                </div>
+
+                <div className="field adm-span-2">
+                  <label className="label" htmlFor="prod-id-placeholder">
+                    Input placeholder
+                  </label>
+                  <input
+                    id="prod-id-placeholder"
+                    type="text"
+                    className="input"
+                    value={inputPlaceholder}
+                    onChange={(e) => setInputPlaceholder(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="adm-pkgs-section">
+            <div className="adm-pkgs-head">
+              <span className="label" style={{ marginBottom: 0 }}>
+                Packages &amp; Pricing (ETB)
+              </span>
+              <button type="button" className="btn-small" onClick={addPkg}>
+                + Add package
+              </button>
+            </div>
+
+            <div className="adm-pkgs-list">
+              {packages.map((row, idx) => (
+                <div key={idx} className="adm-pkg-row">
+                  <input
+                    type="text"
+                    className="input"
+                    placeholder="Label (e.g. 60 UC)"
+                    aria-label={`Package ${idx + 1} label`}
+                    value={row.label}
+                    onChange={(e) => updatePkg(idx, "label", e.target.value)}
+                  />
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    className="input"
+                    placeholder="Price ETB"
+                    aria-label={`Package ${idx + 1} price`}
+                    value={row.priceEtb}
+                    onChange={(e) => updatePkg(idx, "priceEtb", e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    className="input"
+                    placeholder="Tag"
+                    aria-label={`Package ${idx + 1} tag`}
+                    value={row.tag}
+                    onChange={(e) => updatePkg(idx, "tag", e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-small"
+                    disabled={packages.length <= 1}
+                    onClick={() => removePkg(idx)}
+                    aria-label={`Remove package ${idx + 1}`}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {error && <p className="note warn">{error}</p>}
+
+          <div className="adm-modal-foot">
+            <button type="button" className="btn-small" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-main" disabled={saving}>
+              {saving ? "Saving…" : isEdit ? "Save changes" : "Create product"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
