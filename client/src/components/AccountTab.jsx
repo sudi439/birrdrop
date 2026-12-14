@@ -8,7 +8,9 @@ const SUPPORT_USERNAME = String(import.meta.env.VITE_SUPPORT_USERNAME || "sudais
 function openSupport() {
   const url = `https://t.me/${SUPPORT_USERNAME}`;
   const tg = window.Telegram?.WebApp;
-  if (tg && typeof tg.openTelegramLink === "function") {
+  // The Telegram SDK object exists in normal browsers too (and would navigate the
+  // page away), so only use it when we are really inside Telegram.
+  if (tg?.initData && typeof tg.openTelegramLink === "function") {
     tg.openTelegramLink(url);
   } else {
     window.open(url, "_blank", "noopener,noreferrer");
