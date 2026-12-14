@@ -41,7 +41,10 @@ export default function App() {
   const [deposits, setDeposits] = useState([]);
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [submittingDeposit, setSubmittingDeposit] = useState(false);
+  const [refreshingAccount, setRefreshingAccount] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const sessionRef = useRef(null);
+  const syncSeqRef = useRef(0);
   const catalogRef = useRef(null);
 
   const [toast, setToast] = useState(null);
@@ -53,32 +56,53 @@ export default function App() {
   };
 
   // Pull balance, orders and deposits from the server. Deposits are approved and
-  // orders fulfilled from the admin page, so the app re-syncs now and then.
-  const syncAccount = useCallback(async () => {
+  // orders fulfilled from the admin page, so the app re-syncs automatically.
+  const syncAccount = useCallback(async ({ manual = false } = {}) => {
     const session = sessionRef.current;
     if (!session) return;
 
-    const authRes = await authTelegram({
-      initData: session.initData,
-      user: session.user
-    });
-    const userObj = {
-      id: authRes.user.telegramId,
-      first_name: authRes.user.firstName,
-      last_name: authRes.user.lastName,
-      username: authRes.user.username,
-      photo_url: session.user?.photo_url || null
-    };
-    setTgUser(userObj);
-    setWalletBalance(authRes.user.walletBalance || 0);
+    const seq = ++syncSeqRef.current;
+    if (manual) setRefreshingAccount(true);
 
-    const [ordersRes, depositsRes] = await Promise.all([
-      fetchOrders(userObj.id),
-      fetchDeposits(userObj.id)
-    ]);
-    setOrders(ordersRes.orders || []);
-    setDeposits(depositsRes.deposits || []);
+    try {
+      const authRes = await authTelegram({
+        initData: session.initData,
+        user: session.user
+      });
+      if (seq !== syncSeqRef.current) return;
+
+      const userObj = {
+        id: authRes.user.telegramId,
+        first_name: authRes.user.firstName,
+        last_name: authRes.user.lastName,
+        username: authRes.user.username,
+        photo_url: session.user?.photo_url || null
+      };
+      setTgUser(userObj);
+      setWalletBalance(authRes.user.walletBalance || 0);
+
+      if (Array.isArray(authRes.orders) && Array.isArray(authRes.deposits)) {
+        setOrders(authRes.orders);
+        setDeposits(authRes.deposits);
+      } else {
+        const [ordersRes, depositsRes] = await Promise.all([
+          fetchOrders(userObj.id),
+          fetchDeposits(userObj.id)
+        ]);
+        if (seq !== syncSeqRef.current) return;
+        setOrders(ordersRes.orders || []);
+        setDeposits(depositsRes.deposits || []);
+      }
+      setLastSyncedAt(new Date());
+    } finally {
+      if (manual) setRefreshingAccount(false);
+    }
   }, []);
+
+  const hasActiveOrders = orders.some(
+    (o) => o.status === "Pending Fulfillment" || o.status === "Processing"
+  );
+  const hasPendingDeposits = deposits.some((d) => d.status === "pending");
 
   useEffect(() => {
     let cancelled = false;
@@ -94,20 +118,32 @@ export default function App() {
 
     bootstrap();
 
+    return () => {
+      cancelled = true;
+    };
+  }, [syncAccount]);
+
+  useEffect(() => {
+    const fastSync =
+      activeTab === "orders" ||
+      activeTab === "wallet" ||
+      hasActiveOrders ||
+      hasPendingDeposits;
+    const intervalMs = fastSync ? 5000 : 20000;
+
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") syncAccount().catch(() => {});
-    }, 20000);
+    }, intervalMs);
     const onVisible = () => {
       if (document.visibilityState === "visible") syncAccount().catch(() => {});
     };
     document.addEventListener("visibilitychange", onVisible);
 
     return () => {
-      cancelled = true;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [syncAccount]);
+  }, [syncAccount, activeTab, hasActiveOrders, hasPendingDeposits]);
 
   useEffect(() => {
     let cancelled = false;
@@ -146,7 +182,9 @@ export default function App() {
         method,
         referenceId
       });
+      syncSeqRef.current++;
       setDeposits((prev) => [res.deposit, ...prev]);
+      setLastSyncedAt(new Date());
       showToast("Deposit sent. Your wallet is credited once we confirm the payment.");
     } finally {
       setSubmittingDeposit(false);
@@ -163,8 +201,10 @@ export default function App() {
         targetAccount,
         verifiedNickname
       });
+      syncSeqRef.current++;
       setWalletBalance(res.walletBalance);
       setOrders((prev) => [res.order, ...prev]);
+      setLastSyncedAt(new Date());
       if (typeof res.productStock === "number") {
         const updateStock = (list) =>
           list.map((p) => (p.id === productId ? { ...p, stock: res.productStock } : p));
@@ -177,7 +217,7 @@ export default function App() {
       showToast(
         res.order.voucherCode
           ? `Delivered! Code: ${res.order.voucherCode}`
-          : "Order placed! Check Orders tab for status."
+          : "Order placed! Track live progress in the Orders tab."
       );
     } finally {
       setSubmittingOrder(false);
@@ -203,9 +243,10 @@ export default function App() {
   const goToTab = (tab) => {
     setActiveTab(tab);
     window.scrollTo({ top: 0 });
+    if (tab === "orders" || tab === "wallet") {
+      syncAccount().catch(() => {});
+    }
   };
-
-  const hasActiveOrders = orders.some((o) => o.status === "Pending Fulfillment");
 
   return (
     <div className="app-shell">
@@ -277,10 +318,15 @@ export default function App() {
           <>
             <div className="page-head">
               <h1>Your orders</h1>
-              <p>Instant codes show up here. Top-ups and subscriptions stay pending until we fulfil them.</p>
+              <p>Track live delivery progress for top-ups, subscriptions, and instant codes.</p>
             </div>
 
-            <OrderHistory orders={orders} />
+            <OrderHistory
+              orders={orders}
+              onRefresh={() => syncAccount({ manual: true })}
+              refreshing={refreshingAccount}
+              lastSyncedAt={lastSyncedAt}
+            />
           </>
         )}
       </main>

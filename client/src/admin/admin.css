@@ -31,7 +31,14 @@
 
 .adm-top-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
+}
+
+.adm-synced {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .adm-stats {
@@ -200,6 +207,51 @@
 
 .adm-bar-right {
   padding-bottom: 8px;
+}
+
+.adm-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.adm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.adm-pill span {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
+.adm-pill.on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+
+.adm-row-hot td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.adm-row-hot {
+  background: rgba(227, 174, 47, 0.08);
+}
+
+.tag.info {
+  background: #2f5484;
+  color: #fff;
 }
 
 .adm-stock-cell {

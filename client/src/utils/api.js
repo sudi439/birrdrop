@@ -2,11 +2,12 @@ const API_BASE = "/api";
 
 async function request(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
+    cache: "no-store",
+    ...options,
     headers: {
       "Content-Type": "application/json",
       ...(options.headers || {})
-    },
-    ...options
+    }
   });
 
   const data = await res.json().catch(() => ({}));

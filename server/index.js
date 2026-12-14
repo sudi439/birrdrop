@@ -2,7 +2,8 @@ import crypto from "crypto";
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
-import { loadDb, saveDb } from "./db.js";
+import { metric } from "@vercel/functions";
+import { loadDb, mutateDb } from "./db.js";
 import { lookupAccount } from "./lookup.js";
 
 dotenv.config();
@@ -18,9 +19,18 @@ const ADMIN_TOKEN = ADMIN_TOKEN_GENERATED
   : process.env.ADMIN_TOKEN.trim();
 
 const CATEGORIES = ["All", "Game Currencies", "Game Passes", "Subscriptions"];
+const isOpenOrderStatus = (status) => status === "Pending Fulfillment" || status === "Processing";
+const newestFirst = (a, b) => new Date(b.createdAt) - new Date(a.createdAt);
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
+app.use("/api", (_req, res, next) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.set("Pragma", "no-cache");
+  res.set("Expires", "0");
+  next();
+});
 
 /**
  * Verify Telegram WebApp initData HMAC-SHA256 signature using BOT_TOKEN.
@@ -71,11 +81,12 @@ function generateVoucherCode(prefix = "DROP") {
 }
 
 /**
- * Find or create a buyer record in db.users.
+ * Find or create a buyer record in db.users without immediately saving to disk.
  */
 function upsertUser(db, tgUser) {
   const telegramId = String(tgUser.id);
   let user = db.users.find((u) => String(u.telegramId) === telegramId);
+  let changed = false;
   if (!user) {
     user = {
       telegramId,
@@ -86,216 +97,298 @@ function upsertUser(db, tgUser) {
       createdAt: new Date().toISOString()
     };
     db.users.push(user);
-    saveDb(db);
+    changed = true;
   } else {
-    let changed = false;
     if (tgUser.first_name && user.firstName !== tgUser.first_name) {
       user.firstName = tgUser.first_name;
+      changed = true;
+    }
+    if (tgUser.last_name !== undefined && user.lastName !== tgUser.last_name) {
+      user.lastName = tgUser.last_name;
       changed = true;
     }
     if (tgUser.username !== undefined && user.username !== tgUser.username) {
       user.username = tgUser.username;
       changed = true;
     }
-    if (changed) saveDb(db);
   }
-  return user;
+  return { user, changed };
 }
 
+const getUserOrders = (db, telegramId) =>
+  db.orders.filter((o) => String(o.telegramId) === String(telegramId)).sort(newestFirst);
+
+const getUserDeposits = (db, telegramId) =>
+  db.deposits.filter((d) => String(d.telegramId) === String(telegramId)).sort(newestFirst);
+
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, mode: BOT_TOKEN ? "verified" : "dev" });
+  res.json({
+    ok: true,
+    mode: BOT_TOKEN ? "verified" : "dev",
+    storage: (process.env.BLOB_READ_WRITE_TOKEN || "").trim() ? "blob" : "disk"
+  });
 });
 
-app.post("/api/auth/telegram", (req, res) => {
-  const { initData = "", user: clientUser } = req.body || {};
+app.post(
+  "/api/auth/telegram",
+  wrap(async (req, res) => {
+    const { initData = "", user: clientUser } = req.body || {};
 
-  let resolvedUser = clientUser || {
-    id: 1001,
-    first_name: "Sudais",
-    username: "sudais_et"
-  };
+    let resolvedUser = clientUser || {
+      id: 1001,
+      first_name: "Sudais",
+      username: "sudais_et"
+    };
 
-  if (BOT_TOKEN) {
-    if (!initData) {
-      return res.status(401).json({ error: "Telegram initData is required when BOT_TOKEN is configured." });
+    if (BOT_TOKEN) {
+      if (!initData) {
+        return res.status(401).json({ error: "Telegram initData is required when BOT_TOKEN is configured." });
+      }
+      const verification = verifyTelegramInitData(initData, BOT_TOKEN);
+      if (!verification.valid || !verification.user) {
+        return res.status(401).json({ error: "Invalid Telegram initData signature." });
+      }
+      resolvedUser = verification.user;
     }
-    const verification = verifyTelegramInitData(initData, BOT_TOKEN);
-    if (!verification.valid || !verification.user) {
-      return res.status(401).json({ error: "Invalid Telegram initData signature." });
+
+    let db = await loadDb();
+    const telegramId = String(resolvedUser.id);
+    const existing = db.users.find((u) => String(u.telegramId) === telegramId);
+    const needsMutation =
+      !existing ||
+      Boolean(resolvedUser.first_name && existing.firstName !== resolvedUser.first_name) ||
+      (resolvedUser.last_name !== undefined && existing.lastName !== resolvedUser.last_name) ||
+      (resolvedUser.username !== undefined && existing.username !== resolvedUser.username);
+
+    let user = existing;
+    if (needsMutation) {
+      const result = await mutateDb((draft) => {
+        const upserted = upsertUser(draft, resolvedUser);
+        db = draft;
+        return { user: upserted.user, save: upserted.changed };
+      });
+      user = result.user;
     }
-    resolvedUser = verification.user;
-  }
 
-  const db = loadDb();
-  const user = upsertUser(db, resolvedUser);
-  return res.json({ user, authMode: BOT_TOKEN ? "hmac" : "dev-bypass" });
-});
-
-app.get("/api/products", (req, res) => {
-  const { category, q } = req.query;
-  const db = loadDb();
-  let products = db.products;
-
-  if (category && category !== "All") {
-    products = products.filter((p) => p.category === category);
-  }
-  if (q && String(q).trim()) {
-    const query = String(q).trim().toLowerCase();
-    products = products.filter(
-      (p) =>
-        p.name.toLowerCase().includes(query) ||
-        p.category.toLowerCase().includes(query) ||
-        p.packages.some((pkg) => pkg.label.toLowerCase().includes(query))
-    );
-  }
-
-  res.json({ products, categories: CATEGORIES });
-});
-
-app.post("/api/lookup-account", async (req, res) => {
-  const { productId, accountId } = req.body || {};
-  if (!productId) {
-    return res.status(400).json({ error: "productId is required." });
-  }
-  const db = loadDb();
-  const product = db.products.find((p) => p.id === productId);
-  if (!product) {
-    return res.status(404).json({ error: "Product not found." });
-  }
-  const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
-  if (!needsId) {
-    return res.status(400).json({ error: "This product does not require an account ID." });
-  }
-
-  const result = await lookupAccount(product, accountId);
-  if (!result.ok) {
-    return res.status(result.status).json({ error: result.error });
-  }
-  return res.json({ verified: true, account: result.account });
-});
-
-app.post("/api/orders", (req, res) => {
-  const { telegramId, productId, packageId, targetAccount = "", verifiedNickname = "" } = req.body || {};
-  if (!telegramId || !productId || !packageId) {
-    return res.status(400).json({ error: "telegramId, productId, and packageId are required." });
-  }
-
-  const db = loadDb();
-  const user = db.users.find((u) => String(u.telegramId) === String(telegramId));
-  if (!user) {
-    return res.status(404).json({ error: "User wallet not found. Please refresh session." });
-  }
-
-  const product = db.products.find((p) => p.id === productId);
-  if (!product) {
-    return res.status(404).json({ error: "Product not found." });
-  }
-
-  if ((product.stock ?? 0) <= 0) {
-    return res.status(400).json({ error: "This item is currently out of stock." });
-  }
-
-  const pkg = product.packages.find((item) => item.id === packageId);
-  if (!pkg) {
-    return res.status(404).json({ error: "Selected package not found." });
-  }
-
-  const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
-  const trimmedTarget = String(targetAccount || "").trim();
-  if (needsId && !trimmedTarget) {
-    return res.status(400).json({ error: `${product.inputLabel || "Account ID"} is required.` });
-  }
-
-  if (user.walletBalance < pkg.priceEtb) {
-    return res.status(400).json({
-      error: `Insufficient wallet balance. Need ${pkg.priceEtb.toLocaleString()} ETB, have ${user.walletBalance.toLocaleString()} ETB.`
+    return res.json({
+      user,
+      orders: getUserOrders(db, user.telegramId),
+      deposits: getUserDeposits(db, user.telegramId),
+      authMode: BOT_TOKEN ? "hmac" : "dev-bypass"
     });
-  }
+  })
+);
 
-  // Atomic balance deduction + stock decrement + order insertion before saving
-  user.walletBalance = Number((user.walletBalance - pkg.priceEtb).toFixed(2));
-  product.stock = Math.max(0, (product.stock ?? 0) - 1);
-  const isInstant = product.deliveryType === "Instant Code";
-  const cleanNick = String(verifiedNickname || "").trim().slice(0, 80);
-  const order = {
-    id: `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`,
-    telegramId: String(user.telegramId),
-    productId: product.id,
-    productName: product.name,
-    category: product.category,
-    packageId: pkg.id,
-    packageLabel: pkg.label,
-    priceEtb: pkg.priceEtb,
-    deliveryType: product.deliveryType,
-    targetAccount: !needsId ? "Instant Digital Delivery" : trimmedTarget,
-    verifiedNickname: needsId && cleanNick ? cleanNick : null,
-    status: isInstant ? "Delivered" : "Pending Fulfillment",
-    voucherCode: isInstant ? generateVoucherCode(product.voucherPrefix || "DROP") : null,
-    createdAt: new Date().toISOString()
-  };
+app.get(
+  "/api/products",
+  wrap(async (req, res) => {
+    const { category, q } = req.query;
+    const db = await loadDb();
+    let products = db.products;
 
-  db.orders.unshift(order);
-  saveDb(db);
+    if (category && category !== "All") {
+      products = products.filter((p) => p.category === category);
+    }
+    if (q && String(q).trim()) {
+      const query = String(q).trim().toLowerCase();
+      products = products.filter(
+        (p) =>
+          p.name.toLowerCase().includes(query) ||
+          p.category.toLowerCase().includes(query) ||
+          p.packages.some((pkg) => pkg.label.toLowerCase().includes(query))
+      );
+    }
 
-  return res.status(201).json({ order, walletBalance: user.walletBalance, productStock: product.stock });
-});
+    res.json({ products, categories: CATEGORIES });
+  })
+);
 
-app.get("/api/orders/:telegramId", (req, res) => {
-  const db = loadDb();
-  const orders = db.orders
-    .filter((o) => String(o.telegramId) === String(req.params.telegramId))
-    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  res.json({ orders });
-});
+app.post(
+  "/api/lookup-account",
+  wrap(async (req, res) => {
+    const { productId, accountId } = req.body || {};
+    if (!productId) {
+      return res.status(400).json({ error: "productId is required." });
+    }
+    const db = await loadDb();
+    const product = db.products.find((p) => p.id === productId);
+    if (!product) {
+      return res.status(404).json({ error: "Product not found." });
+    }
+    const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
+    if (!needsId) {
+      return res.status(400).json({ error: "This product does not require an account ID." });
+    }
 
-app.post("/api/deposits", (req, res) => {
-  const { telegramId, amount, method, referenceId } = req.body || {};
-  const numericAmount = Number(amount);
-  const roundedAmount = Math.round(numericAmount);
-  const cleanRef = String(referenceId || "").trim();
+    const result = await lookupAccount(product, accountId);
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    return res.json({ verified: true, account: result.account });
+  })
+);
 
-  if (!telegramId) {
-    return res.status(400).json({ error: "telegramId is required." });
-  }
-  if (!Number.isFinite(numericAmount) || roundedAmount <= 0) {
-    return res.status(400).json({ error: "Deposit amount must be greater than 0 ETB." });
-  }
-  if (!["Telebirr", "CBE"].includes(method)) {
-    return res.status(400).json({ error: "Payment method must be Telebirr or CBE." });
-  }
-  if (!cleanRef) {
-    return res.status(400).json({ error: "Transaction Reference ID is required." });
-  }
+app.post(
+  "/api/orders",
+  wrap(async (req, res) => {
+    const startedAt = performance.now();
+    const { telegramId, productId, packageId, targetAccount = "", verifiedNickname = "" } = req.body || {};
+    if (!telegramId || !productId || !packageId) {
+      metric("orders.created", 1, { outcome: "rejected" });
+      return res.status(400).json({ error: "telegramId, productId, and packageId are required." });
+    }
 
-  const db = loadDb();
-  const user = db.users.find((u) => String(u.telegramId) === String(telegramId));
-  if (!user) {
-    return res.status(404).json({ error: "User not found." });
-  }
+    const result = await mutateDb((db) => {
+      const user = db.users.find((u) => String(u.telegramId) === String(telegramId));
+      if (!user) {
+        return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
+      }
 
-  const deposit = {
-    id: `DEP-${Date.now()}-${crypto.randomInt(100, 999)}`,
-    telegramId: String(user.telegramId),
-    amount: roundedAmount,
-    method,
-    referenceId: cleanRef,
-    status: "pending",
-    createdAt: new Date().toISOString()
-  };
+      const product = db.products.find((p) => p.id === productId);
+      if (!product) {
+        return { save: false, status: 404, error: "Product not found." };
+      }
 
-  db.deposits.unshift(deposit);
-  saveDb(db);
+      if ((product.stock ?? 0) <= 0) {
+        return { save: false, status: 400, error: "This item is currently out of stock." };
+      }
 
-  return res.status(201).json({ deposit });
-});
+      const pkg = product.packages.find((item) => item.id === packageId);
+      if (!pkg) {
+        return { save: false, status: 404, error: "Selected package not found." };
+      }
 
-app.get("/api/deposits/:telegramId", (req, res) => {
-  const db = loadDb();
-  const deposits = db.deposits
-    .filter((d) => String(d.telegramId) === String(req.params.telegramId))
-    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  res.json({ deposits });
-});
+      const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
+      const trimmedTarget = String(targetAccount || "").trim();
+      if (needsId && !trimmedTarget) {
+        return { save: false, status: 400, error: `${product.inputLabel || "Account ID"} is required.` };
+      }
+
+      if (user.walletBalance < pkg.priceEtb) {
+        return {
+          save: false,
+          status: 400,
+          error: `Insufficient wallet balance. Need ${pkg.priceEtb.toLocaleString()} ETB, have ${user.walletBalance.toLocaleString()} ETB.`
+        };
+      }
+
+      // Atomic balance deduction + stock decrement + order insertion before saving
+      user.walletBalance = Number((user.walletBalance - pkg.priceEtb).toFixed(2));
+      product.stock = Math.max(0, (product.stock ?? 0) - 1);
+      const isInstant = product.deliveryType === "Instant Code";
+      const cleanNick = String(verifiedNickname || "").trim().slice(0, 80);
+      const nowIso = new Date().toISOString();
+      const order = {
+        id: `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        telegramId: String(user.telegramId),
+        productId: product.id,
+        productName: product.name,
+        category: product.category,
+        packageId: pkg.id,
+        packageLabel: pkg.label,
+        priceEtb: pkg.priceEtb,
+        deliveryType: product.deliveryType,
+        targetAccount: !needsId ? "Instant Digital Delivery" : trimmedTarget,
+        verifiedNickname: needsId && cleanNick ? cleanNick : null,
+        status: isInstant ? "Delivered" : "Pending Fulfillment",
+        voucherCode: isInstant ? generateVoucherCode(product.voucherPrefix || "DROP") : null,
+        createdAt: nowIso,
+        fulfilledAt: isInstant ? nowIso : null
+      };
+
+      db.orders.unshift(order);
+      return {
+        save: true,
+        status: 201,
+        isInstant,
+        body: { order, walletBalance: user.walletBalance, productStock: product.stock }
+      };
+    });
+
+    if (result.error) {
+      metric("orders.created", 1, { outcome: "rejected" });
+      metric("orders.duration_ms", performance.now() - startedAt);
+      return res.status(result.status).json({ error: result.error });
+    }
+
+    metric("orders.created", 1, {
+      outcome: "success",
+      delivery_type: result.isInstant ? "instant" : "manual"
+    });
+    metric("orders.duration_ms", performance.now() - startedAt);
+    return res.status(201).json(result.body);
+  })
+);
+
+app.get(
+  "/api/orders/:telegramId",
+  wrap(async (req, res) => {
+    const db = await loadDb();
+    res.json({ orders: getUserOrders(db, req.params.telegramId) });
+  })
+);
+
+app.post(
+  "/api/deposits",
+  wrap(async (req, res) => {
+    const startedAt = performance.now();
+    const { telegramId, amount, method, referenceId } = req.body || {};
+    const numericAmount = Number(amount);
+    const roundedAmount = Math.round(numericAmount);
+    const cleanRef = String(referenceId || "").trim();
+
+    if (!telegramId) {
+      return res.status(400).json({ error: "telegramId is required." });
+    }
+    if (!Number.isFinite(numericAmount) || roundedAmount <= 0) {
+      return res.status(400).json({ error: "Deposit amount must be greater than 0 ETB." });
+    }
+    if (!["Telebirr", "CBE"].includes(method)) {
+      return res.status(400).json({ error: "Payment method must be Telebirr or CBE." });
+    }
+    if (!cleanRef) {
+      return res.status(400).json({ error: "Transaction Reference ID is required." });
+    }
+
+    const result = await mutateDb((db) => {
+      const user = db.users.find((u) => String(u.telegramId) === String(telegramId));
+      if (!user) {
+        return { save: false, status: 404, error: "User not found." };
+      }
+
+      const deposit = {
+        id: `DEP-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        telegramId: String(user.telegramId),
+        amount: roundedAmount,
+        method,
+        referenceId: cleanRef,
+        status: "pending",
+        createdAt: new Date().toISOString()
+      };
+
+      db.deposits.unshift(deposit);
+      return { save: true, deposit };
+    });
+
+    if (result.error) {
+      metric("deposits.created", 1, { outcome: "rejected" });
+      metric("deposits.duration_ms", performance.now() - startedAt);
+      return res.status(result.status).json({ error: result.error });
+    }
+
+    metric("deposits.created", 1, { outcome: "success", method });
+    metric("deposits.duration_ms", performance.now() - startedAt);
+    return res.status(201).json({ deposit: result.deposit });
+  })
+);
+
+app.get(
+  "/api/deposits/:telegramId",
+  wrap(async (req, res) => {
+    const db = await loadDb();
+    res.json({ deposits: getUserDeposits(db, req.params.telegramId) });
+  })
+);
 
 /* ------------------------------------------------------------------ */
 /* Admin                                                               */
@@ -320,20 +413,79 @@ function userLabel(db, telegramId) {
   return u.username ? `${name} (@${u.username})` : name;
 }
 
-const newestFirst = (a, b) => new Date(b.createdAt) - new Date(a.createdAt);
-
-app.get("/api/admin/summary", requireAdmin, (_req, res) => {
-  const db = loadDb();
-  res.json({
+function buildSummary(db) {
+  return {
     pendingDeposits: db.deposits.filter((d) => d.status === "pending").length,
-    pendingOrders: db.orders.filter((o) => o.status === "Pending Fulfillment").length,
+    pendingOrders: db.orders.filter((o) => isOpenOrderStatus(o.status)).length,
+    processingOrders: db.orders.filter((o) => o.status === "Processing").length,
     products: db.products.length,
     outOfStock: db.products.filter((p) => (p.stock ?? 0) <= 0).length,
     users: db.users.length,
     totalDeposited: db.deposits.filter((d) => d.status === "approved").reduce((s, d) => s + d.amount, 0),
     totalSales: db.orders.filter((o) => o.status !== "Refunded").reduce((s, o) => s + o.priceEtb, 0)
-  });
-});
+  };
+}
+
+function buildAdminDeposits(db) {
+  const refCount = new Map();
+  for (const d of db.deposits) {
+    const key = String(d.referenceId).trim().toLowerCase();
+    refCount.set(key, (refCount.get(key) || 0) + 1);
+  }
+  return db.deposits
+    .map((d) => ({
+      ...d,
+      userLabel: userLabel(db, d.telegramId),
+      duplicateRef: refCount.get(String(d.referenceId).trim().toLowerCase()) > 1
+    }))
+    .sort(newestFirst);
+}
+
+function buildAdminOrders(db) {
+  return db.orders.map((o) => ({ ...o, userLabel: userLabel(db, o.telegramId) })).sort(newestFirst);
+}
+
+function buildAdminUsers(db) {
+  return db.users
+    .map((u) => {
+      const mine = db.orders.filter((o) => String(o.telegramId) === String(u.telegramId));
+      return {
+        ...u,
+        ordersCount: mine.length,
+        totalSpent: mine.filter((o) => o.status !== "Refunded").reduce((s, o) => s + o.priceEtb, 0)
+      };
+    })
+    .sort(newestFirst);
+}
+
+function buildAdminSnapshot(db) {
+  return {
+    summary: buildSummary(db),
+    deposits: buildAdminDeposits(db),
+    orders: buildAdminOrders(db),
+    products: db.products,
+    categories: CATEGORIES.filter((c) => c !== "All"),
+    users: buildAdminUsers(db)
+  };
+}
+
+app.get(
+  "/api/admin/snapshot",
+  requireAdmin,
+  wrap(async (_req, res) => {
+    const db = await loadDb();
+    res.json(buildAdminSnapshot(db));
+  })
+);
+
+app.get(
+  "/api/admin/summary",
+  requireAdmin,
+  wrap(async (_req, res) => {
+    const db = await loadDb();
+    res.json(buildSummary(db));
+  })
+);
 
 function slugify(value) {
   return String(value || "")
@@ -475,181 +627,274 @@ function normalizeProductPayload(body, existing = null) {
   };
 }
 
-app.get("/api/admin/products", requireAdmin, (_req, res) => {
-  const db = loadDb();
-  res.json({ products: db.products, categories: CATEGORIES.filter((c) => c !== "All") });
-});
+app.get(
+  "/api/admin/products",
+  requireAdmin,
+  wrap(async (_req, res) => {
+    const db = await loadDb();
+    res.json({ products: db.products, categories: CATEGORIES.filter((c) => c !== "All") });
+  })
+);
 
-app.post("/api/admin/products", requireAdmin, (req, res) => {
-  const parsed = normalizeProductPayload(req.body || {});
-  if (parsed.error) {
-    return res.status(400).json({ error: parsed.error });
-  }
+app.post(
+  "/api/admin/products",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const parsed = normalizeProductPayload(req.body || {});
+    if (parsed.error) {
+      return res.status(400).json({ error: parsed.error });
+    }
 
-  const db = loadDb();
-  let id = slugify(parsed.data.name);
-  if (db.products.some((p) => p.id === id)) {
-    id = `${id}-${crypto.randomInt(100, 999)}`;
-  }
+    const { product } = await mutateDb((db) => {
+      let id = slugify(parsed.data.name);
+      if (db.products.some((p) => p.id === id)) {
+        id = `${id}-${crypto.randomInt(100, 999)}`;
+      }
+      const created = { id, ...parsed.data };
+      db.products.unshift(created);
+      return { save: true, product: created };
+    });
 
-  const product = { id, ...parsed.data };
-  db.products.unshift(product);
-  saveDb(db);
-  return res.status(201).json({ product });
-});
+    return res.status(201).json({ product });
+  })
+);
 
-app.put("/api/admin/products/:id", requireAdmin, (req, res) => {
-  const db = loadDb();
-  const idx = db.products.findIndex((p) => p.id === req.params.id);
-  if (idx === -1) {
-    return res.status(404).json({ error: "Product not found." });
-  }
+app.put(
+  "/api/admin/products/:id",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const result = await mutateDb((db) => {
+      const idx = db.products.findIndex((p) => p.id === req.params.id);
+      if (idx === -1) {
+        return { save: false, status: 404, error: "Product not found." };
+      }
 
-  const existing = db.products[idx];
-  const parsed = normalizeProductPayload(req.body || {}, existing);
-  if (parsed.error) {
-    return res.status(400).json({ error: parsed.error });
-  }
+      const existing = db.products[idx];
+      const parsed = normalizeProductPayload(req.body || {}, existing);
+      if (parsed.error) {
+        return { save: false, status: 400, error: parsed.error };
+      }
 
-  const updated = { ...existing, ...parsed.data, id: existing.id };
-  db.products[idx] = updated;
-  saveDb(db);
-  return res.json({ product: updated });
-});
+      const updated = { ...existing, ...parsed.data, id: existing.id };
+      db.products[idx] = updated;
+      return { save: true, product: updated };
+    });
 
-app.delete("/api/admin/products/:id", requireAdmin, (req, res) => {
-  const db = loadDb();
-  const idx = db.products.findIndex((p) => p.id === req.params.id);
-  if (idx === -1) {
-    return res.status(404).json({ error: "Product not found." });
-  }
+    if (result.error) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    return res.json({ product: result.product });
+  })
+);
 
-  const [removed] = db.products.splice(idx, 1);
-  saveDb(db);
-  return res.json({ deletedId: removed.id });
-});
+app.delete(
+  "/api/admin/products/:id",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const result = await mutateDb((db) => {
+      const idx = db.products.findIndex((p) => p.id === req.params.id);
+      if (idx === -1) {
+        return { save: false, status: 404, error: "Product not found." };
+      }
+      const [removed] = db.products.splice(idx, 1);
+      return { save: true, deletedId: removed.id };
+    });
 
-app.get("/api/admin/deposits", requireAdmin, (req, res) => {
-  const db = loadDb();
-  const refCount = new Map();
-  for (const d of db.deposits) {
-    const key = String(d.referenceId).trim().toLowerCase();
-    refCount.set(key, (refCount.get(key) || 0) + 1);
-  }
-  let deposits = db.deposits.map((d) => ({
-    ...d,
-    userLabel: userLabel(db, d.telegramId),
-    duplicateRef: refCount.get(String(d.referenceId).trim().toLowerCase()) > 1
-  }));
-  if (req.query.status) deposits = deposits.filter((d) => d.status === req.query.status);
-  res.json({ deposits: deposits.sort(newestFirst) });
-});
+    if (result.error) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    return res.json({ deletedId: result.deletedId });
+  })
+);
 
-app.post("/api/admin/deposits/:id/approve", requireAdmin, (req, res) => {
-  const db = loadDb();
-  const deposit = db.deposits.find((d) => d.id === req.params.id);
-  if (!deposit) {
-    return res.status(404).json({ error: "Deposit request not found." });
-  }
-  if (deposit.status !== "pending") {
-    return res.status(400).json({ error: `Deposit is already ${deposit.status}.` });
-  }
+app.get(
+  "/api/admin/deposits",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const db = await loadDb();
+    let deposits = buildAdminDeposits(db);
+    if (req.query.status) deposits = deposits.filter((d) => d.status === req.query.status);
+    res.json({ deposits });
+  })
+);
 
-  const user = db.users.find((u) => String(u.telegramId) === String(deposit.telegramId));
-  if (!user) {
-    return res.status(404).json({ error: "Associated user not found." });
-  }
+app.post(
+  "/api/admin/deposits/:id/approve",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const result = await mutateDb((db) => {
+      const deposit = db.deposits.find((d) => d.id === req.params.id);
+      if (!deposit) {
+        return { save: false, status: 404, error: "Deposit request not found." };
+      }
+      if (deposit.status !== "pending") {
+        return { save: false, status: 400, error: `Deposit is already ${deposit.status}.` };
+      }
 
-  deposit.status = "approved";
-  deposit.approvedAt = new Date().toISOString();
-  user.walletBalance = Number((user.walletBalance + deposit.amount).toFixed(2));
-  saveDb(db);
+      const user = db.users.find((u) => String(u.telegramId) === String(deposit.telegramId));
+      if (!user) {
+        return { save: false, status: 404, error: "Associated user not found." };
+      }
 
-  return res.json({ deposit, walletBalance: user.walletBalance });
-});
+      deposit.status = "approved";
+      deposit.approvedAt = new Date().toISOString();
+      user.walletBalance = Number((user.walletBalance + deposit.amount).toFixed(2));
+      return { save: true, deposit, walletBalance: user.walletBalance };
+    });
 
-app.post("/api/admin/deposits/:id/reject", requireAdmin, (req, res) => {
-  const db = loadDb();
-  const deposit = db.deposits.find((d) => d.id === req.params.id);
-  if (!deposit) {
-    return res.status(404).json({ error: "Deposit request not found." });
-  }
-  if (deposit.status !== "pending") {
-    return res.status(400).json({ error: `Deposit is already ${deposit.status}.` });
-  }
+    if (result.error) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    metric("deposits.reviewed", 1, { status: "approved" });
+    return res.json({ deposit: result.deposit, walletBalance: result.walletBalance });
+  })
+);
 
-  deposit.status = "rejected";
-  deposit.rejectedAt = new Date().toISOString();
-  saveDb(db);
-  return res.json({ deposit });
-});
+app.post(
+  "/api/admin/deposits/:id/reject",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const result = await mutateDb((db) => {
+      const deposit = db.deposits.find((d) => d.id === req.params.id);
+      if (!deposit) {
+        return { save: false, status: 404, error: "Deposit request not found." };
+      }
+      if (deposit.status !== "pending") {
+        return { save: false, status: 400, error: `Deposit is already ${deposit.status}.` };
+      }
 
-app.get("/api/admin/orders", requireAdmin, (req, res) => {
-  const db = loadDb();
-  let orders = db.orders.map((o) => ({ ...o, userLabel: userLabel(db, o.telegramId) }));
-  if (req.query.status) orders = orders.filter((o) => o.status === req.query.status);
-  res.json({ orders: orders.sort(newestFirst) });
-});
+      deposit.status = "rejected";
+      deposit.rejectedAt = new Date().toISOString();
+      return { save: true, deposit };
+    });
 
-app.post("/api/admin/orders/:id/fulfill", requireAdmin, (req, res) => {
-  const db = loadDb();
-  const order = db.orders.find((o) => o.id === req.params.id);
-  if (!order) {
-    return res.status(404).json({ error: "Order not found." });
-  }
-  if (order.status !== "Pending Fulfillment") {
-    return res.status(400).json({ error: `Order is already ${order.status}.` });
-  }
+    if (result.error) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    metric("deposits.reviewed", 1, { status: "rejected" });
+    return res.json({ deposit: result.deposit });
+  })
+);
 
-  order.status = "Delivered";
-  order.fulfilledAt = new Date().toISOString();
-  const note = String((req.body || {}).note || "").trim();
-  if (note) order.note = note.slice(0, 300);
-  saveDb(db);
-  return res.json({ order });
-});
+app.get(
+  "/api/admin/orders",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const db = await loadDb();
+    let orders = buildAdminOrders(db);
+    if (req.query.status) orders = orders.filter((o) => o.status === req.query.status);
+    res.json({ orders });
+  })
+);
 
-app.post("/api/admin/orders/:id/refund", requireAdmin, (req, res) => {
-  const db = loadDb();
-  const order = db.orders.find((o) => o.id === req.params.id);
-  if (!order) {
-    return res.status(404).json({ error: "Order not found." });
-  }
-  if (order.status !== "Pending Fulfillment") {
-    return res.status(400).json({ error: `Only pending orders can be refunded (this one is ${order.status}).` });
-  }
+app.post(
+  "/api/admin/orders/:id/process",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const result = await mutateDb((db) => {
+      const order = db.orders.find((o) => o.id === req.params.id);
+      if (!order) {
+        return { save: false, status: 404, error: "Order not found." };
+      }
+      if (order.status !== "Pending Fulfillment") {
+        return { save: false, status: 400, error: `Order is already ${order.status}.` };
+      }
 
-  const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
-  if (!user) {
-    return res.status(404).json({ error: "Associated user not found." });
-  }
+      order.status = "Processing";
+      order.processingAt = new Date().toISOString();
+      const note = String((req.body || {}).note || "").trim();
+      if (note) order.note = note.slice(0, 300);
+      return { save: true, order };
+    });
 
-  user.walletBalance = Number((user.walletBalance + order.priceEtb).toFixed(2));
-  const product = db.products.find((p) => p.id === order.productId);
-  if (product) {
-    product.stock = (product.stock ?? 0) + 1;
-  }
-  order.status = "Refunded";
-  order.refundedAt = new Date().toISOString();
-  const note = String((req.body || {}).note || "").trim();
-  if (note) order.note = note.slice(0, 300);
-  saveDb(db);
-  return res.json({ order, walletBalance: user.walletBalance });
-});
+    if (result.error) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    metric("orders.status_changed", 1, { status: "processing" });
+    return res.json({ order: result.order });
+  })
+);
 
-app.get("/api/admin/users", requireAdmin, (_req, res) => {
-  const db = loadDb();
-  const users = db.users
-    .map((u) => {
-      const mine = db.orders.filter((o) => String(o.telegramId) === String(u.telegramId));
-      return {
-        ...u,
-        ordersCount: mine.length,
-        totalSpent: mine.filter((o) => o.status !== "Refunded").reduce((s, o) => s + o.priceEtb, 0)
-      };
-    })
-    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  res.json({ users });
+app.post(
+  "/api/admin/orders/:id/fulfill",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const result = await mutateDb((db) => {
+      const order = db.orders.find((o) => o.id === req.params.id);
+      if (!order) {
+        return { save: false, status: 404, error: "Order not found." };
+      }
+      if (!isOpenOrderStatus(order.status)) {
+        return { save: false, status: 400, error: `Order is already ${order.status}.` };
+      }
+
+      order.status = "Delivered";
+      order.fulfilledAt = new Date().toISOString();
+      const note = String((req.body || {}).note || "").trim();
+      if (note) order.note = note.slice(0, 300);
+      const voucherCode = String((req.body || {}).voucherCode || "").trim();
+      if (voucherCode) order.voucherCode = voucherCode.slice(0, 120);
+      return { save: true, order };
+    });
+
+    if (result.error) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    metric("orders.status_changed", 1, { status: "delivered" });
+    return res.json({ order: result.order });
+  })
+);
+
+app.post(
+  "/api/admin/orders/:id/refund",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const result = await mutateDb((db) => {
+      const order = db.orders.find((o) => o.id === req.params.id);
+      if (!order) {
+        return { save: false, status: 404, error: "Order not found." };
+      }
+      if (!isOpenOrderStatus(order.status)) {
+        return { save: false, status: 400, error: `Only open orders can be refunded (this one is ${order.status}).` };
+      }
+
+      const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
+      if (!user) {
+        return { save: false, status: 404, error: "Associated user not found." };
+      }
+
+      user.walletBalance = Number((user.walletBalance + order.priceEtb).toFixed(2));
+      const product = db.products.find((p) => p.id === order.productId);
+      if (product) {
+        product.stock = (product.stock ?? 0) + 1;
+      }
+      order.status = "Refunded";
+      order.refundedAt = new Date().toISOString();
+      const note = String((req.body || {}).note || "").trim();
+      if (note) order.note = note.slice(0, 300);
+      return { save: true, order, walletBalance: user.walletBalance };
+    });
+
+    if (result.error) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    metric("orders.status_changed", 1, { status: "refunded" });
+    return res.json({ order: result.order, walletBalance: result.walletBalance });
+  })
+);
+
+app.get(
+  "/api/admin/users",
+  requireAdmin,
+  wrap(async (_req, res) => {
+    const db = await loadDb();
+    res.json({ users: buildAdminUsers(db) });
+  })
+);
+
+app.use((err, _req, res, _next) => {
+  console.error("API error:", err);
+  res.status(500).json({ error: err?.message || "Internal server error." });
 });
 
 if (!process.env.VERCEL) {

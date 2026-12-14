@@ -6,10 +6,12 @@ export const clearToken = () => sessionStorage.removeItem(KEY);
 
 async function call(path, options = {}) {
   const res = await fetch(`/api/admin${path}`, {
+    cache: "no-store",
     ...options,
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${getToken()}`
+      Authorization: `Bearer ${getToken()}`,
+      ...(options.headers || {})
     }
   });
   const data = await res.json().catch(() => ({}));
@@ -26,6 +28,7 @@ const put = (path, body) => call(path, { method: "PUT", body: JSON.stringify(bod
 const del = (path) => call(path, { method: "DELETE" });
 
 export const adminApi = {
+  snapshot: () => call("/snapshot"),
   summary: () => call("/summary"),
   deposits: () => call("/deposits"),
   orders: () => call("/orders"),
@@ -36,6 +39,8 @@ export const adminApi = {
   deleteProduct: (id) => del(`/products/${encodeURIComponent(id)}`),
   approveDeposit: (id) => post(`/deposits/${encodeURIComponent(id)}/approve`),
   rejectDeposit: (id) => post(`/deposits/${encodeURIComponent(id)}/reject`),
-  fulfillOrder: (id, note) => post(`/orders/${encodeURIComponent(id)}/fulfill`, { note }),
+  processOrder: (id, note) => post(`/orders/${encodeURIComponent(id)}/process`, { note }),
+  fulfillOrder: (id, note, voucherCode = "") =>
+    post(`/orders/${encodeURIComponent(id)}/fulfill`, { note, voucherCode }),
   refundOrder: (id, note) => post(`/orders/${encodeURIComponent(id)}/refund`, { note })
 };

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import Art from "../components/Art.jsx";
@@ -69,11 +69,19 @@ function Stat({ label, value, hot }) {
 }
 
 const TAG = { pending: "wait", approved: "good", rejected: "bad" };
+const ORDER_TAG = {
+  "Pending Fulfillment": "wait",
+  Processing: "info",
+  Delivered: "good",
+  Refunded: "bad"
+};
+const isOpenOrder = (status) => status === "Pending Fulfillment" || status === "Processing";
 
 export default function Admin() {
   const [authed, setAuthed] = useState(Boolean(getToken()));
   const [tab, setTab] = useState("deposits");
-  const [showAll, setShowAll] = useState(false);
+  const [depositFilter, setDepositFilter] = useState("all");
+  const [orderFilter, setOrderFilter] = useState("all");
   const [summary, setSummary] = useState(null);
   const [deposits, setDeposits] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -81,8 +89,10 @@ export default function Admin() {
   const [users, setUsers] = useState([]);
   const [busyId, setBusyId] = useState(null);
   const [message, setMessage] = useState(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [editingProduct, setEditingProduct] = useState(undefined); // undefined = closed, null = new, object = edit
   const [savingProduct, setSavingProduct] = useState(false);
+  const loadSeqRef = useRef(0);
 
   const flash = (text, isError = false) => {
     setMessage({ text, isError });
@@ -96,20 +106,18 @@ export default function Admin() {
   }, []);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
-      const [s, d, o, p, u] = await Promise.all([
-        adminApi.summary(),
-        adminApi.deposits(),
-        adminApi.orders(),
-        adminApi.products(),
-        adminApi.users()
-      ]);
-      setSummary(s);
-      setDeposits(d.deposits);
-      setOrders(o.orders);
-      setProducts(p.products || []);
-      setUsers(u.users);
+      const snap = await adminApi.snapshot();
+      if (seq !== loadSeqRef.current) return;
+      setSummary(snap.summary);
+      setDeposits(snap.deposits || []);
+      setOrders(snap.orders || []);
+      setProducts(snap.products || []);
+      setUsers(snap.users || []);
+      setLastSyncedAt(new Date());
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       if (err.status === 401) signOut();
       else flash(err.message, true);
     }
@@ -118,14 +126,25 @@ export default function Admin() {
   useEffect(() => {
     if (!authed) return undefined;
     load();
-    const timer = window.setInterval(load, 15000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, 6000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [authed, load]);
 
   const act = async (id, fn, okText) => {
     setBusyId(id);
+    loadSeqRef.current++;
     try {
       await fn();
+      loadSeqRef.current++;
       flash(okText);
       await load();
     } catch (err) {
@@ -146,6 +165,15 @@ export default function Admin() {
     act(d.id, () => adminApi.rejectDeposit(d.id), "Deposit rejected.");
   };
 
+  const startProcessing = (o) => {
+    const note = window.prompt(
+      `Start processing "${o.productName} – ${o.packageLabel}" for ${o.userLabel}.\nOptional progress note shown to the buyer:`,
+      ""
+    );
+    if (note === null) return;
+    act(o.id, () => adminApi.processOrder(o.id, note), "Order marked as processing.");
+  };
+
   const fulfill = (o) => {
     const note = window.prompt(`Mark "${o.productName} – ${o.packageLabel}" as delivered.\nOptional note for the buyer:`, "");
     if (note === null) return;
@@ -160,6 +188,7 @@ export default function Admin() {
 
   const handleSaveProduct = async (payload) => {
     setSavingProduct(true);
+    loadSeqRef.current++;
     try {
       if (editingProduct) {
         await adminApi.updateProduct(editingProduct.id, payload);
@@ -169,6 +198,7 @@ export default function Admin() {
         flash(`Created "${payload.name}".`);
       }
       setEditingProduct(undefined);
+      loadSeqRef.current++;
       await load();
     } catch (err) {
       if (err.status === 401) {
@@ -195,11 +225,57 @@ export default function Admin() {
     act(product.id, () => adminApi.deleteProduct(product.id), `Deleted "${product.name}".`);
   };
 
-  if (!authed) return <Login onDone={() => setAuthed(true)} />;
+  const depositCounts = useMemo(
+    () => ({
+      all: deposits.length,
+      pending: deposits.filter((d) => d.status === "pending").length,
+      approved: deposits.filter((d) => d.status === "approved").length,
+      rejected: deposits.filter((d) => d.status === "rejected").length
+    }),
+    [deposits]
+  );
 
-  const pendingOrders = orders.filter((o) => o.status === "Pending Fulfillment");
-  const shownDeposits = showAll ? deposits : deposits.filter((d) => d.status === "pending");
-  const shownOrders = showAll ? orders : pendingOrders;
+  const orderCounts = useMemo(
+    () => ({
+      all: orders.length,
+      active: orders.filter((o) => isOpenOrder(o.status)).length,
+      delivered: orders.filter((o) => o.status === "Delivered").length,
+      refunded: orders.filter((o) => o.status === "Refunded").length
+    }),
+    [orders]
+  );
+
+  const shownDeposits = useMemo(() => {
+    const list =
+      depositFilter === "all" ? deposits : deposits.filter((d) => d.status === depositFilter);
+    return [...list].sort((a, b) => {
+      if (depositFilter === "all") {
+        const aHot = a.status === "pending" ? 0 : 1;
+        const bHot = b.status === "pending" ? 0 : 1;
+        if (aHot !== bHot) return aHot - bHot;
+      }
+      return new Date(b.createdAt) - new Date(a.createdAt);
+    });
+  }, [deposits, depositFilter]);
+
+  const shownOrders = useMemo(() => {
+    const list =
+      orderFilter === "all"
+        ? orders
+        : orderFilter === "active"
+        ? orders.filter((o) => isOpenOrder(o.status))
+        : orderFilter === "delivered"
+        ? orders.filter((o) => o.status === "Delivered")
+        : orders.filter((o) => o.status === "Refunded");
+    return [...list].sort((a, b) => {
+      if (orderFilter === "all") {
+        const aHot = isOpenOrder(a.status) ? 0 : 1;
+        const bHot = isOpenOrder(b.status) ? 0 : 1;
+        if (aHot !== bHot) return aHot - bHot;
+      }
+      return new Date(b.createdAt) - new Date(a.createdAt);
+    });
+  }, [orders, orderFilter]);
 
   return (
     <div className="adm">
@@ -208,6 +284,9 @@ export default function Admin() {
           Birr<span>Drop</span> <small>admin</small>
         </div>
         <div className="adm-top-actions">
+          {lastSyncedAt && (
+            <span className="adm-synced">Synced {lastSyncedAt.toLocaleTimeString()}</span>
+          )}
           <button type="button" className="btn-small" onClick={load}>
             Refresh
           </button>
@@ -255,18 +334,51 @@ export default function Admin() {
               + New product
             </button>
           </div>
-        ) : tab !== "users" ? (
-          <label className="adm-check">
-            <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
-            Show finished too
-          </label>
+        ) : tab === "deposits" ? (
+          <div className="adm-filters" role="group" aria-label="Deposit status filter">
+            {[
+              ["all", "All", depositCounts.all],
+              ["pending", "Pending", depositCounts.pending],
+              ["approved", "Approved", depositCounts.approved],
+              ["rejected", "Rejected", depositCounts.rejected]
+            ].map(([key, label, count]) => (
+              <button
+                key={key}
+                type="button"
+                className={`adm-pill ${depositFilter === key ? "on" : ""}`}
+                onClick={() => setDepositFilter(key)}
+              >
+                {label} <span>{count}</span>
+              </button>
+            ))}
+          </div>
+        ) : tab === "orders" ? (
+          <div className="adm-filters" role="group" aria-label="Order status filter">
+            {[
+              ["all", "All", orderCounts.all],
+              ["active", "Active", orderCounts.active],
+              ["delivered", "Delivered", orderCounts.delivered],
+              ["refunded", "Refunded", orderCounts.refunded]
+            ].map(([key, label, count]) => (
+              <button
+                key={key}
+                type="button"
+                className={`adm-pill ${orderFilter === key ? "on" : ""}`}
+                onClick={() => setOrderFilter(key)}
+              >
+                {label} <span>{count}</span>
+              </button>
+            ))}
+          </div>
         ) : null}
       </div>
 
       {tab === "deposits" && (
         <div className="adm-table-wrap">
           {shownDeposits.length === 0 ? (
-            <p className="adm-empty">{showAll ? "No deposits yet." : "Nothing waiting. All deposits are handled."}</p>
+            <p className="adm-empty">
+              {depositFilter === "all" ? "No deposits yet." : `No ${depositFilter} deposits right now.`}
+            </p>
           ) : (
             <table className="adm-table">
               <thead>
@@ -282,7 +394,7 @@ export default function Admin() {
               </thead>
               <tbody>
                 {shownDeposits.map((d) => (
-                  <tr key={d.id}>
+                  <tr key={d.id} className={d.status === "pending" ? "adm-row-hot" : ""}>
                     <td>{when(d.createdAt)}</td>
                     <td>{d.userLabel}</td>
                     <td className="num strong">{etb(d.amount)}</td>
@@ -292,10 +404,10 @@ export default function Admin() {
                       {d.duplicateRef && <span className="adm-flag">Used more than once</span>}
                     </td>
                     <td>
-                      <span className={`tag ${TAG[d.status]}`}>{d.status}</span>
+                      <span className={`tag ${TAG[d.status] || "wait"}`}>{d.status}</span>
                     </td>
                     <td className="adm-actions">
-                      {d.status === "pending" && (
+                      {d.status === "pending" ? (
                         <>
                           <button type="button" className="btn-small solid" disabled={busyId === d.id} onClick={() => approve(d)}>
                             Approve
@@ -304,6 +416,10 @@ export default function Admin() {
                             Reject
                           </button>
                         </>
+                      ) : (
+                        <span className="adm-sub">
+                          {d.approvedAt ? when(d.approvedAt) : d.rejectedAt ? when(d.rejectedAt) : "Done"}
+                        </span>
                       )}
                     </td>
                   </tr>
@@ -317,12 +433,14 @@ export default function Admin() {
       {tab === "orders" && (
         <div className="adm-table-wrap">
           {shownOrders.length === 0 ? (
-            <p className="adm-empty">{showAll ? "No orders yet." : "Nothing to fulfil right now."}</p>
+            <p className="adm-empty">
+              {orderFilter === "all" ? "No orders yet." : `No ${orderFilter} orders right now.`}
+            </p>
           ) : (
             <table className="adm-table">
               <thead>
                 <tr>
-                  <th>When</th>
+                  <th>When / ID</th>
                   <th>Buyer</th>
                   <th>Product</th>
                   <th>Deliver to</th>
@@ -332,52 +450,84 @@ export default function Admin() {
                 </tr>
               </thead>
               <tbody>
-                {shownOrders.map((o) => (
-                  <tr key={o.id}>
-                    <td>{when(o.createdAt)}</td>
-                    <td>{o.userLabel}</td>
-                    <td>
-                      <span className="strong">{o.productName}</span>
-                      <br />
-                      <span className="adm-sub">{o.packageLabel}</span>
-                    </td>
-                    <td>
-                      <code>{o.targetAccount}</code>
-                      {o.verifiedNickname && (
-                        <>
-                          <br />
-                          <span className="adm-sub">Verified: {o.verifiedNickname}</span>
-                        </>
-                      )}
-                      {o.voucherCode && (
-                        <>
-                          <br />
-                          <span className="adm-sub">{o.voucherCode}</span>
-                        </>
-                      )}
-                    </td>
-                    <td className="num">{etb(o.priceEtb)}</td>
-                    <td>
-                      <span
-                        className={`tag ${o.status === "Delivered" ? "good" : o.status === "Refunded" ? "bad" : "wait"}`}
-                      >
-                        {o.status}
-                      </span>
-                    </td>
-                    <td className="adm-actions">
-                      {o.status === "Pending Fulfillment" && (
-                        <>
-                          <button type="button" className="btn-small solid" disabled={busyId === o.id} onClick={() => fulfill(o)}>
-                            Mark delivered
-                          </button>
-                          <button type="button" className="btn-small" disabled={busyId === o.id} onClick={() => refund(o)}>
-                            Refund
-                          </button>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {shownOrders.map((o) => {
+                  const open = isOpenOrder(o.status);
+                  return (
+                    <tr key={o.id} className={open ? "adm-row-hot" : ""}>
+                      <td>
+                        <div>{when(o.createdAt)}</div>
+                        <code className="adm-sub">{o.id}</code>
+                      </td>
+                      <td>{o.userLabel}</td>
+                      <td>
+                        <span className="strong">{o.productName}</span>
+                        <br />
+                        <span className="adm-sub">{o.packageLabel}</span>
+                      </td>
+                      <td>
+                        <code>{o.targetAccount}</code>
+                        {o.verifiedNickname && (
+                          <>
+                            <br />
+                            <span className="adm-sub">Verified: {o.verifiedNickname}</span>
+                          </>
+                        )}
+                        {o.voucherCode && (
+                          <>
+                            <br />
+                            <span className="adm-sub">{o.voucherCode}</span>
+                          </>
+                        )}
+                        {o.note && (
+                          <>
+                            <br />
+                            <span className="adm-sub">Note: {o.note}</span>
+                          </>
+                        )}
+                      </td>
+                      <td className="num">{etb(o.priceEtb)}</td>
+                      <td>
+                        <span className={`tag ${ORDER_TAG[o.status] || "wait"}`}>{o.status}</span>
+                      </td>
+                      <td className="adm-actions">
+                        {open ? (
+                          <>
+                            {o.status === "Pending Fulfillment" && (
+                              <button
+                                type="button"
+                                className="btn-small"
+                                disabled={busyId === o.id}
+                                onClick={() => startProcessing(o)}
+                              >
+                                Start processing
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn-small solid"
+                              disabled={busyId === o.id}
+                              onClick={() => fulfill(o)}
+                            >
+                              Mark delivered
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-small danger"
+                              disabled={busyId === o.id}
+                              onClick={() => refund(o)}
+                            >
+                              Refund
+                            </button>
+                          </>
+                        ) : (
+                          <span className="adm-sub">
+                            {o.fulfilledAt ? when(o.fulfilledAt) : o.refundedAt ? when(o.refundedAt) : "Done"}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

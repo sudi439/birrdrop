@@ -2,12 +2,17 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
+import { get, put } from "@vercel/blob";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// Vercel serverless bundles are read-only; use /tmp there so writes succeed.
+// Local development persists to server/db.json; Vercel persists to private Vercel Blob when configured.
 const DB_PATH = process.env.VERCEL
   ? path.join(os.tmpdir(), "birrdrop-db.json")
   : path.join(__dirname, "db.json");
+const BLOB_KEY = "db/birrdrop-db.json";
+const hasBlobToken = () => Boolean((process.env.BLOB_READ_WRITE_TOKEN || "").trim());
+
+let writeChain = Promise.resolve();
 
 const DEFAULT_STOCK_BY_ID = {
   "pubg-uc": 25,
@@ -177,6 +182,18 @@ const SEED_DATA = {
 
 function normalizeDb(db) {
   let migrated = false;
+  if (!Array.isArray(db.users)) {
+    db.users = [];
+    migrated = true;
+  }
+  if (!Array.isArray(db.orders)) {
+    db.orders = [];
+    migrated = true;
+  }
+  if (!Array.isArray(db.deposits)) {
+    db.deposits = [];
+    migrated = true;
+  }
   if (!Array.isArray(db.products)) {
     db.products = structuredClone(SEED_DATA.products);
     migrated = true;
@@ -195,9 +212,30 @@ function normalizeDb(db) {
 }
 
 /**
- * Load JSON database from disk, seeding or migrating missing fields on first run.
+ * Load JSON database from Vercel Blob (when configured) or local disk, seeding on first run.
  */
-export function loadDb() {
+export async function loadDb() {
+  if (hasBlobToken()) {
+    try {
+      const result = await get(BLOB_KEY, { access: "private", useCache: false });
+      if (result && result.statusCode === 200 && result.stream) {
+        const raw = await new Response(result.stream).text();
+        const db = JSON.parse(raw);
+        if (normalizeDb(db)) {
+          await saveDb(db);
+        }
+        return db;
+      }
+    } catch (err) {
+      if (err?.name !== "BlobNotFoundError" && err?.statusCode !== 404) {
+        throw err;
+      }
+    }
+    const seeded = structuredClone(SEED_DATA);
+    await saveDb(seeded);
+    return seeded;
+  }
+
   if (!fs.existsSync(DB_PATH)) {
     fs.writeFileSync(DB_PATH, JSON.stringify(SEED_DATA, null, 2), "utf-8");
     return structuredClone(SEED_DATA);
@@ -205,16 +243,44 @@ export function loadDb() {
   const raw = fs.readFileSync(DB_PATH, "utf-8");
   const db = JSON.parse(raw);
   if (normalizeDb(db)) {
-    saveDb(db);
+    await saveDb(db);
   }
   return db;
 }
 
 /**
- * Persist JSON database atomically to disk.
+ * Persist JSON database to Vercel Blob (when configured) or atomically to local disk.
  */
-export function saveDb(db) {
+export async function saveDb(db) {
+  const payload = JSON.stringify(db, null, 2);
+  if (hasBlobToken()) {
+    await put(BLOB_KEY, payload, {
+      access: "private",
+      contentType: "application/json",
+      addRandomSuffix: false,
+      allowOverwrite: true
+    });
+    return;
+  }
+
   const tmpPath = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), "utf-8");
+  fs.writeFileSync(tmpPath, payload, "utf-8");
   fs.renameSync(tmpPath, DB_PATH);
+}
+
+/**
+ * Serialize database read-modify-write mutations within the current server instance.
+ */
+export function mutateDb(mutator) {
+  const run = async () => {
+    const db = await loadDb();
+    const out = await mutator(db);
+    if (out?.save !== false) {
+      await saveDb(db);
+    }
+    return out;
+  };
+  const next = writeChain.then(run, run);
+  writeChain = next.catch(() => {});
+  return next;
 }
