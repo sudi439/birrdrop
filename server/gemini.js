@@ -361,7 +361,8 @@ async function fetchMaintenanceStatus() {
       d.status === "maintenance"
   );
   const message = String(
-    nestedMaint?.message ||
+    nestedMaint?.reason ||
+      nestedMaint?.message ||
       d.message ||
       d.reason ||
       (maintenance ? "Service is currently under maintenance." : "")
