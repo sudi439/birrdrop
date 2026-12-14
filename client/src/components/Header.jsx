@@ -1,28 +1,94 @@
+import { useEffect, useRef } from "react";
+import { Droplet, Moon, Plus, Search, Sun, X } from "lucide-react";
 import { formatEtb } from "../utils/telegram.js";
 
-export default function Header({ user, walletBalance, onOpenWallet }) {
-  const name = user?.first_name || "friend";
-  const initial = name.slice(0, 1).toUpperCase();
+export default function Header({
+  walletBalance,
+  onOpenWallet,
+  searchOpen,
+  onToggleSearch,
+  searchQuery,
+  onSearchChange,
+  theme,
+  onToggleTheme
+}) {
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    if (searchOpen) {
+      window.requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  }, [searchOpen]);
+
+  const isDark = theme === "dark";
+  const hasSearch = Boolean(searchQuery?.trim());
 
   return (
     <header className="topbar">
       <div className="topbar-row">
-        <div className="wordmark">
-          Birr<span>Drop</span>
+        <div className="brand-lockup">
+          <span className="brand-mark" aria-hidden="true">
+            <Droplet size={15} strokeWidth={2.5} />
+          </span>
+          <div className="wordmark">
+            Birr<span>Drop</span>
+          </div>
         </div>
 
-        <div className="user-chip">
-          <span className="user-avatar" aria-hidden="true">
-            {initial}
-          </span>
-          <span className="user-text">
-            <strong>
-              <span lang="am">ሰላም</span>, {name}
-            </strong>
-            {user?.username ? <em>@{user.username}</em> : null}
-          </span>
+        <div className="topbar-actions">
+          <button
+            type="button"
+            className={`icon-btn ${searchOpen || hasSearch ? "on" : ""}`}
+            onClick={onToggleSearch}
+            aria-label={searchOpen ? "Close search" : "Search products"}
+            aria-expanded={searchOpen}
+            data-testid="header-search-toggle"
+          >
+            {searchOpen ? <X size={17} strokeWidth={2.25} /> : <Search size={17} strokeWidth={2.25} />}
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onToggleTheme}
+            aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+            data-testid="header-theme-toggle"
+          >
+            {isDark ? <Sun size={17} strokeWidth={2.25} /> : <Moon size={17} strokeWidth={2.25} />}
+          </button>
         </div>
       </div>
+
+      {searchOpen && (
+        <div className="header-search-wrap">
+          <Search size={15} className="header-search-icon" aria-hidden="true" />
+          <input
+            ref={inputRef}
+            type="search"
+            className="header-search-input"
+            placeholder="Search PUBG, Netflix, PSN…"
+            aria-label="Search products"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") onToggleSearch();
+            }}
+          />
+          {hasSearch && (
+            <button
+              type="button"
+              className="header-search-clear"
+              onClick={() => {
+                onSearchChange("");
+                inputRef.current?.focus();
+              }}
+              aria-label="Clear search"
+            >
+              <X size={14} strokeWidth={2.4} />
+            </button>
+          )}
+        </div>
+      )}
 
       <button
         type="button"
@@ -36,7 +102,8 @@ export default function Header({ user, walletBalance, onOpenWallet }) {
           <span className="balance-amount">{formatEtb(walletBalance)}</span>
         </span>
         <span className="wallet-cta">
-          <span aria-hidden="true">+</span> Top up
+          <Plus size={14} strokeWidth={2.8} aria-hidden="true" />
+          <span>Top up</span>
         </span>
       </button>
     </header>

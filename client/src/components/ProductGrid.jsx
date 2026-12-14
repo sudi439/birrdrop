@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import Art from "./Art.jsx";
 
 export default function ProductGrid({ products, loading, onSelectProduct }) {
@@ -48,8 +49,13 @@ export default function ProductGrid({ products, loading, onSelectProduct }) {
                 <span className={`card-stock ${outOfStock ? "out" : lowStock ? "low" : ""}`}>
                   {outOfStock ? "Out of stock" : `${stock} in stock`}
                 </span>
-                <span className="card-price">
-                  from <b>{minPrice.toLocaleString("en-US")}</b> ETB
+                <span className="card-foot">
+                  <span className="card-price">
+                    from <b>{minPrice.toLocaleString("en-US")}</b> ETB
+                  </span>
+                  <span className="card-cta" aria-hidden="true">
+                    {outOfStock ? "Sold out" : <ArrowRight size={14} strokeWidth={2.5} />}
+                  </span>
                 </span>
               </span>
             </button>

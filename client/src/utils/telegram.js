@@ -4,6 +4,36 @@ const DEV_USER = {
   username: "sudais_et"
 };
 
+const THEME_CHROME = {
+  light: { header: "#7C4324", background: "#f3ede2", bottomBar: "#fbf8f1" },
+  dark: { header: "#241710", background: "#16110e", bottomBar: "#221a15" }
+};
+
+/**
+ * Sync DOM theme attribute, browser theme-color meta tag, and Telegram Mini App chrome.
+ */
+export function applyAppTheme(theme = "light") {
+  const mode = theme === "dark" ? "dark" : "light";
+  const palette = THEME_CHROME[mode];
+
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.theme = mode;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", palette.header);
+  }
+
+  const tg = typeof window !== "undefined" ? window.Telegram?.WebApp : null;
+  if (tg && (tg.initData || tg.initDataUnsafe?.user)) {
+    try {
+      if (typeof tg.setHeaderColor === "function") tg.setHeaderColor(palette.header);
+      if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor(palette.background);
+      if (typeof tg.setBottomBarColor === "function") tg.setBottomBarColor(palette.bottomBar);
+    } catch {
+      // Ignore WebApp styling calls outside strict Telegram containers
+    }
+  }
+}
+
 /**
  * Initialize Telegram WebApp SDK when available, falling back to a realistic dev buyer in browser.
  */
@@ -14,15 +44,11 @@ export function initTelegramApp() {
     try {
       tg.ready();
       tg.expand();
-      if (typeof tg.setHeaderColor === "function") {
-        tg.setHeaderColor("#7C4324");
-      }
-      if (typeof tg.setBackgroundColor === "function") {
-        tg.setBackgroundColor("#f3ede2");
-      }
-      if (typeof tg.setBottomBarColor === "function") {
-        tg.setBottomBarColor("#f3ede2");
-      }
+      const savedTheme =
+        typeof window !== "undefined" && window.localStorage?.getItem("birrdrop_theme") === "dark"
+          ? "dark"
+          : "light";
+      applyAppTheme(savedTheme);
     } catch {
       // Ignore WebApp styling calls outside strict Telegram containers
     }

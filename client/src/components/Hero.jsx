@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowRight } from "lucide-react";
 import { HERO_SLIDES } from "../utils/brand.js";
 
 const GAP = 10;
@@ -58,7 +59,8 @@ export default function Hero({ onPick }) {
               <span className="hero-kicker">{slide.kicker}</span>
               <h2>{slide.title}</h2>
               <button type="button" className="hero-cta" onClick={() => onPick(slide.category)}>
-                {slide.cta}
+                <span>{slide.cta}</span>
+                <ArrowRight size={14} strokeWidth={2.5} aria-hidden="true" />
               </button>
             </div>
           </article>

@@ -18,7 +18,7 @@ import {
   fetchProducts
 } from "./utils/api.js";
 import { buildShelves } from "./utils/brand.js";
-import { initTelegramApp } from "./utils/telegram.js";
+import { applyAppTheme, initTelegramApp } from "./utils/telegram.js";
 
 const DEFAULT_CATEGORIES = ["All", "Game Currencies", "Game Passes", "Subscriptions"];
 
@@ -30,6 +30,14 @@ export default function App() {
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
   const [activeCategory, setActiveCategory] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [theme, setTheme] = useState(() => {
+    try {
+      return window.localStorage.getItem("birrdrop_theme") === "dark" ? "dark" : "light";
+    } catch {
+      return "light";
+    }
+  });
   const [products, setProducts] = useState([]);
   const [allProducts, setAllProducts] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
@@ -240,6 +248,41 @@ export default function App() {
   const shelves = useMemo(() => buildShelves(allProducts), [allProducts]);
   const showShelves = activeCategory === "All" && !searchQuery.trim() && !loadingProducts;
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("birrdrop_theme", theme);
+    } catch {
+      // Ignore storage failures in restricted webviews
+    }
+    applyAppTheme(theme);
+  }, [theme]);
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  };
+
+  const handleToggleSearch = () => {
+    setSearchOpen((prev) => {
+      const next = !prev;
+      if (next && activeTab !== "store") {
+        setActiveTab("store");
+        window.scrollTo({ top: 0 });
+      }
+      if (!next) {
+        setSearchQuery("");
+      }
+      return next;
+    });
+  };
+
+  const handleSearchChange = (value) => {
+    setSearchQuery(value);
+    if (value.trim() && activeTab !== "store") {
+      setActiveTab("store");
+      window.scrollTo({ top: 0 });
+    }
+  };
+
   const goToTab = (tab) => {
     setActiveTab(tab);
     window.scrollTo({ top: 0 });
@@ -251,9 +294,14 @@ export default function App() {
   return (
     <div className="app-shell">
       <Header
-        user={tgUser}
         walletBalance={walletBalance}
         onOpenWallet={() => goToTab("wallet")}
+        searchOpen={searchOpen}
+        onToggleSearch={handleToggleSearch}
+        searchQuery={searchQuery}
+        onSearchChange={handleSearchChange}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
 
       {toast && (
@@ -265,17 +313,33 @@ export default function App() {
       <main className="main">
         {activeTab === "store" ? (
           <>
-            <Hero onPick={handleHeroPick} />
+            {!searchQuery.trim() && <Hero onPick={handleHeroPick} />}
 
             <div ref={catalogRef} className="catalog-anchor">
               <CategoryTabs
                 categories={categories}
                 activeCategory={activeCategory}
                 onSelectCategory={setActiveCategory}
-                searchQuery={searchQuery}
-                onSearchChange={setSearchQuery}
               />
             </div>
+
+            {searchQuery.trim() && (
+              <div className="search-banner">
+                <span>
+                  Results for <strong>&ldquo;{searchQuery.trim()}&rdquo;</strong> ({products.length})
+                </span>
+                <button
+                  type="button"
+                  className="btn-small"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setSearchOpen(false);
+                  }}
+                >
+                  Clear
+                </button>
+              </div>
+            )}
 
             {showShelves && (
               <>

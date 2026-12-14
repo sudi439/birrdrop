@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import Art from "./Art.jsx";
 
 function shortLabel(pkgLabel, productName) {
@@ -37,8 +38,13 @@ export default function PackageShelf({ title, hint, items, onSelect }) {
                 <span className="pkg-body">
                   <span className="pkg-name">{shortLabel(pkg.label, product.name)}</span>
                   <span className="pkg-product">{product.name}</span>
-                  <span className="pkg-price">
-                    <b>{pkg.priceEtb.toLocaleString("en-US")}</b> ETB
+                  <span className="pkg-foot">
+                    <span className="pkg-price">
+                      <b>{pkg.priceEtb.toLocaleString("en-US")}</b> ETB
+                    </span>
+                    <span className="buy-arrow" aria-hidden="true">
+                      <ArrowRight size={14} strokeWidth={2.5} />
+                    </span>
                   </span>
                 </span>
               </button>
