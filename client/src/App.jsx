@@ -33,9 +33,9 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
     try {
-      return window.localStorage.getItem("birrdrop_theme") === "dark" ? "dark" : "light";
+      return window.localStorage.getItem("birrdrop_theme") === "light" ? "light" : "dark";
     } catch {
-      return "light";
+      return "dark";
     }
   });
   const [products, setProducts] = useState([]);

@@ -45,9 +45,9 @@ export function initTelegramApp() {
       tg.ready();
       tg.expand();
       const savedTheme =
-        typeof window !== "undefined" && window.localStorage?.getItem("birrdrop_theme") === "dark"
-          ? "dark"
-          : "light";
+        typeof window !== "undefined" && window.localStorage?.getItem("birrdrop_theme") === "light"
+          ? "light"
+          : "dark";
       applyAppTheme(savedTheme);
     } catch {
       // Ignore WebApp styling calls outside strict Telegram containers
