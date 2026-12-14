@@ -42,7 +42,7 @@ const GEMINI_PRO_PRODUCT = {
   voucherPrefix: null,
   description: "3 Months of Google AI Pro (Gemini Advanced + 2TB Google One) activated directly on your Google account.",
   packages: [
-    { id: "gemini-3m-plan", label: "Gemini Pro (3 Months)", priceEtb: 1450, tag: "Best Value" }
+    { id: "gemini-3m-plan", label: "Gemini Pro (3 Months)", priceEtb: 850, tag: "Best Value" }
   ]
 };
 
@@ -51,6 +51,9 @@ const SEED_DATA = {
   orders: [],
   deposits: [],
   reseller_cdks: [],
+  productViews: {},
+  reviews: [],
+  migrations: { geminiPrice850: true },
   products: [
     {
       id: "pubg-uc",
@@ -221,12 +224,33 @@ function normalizeDb(db) {
     db.reseller_cdks = [];
     migrated = true;
   }
+  if (!db.productViews || typeof db.productViews !== "object" || Array.isArray(db.productViews)) {
+    db.productViews = {};
+    migrated = true;
+  }
+  if (!Array.isArray(db.reviews)) {
+    db.reviews = [];
+    migrated = true;
+  }
+  if (!db.migrations || typeof db.migrations !== "object") {
+    db.migrations = {};
+    migrated = true;
+  }
   if (!Array.isArray(db.products)) {
     db.products = structuredClone(SEED_DATA.products);
     migrated = true;
   }
   if (!db.products.some((p) => p.id === "gemini-pro-3m")) {
     db.products.push(structuredClone(GEMINI_PRO_PRODUCT));
+    migrated = true;
+  }
+  if (!db.migrations.geminiPrice850) {
+    const geminiProd = db.products.find((p) => p.id === "gemini-pro-3m");
+    const plan = geminiProd?.packages?.find((pkg) => pkg.id === "gemini-3m-plan");
+    if (plan && plan.priceEtb === 1450) {
+      plan.priceEtb = 850;
+    }
+    db.migrations.geminiPrice850 = true;
     migrated = true;
   }
   for (const p of db.products) {

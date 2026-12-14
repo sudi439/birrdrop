@@ -208,6 +208,37 @@ app.post(
   })
 );
 
+function attachProductStats(db, product) {
+  const sold = (db.orders || []).filter(
+    (o) => o.productId === product.id && o.status === "Delivered"
+  ).length;
+  const views = Number(db.productViews?.[product.id] || 0);
+  const productReviews = (db.reviews || [])
+    .filter((r) => r.productId === product.id)
+    .sort(newestFirst);
+  const reviewCount = productReviews.length;
+  const rating =
+    reviewCount > 0
+      ? Number(
+          (
+            productReviews.reduce((sum, r) => sum + Number(r.rating || 5), 0) /
+            reviewCount
+          ).toFixed(1)
+        )
+      : null;
+
+  return {
+    ...product,
+    stats: {
+      views,
+      sold,
+      reviewCount,
+      rating,
+      reviews: productReviews
+    }
+  };
+}
+
 app.get(
   "/api/products",
   wrap(async (req, res) => {
@@ -228,7 +259,29 @@ app.get(
       );
     }
 
-    res.json({ products, categories: CATEGORIES });
+    res.json({
+      products: products.map((p) => attachProductStats(db, p)),
+      categories: CATEGORIES
+    });
+  })
+);
+
+app.post(
+  "/api/products/:id/view",
+  wrap(async (req, res) => {
+    const productId = String(req.params.id || "").trim();
+    if (!productId) return res.status(400).json({ error: "productId is required." });
+
+    const result = await mutateDb((db) => {
+      const exists = db.products.some((p) => p.id === productId);
+      if (!exists) return { save: false, status: 404, error: "Product not found." };
+      if (!db.productViews || typeof db.productViews !== "object") db.productViews = {};
+      db.productViews[productId] = Number(db.productViews[productId] || 0) + 1;
+      return { save: true, views: db.productViews[productId] };
+    });
+
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    return res.json({ views: result.views });
   })
 );
 

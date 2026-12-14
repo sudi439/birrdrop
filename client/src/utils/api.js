@@ -67,6 +67,12 @@ export function fetchDeposits(telegramId) {
   return request(`/deposits/${encodeURIComponent(telegramId)}`);
 }
 
+export function recordProductView(productId) {
+  return request(`/products/${encodeURIComponent(productId)}/view`, {
+    method: "POST"
+  });
+}
+
 /* Gemini 3 Months Automated Reseller API (never exposes raw CDKs) */
 export function fetchGeminiAvailability() {
   return request("/gemini/availability");

@@ -40,10 +40,16 @@ export default function PackageShelf({ title, hint, items, onSelect }) {
                 <span className="pkg-body">
                   <span className="pkg-head-row">
                     <span className="pkg-name">{shortLabel(pkg.label, product.name)}</span>
-                    <span className="mini-rating" aria-label={`Rated ${rating.toFixed(1)}`}>
-                      <Star size={10} fill="currentColor" strokeWidth={2} aria-hidden="true" />
-                      {rating.toFixed(1)}
-                    </span>
+                    {rating !== null ? (
+                      <span className="mini-rating" aria-label={`Rated ${rating.toFixed(1)}`}>
+                        <Star size={10} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+                        {rating.toFixed(1)}
+                      </span>
+                    ) : (
+                      <span className="mini-rating" aria-label="New product">
+                        New
+                      </span>
+                    )}
                   </span>
                   <span className="pkg-product">{product.name}</span>
                   <span className="pkg-foot">

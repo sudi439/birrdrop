@@ -17,7 +17,7 @@ import {
   Star,
   Sun
 } from "lucide-react";
-import { fetchGeminiAvailability, lookupAccount } from "../utils/api.js";
+import { fetchGeminiAvailability, lookupAccount, recordProductView } from "../utils/api.js";
 import { brandFor } from "../utils/brand.js";
 import { getProductDetails } from "../utils/productDetails.js";
 import { formatEtb } from "../utils/telegram.js";
@@ -94,6 +94,7 @@ export default function ProductDetailPage({
   const isGemini = product.productType === "gemini-3m" || product.id === "gemini-pro-3m";
   const [geminiAvail, setGeminiAvail] = useState(null);
   const [checkingGeminiAvail, setCheckingGeminiAvail] = useState(false);
+  const [liveViews, setLiveViews] = useState(() => Number(product.stats?.views ?? 0));
   const [geminiEmail, setGeminiEmail] = useState("");
   const [geminiPassword, setGeminiPassword] = useState("");
   const [showGeminiPassword, setShowGeminiPassword] = useState(false);
@@ -112,8 +113,23 @@ export default function ProductDetailPage({
     );
     setImgFailed(false);
     setLocalError("");
+    setLiveViews(Number(product.stats?.views ?? 0));
     window.scrollTo({ top: 0 });
   }, [product, initialPackageId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    recordProductView(product.id)
+      .then((res) => {
+        if (!cancelled && typeof res.views === "number") {
+          setLiveViews(res.views);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [product.id]);
 
   useEffect(() => {
     if (!isGemini) {
@@ -130,7 +146,8 @@ export default function ProductDetailPage({
         if (!cancelled) {
           setGeminiAvail({
             available: false,
-            maintenance: false,
+            maintenance: { enabled: false, message: "" },
+            remaining_uses: 0,
             remainingUses: 0,
             reason: "Could not verify automated activation availability right now."
           });
@@ -146,9 +163,20 @@ export default function ProductDetailPage({
 
   const selectedPkg =
     product.packages.find((pkg) => pkg.id === selectedPkgId) || product.packages[0];
-  const stock = product.stock ?? 0;
-  const geminiUnavailable = isGemini && Boolean(geminiAvail && !geminiAvail.available);
-  const outOfStock = stock <= 0 || geminiUnavailable;
+  const geminiMaintEnabled = Boolean(
+    geminiAvail?.maintenance && typeof geminiAvail.maintenance === "object"
+      ? geminiAvail.maintenance.enabled
+      : geminiAvail?.maintenance
+  );
+  const geminiRemainingUses = Number(
+    geminiAvail?.remaining_uses ?? geminiAvail?.remainingUses ?? 0
+  );
+  const geminiAvailable = Boolean(
+    isGemini && geminiAvail && !geminiMaintEnabled && geminiRemainingUses > 0
+  );
+  const stock = isGemini ? geminiRemainingUses : product.stock ?? 0;
+  const geminiUnavailable = isGemini && !checkingGeminiAvail && !geminiAvailable;
+  const outOfStock = isGemini ? geminiUnavailable : stock <= 0;
   const lowStock = !outOfStock && stock > 0 && stock <= 5;
   const needsId = !isGemini && Boolean(product.requiresId ?? product.inputType !== "none");
   const isInstant = product.deliveryType === "Instant Code";
@@ -254,8 +282,8 @@ export default function ProductDetailPage({
 
     if (isGemini) {
       if (checkingGeminiAvail) return;
-      if (geminiAvail && !geminiAvail.available) {
-        setLocalError(geminiAvail.reason || "Gemini automated activation is temporarily unavailable.");
+      if (!geminiAvailable) {
+        setLocalError(geminiAvail?.reason || "Gemini automated activation is temporarily out of stock.");
         return;
       }
       if (!geminiValidation.valid) {
@@ -322,12 +350,10 @@ export default function ProductDetailPage({
     product.inputType === "email" ? "Email" : "Player ID";
 
   const stickyBtnLabel =
-    isGemini && geminiAvail?.maintenance
-      ? "Under Maintenance"
+    isGemini && checkingGeminiAvail
+      ? "Checking stock…"
       : outOfStock
       ? "Out of Stock"
-      : isGemini && checkingGeminiAvail
-      ? "Checking stock…"
       : submitting
       ? "Processing…"
       : needsId && verifying
@@ -336,6 +362,8 @@ export default function ProductDetailPage({
       ? `Verify ${shortInputLabel} to buy`
       : insufficient
       ? "Top up wallet"
+      : isGemini
+      ? `Buy Now — ${formatEtb(priceEtb)}`
       : "Buy now";
 
   const stickyDisabled =
@@ -453,15 +481,26 @@ export default function ProductDetailPage({
           <h1 className="pdp-title">{product.name}</h1>
 
           <div className="pdp-rating-row">
-            <Stars value={details.rating} size={14} />
-            <strong>{details.rating.toFixed(1)}</strong>
-            <span className="pdp-muted">({details.reviewCount} reviews)</span>
+            {details.reviewCount > 0 && details.rating !== null ? (
+              <>
+                <Stars value={details.rating} size={14} />
+                <strong>{details.rating.toFixed(1)}</strong>
+                <span className="pdp-muted">
+                  ({details.reviewCount} {details.reviewCount === 1 ? "review" : "reviews"})
+                </span>
+              </>
+            ) : (
+              <>
+                <Stars value={0} size={14} />
+                <span className="pdp-muted">New · 0 verified reviews</span>
+              </>
+            )}
           </div>
 
           <div className="pdp-stats" aria-label="Product stats">
             <span className="pdp-stat">
               <Eye size={13} strokeWidth={2.2} aria-hidden="true" />
-              {details.views} views
+              {details.useRealStats ? liveViews : details.views} views
             </span>
             <span className="pdp-stat">
               <ShoppingBag size={13} strokeWidth={2.2} aria-hidden="true" />
@@ -469,11 +508,22 @@ export default function ProductDetailPage({
             </span>
             <span
               className={`pdp-stat stock ${
-                outOfStock ? "out" : lowStock ? "low" : "in"
+                isGemini && checkingGeminiAvail
+                  ? "low"
+                  : outOfStock
+                  ? "out"
+                  : lowStock
+                  ? "low"
+                  : "in"
               }`}
+              data-testid="pdp-stock-badge"
             >
               <i className="pdp-stock-dot" aria-hidden="true" />
-              {outOfStock ? "Out of stock" : `In stock (${stock})`}
+              {isGemini && checkingGeminiAvail
+                ? "Checking stock…"
+                : outOfStock
+                ? "Out of Stock"
+                : `In Stock (${stock})`}
             </span>
           </div>
 
@@ -542,19 +592,19 @@ export default function ProductDetailPage({
                     <Loader2 size={14} className="spin" />
                     <span>Checking live Gemini activation availability…</span>
                   </div>
-                ) : geminiAvail?.available ? (
+                ) : geminiAvailable ? (
                   <div className="gemini-avail-pill ok" data-testid="gemini-avail-ok">
                     <Sparkles size={14} aria-hidden="true" />
                     <span>
-                      Automated activation online ·{" "}
+                      In Stock ·{" "}
                       <strong>
-                        {geminiAvail.remainingUses} {geminiAvail.remainingUses === 1 ? "slot" : "slots"} ready
+                        {geminiRemainingUses} {geminiRemainingUses === 1 ? "activation" : "activations"} ready
                       </strong>
                     </span>
                   </div>
                 ) : geminiAvail ? (
                   <p className="note warn" data-testid="gemini-avail-blocked">
-                    <strong>{geminiAvail.maintenance ? "Service Maintenance:" : "Currently Unavailable:"}</strong>{" "}
+                    <strong>{geminiMaintEnabled ? "Service Maintenance:" : "Out of Stock:"}</strong>{" "}
                     {geminiAvail.reason || "Automated activation is temporarily paused."}
                   </p>
                 ) : null}
@@ -912,39 +962,47 @@ export default function ProductDetailPage({
               <p className="pdp-reviews-note">Only verified BirrDrop buyers can leave reviews.</p>
             </div>
             <div className="pdp-score-box">
-              <strong className="pdp-score-num">{details.rating.toFixed(1)}</strong>
-              <Stars value={details.rating} size={12} />
+              <strong className="pdp-score-num">
+                {details.reviewCount > 0 && details.rating !== null ? details.rating.toFixed(1) : "—"}
+              </strong>
+              <Stars value={details.reviewCount > 0 && details.rating !== null ? details.rating : 0} size={12} />
               <span>{details.reviewCount} verified</span>
             </div>
           </div>
 
-          <ul className="pdp-review-list">
-            {details.reviews.map((rev) => (
-              <li key={rev.id} className="pdp-review-card">
-                <div className="pdp-review-top">
-                  <div className="pdp-reviewer">
-                    <span className="pdp-rev-avatar" aria-hidden="true">
-                      {rev.author.slice(0, 1).toUpperCase()}
-                    </span>
-                    <div>
-                      <strong>{rev.author}</strong>
-                      <span className="pdp-verified-tag">
-                        <BadgeCheck size={12} strokeWidth={2.4} aria-hidden="true" />
-                        Verified purchase
+          {details.reviews.length === 0 ? (
+            <div className="pdp-review-empty">
+              No verified reviews yet. Complete an order to share the first verified buyer review.
+            </div>
+          ) : (
+            <ul className="pdp-review-list">
+              {details.reviews.map((rev) => (
+                <li key={rev.id} className="pdp-review-card">
+                  <div className="pdp-review-top">
+                    <div className="pdp-reviewer">
+                      <span className="pdp-rev-avatar" aria-hidden="true">
+                        {rev.author.slice(0, 1).toUpperCase()}
                       </span>
+                      <div>
+                        <strong>{rev.author}</strong>
+                        <span className="pdp-verified-tag">
+                          <BadgeCheck size={12} strokeWidth={2.4} aria-hidden="true" />
+                          Verified purchase
+                        </span>
+                      </div>
                     </div>
+                    <span className="pdp-rev-date">{rev.date}</span>
                   </div>
-                  <span className="pdp-rev-date">{rev.date}</span>
-                </div>
 
-                <div className="pdp-rev-stars">
-                  <Stars value={rev.rating} size={12} />
-                </div>
+                  <div className="pdp-rev-stars">
+                    <Stars value={rev.rating} size={12} />
+                  </div>
 
-                <p className="pdp-rev-comment">{rev.comment}</p>
-              </li>
-            ))}
-          </ul>
+                  <p className="pdp-rev-comment">{rev.comment}</p>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       </div>
 
@@ -957,7 +1015,7 @@ export default function ProductDetailPage({
 
         <button
           type="button"
-          className={`pdp-sticky-btn ${outOfStock ? "out" : ""}`}
+          className={`pdp-sticky-btn ${outOfStock ? "out out-red" : ""}`}
           disabled={stickyDisabled}
           onClick={handleCheckout}
           data-testid="pdp-buy-btn"

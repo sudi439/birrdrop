@@ -202,10 +202,7 @@ const PRODUCT_META = {
     ]
   },
   "gemini-pro-3m": {
-    views: "3.1k",
-    sold: "420+",
-    rating: 5.0,
-    reviewCount: 68,
+    useRealStats: true,
     warranty: "Full 3-month activation guarantee",
     region: "Global Google Account",
     deliveryTime: "Automated (3 – 12 minutes)",
@@ -214,24 +211,9 @@ const PRODUCT_META = {
     steps: [
       "Ensure 2-Step Verification (2FA) is enabled on your Google account and that no active Google One plan or payment profile is attached.",
       "Enter your Google email, password, and either your Base32 Authenticator Secret Key or two distinct 8-digit backup codes above.",
-      "Tap Activate now — track live queue position & ETA in your Orders tab. If anything fails, your ETB payment is refunded automatically."
+      "Tap Buy Now — track live queue position & ETA in your Orders tab. If anything fails, your 850 ETB payment is refunded automatically."
     ],
-    reviews: [
-      {
-        id: "r-gm-1",
-        author: "Abebe K.",
-        date: "1 day ago",
-        rating: 5,
-        comment: "Watched my queue position drop from #3 to #1 and Gemini Pro 3 Months went live in 6 minutes. Super clean."
-      },
-      {
-        id: "r-gm-2",
-        author: "Kalkidan M.",
-        date: "4 days ago",
-        rating: 5,
-        comment: "Used 2 backup codes and it activated smoothly on my personal Gmail with 2 TB storage included."
-      }
-    ]
+    reviews: []
   },
   "chatgpt-plus": {
     views: "2.8k",
@@ -303,8 +285,32 @@ export function getProductDetails(product) {
   const known = PRODUCT_META[product.id];
   const isInstant = product.deliveryType === "Instant Code";
   const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
+  const liveStats = product.stats || null;
 
   if (known) {
+    if (known.useRealStats) {
+      const views = Number(liveStats?.views ?? 0);
+      const sold = Number(liveStats?.sold ?? 0);
+      const reviews = Array.isArray(liveStats?.reviews) ? liveStats.reviews : [];
+      const reviewCount = Number(liveStats?.reviewCount ?? reviews.length);
+      const rating = liveStats?.rating ?? null;
+
+      return {
+        ...known,
+        views: String(views),
+        sold: String(sold),
+        rating,
+        reviewCount,
+        reviews,
+        specs: [
+          { label: "Delivery format", value: product.deliveryType || "Automated Activation" },
+          { label: "Region", value: known.region },
+          { label: "Warranty", value: known.warranty },
+          { label: "Estimated time", value: known.deliveryTime }
+        ]
+      };
+    }
+
     return {
       ...known,
       specs: [

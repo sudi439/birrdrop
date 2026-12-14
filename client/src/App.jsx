@@ -15,6 +15,7 @@ import {
   createDeposit,
   createOrder,
   fetchDeposits,
+  fetchGeminiAvailability,
   fetchOrders,
   fetchProducts,
   setTelegramInitData,
@@ -163,7 +164,7 @@ export default function App() {
       }
     };
 
-    timerId = window.setTimeout(runSync, 10000);
+    timerId = window.setTimeout(runSync, 12000);
     return () => {
       cancelled = true;
       if (timerId) window.clearTimeout(timerId);
@@ -217,11 +218,23 @@ export default function App() {
     async function loadCatalog() {
       setLoadingProducts(true);
       try {
-        const data = await fetchProducts(activeCategory, searchQuery);
+        const [data, geminiAvail] = await Promise.all([
+          fetchProducts(activeCategory, searchQuery),
+          fetchGeminiAvailability().catch(() => null)
+        ]);
         if (cancelled) return;
-        setProducts(data.products || []);
+        const hydrated = (data.products || []).map((p) => {
+          if ((p.productType === "gemini-3m" || p.id === "gemini-pro-3m") && geminiAvail) {
+            const liveUses = geminiAvail.available
+              ? Number(geminiAvail.remaining_uses ?? geminiAvail.remainingUses ?? 0)
+              : 0;
+            return { ...p, stock: liveUses };
+          }
+          return p;
+        });
+        setProducts(hydrated);
         if (activeCategory === "All" && !searchQuery.trim()) {
-          setAllProducts(data.products || []);
+          setAllProducts(hydrated);
         }
         if (Array.isArray(data.categories) && data.categories.length) {
           setCategories(data.categories);

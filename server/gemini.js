@@ -203,13 +203,20 @@ function pickActiveCdk(db) {
 }
 
 function serializeCdkForAdmin(record) {
+  const status =
+    record.status === "inactive"
+      ? "inactive"
+      : record.status === "active" && (record.remaining_uses ?? 0) > 0
+      ? "active"
+      : "depleted";
   return {
     id: record.id,
-    masked: maskCdk(record.cdk),
-    remaining_uses: Number(record.remaining_uses ?? 0),
-    status: record.status === "active" && (record.remaining_uses ?? 0) > 0 ? "active" : "depleted",
+    masked: record.masked || maskCdk(record.cdk),
+    remaining_uses: status === "inactive" ? 0 : Number(record.remaining_uses ?? 0),
+    status,
     source: record.source || "pool",
-    updated_at: record.updated_at || new Date().toISOString()
+    updated_at: record.updated_at || new Date().toISOString(),
+    ...(record.invalidated_at ? { invalidated_at: record.invalidated_at } : {})
   };
 }
 
@@ -332,8 +339,9 @@ async function callResellerApi(endpointPath, { method = "GET", cdk = "", body = 
   }
 }
 
-async function fetchMaintenanceStatus(cdk = "") {
-  const res = await callResellerApi("/maintenance", { method: "GET", cdk, timeoutMs: 8000 });
+async function fetchMaintenanceStatus() {
+  // Upstream GET /maintenance is unauthenticated (no Authorization header)
+  const res = await callResellerApi("/maintenance", { method: "GET", timeoutMs: 8000 });
   if (!res.ok) {
     return {
       reachable: false,
@@ -342,17 +350,26 @@ async function fetchMaintenanceStatus(cdk = "") {
     };
   }
   const d = res.data || {};
+  const nestedMaint = d.maintenance && typeof d.maintenance === "object" ? d.maintenance : null;
   const maintenance = Boolean(
-    d.maintenance === true ||
+    nestedMaint?.enabled === true ||
+      d.enabled === true ||
+      d.maintenance === true ||
       d.in_maintenance === true ||
       d.is_maintenance === true ||
       d.under_maintenance === true ||
       d.status === "maintenance"
   );
+  const message = String(
+    nestedMaint?.message ||
+      d.message ||
+      d.reason ||
+      (maintenance ? "Service is currently under maintenance." : "")
+  );
   return {
     reachable: true,
     maintenance,
-    message: String(d.message || d.reason || (maintenance ? "Service is currently under maintenance." : ""))
+    message
   };
 }
 
@@ -362,7 +379,7 @@ async function refreshPoolBalances(db) {
   let changed = false;
 
   for (const rec of db.reseller_cdks) {
-    if (!rec.cdk) continue;
+    if (!rec.cdk || rec.status === "inactive") continue;
     const bal = await callResellerApi("/balance", { method: "GET", cdk: rec.cdk, timeoutMs: 8000 });
     if (bal.ok) {
       const rem = extractRemainingUses(bal.data, rec.remaining_uses ?? 0);
@@ -683,39 +700,25 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
         });
       }
 
-      const activeCdk = pickActiveCdk(db);
-      const maint = await fetchMaintenanceStatus(activeCdk?.cdk || "");
+      const maint = await fetchMaintenanceStatus();
 
-      let totalUses = (db.reseller_cdks || [])
-        .filter((c) => c.status === "active" && (c.remaining_uses ?? 0) > 0)
-        .reduce((sum, c) => sum + Number(c.remaining_uses || 0), 0);
-
-      // Refresh balance from reseller API if we have an active CDK and maintenance is off
-      if (!maint.maintenance && activeCdk?.cdk) {
-        const bal = await callResellerApi("/balance", { method: "GET", cdk: activeCdk.cdk, timeoutMs: 6000 });
-        if (bal.ok) {
-          const liveUses = extractRemainingUses(bal.data, activeCdk.remaining_uses);
-          if (liveUses !== null && liveUses !== activeCdk.remaining_uses) {
-            await mutateDb((draft) => {
-              const found = draft.reseller_cdks.find((c) => c.id === activeCdk.id);
-              if (found) {
-                found.remaining_uses = liveUses;
-                found.status = liveUses > 0 ? "active" : "depleted";
-                found.updated_at = new Date().toISOString();
-              }
-              db = draft;
-              return { save: true };
-            });
-            totalUses = (db.reseller_cdks || [])
-              .filter((c) => c.status === "active" && (c.remaining_uses ?? 0) > 0)
-              .reduce((sum, c) => sum + Number(c.remaining_uses || 0), 0);
-          }
+      // Refresh live balance from reseller API via GET /balance when maintenance is off
+      if (!maint.maintenance && (db.reseller_cdks || []).some((c) => c.cdk && c.status !== "inactive")) {
+        const refreshed = await refreshPoolBalances(db);
+        if (refreshed) {
+          await mutateDb((draft) => {
+            draft.reseller_cdks = db.reseller_cdks;
+            db = draft;
+            return { save: true };
+          });
         }
       }
 
-      const activeCount = (db.reseller_cdks || []).filter(
+      const activeRecords = (db.reseller_cdks || []).filter(
         (c) => c.status === "active" && (c.remaining_uses ?? 0) > 0
-      ).length;
+      );
+      const totalUses = activeRecords.reduce((sum, c) => sum + Number(c.remaining_uses || 0), 0);
+      const activeCount = activeRecords.length;
       const available = !maint.maintenance && totalUses > 0;
       const reason = maint.maintenance
         ? maint.message || "Gemini activation service is under maintenance."
@@ -725,8 +728,12 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
 
       res.json({
         available,
-        maintenance: maint.maintenance,
+        maintenance: {
+          enabled: maint.maintenance,
+          message: maint.message
+        },
         maintenanceMessage: maint.message,
+        remaining_uses: totalUses,
         remainingUses: totalUses,
         activeCdks: activeCount,
         reason
@@ -797,7 +804,7 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
           error: "Gemini Pro automated activation is temporarily out of stock (no active reseller keys)."
         });
       }
-      const maint = await fetchMaintenanceStatus(preCdk.cdk);
+      const maint = await fetchMaintenanceStatus();
       if (maint.maintenance) {
         return res.status(503).json({
           error: maint.message || "Gemini activation service is currently under maintenance. Please try again soon."
@@ -1206,8 +1213,7 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
       let db = await loadDb();
       let mutated = ensureEnvCdk(db);
 
-      const firstActive = pickActiveCdk(db);
-      const maint = await fetchMaintenanceStatus(firstActive?.cdk || "");
+      const maint = await fetchMaintenanceStatus();
 
       if (doRefresh && db.reseller_cdks.length > 0) {
         const refreshed = await refreshPoolBalances(db);
@@ -1239,7 +1245,10 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
         .reduce((sum, c) => sum + c.remaining_uses, 0);
 
       res.json({
-        maintenance: maint.maintenance,
+        maintenance: {
+          enabled: maint.maintenance,
+          message: maint.message
+        },
         maintenanceMessage: maint.message,
         apiReachable: maint.reachable,
         hasEnvFallback: Boolean((process.env.GEMINI_3M_CDK || "").trim()),
@@ -1344,8 +1353,17 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
         }
 
         const updated = await mutateDb((db) => {
-          // Remove invalidated old key from pool
-          db.reseller_cdks = db.reseller_cdks.filter((c) => c.cdk !== rawInput && c.id !== body.cdkId);
+          // Mark invalidated old key as inactive (and wipe its raw secret string)
+          for (const rec of db.reseller_cdks) {
+            if (rec.cdk === rawInput || rec.id === body.cdkId) {
+              rec.masked = rec.masked || maskCdk(rec.cdk);
+              rec.cdk = "";
+              rec.remaining_uses = 0;
+              rec.status = "inactive";
+              rec.invalidated_at = nowIso;
+              rec.updated_at = nowIso;
+            }
+          }
           const created = {
             id: makeCdkId(),
             cdk: newKey.cdk,
@@ -1407,8 +1425,17 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
 
         const nowIso = new Date().toISOString();
         const updated = await mutateDb((db) => {
-          // Remove all invalidated input CDKs
-          db.reseller_cdks = db.reseller_cdks.filter((c) => !rawSet.has(c.cdk) && !selectedIds.includes(c.id));
+          // Mark all invalidated input CDKs as inactive (and wipe their raw secret strings)
+          for (const rec of db.reseller_cdks) {
+            if (rawSet.has(rec.cdk) || selectedIds.includes(rec.id)) {
+              rec.masked = rec.masked || maskCdk(rec.cdk);
+              rec.cdk = "";
+              rec.remaining_uses = 0;
+              rec.status = "inactive";
+              rec.invalidated_at = nowIso;
+              rec.updated_at = nowIso;
+            }
+          }
           const created = {
             id: makeCdkId(),
             cdk: mergedKey.cdk,
@@ -1487,8 +1514,17 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
         }
 
         const updated = await mutateDb((db) => {
-          // Invalidate old parent CDK and insert all new child CDKs
-          db.reseller_cdks = db.reseller_cdks.filter((c) => c.cdk !== rawInput && c.id !== body.cdkId);
+          // Mark invalidated parent CDK as inactive (and wipe its raw secret string)
+          for (const rec of db.reseller_cdks) {
+            if (rec.cdk === rawInput || rec.id === body.cdkId) {
+              rec.masked = rec.masked || maskCdk(rec.cdk);
+              rec.cdk = "";
+              rec.remaining_uses = 0;
+              rec.status = "inactive";
+              rec.invalidated_at = nowIso;
+              rec.updated_at = nowIso;
+            }
+          }
           db.reseller_cdks = [...hydrated, ...db.reseller_cdks];
           return {
             save: true,

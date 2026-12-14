@@ -49,10 +49,16 @@ export default function ProductGrid({ products, loading, onSelectProduct }) {
                   <span className="card-meta">
                     {product.packages.length} {product.packages.length === 1 ? "option" : "options"}
                   </span>
-                  <span className="mini-rating" aria-label={`Rated ${rating.toFixed(1)}`}>
-                    <Star size={10} fill="currentColor" strokeWidth={2} aria-hidden="true" />
-                    {rating.toFixed(1)}
-                  </span>
+                  {rating !== null ? (
+                    <span className="mini-rating" aria-label={`Rated ${rating.toFixed(1)}`}>
+                      <Star size={10} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+                      {rating.toFixed(1)}
+                    </span>
+                  ) : (
+                    <span className="mini-rating" aria-label="New product">
+                      New
+                    </span>
+                  )}
                 </span>
                 <span className={`card-stock ${outOfStock ? "out" : lowStock ? "low" : ""}`}>
                   {outOfStock ? "Out of stock" : `${stock} in stock`}

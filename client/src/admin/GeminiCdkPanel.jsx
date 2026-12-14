@@ -236,6 +236,15 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
   };
 
   const cdks = data?.cdks || [];
+  const maintEnabled = Boolean(
+    data?.maintenance && typeof data.maintenance === "object"
+      ? data.maintenance.enabled
+      : data?.maintenance
+  );
+  const maintMessage =
+    (data?.maintenance && typeof data.maintenance === "object" ? data.maintenance.message : "") ||
+    data?.maintenanceMessage ||
+    "";
   const queue = data?.queue || {
     pending: 0,
     processing: 0,
@@ -280,12 +289,12 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
         </div>
       </div>
 
-      {data?.maintenance && (
+      {maintEnabled && (
         <div className="adm-gemini-alert warn" role="alert">
           <AlertTriangle size={16} aria-hidden="true" />
           <div>
             <strong>Reseller API Under Maintenance:</strong>{" "}
-            {data.maintenanceMessage || "Storefront checkout is automatically paused."}
+            {maintMessage || "Storefront checkout is automatically paused."}
           </div>
         </div>
       )}
@@ -297,8 +306,8 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
         </div>
         <div className="adm-kpi">
           <span>API Status</span>
-          <b className={data?.maintenance ? "txt-warn" : "txt-good"}>
-            {!data ? "–" : data.maintenance ? "Maintenance" : data.apiReachable ? "Online" : "Unreachable"}
+          <b className={maintEnabled ? "txt-warn" : "txt-good"}>
+            {!data ? "–" : maintEnabled ? "Maintenance" : data.apiReachable ? "Online" : "Unreachable"}
           </b>
         </div>
         <div className={`adm-kpi ${queue.pending > 0 ? "hot" : ""}`}>
@@ -354,12 +363,14 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
               <tbody>
                 {cdks.map((c) => {
                   const checked = selectedIds.includes(c.id);
+                  const isInactive = c.status === "inactive";
                   return (
                     <tr key={c.id} className={checked ? "adm-row-hot" : ""}>
                       <td>
                         <input
                           type="checkbox"
                           checked={checked}
+                          disabled={isInactive}
                           onChange={() => toggleSelect(c.id)}
                           aria-label={`Select ${c.masked} for merge`}
                         />
@@ -373,22 +384,24 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
                       </td>
                       <td className="num strong">{c.remaining_uses}</td>
                       <td>
-                        <span className={`tag ${c.status === "active" ? "good" : "bad"}`}>
+                        <span className={`tag ${c.status === "active" ? "good" : isInactive ? "wait" : "bad"}`}>
                           {c.status}
                         </span>
                       </td>
                       <td className="adm-sub">{when(c.updated_at)}</td>
                       <td className="adm-actions">
-                        <button
-                          type="button"
-                          className="btn-small"
-                          disabled={Boolean(busyAction)}
-                          onClick={() => handleReplace(c)}
-                          title="Replace via POST /cdk/replace"
-                        >
-                          <Repeat size={12} />
-                          <span>{busyAction === `replace:${c.id}` ? "Replacing…" : "Replace"}</span>
-                        </button>
+                        {!isInactive && (
+                          <button
+                            type="button"
+                            className="btn-small"
+                            disabled={Boolean(busyAction)}
+                            onClick={() => handleReplace(c)}
+                            title="Replace via POST /cdk/replace"
+                          >
+                            <Repeat size={12} />
+                            <span>{busyAction === `replace:${c.id}` ? "Replacing…" : "Replace"}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn-small danger"
@@ -514,11 +527,13 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
               onChange={(e) => setSplitCdkId(e.target.value)}
             >
               <option value="">Choose a CDK…</option>
-              {cdks.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.masked} ({c.remaining_uses} uses)
-                </option>
-              ))}
+              {cdks
+                .filter((c) => c.status !== "inactive")
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.masked} ({c.remaining_uses} uses)
+                  </option>
+                ))}
             </select>
           </div>
 

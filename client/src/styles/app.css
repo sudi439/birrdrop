@@ -3056,6 +3056,28 @@ ul {
   cursor: not-allowed;
 }
 
+.pdp-sticky-btn.out-red {
+  background: rgba(255, 59, 48, 0.16);
+  border: 1.5px solid rgba(255, 59, 48, 0.55);
+  color: #ff6b60;
+}
+
+:root[data-theme="light"] .pdp-sticky-btn.out-red {
+  background: rgba(255, 59, 48, 0.12);
+  color: #c2251b;
+}
+
+.pdp-review-empty {
+  padding: 16px 14px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px dashed var(--line-strong);
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+  line-height: 1.45;
+}
+
 @media (max-width: 359px) {
   .pdp-back span {
     display: none;
