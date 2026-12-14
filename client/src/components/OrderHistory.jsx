@@ -285,7 +285,11 @@ export default function OrderHistory({
                     <div className="gemini-live-head">
                       <span className="gemini-live-title">
                         <Sparkles size={13} aria-hidden="true" />
-                        <span>Gemini Automated Queue</span>
+                        <span>
+                          {order.gemini.simulated
+                            ? "Gemini Queue (Simulation)"
+                            : "Gemini Automated Queue"}
+                        </span>
                       </span>
                       <span
                         className={`tag ${

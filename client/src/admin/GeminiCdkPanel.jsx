@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
+  FlaskConical,
   GitMerge,
   KeyRound,
   Plus,
@@ -235,7 +236,31 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
     }
   };
 
+  const handleSetSimulation = async (updates) => {
+    setBusyAction("simulation");
+    try {
+      const res = await adminApi.geminiAction({
+        action: "set_simulation",
+        ...updates
+      });
+      onFlash?.(
+        res.simulationMode
+          ? `Simulation Mode ON (${res.simulatedUses} test slots · outcome: ${res.simulatedOutcome}).`
+          : "Simulation Mode OFF — storefront now uses real upstream maintenance & CDK balances."
+      );
+      await loadStatus(false);
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message, true);
+    } finally {
+      setBusyAction("");
+    }
+  };
+
   const cdks = data?.cdks || [];
+  const simulationMode = Boolean(data?.simulationMode);
+  const simulatedUses = Number(data?.simulatedUses ?? 10);
+  const simulatedOutcome = data?.simulatedOutcome === "failed" ? "failed" : "success";
   const maintEnabled = Boolean(
     data?.maintenance && typeof data.maintenance === "object"
       ? data.maintenance.enabled
@@ -295,9 +320,77 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
           <div>
             <strong>Reseller API Under Maintenance:</strong>{" "}
             {maintMessage || "Storefront checkout is automatically paused."}
+            {simulationMode && " (Bypassed while Simulation Mode is ON)"}
           </div>
         </div>
       )}
+
+      {/* Simulation / Test Mode Panel */}
+      <div className={`adm-sim-card ${simulationMode ? "on" : ""}`} data-testid="admin-sim-card">
+        <div className="adm-sim-head">
+          <div className="adm-sim-title">
+            <FlaskConical size={16} aria-hidden="true" />
+            <div>
+              <strong>Simulation / Test Mode</strong>
+              <p className="adm-sub">
+                {simulationMode
+                  ? "ACTIVE — Gemini Pro 3 Months shows In Stock on the bot and simulates queue → running → completion without calling bullshit.services."
+                  : "Turn ON to test full 850 ETB checkout, live queue/ETA, Cancel Order, and auto-refund while upstream is in maintenance or keys are depleted."}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className={`btn-small ${simulationMode ? "danger" : "solid"}`}
+            disabled={Boolean(busyAction)}
+            onClick={() => handleSetSimulation({ enabled: !simulationMode })}
+            data-testid="admin-sim-toggle"
+          >
+            {busyAction === "simulation"
+              ? "Saving…"
+              : simulationMode
+              ? "Turn OFF (Go Live)"
+              : "Turn ON Test Mode"}
+          </button>
+        </div>
+
+        <div className="adm-sim-controls">
+          <div className="adm-sim-group">
+            <span>Simulated Result (~36s):</span>
+            <button
+              type="button"
+              className={`adm-pill ${simulatedOutcome === "success" ? "on" : ""}`}
+              disabled={Boolean(busyAction)}
+              onClick={() => handleSetSimulation({ simulatedOutcome: "success" })}
+            >
+              Success (Delivered)
+            </button>
+            <button
+              type="button"
+              className={`adm-pill ${simulatedOutcome === "failed" ? "on" : ""}`}
+              disabled={Boolean(busyAction)}
+              onClick={() => handleSetSimulation({ simulatedOutcome: "failed" })}
+            >
+              Fail (wrong_password + Refund)
+            </button>
+          </div>
+
+          <div className="adm-sim-group">
+            <span>
+              Test Slots Left: <strong>{simulatedUses}</strong>
+            </span>
+            <button
+              type="button"
+              className="btn-small"
+              disabled={Boolean(busyAction)}
+              onClick={() => handleSetSimulation({ simulatedUses: 10 })}
+            >
+              Reset to 10
+            </button>
+          </div>
+        </div>
+      </div>
 
       <div className="adm-gemini-kpis">
         <div className={`adm-kpi ${(data?.totalRemainingUses ?? 0) === 0 ? "hot" : "good"}`}>

@@ -596,7 +596,7 @@ export default function ProductDetailPage({
                   <div className="gemini-avail-pill ok" data-testid="gemini-avail-ok">
                     <Sparkles size={14} aria-hidden="true" />
                     <span>
-                      In Stock ·{" "}
+                      {geminiAvail?.simulationMode ? "In Stock (Test Simulation)" : "In Stock"} ·{" "}
                       <strong>
                         {geminiRemainingUses} {geminiRemainingUses === 1 ? "activation" : "activations"} ready
                       </strong>

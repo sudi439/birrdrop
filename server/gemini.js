@@ -684,15 +684,105 @@ async function submitTaskForOrder(orderId) {
   return updated;
 }
 
+function getGeminiConfig(db) {
+  const cfg = db?.geminiConfig || {};
+  return {
+    simulationMode: Boolean(cfg.simulationMode),
+    simulatedUses: Math.max(0, Math.floor(Number(cfg.simulatedUses ?? 10))),
+    simulatedOutcome: cfg.simulatedOutcome === "failed" ? "failed" : "success"
+  };
+}
+
+function advanceSimulatedOrder(db, order) {
+  if (!order?.gemini?.simulated) return false;
+  if (!ACTIVE_GEMINI_STATUSES.has(String(order.gemini.status || "").toLowerCase())) return false;
+
+  const startedAt = Number(order.gemini.sim_started_at || new Date(order.createdAt).getTime());
+  const elapsedMs = Date.now() - startedAt;
+
+  // 0-18s: pending in queue (Cancel Order works here)
+  if (elapsedMs < 18000) {
+    const nextPos = elapsedMs < 9000 ? 3 : 2;
+    if (order.gemini.queue_position !== nextPos || order.gemini.status !== "pending") {
+      applyTaskResponseToOrder(db, order, { id: "cdk_simulation" }, {
+        task_id: order.gemini.task_id,
+        status: "pending",
+        queue_position: nextPos,
+        queue_total: 8,
+        eta_min_minutes: 1,
+        eta_max_minutes: 2
+      });
+      return true;
+    }
+    return false;
+  }
+
+  // 18-36s: running (Cancel returns 409 cannot_cancel_in_queue)
+  if (elapsedMs < 36000) {
+    if (order.gemini.status !== "running") {
+      applyTaskResponseToOrder(db, order, { id: "cdk_simulation" }, {
+        task_id: order.gemini.task_id,
+        status: "running",
+        queue_position: 1,
+        queue_total: 8,
+        eta_min_minutes: 1,
+        eta_max_minutes: 1
+      });
+      return true;
+    }
+    return false;
+  }
+
+  // >= 36s: finalize as configured simulated outcome ("success" or "failed")
+  if (order.gemini.sim_outcome === "failed") {
+    applyTaskResponseToOrder(db, order, { id: "cdk_simulation" }, {
+      task_id: order.gemini.task_id,
+      status: "failed",
+      error_code: "wrong_password",
+      refunded: true
+    });
+    if (db.geminiConfig) {
+      db.geminiConfig.simulatedUses = Number(db.geminiConfig.simulatedUses || 0) + 1;
+    }
+    return true;
+  }
+
+  applyTaskResponseToOrder(db, order, { id: "cdk_simulation" }, {
+    task_id: order.gemini.task_id,
+    status: "success"
+  });
+  return true;
+}
+
 export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, resolveRequestTelegramUser, upsertUser, hasBotToken }) {
   /**
-   * 1. Public Storefront Availability Check (maintenance + active CDK uses > 0).
+   * 1. Public Storefront Availability Check (maintenance + active CDK uses > 0, or Admin Simulation Mode).
    * Never exposes any raw CDK string.
    */
   app.get(
     "/api/gemini/availability",
     wrap(async (_req, res) => {
       let db = await loadDb();
+      const simCfg = getGeminiConfig(db);
+
+      if (simCfg.simulationMode) {
+        const available = simCfg.simulatedUses > 0;
+        return res.json({
+          available,
+          simulationMode: true,
+          simulatedOutcome: simCfg.simulatedOutcome,
+          maintenance: {
+            enabled: false,
+            message: ""
+          },
+          maintenanceMessage: "",
+          remaining_uses: simCfg.simulatedUses,
+          remainingUses: simCfg.simulatedUses,
+          activeCdks: available ? 1 : 0,
+          reason: available ? null : "Simulation uses reached 0. Reset uses in Admin → Gemini CDKs."
+        });
+      }
+
       if (ensureEnvCdk(db)) {
         await mutateDb((draft) => {
           ensureEnvCdk(draft);
@@ -729,6 +819,7 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
 
       res.json({
         available,
+        simulationMode: false,
         maintenance: {
           enabled: maint.maintenance,
           message: maint.message
@@ -796,8 +887,119 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
         return res.status(400).json({ error: "telegramId and packageId are required." });
       }
 
-      // Pre-flight check: maintenance & active CDK
+      // Pre-flight check: Simulation Mode OR live maintenance & active CDK
       const preDb = await loadDb();
+      const simCfg = getGeminiConfig(preDb);
+
+      if (simCfg.simulationMode) {
+        if (simCfg.simulatedUses <= 0) {
+          return res.status(503).json({
+            error: "Simulation uses reached 0. Reset simulated uses in Admin → Gemini CDKs."
+          });
+        }
+
+        const simCreate = await mutateDb((db) => {
+          const cfg = getGeminiConfig(db);
+          if (!cfg.simulationMode || cfg.simulatedUses <= 0) {
+            return { save: false, status: 503, error: "Simulation mode unavailable." };
+          }
+          let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
+          if (!user && (body.user || auth.verified)) {
+            user = upsertUser(db, { ...(body.user || {}), ...(auth.verified ? auth.user : {}), id: resolvedTelegramId }).user;
+          }
+          if (!user) {
+            return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
+          }
+          const product = db.products.find((p) => p.id === productId);
+          if (!product) {
+            return { save: false, status: 404, error: "Product not found." };
+          }
+          const pkg = product.packages.find((item) => item.id === packageId);
+          if (!pkg) {
+            return { save: false, status: 404, error: "Selected package not found." };
+          }
+          if (user.walletBalance < pkg.priceEtb) {
+            return {
+              save: false,
+              status: 400,
+              error: `Insufficient wallet balance. Need ${pkg.priceEtb.toLocaleString()} ETB, have ${user.walletBalance.toLocaleString()} ETB.`
+            };
+          }
+
+          user.walletBalance = Number((user.walletBalance - pkg.priceEtb).toFixed(2));
+          db.geminiConfig.simulatedUses = Math.max(0, cfg.simulatedUses - 1);
+
+          const nowIso = new Date().toISOString();
+          const orderId = `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`;
+          const taskId = `sim_tsk_${crypto.randomBytes(4).toString("hex")}`;
+          const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
+
+          const order = {
+            id: orderId,
+            idempotencyKey: `birrdrop-order-${orderId}`,
+            telegramId: String(user.telegramId),
+            buyerName,
+            buyerUsername: user.username || "",
+            productId: product.id,
+            productName: product.name,
+            category: product.category,
+            productType: "gemini-3m",
+            packageId: pkg.id,
+            packageLabel: pkg.label,
+            priceEtb: pkg.priceEtb,
+            deliveryType: "Automated Activation (Test)",
+            targetAccount: validated.data.email,
+            verifiedNickname: null,
+            status: "Pending Fulfillment",
+            voucherCode: null,
+            createdAt: nowIso,
+            fulfilledAt: null,
+            gemini: {
+              cdk_id: "cdk_simulation",
+              task_id: taskId,
+              status: "pending",
+              simulated: true,
+              sim_outcome: cfg.simulatedOutcome,
+              sim_started_at: Date.now(),
+              queue_position: 3,
+              queue_total: 8,
+              eta_min_minutes: 1,
+              eta_max_minutes: 2,
+              error_code: null,
+              error_message: null,
+              retry_after_ts: null,
+              email: validated.data.email,
+              verification_method: validated.data.verification_method,
+              updated_at: nowIso,
+              credentials: validated.data
+            }
+          };
+
+          db.orders.unshift(order);
+          return {
+            save: true,
+            order: sanitizeOrder(order),
+            walletBalance: user.walletBalance,
+            productStock: db.geminiConfig.simulatedUses
+          };
+        });
+
+        if (simCreate.error) {
+          metric("gemini.task_submitted", 1, { outcome: "rejected" });
+          metric("gemini.duration_ms", performance.now() - startedAt);
+          return res.status(simCreate.status).json({ error: simCreate.error });
+        }
+
+        metric("gemini.task_submitted", 1, { outcome: "simulated" });
+        metric("gemini.duration_ms", performance.now() - startedAt);
+        return res.status(201).json({
+          order: simCreate.order,
+          walletBalance: simCreate.walletBalance,
+          productStock: simCreate.productStock,
+          simulated: true
+        });
+      }
+
       ensureEnvCdk(preDb);
       const preCdk = pickActiveCdk(preDb);
       if (!preCdk) {
@@ -977,11 +1179,11 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
         }
       }
 
-      // Step B: Group orders with task_id by cdk_id and poll POST /batch/status with cursor pagination
+      // Step B: Group live (non-simulated) orders with task_id by cdk_id and poll POST /batch/status
       const dbAfterRetries = await loadDb();
       const byCdk = new Map();
       for (const order of dbAfterRetries.orders) {
-        if (!order.gemini?.task_id) continue;
+        if (!order.gemini?.task_id || order.gemini.simulated) continue;
         if (scopedTelegramId && String(order.telegramId) !== scopedTelegramId) continue;
         if (!ACTIVE_GEMINI_STATUSES.has(String(order.gemini.status || "").toLowerCase())) continue;
         const key = order.gemini.cdk_id || "cdk_env_default";
@@ -1031,6 +1233,13 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
       let updatedCount = 0;
       const syncResult = await mutateDb((db) => {
         for (const order of db.orders) {
+          if (scopedTelegramId && String(order.telegramId) !== scopedTelegramId) continue;
+          if (order.gemini?.simulated) {
+            if (advanceSimulatedOrder(db, order)) {
+              updatedCount++;
+            }
+            continue;
+          }
           const tid = order.gemini?.task_id ? String(order.gemini.task_id) : null;
           if (tid && taskUpdates.has(tid)) {
             const { cdkRec, item } = taskUpdates.get(tid);
@@ -1103,6 +1312,68 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
       }
       if (!order.gemini.task_id) {
         return res.status(409).json({ error: "Task ID is not yet assigned; please wait a moment and try again." });
+      }
+
+      // Handle simulated orders without hitting upstream Reseller API
+      if (order.gemini.simulated) {
+        const startedAt = Number(order.gemini.sim_started_at || new Date(order.createdAt).getTime());
+        const elapsedMs = Date.now() - startedAt;
+        if (elapsedMs >= 18000) {
+          const updated = await mutateDb((db) => {
+            const target = db.orders.find((o) => o.id === orderId);
+            if (target?.gemini) {
+              advanceSimulatedOrder(db, target);
+            }
+            return { save: true, order: sanitizeOrder(target) };
+          });
+          return res.status(409).json({
+            error: GEMINI_ERROR_MESSAGES.cannot_cancel_in_queue,
+            error_code: "cannot_cancel_in_queue",
+            order: updated.order
+          });
+        }
+
+        const finalized = await mutateDb((db) => {
+          const target = db.orders.find((o) => o.id === orderId);
+          if (!target) return { save: false, status: 404, error: "Order not found." };
+          const nowIso = new Date().toISOString();
+          purgeOrderCredentials(target);
+          target.gemini.status = "cancelled";
+          target.gemini.queue_position = null;
+          target.gemini.eta_min_minutes = null;
+          target.gemini.eta_max_minutes = null;
+          target.gemini.updated_at = nowIso;
+
+          let walletBalance = 0;
+          if (!target.walletRefunded) {
+            const user = db.users.find((u) => String(u.telegramId) === String(target.telegramId));
+            if (user) {
+              user.walletBalance = Number((user.walletBalance + target.priceEtb).toFixed(2));
+              walletBalance = user.walletBalance;
+            }
+            if (db.geminiConfig) {
+              db.geminiConfig.simulatedUses = Number(db.geminiConfig.simulatedUses || 0) + 1;
+            }
+            target.walletRefunded = true;
+          } else {
+            const user = db.users.find((u) => String(u.telegramId) === String(target.telegramId));
+            walletBalance = user?.walletBalance ?? 0;
+          }
+
+          target.status = "Refunded";
+          target.refundedAt = nowIso;
+          target.note = "Simulated order cancelled while pending. Full 850 ETB refunded to your wallet.";
+
+          return { save: true, order: sanitizeOrder(target), walletBalance };
+        });
+
+        metric("gemini.task_cancelled", 1, { outcome: "simulated" });
+        return res.json({
+          cancelled: true,
+          simulated: true,
+          order: finalized.order,
+          walletBalance: finalized.walletBalance
+        });
       }
 
       const cdkRec = resolveCdkById(dbRead, order.gemini.cdk_id);
@@ -1244,8 +1515,12 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
       const totalRemainingUses = cdks
         .filter((c) => c.status === "active")
         .reduce((sum, c) => sum + c.remaining_uses, 0);
+      const simCfg = getGeminiConfig(db);
 
       res.json({
+        simulationMode: simCfg.simulationMode,
+        simulatedUses: simCfg.simulatedUses,
+        simulatedOutcome: simCfg.simulatedOutcome,
         maintenance: {
           enabled: maint.maintenance,
           message: maint.message
@@ -1266,6 +1541,30 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
     wrap(async (req, res) => {
       const body = req.body || {};
       const action = String(body.action || "").trim().toLowerCase();
+
+      if (action === "set_simulation") {
+        const updated = await mutateDb((db) => {
+          const current = getGeminiConfig(db);
+          const nextEnabled =
+            typeof body.enabled === "boolean" ? body.enabled : current.simulationMode;
+          const nextUses =
+            body.simulatedUses !== undefined && body.simulatedUses !== ""
+              ? Math.max(0, Math.min(999, Math.floor(Number(body.simulatedUses))))
+              : current.simulatedUses;
+          const nextOutcome =
+            body.simulatedOutcome === "failed" || body.simulatedOutcome === "success"
+              ? body.simulatedOutcome
+              : current.simulatedOutcome;
+
+          db.geminiConfig = {
+            simulationMode: nextEnabled,
+            simulatedUses: Number.isFinite(nextUses) ? nextUses : 10,
+            simulatedOutcome: nextOutcome
+          };
+          return { save: true, config: db.geminiConfig };
+        });
+        return res.json({ action: "set_simulation", ...updated.config });
+      }
 
       if (action === "add") {
         const rawCdk = String(body.cdk || "").trim();

@@ -51,6 +51,11 @@ const SEED_DATA = {
   orders: [],
   deposits: [],
   reseller_cdks: [],
+  geminiConfig: {
+    simulationMode: false,
+    simulatedUses: 10,
+    simulatedOutcome: "success"
+  },
   productViews: {},
   reviews: [],
   migrations: { geminiPrice850: true },
@@ -222,6 +227,14 @@ function normalizeDb(db) {
   }
   if (!Array.isArray(db.reseller_cdks)) {
     db.reseller_cdks = [];
+    migrated = true;
+  }
+  if (!db.geminiConfig || typeof db.geminiConfig !== "object") {
+    db.geminiConfig = {
+      simulationMode: false,
+      simulatedUses: 10,
+      simulatedOutcome: "success"
+    };
     migrated = true;
   }
   if (!db.productViews || typeof db.productViews !== "object" || Array.isArray(db.productViews)) {
