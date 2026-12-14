@@ -1,0 +1,643 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  BadgeCheck,
+  Bell,
+  Check,
+  ChevronDown,
+  Eye,
+  Loader2,
+  Moon,
+  ShieldCheck,
+  ShoppingBag,
+  Star,
+  Sun
+} from "lucide-react";
+import { lookupAccount } from "../utils/api.js";
+import { brandFor } from "../utils/brand.js";
+import { getProductDetails } from "../utils/productDetails.js";
+import { formatEtb } from "../utils/telegram.js";
+import BrandWordmark from "./BrandWordmark.jsx";
+
+function isReadyForAutoLookup(product, value) {
+  const v = value.trim();
+  if (!v) return false;
+  if (product.inputType === "email") {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
+  }
+  const isGameUid =
+    product.category === "Game Currencies" || /uid|player\s*id/i.test(product.inputLabel || "");
+  if (isGameUid) {
+    return /^\d{6,15}$/.test(v);
+  }
+  return v.length >= 3;
+}
+
+function Stars({ value = 5, size = 13 }) {
+  const filled = Math.round(value);
+  return (
+    <span className="pdp-stars" aria-label={`${value.toFixed(1)} out of 5 stars`}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <Star
+          key={n}
+          size={size}
+          className={n <= filled ? "pdp-star on" : "pdp-star"}
+          fill={n <= filled ? "currentColor" : "none"}
+          strokeWidth={2}
+          aria-hidden="true"
+        />
+      ))}
+    </span>
+  );
+}
+
+export default function ProductDetailPage({
+  product,
+  initialPackageId,
+  walletBalance,
+  submitting,
+  theme,
+  onToggleTheme,
+  activeOrdersCount = 0,
+  pendingDepositsCount = 0,
+  onBack,
+  onBuy,
+  onOpenWallet,
+  onOpenOrders
+}) {
+  const [selectedPkgId, setSelectedPkgId] = useState(
+    product.packages.find((p) => p.id === initialPackageId)?.id || product.packages[0]?.id || ""
+  );
+  const [targetAccount, setTargetAccount] = useState("");
+  const [localError, setLocalError] = useState("");
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const [verifying, setVerifying] = useState(false);
+  const [verifiedAccount, setVerifiedAccount] = useState(null);
+  const [verifyError, setVerifyError] = useState("");
+  const lookupSeqRef = useRef(0);
+  const idInputRef = useRef(null);
+
+  const [openSections, setOpenSections] = useState({
+    about: true,
+    delivery: false,
+    refund: false
+  });
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  const brand = useMemo(() => brandFor(product), [product]);
+  const details = useMemo(() => getProductDetails(product), [product]);
+
+  useEffect(() => {
+    setSelectedPkgId(
+      product.packages.find((p) => p.id === initialPackageId)?.id || product.packages[0]?.id || ""
+    );
+    setImgFailed(false);
+    window.scrollTo({ top: 0 });
+  }, [product, initialPackageId]);
+
+  const selectedPkg =
+    product.packages.find((pkg) => pkg.id === selectedPkgId) || product.packages[0];
+  const stock = product.stock ?? 0;
+  const outOfStock = stock <= 0;
+  const lowStock = stock > 0 && stock <= 5;
+  const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
+  const isInstant = product.deliveryType === "Instant Code";
+  const priceEtb = selectedPkg?.priceEtb || 0;
+  const insufficient = selectedPkg ? walletBalance < priceEtb : false;
+  const isVerified =
+    !needsId ||
+    Boolean(verifiedAccount && verifiedAccount.accountId === targetAccount.trim());
+  const isDark = theme === "dark";
+  const totalAlerts = activeOrdersCount + pendingDepositsCount;
+
+  const runLookup = useCallback(
+    async (value) => {
+      const clean = value.trim();
+      if (!clean) {
+        setVerifiedAccount(null);
+        setVerifyError(`Please enter your ${product.inputLabel || "Account ID"}.`);
+        return null;
+      }
+
+      const seq = ++lookupSeqRef.current;
+      setVerifying(true);
+      setVerifyError("");
+      setVerifiedAccount(null);
+
+      try {
+        const res = await lookupAccount(product.id, clean);
+        if (seq !== lookupSeqRef.current) return null;
+        setVerifiedAccount(res.account);
+        return res.account;
+      } catch (err) {
+        if (seq !== lookupSeqRef.current) return null;
+        setVerifiedAccount(null);
+        setVerifyError(err.message);
+        return null;
+      } finally {
+        if (seq === lookupSeqRef.current) setVerifying(false);
+      }
+    },
+    [product.id, product.inputLabel]
+  );
+
+  // Automatically verify once the buyer pauses typing a valid-looking ID.
+  useEffect(() => {
+    if (!needsId || outOfStock) return undefined;
+    const clean = targetAccount.trim();
+    if (!clean) {
+      lookupSeqRef.current++;
+      setVerifying(false);
+      setVerifiedAccount(null);
+      setVerifyError("");
+      return undefined;
+    }
+    if (!isReadyForAutoLookup(product, clean)) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      runLookup(clean);
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [needsId, outOfStock, product, targetAccount, runLookup]);
+
+  const toggleSection = (key) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleCheckout = async (e) => {
+    if (e) e.preventDefault();
+    setLocalError("");
+
+    if (!selectedPkg || outOfStock) return;
+
+    if (needsId && !targetAccount.trim()) {
+      setLocalError(`Please enter your ${product.inputLabel || "Account ID"} first.`);
+      idInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      idInputRef.current?.focus();
+      return;
+    }
+
+    if (needsId && !isVerified) {
+      idInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      const verified = await runLookup(targetAccount);
+      if (!verified) return;
+      return;
+    }
+
+    if (insufficient) {
+      onOpenWallet();
+      return;
+    }
+
+    try {
+      await onBuy({
+        productId: product.id,
+        packageId: selectedPkg.id,
+        targetAccount: targetAccount.trim(),
+        verifiedNickname: verifiedAccount?.nickname || ""
+      });
+    } catch (err) {
+      setLocalError(err.message);
+    }
+  };
+
+  const shortInputLabel =
+    product.inputType === "email" ? "Email" : "Player ID";
+
+  const stickyBtnLabel = outOfStock
+    ? "Out of Stock"
+    : submitting
+    ? "Processing…"
+    : needsId && verifying
+    ? "Verifying…"
+    : needsId && !isVerified
+    ? `Verify ${shortInputLabel} to buy`
+    : insufficient
+    ? "Top up wallet"
+    : "Buy now";
+
+  const stickyDisabled = outOfStock || submitting || (needsId && verifying);
+
+  return (
+    <div className="pdp-page" data-testid="product-detail-page">
+      {/* 1. Dedicated Full-Page Header & Navigation */}
+      <header className="pdp-top">
+        <button
+          type="button"
+          className="pdp-back"
+          onClick={onBack}
+          data-testid="pdp-back-btn"
+        >
+          <ArrowLeft size={16} strokeWidth={2.4} aria-hidden="true" />
+          <span>Back to store</span>
+        </button>
+
+        <BrandWordmark />
+
+        <div className="pdp-top-actions">
+          <button
+            type="button"
+            className={`icon-btn sm ${notifOpen ? "on" : ""}`}
+            onClick={() => setNotifOpen((v) => !v)}
+            aria-label="Notifications"
+            aria-expanded={notifOpen}
+          >
+            <Bell size={16} strokeWidth={2.2} />
+            {totalAlerts > 0 && <span className="pdp-icon-dot" aria-hidden="true" />}
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn sm"
+            onClick={onOpenOrders}
+            aria-label="Open orders"
+          >
+            <ShoppingBag size={16} strokeWidth={2.2} />
+            {activeOrdersCount > 0 && <span className="pdp-icon-dot" aria-hidden="true" />}
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn sm"
+            onClick={onToggleTheme}
+            aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+            data-testid="pdp-theme-toggle"
+          >
+            {isDark ? <Sun size={16} strokeWidth={2.2} /> : <Moon size={16} strokeWidth={2.2} />}
+          </button>
+        </div>
+      </header>
+
+      {notifOpen && (
+        <div className="pdp-notif" role="status">
+          <div className="pdp-notif-text">
+            <strong>Live account activity</strong>
+            <span>
+              {activeOrdersCount > 0
+                ? `${activeOrdersCount} active order${activeOrdersCount === 1 ? "" : "s"} in progress`
+                : "No orders in progress"}
+              {" · "}
+              {pendingDepositsCount > 0
+                ? `${pendingDepositsCount} deposit${pendingDepositsCount === 1 ? "" : "s"} checking`
+                : `Wallet: ${formatEtb(walletBalance)}`}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn-small"
+            onClick={() => {
+              setNotifOpen(false);
+              onOpenOrders();
+            }}
+          >
+            Orders
+          </button>
+        </div>
+      )}
+
+      <div className="pdp-body">
+        {/* 2. Product Hero Section */}
+        <section className="pdp-hero" aria-label="Product overview">
+          <div className="pdp-image-stage">
+            <div className="pdp-image-box" style={{ "--brand-bg": brand.bg }}>
+              {brand.image && !imgFailed ? (
+                <img
+                  src={brand.image}
+                  alt={product.name}
+                  className="pdp-image"
+                  onError={() => setImgFailed(true)}
+                />
+              ) : (
+                <span className="pdp-image-mark" style={{ background: brand.bg, color: brand.fg }}>
+                  {brand.mark}
+                </span>
+              )}
+              {outOfStock && <span className="oos-stamp">Out of Stock</span>}
+            </div>
+          </div>
+
+          <div className="pdp-meta-head">
+            <span className="pdp-cat-badge">{product.category}</span>
+            <span className="pdp-seller">
+              <ShieldCheck size={13} strokeWidth={2.3} aria-hidden="true" />
+              Sold by BirrDrop
+            </span>
+          </div>
+
+          <h1 className="pdp-title">{product.name}</h1>
+
+          <div className="pdp-rating-row">
+            <Stars value={details.rating} size={14} />
+            <strong>{details.rating.toFixed(1)}</strong>
+            <span className="pdp-muted">({details.reviewCount} reviews)</span>
+          </div>
+
+          <div className="pdp-stats" aria-label="Product stats">
+            <span className="pdp-stat">
+              <Eye size={13} strokeWidth={2.2} aria-hidden="true" />
+              {details.views} views
+            </span>
+            <span className="pdp-stat">
+              <ShoppingBag size={13} strokeWidth={2.2} aria-hidden="true" />
+              {details.sold} sold
+            </span>
+            <span
+              className={`pdp-stat stock ${
+                outOfStock ? "out" : lowStock ? "low" : "in"
+              }`}
+            >
+              <i className="pdp-stock-dot" aria-hidden="true" />
+              {outOfStock ? "Out of stock" : `In stock (${stock})`}
+            </span>
+          </div>
+
+          <div className="pdp-price-bar">
+            <div className="pdp-price-main">
+              <strong className="pdp-price">{formatEtb(priceEtb)}</strong>
+              {selectedPkg && (
+                <span className="pdp-selected-pill">
+                  {selectedPkg.label}
+                  {selectedPkg.tag ? ` · ${selectedPkg.tag}` : ""}
+                </span>
+              )}
+            </div>
+            <button type="button" className="pdp-wallet-chip" onClick={onOpenWallet}>
+              <span>Wallet:</span>
+              <b>{formatEtb(walletBalance)}</b>
+            </button>
+          </div>
+        </section>
+
+        {/* 3. Package / Tier Selection & Account Verification */}
+        <form className="pdp-card" onSubmit={handleCheckout} id="pdp-buy-form">
+          {outOfStock && (
+            <p className="note warn">
+              <strong>Out of Stock.</strong> This item is currently unavailable—check back soon.
+            </p>
+          )}
+
+          <div className="pdp-section-head">
+            <h2>Choose package</h2>
+            <span>{product.packages.length} {product.packages.length === 1 ? "option" : "options"}</span>
+          </div>
+
+          <div className="packages" role="radiogroup" aria-label="Packages">
+            {product.packages.map((pkg) => {
+              const on = pkg.id === selectedPkg?.id;
+              return (
+                <button
+                  key={pkg.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  disabled={outOfStock}
+                  className={`package ${on ? "on" : ""}`}
+                  onClick={() => {
+                    setSelectedPkgId(pkg.id);
+                    setLocalError("");
+                  }}
+                >
+                  <span className="radio" aria-hidden="true" />
+                  <span className="package-main">
+                    <span className="package-name">{pkg.label}</span>
+                    {pkg.tag && <span className="pdp-pkg-badge">{pkg.tag}</span>}
+                  </span>
+                  <span className="package-price">{formatEtb(pkg.priceEtb)}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {!needsId ? (
+            <p className="note ok pdp-instant-note">
+              <strong>Instant digital delivery.</strong> Your redeem code appears in your Orders tab right after checkout.
+            </p>
+          ) : (
+            <div className="field pdp-id-field">
+              <label className="label" htmlFor="pdp-target-account">
+                {product.inputLabel || "Player / Account ID"}
+              </label>
+              <div className="id-row">
+                <input
+                  ref={idInputRef}
+                  id="pdp-target-account"
+                  type={product.inputType === "email" ? "email" : "text"}
+                  className="input"
+                  disabled={outOfStock}
+                  placeholder={product.inputPlaceholder || "Enter your ID"}
+                  value={targetAccount}
+                  onChange={(e) => {
+                    setTargetAccount(e.target.value);
+                    setVerifiedAccount(null);
+                    setVerifyError("");
+                    setLocalError("");
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn-small pdp-verify-btn"
+                  disabled={outOfStock || verifying || !targetAccount.trim()}
+                  onClick={() => runLookup(targetAccount)}
+                >
+                  {verifying ? "Checking…" : "Verify"}
+                </button>
+              </div>
+
+              {verifying && (
+                <div className="verify-status loading" role="status">
+                  <Loader2 size={14} className="spin" />
+                  <span>Looking up account nickname…</span>
+                </div>
+              )}
+
+              {!verifying && verifiedAccount && (
+                <div className="verify-box" role="status" data-testid="verified-account">
+                  <span className="verify-check" aria-hidden="true">
+                    <Check size={13} />
+                  </span>
+                  <div className="verify-info">
+                    <span className="verify-kicker">Account verified</span>
+                    <strong className="verify-nick">{verifiedAccount.nickname}</strong>
+                    <span className="verify-sub">
+                      {verifiedAccount.provider}
+                      {verifiedAccount.region ? ` · ${verifiedAccount.region}` : ""}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {!verifying && verifyError && <p className="note warn verify-err">{verifyError}</p>}
+            </div>
+          )}
+
+          {!outOfStock && insufficient && (
+            <div className="note warn split pdp-low-bal">
+              <span>Need {formatEtb(priceEtb - walletBalance)} more in your wallet</span>
+              <button type="button" className="btn-small" onClick={onOpenWallet}>
+                + Top up
+              </button>
+            </div>
+          )}
+
+          {localError && <p className="note warn">{localError}</p>}
+        </form>
+
+        {/* 4. Collapsible Accordion Sections */}
+        <section className="pdp-accordions" aria-label="Product information">
+          <div className={`pdp-acc ${openSections.about ? "open" : ""}`}>
+            <button
+              type="button"
+              className="pdp-acc-head"
+              aria-expanded={openSections.about}
+              onClick={() => toggleSection("about")}
+            >
+              <span>About this product</span>
+              <ChevronDown size={17} className="pdp-acc-chev" aria-hidden="true" />
+            </button>
+            {openSections.about && (
+              <div className="pdp-acc-body">
+                <p className="pdp-overview">{details.overview}</p>
+
+                <ul className="pdp-spec-list">
+                  {details.specs.map((spec) => (
+                    <li key={spec.label}>
+                      <span>{spec.label}</span>
+                      <strong>{spec.value}</strong>
+                    </li>
+                  ))}
+                </ul>
+
+                <h3 className="pdp-subhead">How to activate / redeem</h3>
+                <ol className="pdp-step-list">
+                  {details.steps.map((step, idx) => (
+                    <li key={idx}>{step}</li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </div>
+
+          <div className={`pdp-acc ${openSections.delivery ? "open" : ""}`}>
+            <button
+              type="button"
+              className="pdp-acc-head"
+              aria-expanded={openSections.delivery}
+              onClick={() => toggleSection("delivery")}
+            >
+              <span>Delivery</span>
+              <ChevronDown size={17} className="pdp-acc-chev" aria-hidden="true" />
+            </button>
+            {openSections.delivery && (
+              <div className="pdp-acc-body">
+                <ul className="pdp-bullets">
+                  <li>
+                    <strong>{isInstant ? "Automated instant delivery:" : "Fast verified fulfillment:"}</strong>{" "}
+                    {isInstant
+                      ? "Digital gift cards and game pass codes are generated automatically and appear in your Orders tab within seconds of checkout."
+                      : "Once you verify your Player ID or email and confirm checkout, our team processes your top-up or activation in 5–20 minutes."}
+                  </li>
+                  <li>
+                    <strong>Live order tracking:</strong> Follow every stage (<em>Placed → Processing → Delivered</em>) along with any admin delivery notes directly in the <strong>Orders</strong> tab.
+                  </li>
+                  <li>
+                    <strong>Safe &amp; password-free:</strong> BirrDrop never asks for your game or bank password. Only your verified Player ID or account email is needed.
+                  </li>
+                </ul>
+              </div>
+            )}
+          </div>
+
+          <div className={`pdp-acc ${openSections.refund ? "open" : ""}`}>
+            <button
+              type="button"
+              className="pdp-acc-head"
+              aria-expanded={openSections.refund}
+              onClick={() => toggleSection("refund")}
+            >
+              <span>Refund policy</span>
+              <ChevronDown size={17} className="pdp-acc-chev" aria-hidden="true" />
+            </button>
+            {openSections.refund && (
+              <div className="pdp-acc-body">
+                <ul className="pdp-bullets">
+                  <li>
+                    <strong>Digital goods terms:</strong> Once an instant redeem code is revealed or a UID top-up has been successfully credited, the order is final and non-refundable.
+                  </li>
+                  <li>
+                    <strong>Failed or cancelled fulfillment:</strong> If BirrDrop cannot fulfill a pending order, 100% of your ETB payment is automatically refunded straight back to your BirrDrop wallet.
+                  </li>
+                  <li>
+                    <strong>Warranty &amp; replacements:</strong> Covered by our <strong>{details.warranty}</strong>. If a delivered key or subscription stops working within the warranty window, message Support on Telegram with your Order ID for a fast replacement.
+                  </li>
+                </ul>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* 5. Customer Reviews Section */}
+        <section className="pdp-reviews" aria-label="Customer reviews">
+          <div className="pdp-reviews-head">
+            <div>
+              <h2>Reviews</h2>
+              <p className="pdp-reviews-note">Only verified BirrDrop buyers can leave reviews.</p>
+            </div>
+            <div className="pdp-score-box">
+              <strong className="pdp-score-num">{details.rating.toFixed(1)}</strong>
+              <Stars value={details.rating} size={12} />
+              <span>{details.reviewCount} verified</span>
+            </div>
+          </div>
+
+          <ul className="pdp-review-list">
+            {details.reviews.map((rev) => (
+              <li key={rev.id} className="pdp-review-card">
+                <div className="pdp-review-top">
+                  <div className="pdp-reviewer">
+                    <span className="pdp-rev-avatar" aria-hidden="true">
+                      {rev.author.slice(0, 1).toUpperCase()}
+                    </span>
+                    <div>
+                      <strong>{rev.author}</strong>
+                      <span className="pdp-verified-tag">
+                        <BadgeCheck size={12} strokeWidth={2.4} aria-hidden="true" />
+                        Verified purchase
+                      </span>
+                    </div>
+                  </div>
+                  <span className="pdp-rev-date">{rev.date}</span>
+                </div>
+
+                <div className="pdp-rev-stars">
+                  <Stars value={rev.rating} size={12} />
+                </div>
+
+                <p className="pdp-rev-comment">{rev.comment}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+
+      {/* 6. Sticky Bottom Action Bar pinned above BottomNav */}
+      <div className="pdp-sticky-bar" role="region" aria-label="Purchase summary">
+        <div className="pdp-sticky-price">
+          <span>Total price</span>
+          <strong data-testid="pdp-total-price">{formatEtb(priceEtb)}</strong>
+        </div>
+
+        <button
+          type="button"
+          className={`pdp-sticky-btn ${outOfStock ? "out" : ""}`}
+          disabled={stickyDisabled}
+          onClick={handleCheckout}
+          data-testid="pdp-buy-btn"
+        >
+          {stickyBtnLabel}
+        </button>
+      </div>
+    </div>
+  );
+}

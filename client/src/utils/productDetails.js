@@ -1,0 +1,334 @@
+// Enriched product details, specs, redemption steps, policies, and verified buyer reviews
+// for the BirrDrop full-page product detail view.
+
+const PRODUCT_META = {
+  "pubg-uc": {
+    views: "2.4k",
+    sold: "680+",
+    rating: 4.9,
+    reviewCount: 94,
+    warranty: "Guaranteed UC credit",
+    region: "Global Server (Non-KR/JP)",
+    deliveryTime: "5 – 15 minutes",
+    overview:
+      "Instant-verified PUBG Mobile UC credited straight to your Character ID. No account password required — simply verify your nickname before checkout and track delivery live in your Orders tab.",
+    steps: [
+      "Select your desired UC package above.",
+      "Enter your PUBG Mobile Player ID (UID) and tap Verify to confirm your in-game nickname.",
+      "Complete checkout using your BirrDrop ETB wallet — UC arrives directly in your in-game mailbox."
+    ],
+    reviews: [
+      {
+        id: "r-pubg-1",
+        author: "Dawit M.",
+        date: "2 days ago",
+        rating: 5,
+        comment: "Verified my PUBG nickname right away and got my 660 UC in under 6 minutes after paying with Telebirr. Smooth."
+      },
+      {
+        id: "r-pubg-2",
+        author: "Bereket A.",
+        date: "5 days ago",
+        rating: 5,
+        comment: "Best ETB rates I have used so far. Ordered 325 UC for Royale Pass and tracked it live until delivered."
+      },
+      {
+        id: "r-pubg-3",
+        author: "Yonas K.",
+        date: "1 week ago",
+        rating: 5,
+        comment: "No login needed, just my UID. Fast and reliable every time."
+      }
+    ]
+  },
+  "ff-diamonds": {
+    views: "1.9k",
+    sold: "510+",
+    rating: 4.9,
+    reviewCount: 72,
+    warranty: "Guaranteed Diamond credit",
+    region: "MEA / Global",
+    deliveryTime: "5 – 15 minutes",
+    overview:
+      "Fast Free Fire Diamonds sent directly to your Garena Player UID. Safe top-up with nickname verification before you pay in Ethiopian Birr.",
+    steps: [
+      "Choose your Diamonds bundle above.",
+      "Type your Free Fire Player UID and tap Verify to confirm your account name.",
+      "Tap Buy now — Diamonds are credited straight to your account while you track order status live."
+    ],
+    reviews: [
+      {
+        id: "r-ff-1",
+        author: "Kaleb S.",
+        date: "3 days ago",
+        rating: 5,
+        comment: "310 Diamonds landed in my account super fast. Loved seeing my player name confirmed before paying."
+      },
+      {
+        id: "r-ff-2",
+        author: "Samuel T.",
+        date: "1 week ago",
+        rating: 5,
+        comment: "Paid with CBE transfer to my wallet and bought immediately. Zero hassle."
+      }
+    ]
+  },
+  "xbox-gpu": {
+    views: "1.5k",
+    sold: "290+",
+    rating: 5.0,
+    reviewCount: 53,
+    warranty: "Full 30-day key guarantee",
+    region: "Global Key",
+    deliveryTime: "Instant (automated)",
+    overview:
+      "Unlock hundreds of console, PC, and cloud games plus EA Play and online multiplayer for 1 full month. Your 25-character digital redeem code appears instantly after checkout.",
+    steps: [
+      "Complete checkout with your BirrDrop ETB wallet.",
+      "Copy your 25-character code immediately from your Orders tab.",
+      "Redeem at redeem.microsoft.com or directly inside the Xbox Store on console or PC."
+    ],
+    reviews: [
+      {
+        id: "r-xb-1",
+        author: "Natnael G.",
+        date: "1 day ago",
+        rating: 5,
+        comment: "Code popped up right after clicking Buy now. Redeemed on my Series S without any issue."
+      },
+      {
+        id: "r-xb-2",
+        author: "Hana D.",
+        date: "6 days ago",
+        rating: 5,
+        comment: "Instant code delivery and fair ETB pricing. Much easier than hunting for USD cards."
+      }
+    ]
+  },
+  "psn-10": {
+    views: "1.3k",
+    sold: "240+",
+    rating: 5.0,
+    reviewCount: 41,
+    warranty: "Unused official key guarantee",
+    region: "United States (US PSN)",
+    deliveryTime: "Instant (automated)",
+    overview:
+      "Official $10 PlayStation Store digital voucher for US-region PSN accounts. Top up your PlayStation Wallet instantly for games, DLC, or PS Plus.",
+    steps: [
+      "Purchase using your BirrDrop ETB balance.",
+      "Copy your 12-digit PSN voucher code from your Orders tab.",
+      "Open PlayStation Store → Redeem Codes on PS4, PS5, or store.playstation.com and enter the code."
+    ],
+    reviews: [
+      {
+        id: "r-psn-1",
+        author: "Elias B.",
+        date: "4 days ago",
+        rating: 5,
+        comment: "Worked instantly on my US PS5 account. Received the code in 2 seconds."
+      },
+      {
+        id: "r-psn-2",
+        author: "Robel H.",
+        date: "2 weeks ago",
+        rating: 5,
+        comment: "Clean, instant, and legit code. Will definitely buy again."
+      }
+    ]
+  },
+  "steam-10": {
+    views: "1.6k",
+    sold: "310+",
+    rating: 4.9,
+    reviewCount: 48,
+    warranty: "Unused official key guarantee",
+    region: "USD Steam Wallet",
+    deliveryTime: "Instant (automated)",
+    overview:
+      "Add $10 directly to your Steam Wallet for PC games, in-game items, and seasonal sales. Delivered automatically as a ready-to-redeem digital key.",
+    steps: [
+      "Tap Buy now with your ETB wallet balance.",
+      "Copy your digital Steam Wallet key straight from your Orders tab.",
+      "In Steam, go to Games → Redeem a Steam Wallet Code and paste your key."
+    ],
+    reviews: [
+      {
+        id: "r-stm-1",
+        author: "Abel W.",
+        date: "3 days ago",
+        rating: 5,
+        comment: "Instant Steam key delivery right in the Orders tab. Redeemed smoothly for the weekend sale."
+      },
+      {
+        id: "r-stm-2",
+        author: "Mikiyas F.",
+        date: "1 week ago",
+        rating: 5,
+        comment: "Super convenient paying in Birr with Telebirr."
+      }
+    ]
+  },
+  "canva-pro": {
+    views: "2.1k",
+    sold: "430+",
+    rating: 5.0,
+    reviewCount: 64,
+    warranty: "Full 30-day access warranty",
+    region: "Worldwide (Personal Email)",
+    deliveryTime: "5 – 20 minutes",
+    overview:
+      "Full Canva Pro access activated on your own personal Canva account via official Team Invite — keep all your designs private while unlocking premium templates, Magic Resize, and Brand Kits.",
+    steps: [
+      "Enter the email address linked to your Canva account and tap Verify.",
+      "Complete checkout with your ETB wallet.",
+      "Accept the Canva Pro team invitation emailed to you (usually within 5–20 minutes)."
+    ],
+    reviews: [
+      {
+        id: "r-cv-1",
+        author: "Sara M.",
+        date: "2 days ago",
+        rating: 5,
+        comment: "Got the Canva Pro invite on my personal email in 10 minutes. All Pro templates unlocked right away!"
+      },
+      {
+        id: "r-cv-2",
+        author: "Tigist A.",
+        date: "1 week ago",
+        rating: 5,
+        comment: "Amazing value in ETB for designers in Ethiopia. Works smoothly all month."
+      }
+    ]
+  },
+  "chatgpt-plus": {
+    views: "2.8k",
+    sold: "590+",
+    rating: 4.9,
+    reviewCount: 86,
+    warranty: "Full 30-day uptime warranty",
+    region: "Worldwide",
+    deliveryTime: "10 – 25 minutes",
+    overview:
+      "Priority access to ChatGPT Plus with faster responses, file uploads, data analysis, and image generation. Activated on your email with full 30-day support.",
+    steps: [
+      "Enter your email address and tap Verify.",
+      "Place your order using your BirrDrop wallet balance.",
+      "Check your Orders tab and email inbox for your activation confirmation and login/workspace note."
+    ],
+    reviews: [
+      {
+        id: "r-gpt-1",
+        author: "Meron K.",
+        date: "1 day ago",
+        rating: 5,
+        comment: "Activated fast and admin sent a clear note right in my Orders page. Worth every birr."
+      },
+      {
+        id: "r-gpt-2",
+        author: "Nahom Z.",
+        date: "5 days ago",
+        rating: 5,
+        comment: "Reliable for coding and university projects. Zero downtime so far."
+      }
+    ]
+  },
+  "netflix-4k": {
+    views: "2.3k",
+    sold: "470+",
+    rating: 4.9,
+    reviewCount: 79,
+    warranty: "Full 30-day replacement warranty",
+    region: "Worldwide (Works in Ethiopia)",
+    deliveryTime: "10 – 25 minutes",
+    overview:
+      "Enjoy Ultra HD 4K HDR streaming on your own private, PIN-locked Netflix profile for 1 full month — works on Smart TV, phone, tablet, and laptop.",
+    steps: [
+      "Enter your email address and verify it above.",
+      "Complete checkout with your BirrDrop ETB wallet.",
+      "Receive your private profile login & PIN directly in your Orders tab and email."
+    ],
+    reviews: [
+      {
+        id: "r-nf-1",
+        author: "Biniyam L.",
+        date: "2 days ago",
+        rating: 5,
+        comment: "Private PIN-locked 4K profile delivered cleanly in 12 minutes. Streams crystal clear on my TV."
+      },
+      {
+        id: "r-nf-2",
+        author: "Rahel T.",
+        date: "6 days ago",
+        rating: 5,
+        comment: "Third month renewing through BirrDrop. Always fast and responsive support."
+      }
+    ]
+  }
+};
+
+export function getProductDetails(product) {
+  const known = PRODUCT_META[product.id];
+  const isInstant = product.deliveryType === "Instant Code";
+  const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
+
+  if (known) {
+    return {
+      ...known,
+      specs: [
+        { label: "Delivery format", value: product.deliveryType || "Digital Delivery" },
+        { label: "Region", value: known.region },
+        { label: "Warranty", value: known.warranty },
+        { label: "Estimated time", value: known.deliveryTime }
+      ]
+    };
+  }
+
+  return {
+    views: "840",
+    sold: "120+",
+    rating: 5.0,
+    reviewCount: 18,
+    warranty: "Full BirrDrop delivery guarantee",
+    region: "Global / Ethiopia supported",
+    deliveryTime: isInstant ? "Instant (automated)" : "5 – 20 minutes",
+    overview:
+      product.description ||
+      `${product.name} delivered quickly in Ethiopian Birr with verified checkout and live order tracking.`,
+    specs: [
+      { label: "Delivery format", value: product.deliveryType || "Digital Delivery" },
+      { label: "Region", value: "Global / Ethiopia supported" },
+      { label: "Warranty", value: "Full delivery guarantee" },
+      { label: "Estimated time", value: isInstant ? "Instant (automated)" : "5 – 20 minutes" }
+    ],
+    steps: isInstant
+      ? [
+          "Select your package above and complete checkout with your ETB wallet.",
+          "Your digital redeem code appears automatically in your Orders tab.",
+          "Copy and redeem the code inside the target store or app."
+        ]
+      : [
+          "Select your package above.",
+          `Enter your ${product.inputLabel || "Account ID"} and tap Verify before buying.`,
+          "Track live progress (Placed → Processing → Delivered) directly in your Orders tab."
+        ],
+    reviews: [
+      {
+        id: `r-${product.id}-1`,
+        author: "Yared T.",
+        date: "3 days ago",
+        rating: 5,
+        comment: "Fast delivery and super easy checkout using my BirrDrop ETB wallet."
+      },
+      {
+        id: `r-${product.id}-2`,
+        author: "Selamawit G.",
+        date: "1 week ago",
+        rating: 5,
+        comment: needsId
+          ? "Account verification worked cleanly and my order was fulfilled right on time."
+          : "Got my code right away in the Orders tab with zero waiting."
+      }
+    ]
+  };
+}

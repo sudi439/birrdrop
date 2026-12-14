@@ -4,7 +4,7 @@ import Hero from "./components/Hero.jsx";
 import CategoryTabs from "./components/CategoryTabs.jsx";
 import PackageShelf from "./components/PackageShelf.jsx";
 import ProductGrid from "./components/ProductGrid.jsx";
-import PackageModal from "./components/PackageModal.jsx";
+import ProductDetailPage from "./components/ProductDetailPage.jsx";
 import BottomNav from "./components/BottomNav.jsx";
 import WalletTab from "./components/WalletTab.jsx";
 import AccountTab from "./components/AccountTab.jsx";
@@ -235,6 +235,12 @@ export default function App() {
   const openProduct = (product, packageId = null) => {
     setSelectedProduct(product);
     setSelectedPackageId(packageId);
+    window.scrollTo({ top: 0 });
+  };
+
+  const closeProduct = () => {
+    setSelectedProduct(null);
+    setSelectedPackageId(null);
   };
 
   const handleHeroPick = (category) => {
@@ -284,6 +290,8 @@ export default function App() {
   };
 
   const goToTab = (tab) => {
+    setSelectedProduct(null);
+    setSelectedPackageId(null);
     setActiveTab(tab);
     window.scrollTo({ top: 0 });
     if (tab === "orders" || tab === "wallet") {
@@ -291,18 +299,30 @@ export default function App() {
     }
   };
 
+  const activeProduct = selectedProduct
+    ? products.find((p) => p.id === selectedProduct.id) ||
+      allProducts.find((p) => p.id === selectedProduct.id) ||
+      selectedProduct
+    : null;
+  const activeOrdersCount = orders.filter(
+    (o) => o.status === "Pending Fulfillment" || o.status === "Processing"
+  ).length;
+  const pendingDepositsCount = deposits.filter((d) => d.status === "pending").length;
+
   return (
-    <div className="app-shell">
-      <Header
-        walletBalance={walletBalance}
-        onOpenWallet={() => goToTab("wallet")}
-        searchOpen={searchOpen}
-        onToggleSearch={handleToggleSearch}
-        searchQuery={searchQuery}
-        onSearchChange={handleSearchChange}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-      />
+    <div className={`app-shell ${activeProduct ? "pdp-open" : ""}`}>
+      {!activeProduct && (
+        <Header
+          walletBalance={walletBalance}
+          onOpenWallet={() => goToTab("wallet")}
+          searchOpen={searchOpen}
+          onToggleSearch={handleToggleSearch}
+          searchQuery={searchQuery}
+          onSearchChange={handleSearchChange}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+        />
+      )}
 
       {toast && (
         <div className={`toast ${toast.isError ? "error" : ""}`} role="status">
@@ -310,111 +330,109 @@ export default function App() {
         </div>
       )}
 
-      <main className="main">
-        {activeTab === "store" ? (
-          <>
-            {!searchQuery.trim() && <Hero onPick={handleHeroPick} />}
-
-            <div ref={catalogRef} className="catalog-anchor">
-              <CategoryTabs
-                categories={categories}
-                activeCategory={activeCategory}
-                onSelectCategory={setActiveCategory}
-              />
-            </div>
-
-            {searchQuery.trim() && (
-              <div className="search-banner">
-                <span>
-                  Results for <strong>&ldquo;{searchQuery.trim()}&rdquo;</strong> ({products.length})
-                </span>
-                <button
-                  type="button"
-                  className="btn-small"
-                  onClick={() => {
-                    setSearchQuery("");
-                    setSearchOpen(false);
-                  }}
-                >
-                  Clear
-                </button>
-              </div>
-            )}
-
-            {showShelves && (
-              <>
-                <PackageShelf
-                  title="Popular packages"
-                  hint="Tap to buy"
-                  items={shelves.popular}
-                  onSelect={openProduct}
-                />
-                <PackageShelf
-                  title={`Under ${shelves.budgetLimit} ETB`}
-                  hint="Quick top-ups"
-                  items={shelves.budget}
-                  onSelect={openProduct}
-                />
-                <div className="section-head">
-                  <h2>All products</h2>
-                  <span>{products.length} items</span>
-                </div>
-              </>
-            )}
-
-            <ProductGrid
-              products={products}
-              loading={loadingProducts}
-              onSelectProduct={(product) => openProduct(product)}
-            />
-          </>
-        ) : activeTab === "wallet" ? (
-          <WalletTab
-            walletBalance={walletBalance}
-            deposits={deposits}
-            orders={orders}
-            submitting={submittingDeposit}
-            onSubmitDeposit={handleSubmitDeposit}
-          />
-        ) : activeTab === "account" ? (
-          <AccountTab user={tgUser} walletBalance={walletBalance} orders={orders} />
-        ) : (
-          <>
-            <div className="page-head">
-              <h1>Your orders</h1>
-              <p>Track live delivery progress for top-ups, subscriptions, and instant codes.</p>
-            </div>
-
-            <OrderHistory
-              orders={orders}
-              onRefresh={() => syncAccount({ manual: true })}
-              refreshing={refreshingAccount}
-              lastSyncedAt={lastSyncedAt}
-            />
-          </>
-        )}
-      </main>
-
-      <BottomNav active={activeTab} onChange={goToTab} hasActiveOrders={hasActiveOrders} />
-
-      {selectedProduct && (
-        <PackageModal
-          product={selectedProduct}
+      {activeProduct ? (
+        <ProductDetailPage
+          product={activeProduct}
           initialPackageId={selectedPackageId}
           walletBalance={walletBalance}
           submitting={submittingOrder}
-          onClose={() => {
-            setSelectedProduct(null);
-            setSelectedPackageId(null);
-          }}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          activeOrdersCount={activeOrdersCount}
+          pendingDepositsCount={pendingDepositsCount}
+          onBack={closeProduct}
           onBuy={handleBuyPackage}
-          onOpenWallet={() => {
-            setSelectedProduct(null);
-            setSelectedPackageId(null);
-            goToTab("wallet");
-          }}
+          onOpenWallet={() => goToTab("wallet")}
+          onOpenOrders={() => goToTab("orders")}
         />
+      ) : (
+        <main className="main">
+          {activeTab === "store" ? (
+            <>
+              {!searchQuery.trim() && <Hero onPick={handleHeroPick} />}
+
+              <div ref={catalogRef} className="catalog-anchor">
+                <CategoryTabs
+                  categories={categories}
+                  activeCategory={activeCategory}
+                  onSelectCategory={setActiveCategory}
+                />
+              </div>
+
+              {searchQuery.trim() && (
+                <div className="search-banner">
+                  <span>
+                    Results for <strong>&ldquo;{searchQuery.trim()}&rdquo;</strong> ({products.length})
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-small"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setSearchOpen(false);
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+
+              {showShelves && (
+                <>
+                  <PackageShelf
+                    title="Popular packages"
+                    hint="Tap to buy"
+                    items={shelves.popular}
+                    onSelect={openProduct}
+                  />
+                  <PackageShelf
+                    title={`Under ${shelves.budgetLimit} ETB`}
+                    hint="Quick top-ups"
+                    items={shelves.budget}
+                    onSelect={openProduct}
+                  />
+                  <div className="section-head">
+                    <h2>All products</h2>
+                    <span>{products.length} items</span>
+                  </div>
+                </>
+              )}
+
+              <ProductGrid
+                products={products}
+                loading={loadingProducts}
+                onSelectProduct={(product) => openProduct(product)}
+              />
+            </>
+          ) : activeTab === "wallet" ? (
+            <WalletTab
+              walletBalance={walletBalance}
+              deposits={deposits}
+              orders={orders}
+              submitting={submittingDeposit}
+              onSubmitDeposit={handleSubmitDeposit}
+            />
+          ) : activeTab === "account" ? (
+            <AccountTab user={tgUser} walletBalance={walletBalance} orders={orders} />
+          ) : (
+            <>
+              <div className="page-head">
+                <h1>Your orders</h1>
+                <p>Track live delivery progress for top-ups, subscriptions, and instant codes.</p>
+              </div>
+
+              <OrderHistory
+                orders={orders}
+                onRefresh={() => syncAccount({ manual: true })}
+                refreshing={refreshingAccount}
+                lastSyncedAt={lastSyncedAt}
+              />
+            </>
+          )}
+        </main>
       )}
+
+      <BottomNav active={activeTab} onChange={goToTab} hasActiveOrders={hasActiveOrders} />
     </div>
   );
 }
