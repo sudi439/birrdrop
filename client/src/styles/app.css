@@ -16,14 +16,17 @@
   --gold: #e3ae2f;
   --stock-low: #9a5b08;
 
-  --header-bg: #7c4324;
-  --header-border: #5a2f18;
-  --header-text: #fbf8f1;
-  --header-gold: #ffd666;
-  --header-btn-bg: rgba(44, 26, 18, 0.36);
-  --header-btn-border: rgba(251, 248, 241, 0.26);
-  --header-btn-hover: rgba(44, 26, 18, 0.56);
-  --wallet-border: #4a2511;
+  --header-bg: linear-gradient(135deg, #c0392b 0%, #9e2a1c 100%);
+  --header-border: #842116;
+  --header-text: #ffffff;
+  --header-gold: #ffe07d;
+  --header-btn-bg: rgba(74, 14, 9, 0.28);
+  --header-btn-border: rgba(255, 255, 255, 0.28);
+  --header-btn-hover: rgba(74, 14, 9, 0.45);
+  --wallet-border: rgba(114, 24, 15, 0.45);
+  --wallet-surface: #fbf8f1;
+  --wallet-ink: #1c1a16;
+  --wallet-muted: #6a6455;
 
   --cat-bg: #fbf8f1;
   --cat-fg: #4a2e1b;
@@ -61,14 +64,17 @@
   --gold: #f0be43;
   --stock-low: #f0be43;
 
-  --header-bg: #241710;
-  --header-border: #3d2a1e;
-  --header-text: #f5ede0;
-  --header-gold: #ffd666;
-  --header-btn-bg: rgba(245, 237, 224, 0.1);
-  --header-btn-border: rgba(245, 237, 224, 0.2);
-  --header-btn-hover: rgba(245, 237, 224, 0.18);
-  --wallet-border: #4d3b2e;
+  --header-bg: linear-gradient(135deg, #8f2418 0%, #6d1910 100%);
+  --header-border: #50120b;
+  --header-text: #ffffff;
+  --header-gold: #ffe07d;
+  --header-btn-bg: rgba(255, 255, 255, 0.14);
+  --header-btn-border: rgba(255, 255, 255, 0.26);
+  --header-btn-hover: rgba(255, 255, 255, 0.24);
+  --wallet-border: rgba(255, 255, 255, 0.18);
+  --wallet-surface: rgba(34, 16, 13, 0.72);
+  --wallet-ink: #ffffff;
+  --wallet-muted: #edd6ce;
 
   --cat-bg: #221a15;
   --cat-fg: #e7dac8;
@@ -164,40 +170,36 @@ ul {
   gap: 12px;
 }
 
-.brand-lockup {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  background: var(--header-gold);
-  color: #2c1a12;
-  flex-shrink: 0;
-}
-
 .wordmark {
+  display: inline-flex;
+  align-items: baseline;
   font-family: var(--font-display);
   font-weight: 800;
-  font-size: 24px;
+  font-size: 26px;
   letter-spacing: -0.03em;
   line-height: 1;
 }
 
-.wordmark span {
+.wordmark-tail {
+  display: inline-flex;
+  align-items: baseline;
   color: var(--accent);
+}
+
+.wordmark-drop {
+  display: inline-block;
+  width: 0.6em;
+  height: 0.66em;
+  margin: 0 -0.015em;
+  vertical-align: -0.04em;
+  flex-shrink: 0;
 }
 
 .topbar .wordmark {
   color: var(--header-text);
 }
 
-.topbar .wordmark span {
+.topbar .wordmark-tail {
   color: var(--header-gold);
 }
 
@@ -301,12 +303,12 @@ ul {
   gap: 12px;
   width: 100%;
   padding: 8px 9px 8px 14px;
-  background: var(--card);
-  color: var(--ink);
+  background: var(--wallet-surface);
+  color: var(--wallet-ink);
   border: 1.5px solid var(--wallet-border);
   border-radius: 14px;
   text-align: left;
-  transition: transform 0.14s ease, border-color 0.16s ease;
+  transition: transform 0.14s ease, border-color 0.16s ease, background-color 0.2s ease;
 }
 
 .wallet-bar:active {
@@ -324,7 +326,7 @@ ul {
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--wallet-muted);
 }
 
 .balance-amount {
@@ -333,7 +335,7 @@ ul {
   font-weight: 800;
   line-height: 1.1;
   letter-spacing: -0.02em;
-  color: var(--ink);
+  color: var(--wallet-ink);
   font-variant-numeric: tabular-nums;
 }
 

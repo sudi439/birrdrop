@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
-import { Droplet, Moon, Plus, Search, Sun, X } from "lucide-react";
+import { Moon, Plus, Search, Sun, X } from "lucide-react";
 import { formatEtb } from "../utils/telegram.js";
+import BrandWordmark from "./BrandWordmark.jsx";
 
 export default function Header({
   walletBalance,
@@ -26,14 +27,7 @@ export default function Header({
   return (
     <header className="topbar">
       <div className="topbar-row">
-        <div className="brand-lockup">
-          <span className="brand-mark" aria-hidden="true">
-            <Droplet size={15} strokeWidth={2.5} />
-          </span>
-          <div className="wordmark">
-            Birr<span>Drop</span>
-          </div>
-        </div>
+        <BrandWordmark />
 
         <div className="topbar-actions">
           <button

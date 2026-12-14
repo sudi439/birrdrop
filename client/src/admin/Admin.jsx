@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import Art from "../components/Art.jsx";
+import BrandWordmark from "../components/BrandWordmark.jsx";
 import "./admin.css";
 
 const etb = (n) => `${Number(n || 0).toLocaleString("en-US")} ETB`;
@@ -32,9 +33,7 @@ function Login({ onDone }) {
   return (
     <div className="adm-login">
       <form onSubmit={submit}>
-        <div className="wordmark">
-          Birr<span>Drop</span> <small>admin</small>
-        </div>
+        <BrandWordmark suffix="admin" />
         <label className="label" htmlFor="admin-token">
           Admin token
         </label>
@@ -280,9 +279,7 @@ export default function Admin() {
   return (
     <div className="adm">
       <header className="adm-top">
-        <div className="wordmark">
-          Birr<span>Drop</span> <small>admin</small>
-        </div>
+        <BrandWordmark suffix="admin" />
         <div className="adm-top-actions">
           {lastSyncedAt && (
             <span className="adm-synced">Synced {lastSyncedAt.toLocaleTimeString()}</span>
