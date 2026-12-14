@@ -50,8 +50,8 @@ export default function Hero({ onPick }) {
         {HERO_SLIDES.map((slide) => (
           <article
             key={slide.id}
-            className={`hero-slide ${slide.dark ? "ink-text" : "cream-text"}`}
-            style={{ background: slide.bg }}
+            className="hero-slide"
+            style={{ background: slide.bg, "--slide-accent": slide.accent || "#ffb300" }}
             aria-roledescription="slide"
           >
             <img src={slide.image} alt="" onError={(e) => (e.currentTarget.style.display = "none")} />

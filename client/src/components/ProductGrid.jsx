@@ -1,4 +1,5 @@
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Star } from "lucide-react";
+import { getProductDetails } from "../utils/productDetails.js";
 import Art from "./Art.jsx";
 
 export default function ProductGrid({ products, loading, onSelectProduct }) {
@@ -23,6 +24,7 @@ export default function ProductGrid({ products, loading, onSelectProduct }) {
         const stock = product.stock ?? 0;
         const outOfStock = stock <= 0;
         const lowStock = stock > 0 && stock <= 5;
+        const rating = getProductDetails(product).rating;
 
         return (
           <li key={product.id}>
@@ -43,8 +45,14 @@ export default function ProductGrid({ products, loading, onSelectProduct }) {
               </Art>
               <span className="card-body">
                 <span className="card-name">{product.name}</span>
-                <span className="card-meta">
-                  {product.packages.length} {product.packages.length === 1 ? "option" : "options"}
+                <span className="card-meta-row">
+                  <span className="card-meta">
+                    {product.packages.length} {product.packages.length === 1 ? "option" : "options"}
+                  </span>
+                  <span className="mini-rating" aria-label={`Rated ${rating.toFixed(1)}`}>
+                    <Star size={10} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+                    {rating.toFixed(1)}
+                  </span>
                 </span>
                 <span className={`card-stock ${outOfStock ? "out" : lowStock ? "low" : ""}`}>
                   {outOfStock ? "Out of stock" : `${stock} in stock`}

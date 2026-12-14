@@ -1,4 +1,5 @@
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Star } from "lucide-react";
+import { getProductDetails } from "../utils/productDetails.js";
 import Art from "./Art.jsx";
 
 function shortLabel(pkgLabel, productName) {
@@ -25,6 +26,7 @@ export default function PackageShelf({ title, hint, items, onSelect }) {
         {items.map(({ product, pkg }) => {
           const stock = product.stock ?? 0;
           const outOfStock = stock <= 0;
+          const rating = getProductDetails(product).rating;
           return (
             <li key={pkg.id}>
               <button
@@ -36,7 +38,13 @@ export default function PackageShelf({ title, hint, items, onSelect }) {
                   {outOfStock && <span className="oos-stamp">Out of Stock</span>}
                 </Art>
                 <span className="pkg-body">
-                  <span className="pkg-name">{shortLabel(pkg.label, product.name)}</span>
+                  <span className="pkg-head-row">
+                    <span className="pkg-name">{shortLabel(pkg.label, product.name)}</span>
+                    <span className="mini-rating" aria-label={`Rated ${rating.toFixed(1)}`}>
+                      <Star size={10} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+                      {rating.toFixed(1)}
+                    </span>
+                  </span>
                   <span className="pkg-product">{product.name}</span>
                   <span className="pkg-foot">
                     <span className="pkg-price">

@@ -30,8 +30,8 @@ export const HERO_SLIDES = [
   {
     id: "games",
     image: "/images/hero/hero-games.jpg",
-    bg: "#d9a21b",
-    dark: true,
+    bg: "#161820",
+    accent: "#ffb300",
     kicker: "Game credit",
     title: "Top up with just a Player ID",
     cta: "Shop top-ups",
@@ -40,8 +40,8 @@ export const HERO_SLIDES = [
   {
     id: "cards",
     image: "/images/hero/hero-cards.jpg",
-    bg: "#2f6b3f",
-    dark: false,
+    bg: "#16191e",
+    accent: "#24b456",
     kicker: "Gift cards & passes",
     title: "Codes land in your Orders tab",
     cta: "Shop gift cards",
@@ -50,8 +50,8 @@ export const HERO_SLIDES = [
   {
     id: "subs",
     image: "/images/hero/hero-subs.jpg",
-    bg: "#6e1d1d",
-    dark: false,
+    bg: "#181822",
+    accent: "#ff4d30",
     kicker: "Subscriptions",
     title: "Canva, ChatGPT and Netflix",
     cta: "Shop subscriptions",
