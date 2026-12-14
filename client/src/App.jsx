@@ -5,7 +5,9 @@ import CategoryTabs from "./components/CategoryTabs.jsx";
 import PackageShelf from "./components/PackageShelf.jsx";
 import ProductGrid from "./components/ProductGrid.jsx";
 import PackageModal from "./components/PackageModal.jsx";
-import WalletModal from "./components/WalletModal.jsx";
+import BottomNav from "./components/BottomNav.jsx";
+import WalletTab from "./components/WalletTab.jsx";
+import AccountTab from "./components/AccountTab.jsx";
 import OrderHistory from "./components/OrderHistory.jsx";
 import {
   authTelegram,
@@ -34,7 +36,6 @@ export default function App() {
 
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedPackageId, setSelectedPackageId] = useState(null);
-  const [walletOpen, setWalletOpen] = useState(false);
 
   const [orders, setOrders] = useState([]);
   const [deposits, setDeposits] = useState([]);
@@ -64,7 +65,9 @@ export default function App() {
     const userObj = {
       id: authRes.user.telegramId,
       first_name: authRes.user.firstName,
-      username: authRes.user.username
+      last_name: authRes.user.lastName,
+      username: authRes.user.username,
+      photo_url: session.user?.photo_url || null
     };
     setTgUser(userObj);
     setWalletBalance(authRes.user.walletBalance || 0);
@@ -197,12 +200,19 @@ export default function App() {
   const shelves = useMemo(() => buildShelves(allProducts), [allProducts]);
   const showShelves = activeCategory === "All" && !searchQuery.trim() && !loadingProducts;
 
+  const goToTab = (tab) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0 });
+  };
+
+  const hasActiveOrders = orders.some((o) => o.status === "Pending Fulfillment");
+
   return (
     <div className="app-shell">
       <Header
         user={tgUser}
         walletBalance={walletBalance}
-        onOpenWallet={() => setWalletOpen(true)}
+        onOpenWallet={() => goToTab("wallet")}
       />
 
       {toast && (
@@ -253,6 +263,16 @@ export default function App() {
               onSelectProduct={(product) => openProduct(product)}
             />
           </>
+        ) : activeTab === "wallet" ? (
+          <WalletTab
+            walletBalance={walletBalance}
+            deposits={deposits}
+            orders={orders}
+            submitting={submittingDeposit}
+            onSubmitDeposit={handleSubmitDeposit}
+          />
+        ) : activeTab === "account" ? (
+          <AccountTab user={tgUser} walletBalance={walletBalance} orders={orders} />
         ) : (
           <>
             <div className="page-head">
@@ -265,23 +285,7 @@ export default function App() {
         )}
       </main>
 
-      <nav className="tabbar" aria-label="Primary navigation">
-        <button
-          type="button"
-          className={`tab ${activeTab === "store" ? "active" : ""}`}
-          onClick={() => setActiveTab("store")}
-        >
-          Store
-        </button>
-        <button
-          type="button"
-          className={`tab ${activeTab === "orders" ? "active" : ""}`}
-          onClick={() => setActiveTab("orders")}
-        >
-          Orders
-          {orders.length > 0 && <span className="tab-count">{orders.length}</span>}
-        </button>
-      </nav>
+      <BottomNav active={activeTab} onChange={goToTab} hasActiveOrders={hasActiveOrders} />
 
       {selectedProduct && (
         <PackageModal
@@ -297,17 +301,8 @@ export default function App() {
           onOpenWallet={() => {
             setSelectedProduct(null);
             setSelectedPackageId(null);
-            setWalletOpen(true);
+            goToTab("wallet");
           }}
-        />
-      )}
-
-      {walletOpen && (
-        <WalletModal
-          deposits={deposits}
-          submitting={submittingDeposit}
-          onClose={() => setWalletOpen(false)}
-          onSubmitDeposit={handleSubmitDeposit}
         />
       )}
     </div>
