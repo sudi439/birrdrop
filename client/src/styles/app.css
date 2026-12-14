@@ -3061,3 +3061,274 @@ ul {
     display: none;
   }
 }
+
+/* ---------- Gemini 3M automated checkout & live queue ---------- */
+
+.gemini-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.gemini-avail-row {
+  display: flex;
+  flex-direction: column;
+}
+
+.gemini-avail-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.3;
+  background: rgba(36, 180, 86, 0.12);
+  border: 1px solid rgba(36, 180, 86, 0.34);
+  color: var(--green);
+}
+
+.gemini-avail-pill strong {
+  color: var(--ink);
+}
+
+.gemini-pass-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.gemini-pass-wrap .input {
+  padding-right: 42px;
+}
+
+.gemini-pass-toggle {
+  position: absolute;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+}
+
+.gemini-pass-toggle:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.gemini-2fa-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.gemini-2fa-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 10px;
+  border-radius: 10px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.gemini-2fa-tab.on {
+  background: rgba(255, 59, 48, 0.12);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.mono-input {
+  font-family: var(--font-mono);
+  letter-spacing: 0.05em;
+}
+
+.gemini-hint {
+  display: block;
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.gemini-backup-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.gemini-backup-err {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.gemini-security-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.gemini-security-note svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--green);
+}
+
+/* Order card live Gemini queue panel */
+
+.gemini-live-box {
+  margin-top: 12px;
+  padding: 11px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gemini-live-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gemini-live-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+}
+
+.gemini-live-title svg {
+  color: var(--gold);
+}
+
+.gemini-live-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.gemini-metric {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gemini-metric span {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.gemini-metric strong {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.mono-text {
+  font-family: var(--font-mono);
+  font-size: 11.5px !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gemini-err-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: rgba(255, 59, 48, 0.12);
+  border: 1px solid rgba(255, 59, 48, 0.35);
+  color: #ffb4ae;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+:root[data-theme="light"] .gemini-err-banner {
+  color: #9e1c14;
+}
+
+.gemini-err-banner svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.gemini-cancel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line-strong);
+}
+
+.gemini-cancel-row small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.gemini-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 59, 48, 0.55);
+  background: rgba(255, 59, 48, 0.14);
+  color: #ff6b60;
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: background 0.14s ease, transform 0.12s ease;
+}
+
+:root[data-theme="light"] .gemini-cancel-btn {
+  color: #c2251b;
+}
+
+.gemini-cancel-btn:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.gemini-cancel-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

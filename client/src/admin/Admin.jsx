@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
+import GeminiCdkPanel from "./GeminiCdkPanel.jsx";
 import Art from "../components/Art.jsx";
 import BrandWordmark from "../components/BrandWordmark.jsx";
 import "./admin.css";
@@ -353,6 +354,7 @@ export default function Admin() {
             ["deposits", "Deposits", summary?.pendingDeposits],
             ["orders", "Orders", summary?.pendingOrders],
             ["products", "Products", summary?.outOfStock],
+            ["gemini", "Gemini CDKs", 0],
             ["users", "Buyers", 0]
           ].map(([key, label, n]) => (
             <button
@@ -533,6 +535,16 @@ export default function Admin() {
                             <span className="adm-sub">{o.voucherCode}</span>
                           </>
                         )}
+                        {o.gemini && (
+                          <>
+                            <br />
+                            <span className="adm-sub">
+                              Gemini API: <strong>{o.gemini.status}</strong>
+                              {o.gemini.task_id ? ` · ${o.gemini.task_id}` : ""}
+                              {o.gemini.queue_position != null ? ` · Q#${o.gemini.queue_position}` : ""}
+                            </span>
+                          </>
+                        )}
                         {o.note && (
                           <>
                             <br />
@@ -690,6 +702,14 @@ export default function Admin() {
             </table>
           )}
         </div>
+      )}
+
+      {tab === "gemini" && (
+        <GeminiCdkPanel
+          onFlash={flash}
+          onUnauthorized={signOut}
+          onOrdersSynced={load}
+        />
       )}
 
       {tab === "users" && (

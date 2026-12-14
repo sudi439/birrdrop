@@ -66,3 +66,29 @@ export function createDeposit(payload) {
 export function fetchDeposits(telegramId) {
   return request(`/deposits/${encodeURIComponent(telegramId)}`);
 }
+
+/* Gemini 3 Months Automated Reseller API (never exposes raw CDKs) */
+export function fetchGeminiAvailability() {
+  return request("/gemini/availability");
+}
+
+export function submitGeminiOrder(payload) {
+  return request("/gemini/submit", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function syncGeminiOrders(payload) {
+  return request("/gemini/sync", {
+    method: "POST",
+    body: JSON.stringify(payload || {})
+  });
+}
+
+export function cancelGeminiOrder(payload) {
+  return request("/gemini/cancel", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}

@@ -201,6 +201,38 @@ const PRODUCT_META = {
       }
     ]
   },
+  "gemini-pro-3m": {
+    views: "3.1k",
+    sold: "420+",
+    rating: 5.0,
+    reviewCount: 68,
+    warranty: "Full 3-month activation guarantee",
+    region: "Global Google Account",
+    deliveryTime: "Automated (3 – 12 minutes)",
+    overview:
+      "3 full months of Google Gemini Pro + 2 TB Google One cloud storage activated automatically on your own Google account. Track your live queue position and ETA in real time — your password and 2FA credentials are permanently deleted the moment activation finishes or fails.",
+    steps: [
+      "Ensure 2-Step Verification (2FA) is enabled on your Google account and that no active Google One plan or payment profile is attached.",
+      "Enter your Google email, password, and either your Base32 Authenticator Secret Key or two distinct 8-digit backup codes above.",
+      "Tap Activate now — track live queue position & ETA in your Orders tab. If anything fails, your ETB payment is refunded automatically."
+    ],
+    reviews: [
+      {
+        id: "r-gm-1",
+        author: "Abebe K.",
+        date: "1 day ago",
+        rating: 5,
+        comment: "Watched my queue position drop from #3 to #1 and Gemini Pro 3 Months went live in 6 minutes. Super clean."
+      },
+      {
+        id: "r-gm-2",
+        author: "Kalkidan M.",
+        date: "4 days ago",
+        rating: 5,
+        comment: "Used 2 backup codes and it activated smoothly on my personal Gmail with 2 TB storage included."
+      }
+    ]
+  },
   "chatgpt-plus": {
     views: "2.8k",
     sold: "590+",

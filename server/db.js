@@ -22,13 +22,35 @@ const DEFAULT_STOCK_BY_ID = {
   "steam-10": 15,
   "canva-pro": 20,
   "chatgpt-plus": 10,
-  "netflix-4k": 14
+  "netflix-4k": 14,
+  "gemini-pro-3m": 20
+};
+
+const GEMINI_PRO_PRODUCT = {
+  id: "gemini-pro-3m",
+  name: "Gemini Pro 3 Months",
+  category: "Subscriptions",
+  badge: "AI Pro",
+  deliveryType: "Automated Activation",
+  productType: "gemini-3m",
+  requiresId: true,
+  inputType: "gemini_account",
+  inputLabel: "Google Account",
+  inputPlaceholder: "you@gmail.com",
+  stock: 20,
+  accent: "#ff3b30",
+  voucherPrefix: null,
+  description: "3 Months of Google AI Pro (Gemini Advanced + 2TB Google One) activated directly on your Google account.",
+  packages: [
+    { id: "gemini-3m-plan", label: "Gemini Pro (3 Months)", priceEtb: 1450, tag: "Best Value" }
+  ]
 };
 
 const SEED_DATA = {
   users: [],
   orders: [],
   deposits: [],
+  reseller_cdks: [],
   products: [
     {
       id: "pubg-uc",
@@ -176,7 +198,8 @@ const SEED_DATA = {
       packages: [
         { id: "nf-1m", label: "Netflix 4K 1 Profile (1 Month)", priceEtb: 650, tag: "4K HDR" }
       ]
-    }
+    },
+    GEMINI_PRO_PRODUCT
   ]
 };
 
@@ -194,8 +217,16 @@ function normalizeDb(db) {
     db.deposits = [];
     migrated = true;
   }
+  if (!Array.isArray(db.reseller_cdks)) {
+    db.reseller_cdks = [];
+    migrated = true;
+  }
   if (!Array.isArray(db.products)) {
     db.products = structuredClone(SEED_DATA.products);
+    migrated = true;
+  }
+  if (!db.products.some((p) => p.id === "gemini-pro-3m")) {
+    db.products.push(structuredClone(GEMINI_PRO_PRODUCT));
     migrated = true;
   }
   for (const p of db.products) {

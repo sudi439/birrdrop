@@ -11,12 +11,15 @@ import AccountTab from "./components/AccountTab.jsx";
 import OrderHistory from "./components/OrderHistory.jsx";
 import {
   authTelegram,
+  cancelGeminiOrder,
   createDeposit,
   createOrder,
   fetchDeposits,
   fetchOrders,
   fetchProducts,
-  setTelegramInitData
+  setTelegramInitData,
+  submitGeminiOrder,
+  syncGeminiOrders
 } from "./utils/api.js";
 import { useTelegram } from "./context/TelegramContext.jsx";
 import { buildShelves } from "./utils/brand.js";
@@ -51,6 +54,7 @@ export default function App() {
   const [orders, setOrders] = useState([]);
   const [deposits, setDeposits] = useState([]);
   const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [cancellingOrderId, setCancellingOrderId] = useState(null);
   const [submittingDeposit, setSubmittingDeposit] = useState(false);
   const [refreshingAccount, setRefreshingAccount] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -112,7 +116,59 @@ export default function App() {
   const hasActiveOrders = orders.some(
     (o) => o.status === "Pending Fulfillment" || o.status === "Processing"
   );
+  const hasActiveGeminiOrders = orders.some(
+    (o) =>
+      o.gemini &&
+      [
+        "submitting",
+        "submission_outcome_unknown",
+        "rate_limited",
+        "pending",
+        "queued",
+        "processing",
+        "running"
+      ].includes(String(o.gemini.status || "").toLowerCase())
+  );
   const hasPendingDeposits = deposits.some((d) => d.status === "pending");
+
+  // Dedicated 12-second batch status sync for active Gemini 3M reseller orders.
+  useEffect(() => {
+    if (!hasActiveGeminiOrders || !tgUser?.id) return undefined;
+    let cancelled = false;
+    let timerId = null;
+
+    const runSync = async () => {
+      if (cancelled) return;
+      let nextMs = 12000;
+      if (document.visibilityState === "visible") {
+        try {
+          const res = await syncGeminiOrders({
+            telegramId: String(tgUser.id),
+            user: tgUser
+          });
+          if (!cancelled) {
+            if (Array.isArray(res.orders)) setOrders(res.orders);
+            if (typeof res.walletBalance === "number") setWalletBalance(res.walletBalance);
+            setLastSyncedAt(new Date());
+            if (res.retryAfter && Number(res.retryAfter) > 0) {
+              nextMs = Math.max(12000, Number(res.retryAfter) * 1000);
+            }
+          }
+        } catch {
+          // Keep polling quietly on transient errors
+        }
+      }
+      if (!cancelled) {
+        timerId = window.setTimeout(runSync, nextMs);
+      }
+    };
+
+    timerId = window.setTimeout(runSync, 10000);
+    return () => {
+      cancelled = true;
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, [hasActiveGeminiOrders, tgUser]);
 
   useEffect(() => {
     let cancelled = false;
@@ -234,6 +290,79 @@ export default function App() {
     } finally {
       setSubmittingOrder(false);
     }
+  };
+
+  const handleBuyGeminiOrder = async (payload) => {
+    setSubmittingOrder(true);
+    try {
+      const res = await submitGeminiOrder({
+        telegramId: String(tgUser.id),
+        user: tgUser,
+        ...payload
+      });
+      syncSeqRef.current++;
+      if (typeof res.walletBalance === "number") setWalletBalance(res.walletBalance);
+      if (res.order) setOrders((prev) => [res.order, ...prev]);
+      setLastSyncedAt(new Date());
+      if (typeof res.productStock === "number") {
+        const updateStock = (list) =>
+          list.map((p) => (p.id === payload.productId ? { ...p, stock: res.productStock } : p));
+        setProducts(updateStock);
+        setAllProducts(updateStock);
+      }
+      setSelectedProduct(null);
+      setSelectedPackageId(null);
+      setActiveTab("orders");
+      showToast(
+        res.order?.gemini?.status === "submission_outcome_unknown"
+          ? "Order placed! Confirming with activation server automatically."
+          : "Gemini Pro activation queued! Track live queue & ETA in Orders."
+      );
+    } finally {
+      setSubmittingOrder(false);
+    }
+  };
+
+  const handleCancelGeminiOrder = async (orderId) => {
+    setCancellingOrderId(orderId);
+    try {
+      const res = await cancelGeminiOrder({
+        orderId,
+        telegramId: String(tgUser.id),
+        user: tgUser
+      });
+      syncSeqRef.current++;
+      if (res.order) {
+        setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
+      }
+      if (typeof res.walletBalance === "number") {
+        setWalletBalance(res.walletBalance);
+      }
+      setLastSyncedAt(new Date());
+      showToast("Order cancelled and full payment refunded to your wallet.");
+    } catch (err) {
+      showToast(err.message, true);
+      syncAccount().catch(() => {});
+    } finally {
+      setCancellingOrderId(null);
+    }
+  };
+
+  const handleManualOrdersRefresh = async () => {
+    if (hasActiveGeminiOrders && tgUser?.id) {
+      setRefreshingAccount(true);
+      try {
+        const res = await syncGeminiOrders({ telegramId: String(tgUser.id), user: tgUser });
+        if (Array.isArray(res.orders)) setOrders(res.orders);
+        if (typeof res.walletBalance === "number") setWalletBalance(res.walletBalance);
+        setLastSyncedAt(new Date());
+      } catch {
+        // Fall back to regular account sync
+      } finally {
+        setRefreshingAccount(false);
+      }
+    }
+    await syncAccount({ manual: true });
   };
 
   const openProduct = (product, packageId = null) => {
@@ -364,6 +493,7 @@ export default function App() {
           pendingDepositsCount={pendingDepositsCount}
           onBack={closeProduct}
           onBuy={handleBuyPackage}
+          onBuyGemini={handleBuyGeminiOrder}
           onOpenWallet={() => goToTab("wallet")}
           onOpenOrders={() => goToTab("orders")}
         />
@@ -450,9 +580,11 @@ export default function App() {
 
               <OrderHistory
                 orders={orders}
-                onRefresh={() => syncAccount({ manual: true })}
+                onRefresh={handleManualOrdersRefresh}
                 refreshing={refreshingAccount}
                 lastSyncedAt={lastSyncedAt}
+                onCancelGeminiOrder={handleCancelGeminiOrder}
+                cancellingOrderId={cancellingOrderId}
               />
             </>
           )}

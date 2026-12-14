@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, Clock, Copy, RefreshCw, Search, X } from "lucide-react";
+import { AlertTriangle, Check, Clock, Copy, Loader2, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { formatEtb, copyText } from "../utils/telegram.js";
 
 const isOpenStatus = (status) => status === "Pending Fulfillment" || status === "Processing";
@@ -51,7 +51,53 @@ function getTrackingSteps(order) {
   ];
 }
 
+const GEMINI_STATUS_LABELS = {
+  submitting: { label: "Submitting", tone: "wait" },
+  submission_outcome_unknown: { label: "Confirming…", tone: "wait" },
+  rate_limited: { label: "Retrying…", tone: "wait" },
+  pending: { label: "Pending", tone: "wait" },
+  queued: { label: "In Queue", tone: "info" },
+  processing: { label: "Activating", tone: "info" },
+  running: { label: "Activating", tone: "info" },
+  success: { label: "Activated", tone: "good" },
+  failed: { label: "Failed · Refunded", tone: "bad" },
+  cancelled: { label: "Cancelled · Refunded", tone: "bad" }
+};
+
+function formatEta(g) {
+  if (!g) return null;
+  const min = g.eta_min_minutes;
+  const max = g.eta_max_minutes;
+  if (min !== null && min !== undefined && max !== null && max !== undefined) {
+    return min === max ? `~${min} min` : `${min}–${max} min`;
+  }
+  if (min !== null && min !== undefined) return `~${min} min`;
+  if (max !== null && max !== undefined) return `up to ${max} min`;
+  return null;
+}
+
 function getTrackingCaption(order) {
+  if (order.gemini) {
+    const gs = order.gemini.status;
+    if (gs === "pending") {
+      return "Queued for automated Gemini Pro activation. You can still cancel while status is pending.";
+    }
+    if (gs === "queued" || gs === "processing" || gs === "running") {
+      return "Automated activation is currently running on your Google account.";
+    }
+    if (gs === "submission_outcome_unknown" || gs === "rate_limited" || gs === "submitting") {
+      return "Confirming task submission safely with the activation server (auto-syncing).";
+    }
+    if (gs === "success") {
+      return "Gemini Pro 3 Months is active on your Google account. Credentials have been permanently deleted.";
+    }
+    if (gs === "failed") {
+      return order.gemini.error_message || `Activation failed — ${formatEtb(order.priceEtb)} was refunded to your wallet.`;
+    }
+    if (gs === "cancelled") {
+      return `Activation cancelled — ${formatEtb(order.priceEtb)} was refunded to your wallet.`;
+    }
+  }
   if (order.status === "Pending Fulfillment") {
     return "Order received — waiting in queue for admin fulfillment.";
   }
@@ -69,7 +115,14 @@ function getTrackingCaption(order) {
   return "";
 }
 
-export default function OrderHistory({ orders, onRefresh, refreshing = false, lastSyncedAt = null }) {
+export default function OrderHistory({
+  orders,
+  onRefresh,
+  refreshing = false,
+  lastSyncedAt = null,
+  onCancelGeminiOrder = null,
+  cancellingOrderId = null
+}) {
   const [copiedKey, setCopiedKey] = useState(null);
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
@@ -227,6 +280,83 @@ export default function OrderHistory({ orders, onRefresh, refreshing = false, la
                   {caption && <p className="track-caption">{caption}</p>}
                 </div>
 
+                {order.gemini && (
+                  <div className="gemini-live-box" data-testid={`gemini-order-${order.id}`}>
+                    <div className="gemini-live-head">
+                      <span className="gemini-live-title">
+                        <Sparkles size={13} aria-hidden="true" />
+                        <span>Gemini Automated Queue</span>
+                      </span>
+                      <span
+                        className={`tag ${
+                          (GEMINI_STATUS_LABELS[order.gemini.status] || { tone: "wait" }).tone
+                        }`}
+                        data-testid="gemini-order-status"
+                      >
+                        {(GEMINI_STATUS_LABELS[order.gemini.status] || { label: order.gemini.status }).label}
+                      </span>
+                    </div>
+
+                    {(order.gemini.queue_position !== null && order.gemini.queue_position !== undefined) ||
+                    formatEta(order.gemini) ||
+                    order.gemini.task_id ? (
+                      <div className="gemini-live-metrics">
+                        {order.gemini.queue_position !== null &&
+                          order.gemini.queue_position !== undefined && (
+                            <div className="gemini-metric" data-testid="gemini-queue-pos">
+                              <span>Queue position</span>
+                              <strong>
+                                #{order.gemini.queue_position}
+                                {order.gemini.queue_total ? ` of ${order.gemini.queue_total}` : ""}
+                              </strong>
+                            </div>
+                          )}
+                        {formatEta(order.gemini) && (
+                          <div className="gemini-metric" data-testid="gemini-eta">
+                            <span>Estimated wait</span>
+                            <strong>{formatEta(order.gemini)}</strong>
+                          </div>
+                        )}
+                        {order.gemini.task_id && (
+                          <div className="gemini-metric">
+                            <span>Task ID</span>
+                            <strong className="mono-text">{order.gemini.task_id}</strong>
+                          </div>
+                        )}
+                      </div>
+                    ) : null}
+
+                    {order.gemini.status === "failed" && order.gemini.error_message && (
+                      <div className="gemini-err-banner" role="alert">
+                        <AlertTriangle size={14} aria-hidden="true" />
+                        <span>{order.gemini.error_message}</span>
+                      </div>
+                    )}
+
+                    {order.gemini.status === "pending" && onCancelGeminiOrder && (
+                      <div className="gemini-cancel-row">
+                        <button
+                          type="button"
+                          className="gemini-cancel-btn"
+                          disabled={cancellingOrderId === order.id}
+                          onClick={() => onCancelGeminiOrder(order.id)}
+                          data-testid="gemini-cancel-btn"
+                        >
+                          {cancellingOrderId === order.id ? (
+                            <>
+                              <Loader2 size={13} className="spin" aria-hidden="true" />
+                              <span>Cancelling…</span>
+                            </>
+                          ) : (
+                            <span>Cancel Order</span>
+                          )}
+                        </button>
+                        <small>Full ETB refund while status is pending</small>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {order.voucherCode && (
                   <div className="voucher">
                     <code>{order.voucherCode}</code>
@@ -240,9 +370,9 @@ export default function OrderHistory({ orders, onRefresh, refreshing = false, la
                   </div>
                 )}
 
-                {order.note && (
+                {order.note && !(order.gemini && order.gemini.status === "failed") && (
                   <p className="order-note">
-                    <strong>Admin update:</strong> {order.note}
+                    <strong>{order.gemini ? "Status update:" : "Admin update:"}</strong> {order.note}
                   </p>
                 )}
 

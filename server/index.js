@@ -5,6 +5,7 @@ import dotenv from "dotenv";
 import { metric } from "@vercel/functions";
 import { loadDb, mutateDb } from "./db.js";
 import { lookupAccount } from "./lookup.js";
+import { registerGeminiRoutes, sanitizeOrder } from "./gemini.js";
 
 dotenv.config();
 
@@ -116,7 +117,10 @@ function upsertUser(db, tgUser) {
 }
 
 const getUserOrders = (db, telegramId) =>
-  db.orders.filter((o) => String(o.telegramId) === String(telegramId)).sort(newestFirst);
+  db.orders
+    .filter((o) => String(o.telegramId) === String(telegramId))
+    .map(sanitizeOrder)
+    .sort(newestFirst);
 
 const getUserDeposits = (db, telegramId) =>
   db.deposits.filter((d) => String(d.telegramId) === String(telegramId)).sort(newestFirst);
@@ -280,6 +284,14 @@ app.post(
       const product = db.products.find((p) => p.id === productId);
       if (!product) {
         return { save: false, status: 404, error: "Product not found." };
+      }
+
+      if (product.productType === "gemini-3m") {
+        return {
+          save: false,
+          status: 400,
+          error: "Gemini Pro 3 Months orders must be submitted through /api/gemini/submit with Google activation credentials."
+        };
       }
 
       if ((product.stock ?? 0) <= 0) {
@@ -453,13 +465,18 @@ app.get(
 /* Admin                                                               */
 /* ------------------------------------------------------------------ */
 
-function requireAdmin(req, res, next) {
+function isAdminRequest(req) {
   const header = req.get("authorization") || "";
   const given = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!given) return false;
   // Hash both sides so the comparison is constant-time and length-safe.
   const a = crypto.createHash("sha256").update(given).digest();
   const b = crypto.createHash("sha256").update(ADMIN_TOKEN).digest();
-  if (!crypto.timingSafeEqual(a, b)) {
+  return crypto.timingSafeEqual(a, b);
+}
+
+function requireAdmin(req, res, next) {
+  if (!isAdminRequest(req)) {
     return res.status(401).json({ error: "Admin token required." });
   }
   next();
@@ -508,7 +525,7 @@ function buildAdminDeposits(db) {
 }
 
 function buildAdminOrders(db) {
-  return db.orders.map((o) => ({ ...o, ...buyerMeta(db, o) })).sort(newestFirst);
+  return db.orders.map((o) => ({ ...sanitizeOrder(o), ...buyerMeta(db, o) })).sort(newestFirst);
 }
 
 function buildAdminUsers(db) {
@@ -677,6 +694,7 @@ function normalizeProductPayload(body, existing = null) {
     data: {
       name,
       category,
+      productType: body.productType ?? existing?.productType ?? null,
       badge: String(body.badge ?? existing?.badge ?? (deliveryType === "Instant Code" ? "Instant" : "Top-Up")).trim(),
       deliveryType,
       requiresId,
@@ -877,7 +895,7 @@ app.post(
       return res.status(result.status).json({ error: result.error });
     }
     metric("orders.status_changed", 1, { status: "processing" });
-    return res.json({ order: result.order });
+    return res.json({ order: sanitizeOrder(result.order) });
   })
 );
 
@@ -907,7 +925,7 @@ app.post(
       return res.status(result.status).json({ error: result.error });
     }
     metric("orders.status_changed", 1, { status: "delivered" });
-    return res.json({ order: result.order });
+    return res.json({ order: sanitizeOrder(result.order) });
   })
 );
 
@@ -945,7 +963,7 @@ app.post(
       return res.status(result.status).json({ error: result.error });
     }
     metric("orders.status_changed", 1, { status: "refunded" });
-    return res.json({ order: result.order, walletBalance: result.walletBalance });
+    return res.json({ order: sanitizeOrder(result.order), walletBalance: result.walletBalance });
   })
 );
 
@@ -957,6 +975,15 @@ app.get(
     res.json({ users: buildAdminUsers(db) });
   })
 );
+
+registerGeminiRoutes(app, {
+  wrap,
+  requireAdmin,
+  isAdminRequest,
+  resolveRequestTelegramUser,
+  upsertUser,
+  hasBotToken: () => Boolean(BOT_TOKEN)
+});
 
 app.use((err, _req, res, _next) => {
   console.error("API error:", err);

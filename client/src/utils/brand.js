@@ -8,6 +8,7 @@ const BRAND = {
   "psn-10": { mark: "PS", badge: "PSN", bg: "#2b4a7a", fg: "#fbf8f1" },
   "steam-10": { mark: "ST", badge: "STEAM", bg: "#1c1a16", fg: "#f3ede2" },
   "canva-pro": { mark: "Cv", badge: "CANVA", bg: "#3a8584", fg: "#fbf8f1" },
+  "gemini-pro-3m": { mark: "Gm", badge: "GEMINI", bg: "#1d4ed8", fg: "#ffffff" },
   "chatgpt-plus": { mark: "GP", badge: "CHATGPT", bg: "#7b8f5a", fg: "#1c1a16" },
   "netflix-4k": { mark: "N", badge: "NETFLIX", bg: "#6e1d1d", fg: "#fbf8f1" }
 };
@@ -60,7 +61,7 @@ export const HERO_SLIDES = [
 ];
 
 // Packages pinned to the "Popular" shelf (matched by package id).
-const POPULAR_PACKAGE_IDS = ["pubg-325", "ff-310", "xbox-1m", "gpt-1m", "nf-1m"];
+const POPULAR_PACKAGE_IDS = ["gemini-3m-plan", "pubg-325", "ff-310", "xbox-1m", "gpt-1m", "nf-1m"];
 const BUDGET_LIMIT_ETB = 600;
 
 export function buildShelves(products) {

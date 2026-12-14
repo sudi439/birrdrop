@@ -6,14 +6,18 @@ import {
   Check,
   ChevronDown,
   Eye,
+  EyeOff,
+  KeyRound,
   Loader2,
+  Lock,
   Moon,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Star,
   Sun
 } from "lucide-react";
-import { lookupAccount } from "../utils/api.js";
+import { fetchGeminiAvailability, lookupAccount } from "../utils/api.js";
 import { brandFor } from "../utils/brand.js";
 import { getProductDetails } from "../utils/productDetails.js";
 import { formatEtb } from "../utils/telegram.js";
@@ -62,6 +66,7 @@ export default function ProductDetailPage({
   pendingDepositsCount = 0,
   onBack,
   onBuy,
+  onBuyGemini,
   onOpenWallet,
   onOpenOrders
 }) {
@@ -85,6 +90,19 @@ export default function ProductDetailPage({
   });
   const [notifOpen, setNotifOpen] = useState(false);
 
+  // Gemini 3 Months automated activation state
+  const isGemini = product.productType === "gemini-3m" || product.id === "gemini-pro-3m";
+  const [geminiAvail, setGeminiAvail] = useState(null);
+  const [checkingGeminiAvail, setCheckingGeminiAvail] = useState(false);
+  const [geminiEmail, setGeminiEmail] = useState("");
+  const [geminiPassword, setGeminiPassword] = useState("");
+  const [showGeminiPassword, setShowGeminiPassword] = useState(false);
+  const [verificationMethod, setVerificationMethod] = useState("authenticator");
+  const [secretKey, setSecretKey] = useState("");
+  const [backupCode1, setBackupCode1] = useState("");
+  const [backupCode2, setBackupCode2] = useState("");
+  const geminiFormRef = useRef(null);
+
   const brand = useMemo(() => brandFor(product), [product]);
   const details = useMemo(() => getProductDetails(product), [product]);
 
@@ -93,23 +111,85 @@ export default function ProductDetailPage({
       product.packages.find((p) => p.id === initialPackageId)?.id || product.packages[0]?.id || ""
     );
     setImgFailed(false);
+    setLocalError("");
     window.scrollTo({ top: 0 });
   }, [product, initialPackageId]);
+
+  useEffect(() => {
+    if (!isGemini) {
+      setGeminiAvail(null);
+      return undefined;
+    }
+    let cancelled = false;
+    setCheckingGeminiAvail(true);
+    fetchGeminiAvailability()
+      .then((res) => {
+        if (!cancelled) setGeminiAvail(res);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setGeminiAvail({
+            available: false,
+            maintenance: false,
+            remainingUses: 0,
+            reason: "Could not verify automated activation availability right now."
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingGeminiAvail(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isGemini, product.id]);
 
   const selectedPkg =
     product.packages.find((pkg) => pkg.id === selectedPkgId) || product.packages[0];
   const stock = product.stock ?? 0;
-  const outOfStock = stock <= 0;
-  const lowStock = stock > 0 && stock <= 5;
-  const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
+  const geminiUnavailable = isGemini && Boolean(geminiAvail && !geminiAvail.available);
+  const outOfStock = stock <= 0 || geminiUnavailable;
+  const lowStock = !outOfStock && stock > 0 && stock <= 5;
+  const needsId = !isGemini && Boolean(product.requiresId ?? product.inputType !== "none");
   const isInstant = product.deliveryType === "Instant Code";
   const priceEtb = selectedPkg?.priceEtb || 0;
   const insufficient = selectedPkg ? walletBalance < priceEtb : false;
   const isVerified =
+    isGemini ||
     !needsId ||
     Boolean(verifiedAccount && verifiedAccount.accountId === targetAccount.trim());
   const isDark = theme === "dark";
   const totalAlerts = activeOrdersCount + pendingDepositsCount;
+
+  const geminiValidation = useMemo(() => {
+    if (!isGemini) return { valid: true, error: "" };
+    const cleanEmail = geminiEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      return { valid: false, error: "Enter a valid Google email address." };
+    }
+    if (geminiPassword.length < 4) {
+      return { valid: false, error: "Enter your Google account password." };
+    }
+    if (verificationMethod === "authenticator") {
+      const cleanKey = secretKey.replace(/[\s-]+/g, "").toUpperCase();
+      if (cleanKey.length < 16 || !/^[A-Z2-7]+=*$/.test(cleanKey)) {
+        return {
+          valid: false,
+          error: "Authenticator Secret Key must be a valid Base32 key (16+ A–Z / 2–7 chars)."
+        };
+      }
+      return { valid: true, error: "" };
+    }
+    const c1 = backupCode1.replace(/[\s-]+/g, "");
+    const c2 = backupCode2.replace(/[\s-]+/g, "");
+    if (!/^\d{8}$/.test(c1) || !/^\d{8}$/.test(c2)) {
+      return { valid: false, error: "Both backup codes must be exact 8-digit numbers." };
+    }
+    if (c1 === c2) {
+      return { valid: false, error: "Backup Code 1 and Backup Code 2 must be distinct." };
+    }
+    return { valid: true, error: "" };
+  }, [isGemini, geminiEmail, geminiPassword, verificationMethod, secretKey, backupCode1, backupCode2]);
 
   const runLookup = useCallback(
     async (value) => {
@@ -172,6 +252,41 @@ export default function ProductDetailPage({
 
     if (!selectedPkg || outOfStock) return;
 
+    if (isGemini) {
+      if (checkingGeminiAvail) return;
+      if (geminiAvail && !geminiAvail.available) {
+        setLocalError(geminiAvail.reason || "Gemini automated activation is temporarily unavailable.");
+        return;
+      }
+      if (!geminiValidation.valid) {
+        setLocalError(geminiValidation.error);
+        geminiFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+      if (insufficient) {
+        onOpenWallet();
+        return;
+      }
+      try {
+        await onBuyGemini({
+          productId: product.id,
+          packageId: selectedPkg.id,
+          email: geminiEmail.trim().toLowerCase(),
+          password: geminiPassword,
+          verification_method: verificationMethod,
+          ...(verificationMethod === "authenticator"
+            ? { secret_key: secretKey.replace(/[\s-]+/g, "").toUpperCase() }
+            : {
+                backup_code_1: backupCode1.replace(/[\s-]+/g, ""),
+                backup_code_2: backupCode2.replace(/[\s-]+/g, "")
+              })
+        });
+      } catch (err) {
+        setLocalError(err.message);
+      }
+      return;
+    }
+
     if (needsId && !targetAccount.trim()) {
       setLocalError(`Please enter your ${product.inputLabel || "Account ID"} first.`);
       idInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -206,19 +321,28 @@ export default function ProductDetailPage({
   const shortInputLabel =
     product.inputType === "email" ? "Email" : "Player ID";
 
-  const stickyBtnLabel = outOfStock
-    ? "Out of Stock"
-    : submitting
-    ? "Processing…"
-    : needsId && verifying
-    ? "Verifying…"
-    : needsId && !isVerified
-    ? `Verify ${shortInputLabel} to buy`
-    : insufficient
-    ? "Top up wallet"
-    : "Buy now";
+  const stickyBtnLabel =
+    isGemini && geminiAvail?.maintenance
+      ? "Under Maintenance"
+      : outOfStock
+      ? "Out of Stock"
+      : isGemini && checkingGeminiAvail
+      ? "Checking stock…"
+      : submitting
+      ? "Processing…"
+      : needsId && verifying
+      ? "Verifying…"
+      : needsId && !isVerified
+      ? `Verify ${shortInputLabel} to buy`
+      : insufficient
+      ? "Top up wallet"
+      : "Buy now";
 
-  const stickyDisabled = outOfStock || submitting || (needsId && verifying);
+  const stickyDisabled =
+    outOfStock ||
+    submitting ||
+    (isGemini && checkingGeminiAvail) ||
+    (needsId && verifying);
 
   return (
     <div className="pdp-page" data-testid="product-detail-page">
@@ -410,7 +534,199 @@ export default function ProductDetailPage({
             })}
           </div>
 
-          {!needsId ? (
+          {isGemini ? (
+            <div className="gemini-form" ref={geminiFormRef} data-testid="gemini-checkout-form">
+              <div className="gemini-avail-row">
+                {checkingGeminiAvail ? (
+                  <div className="verify-status loading" role="status">
+                    <Loader2 size={14} className="spin" />
+                    <span>Checking live Gemini activation availability…</span>
+                  </div>
+                ) : geminiAvail?.available ? (
+                  <div className="gemini-avail-pill ok" data-testid="gemini-avail-ok">
+                    <Sparkles size={14} aria-hidden="true" />
+                    <span>
+                      Automated activation online ·{" "}
+                      <strong>
+                        {geminiAvail.remainingUses} {geminiAvail.remainingUses === 1 ? "slot" : "slots"} ready
+                      </strong>
+                    </span>
+                  </div>
+                ) : geminiAvail ? (
+                  <p className="note warn" data-testid="gemini-avail-blocked">
+                    <strong>{geminiAvail.maintenance ? "Service Maintenance:" : "Currently Unavailable:"}</strong>{" "}
+                    {geminiAvail.reason || "Automated activation is temporarily paused."}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="field">
+                <label className="label" htmlFor="gemini-email">
+                  Google Email
+                </label>
+                <input
+                  id="gemini-email"
+                  type="email"
+                  autoComplete="off"
+                  className="input"
+                  disabled={outOfStock}
+                  placeholder="yourname@gmail.com"
+                  value={geminiEmail}
+                  onChange={(e) => {
+                    setGeminiEmail(e.target.value);
+                    setLocalError("");
+                  }}
+                />
+              </div>
+
+              <div className="field">
+                <label className="label" htmlFor="gemini-password">
+                  Google Password
+                </label>
+                <div className="gemini-pass-wrap">
+                  <input
+                    id="gemini-password"
+                    type={showGeminiPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    className="input"
+                    disabled={outOfStock}
+                    placeholder="Enter Google account password"
+                    value={geminiPassword}
+                    onChange={(e) => {
+                      setGeminiPassword(e.target.value);
+                      setLocalError("");
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="gemini-pass-toggle"
+                    onClick={() => setShowGeminiPassword((v) => !v)}
+                    aria-label={showGeminiPassword ? "Hide password" : "Show password"}
+                  >
+                    {showGeminiPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="field">
+                <span className="label">2FA Verification Method</span>
+                <div className="gemini-2fa-tabs" role="radiogroup" aria-label="2FA method">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={verificationMethod === "authenticator"}
+                    disabled={outOfStock}
+                    className={`gemini-2fa-tab ${verificationMethod === "authenticator" ? "on" : ""}`}
+                    onClick={() => {
+                      setVerificationMethod("authenticator");
+                      setLocalError("");
+                    }}
+                    data-testid="gemini-2fa-authenticator"
+                  >
+                    <KeyRound size={14} aria-hidden="true" />
+                    <span>Authenticator Key</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={verificationMethod === "backup_code"}
+                    disabled={outOfStock}
+                    className={`gemini-2fa-tab ${verificationMethod === "backup_code" ? "on" : ""}`}
+                    onClick={() => {
+                      setVerificationMethod("backup_code");
+                      setLocalError("");
+                    }}
+                    data-testid="gemini-2fa-backup"
+                  >
+                    <Lock size={14} aria-hidden="true" />
+                    <span>2 Backup Codes</span>
+                  </button>
+                </div>
+              </div>
+
+              {verificationMethod === "authenticator" ? (
+                <div className="field">
+                  <label className="label" htmlFor="gemini-secret-key">
+                    Authenticator Base32 Secret Key
+                  </label>
+                  <input
+                    id="gemini-secret-key"
+                    type="text"
+                    autoComplete="off"
+                    spellCheck="false"
+                    className="input mono-input"
+                    disabled={outOfStock}
+                    placeholder="e.g. JBSWY3DPEHPK3PXP"
+                    value={secretKey}
+                    onChange={(e) => {
+                      setSecretKey(e.target.value);
+                      setLocalError("");
+                    }}
+                  />
+                  <small className="gemini-hint">
+                    From Google Security → 2-Step Verification → Authenticator → &ldquo;Can&rsquo;t scan it?&rdquo;
+                  </small>
+                </div>
+              ) : (
+                <div className="gemini-backup-grid">
+                  <div className="field">
+                    <label className="label" htmlFor="gemini-backup-1">
+                      Backup Code 1 (8 digits)
+                    </label>
+                    <input
+                      id="gemini-backup-1"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={10}
+                      className="input mono-input"
+                      disabled={outOfStock}
+                      placeholder="12345678"
+                      value={backupCode1}
+                      onChange={(e) => {
+                        setBackupCode1(e.target.value.replace(/[^\d\s-]/g, ""));
+                        setLocalError("");
+                      }}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="label" htmlFor="gemini-backup-2">
+                      Backup Code 2 (8 digits)
+                    </label>
+                    <input
+                      id="gemini-backup-2"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={10}
+                      className="input mono-input"
+                      disabled={outOfStock}
+                      placeholder="87654321"
+                      value={backupCode2}
+                      onChange={(e) => {
+                        setBackupCode2(e.target.value.replace(/[^\d\s-]/g, ""));
+                        setLocalError("");
+                      }}
+                    />
+                  </div>
+                  {backupCode1.replace(/\D/g, "").length === 8 &&
+                    backupCode2.replace(/\D/g, "").length === 8 &&
+                    backupCode1.replace(/\D/g, "") === backupCode2.replace(/\D/g, "") && (
+                      <p className="note warn gemini-backup-err">
+                        Both 8-digit backup codes must be different.
+                      </p>
+                    )}
+                </div>
+              )}
+
+              <p className="gemini-security-note">
+                <ShieldCheck size={14} aria-hidden="true" />
+                <span>
+                  Credentials are encrypted in transit and permanently deleted immediately once activation finishes or fails.
+                </span>
+              </p>
+            </div>
+          ) : !needsId ? (
             <p className="note ok pdp-instant-note">
               <strong>Instant digital delivery.</strong> Your redeem code appears in your Orders tab right after checkout.
             </p>
@@ -533,16 +849,27 @@ export default function ProductDetailPage({
               <div className="pdp-acc-body">
                 <ul className="pdp-bullets">
                   <li>
-                    <strong>{isInstant ? "Automated instant delivery:" : "Fast verified fulfillment:"}</strong>{" "}
-                    {isInstant
+                    <strong>
+                      {isGemini
+                        ? "Automated Google activation:"
+                        : isInstant
+                        ? "Automated instant delivery:"
+                        : "Fast verified fulfillment:"}
+                    </strong>{" "}
+                    {isGemini
+                      ? "Your order enters our automated reseller activation queue immediately with live queue position and ETA tracking right in your Orders tab."
+                      : isInstant
                       ? "Digital gift cards and game pass codes are generated automatically and appear in your Orders tab within seconds of checkout."
                       : "Once you verify your Player ID or email and confirm checkout, our team processes your top-up or activation in 5–20 minutes."}
                   </li>
                   <li>
-                    <strong>Live order tracking:</strong> Follow every stage (<em>Placed → Processing → Delivered</em>) along with any admin delivery notes directly in the <strong>Orders</strong> tab.
+                    <strong>Live order tracking:</strong> Follow every stage (<em>Placed → Processing → Delivered</em>) along with any delivery updates directly in the <strong>Orders</strong> tab.
                   </li>
                   <li>
-                    <strong>Safe &amp; password-free:</strong> BirrDrop never asks for your game or bank password. Only your verified Player ID or account email is needed.
+                    <strong>{isGemini ? "Automatic credential cleanup:" : "Safe & password-free:"}</strong>{" "}
+                    {isGemini
+                      ? "Your Google password and 2FA codes are only used for activation and are permanently purged the instant activation succeeds, fails, or is cancelled. If activation fails, your ETB payment is refunded automatically."
+                      : "BirrDrop never asks for your game or bank password. Only your verified Player ID or account email is needed."}
                   </li>
                 </ul>
               </div>

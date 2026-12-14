@@ -45,6 +45,25 @@ async function call(path, options = {}) {
   return data;
 }
 
+async function callRoot(path, options = {}) {
+  const res = await fetch(`/api${path}`, {
+    cache: "no-store",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${getToken()}`,
+      ...(options.headers || {})
+    }
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
 const post = (path, body) => call(path, { method: "POST", body: JSON.stringify(body || {}) });
 const put = (path, body) => call(path, { method: "PUT", body: JSON.stringify(body || {}) });
 const del = (path) => call(path, { method: "DELETE" });
@@ -64,5 +83,10 @@ export const adminApi = {
   processOrder: (id, note) => post(`/orders/${encodeURIComponent(id)}/process`, { note }),
   fulfillOrder: (id, note, voucherCode = "") =>
     post(`/orders/${encodeURIComponent(id)}/fulfill`, { note, voucherCode }),
-  refundOrder: (id, note) => post(`/orders/${encodeURIComponent(id)}/refund`, { note })
+  refundOrder: (id, note) => post(`/orders/${encodeURIComponent(id)}/refund`, { note }),
+  geminiManage: (refresh = true) => callRoot(`/gemini/cdk-manage?refresh=${refresh ? "true" : "false"}`),
+  geminiAction: (payload) =>
+    callRoot("/gemini/cdk-manage", { method: "POST", body: JSON.stringify(payload || {}) }),
+  geminiSyncAll: () =>
+    callRoot("/gemini/sync", { method: "POST", body: JSON.stringify({ all: true }) })
 };

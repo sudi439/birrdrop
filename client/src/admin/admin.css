@@ -551,3 +551,177 @@
     border-bottom: 1px solid var(--line);
   }
 }
+
+/* Gemini Reseller Stock & CDK Tools */
+
+.adm-gemini {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.adm-gemini-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.adm-gemini-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.adm-gemini-head h2 svg {
+  color: var(--gold);
+}
+
+.adm-gemini-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.adm-gemini-actions .btn-small,
+.adm-table .btn-small {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.adm-gemini-alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  font-size: 13.5px;
+}
+
+.adm-gemini-alert.warn {
+  background: rgba(255, 179, 0, 0.14);
+  border: 1px solid rgba(255, 179, 0, 0.4);
+  color: var(--ink);
+}
+
+.adm-gemini-alert.warn svg {
+  color: var(--gold);
+  flex-shrink: 0;
+}
+
+.adm-gemini-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+}
+
+.adm-kpi {
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.adm-kpi span {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.adm-kpi b {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.adm-kpi.hot b {
+  color: var(--accent);
+}
+
+.adm-kpi.good b,
+.txt-good {
+  color: var(--green);
+}
+
+.txt-warn {
+  color: var(--gold);
+}
+
+.adm-gemini-card {
+  padding: 15px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.adm-gemini-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.adm-gemini-card-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.adm-gemini-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+  gap: 12px;
+}
+
+.adm-gemini-tools .field {
+  margin-bottom: 2px;
+}
+
+.adm-gemini-tools select.input {
+  color: var(--ink);
+  background: var(--paper);
+  color-scheme: dark;
+}
+
+.adm-gemini-tools select.input option {
+  background: var(--card);
+  color: var(--ink);
+}
+
+.adm-textarea {
+  resize: vertical;
+  min-height: 72px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.adm-split-mode {
+  display: flex;
+  gap: 6px;
+}
+
+.adm-tool-btn {
+  margin-top: auto;
+  justify-content: center;
+  padding: 9px 14px;
+}
