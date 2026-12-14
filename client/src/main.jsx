@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App.jsx";
 import Admin from "./admin/Admin.jsx";
+import { TelegramProvider } from "./context/TelegramContext.jsx";
 import "./styles/app.css";
 
 const wantsAdmin = () => window.location.hash.startsWith("#/admin");
@@ -15,7 +16,13 @@ function Root() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  return admin ? <Admin /> : <App />;
+  return admin ? (
+    <Admin />
+  ) : (
+    <TelegramProvider>
+      <App />
+    </TelegramProvider>
+  );
 }
 
 createRoot(document.getElementById("root")).render(

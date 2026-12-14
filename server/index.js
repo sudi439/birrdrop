@@ -121,6 +121,44 @@ const getUserOrders = (db, telegramId) =>
 const getUserDeposits = (db, telegramId) =>
   db.deposits.filter((d) => String(d.telegramId) === String(telegramId)).sort(newestFirst);
 
+function parseUnverifiedInitDataUser(initData) {
+  if (!initData) return null;
+  try {
+    const params = new URLSearchParams(initData);
+    const raw = params.get("user");
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && parsed.id !== undefined ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveRequestTelegramUser(req, bodyUser = null, fallbackTelegramId = null) {
+  const initData = String(req.body?.initData || req.get("x-telegram-init-data") || "").trim();
+
+  if (BOT_TOKEN) {
+    if (!initData) {
+      return { error: "Telegram initData is required when BOT_TOKEN is configured.", status: 401 };
+    }
+    const verification = verifyTelegramInitData(initData, BOT_TOKEN);
+    if (!verification.valid || !verification.user) {
+      return { error: "Invalid Telegram initData signature.", status: 401 };
+    }
+    return { user: verification.user, verified: true };
+  }
+
+  const fromInitData = parseUnverifiedInitDataUser(initData);
+  const candidate =
+    (bodyUser && bodyUser.id !== undefined && bodyUser) ||
+    fromInitData ||
+    (fallbackTelegramId
+      ? { id: String(fallbackTelegramId), first_name: "Buyer", last_name: "", username: "" }
+      : { id: 1001, first_name: "Sudais", last_name: "", username: "sudais_et" });
+
+  return { user: candidate, verified: false };
+}
+
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
@@ -132,24 +170,11 @@ app.get("/api/health", (_req, res) => {
 app.post(
   "/api/auth/telegram",
   wrap(async (req, res) => {
-    const { initData = "", user: clientUser } = req.body || {};
-
-    let resolvedUser = clientUser || {
-      id: 1001,
-      first_name: "Sudais",
-      username: "sudais_et"
-    };
-
-    if (BOT_TOKEN) {
-      if (!initData) {
-        return res.status(401).json({ error: "Telegram initData is required when BOT_TOKEN is configured." });
-      }
-      const verification = verifyTelegramInitData(initData, BOT_TOKEN);
-      if (!verification.valid || !verification.user) {
-        return res.status(401).json({ error: "Invalid Telegram initData signature." });
-      }
-      resolvedUser = verification.user;
+    const auth = resolveRequestTelegramUser(req, req.body?.user);
+    if (auth.error) {
+      return res.status(auth.status).json({ error: auth.error });
     }
+    const resolvedUser = auth.user;
 
     let db = await loadDb();
     const telegramId = String(resolvedUser.id);
@@ -232,14 +257,22 @@ app.post(
   "/api/orders",
   wrap(async (req, res) => {
     const startedAt = performance.now();
-    const { telegramId, productId, packageId, targetAccount = "", verifiedNickname = "" } = req.body || {};
-    if (!telegramId || !productId || !packageId) {
+    const { telegramId: bodyTelegramId, user: bodyUser, productId, packageId, targetAccount = "", verifiedNickname = "" } = req.body || {};
+    const auth = resolveRequestTelegramUser(req, bodyUser, bodyTelegramId);
+    if (auth.error) {
+      return res.status(auth.status).json({ error: auth.error });
+    }
+    const resolvedTelegramId = BOT_TOKEN ? String(auth.user.id) : String(bodyTelegramId || auth.user?.id || "");
+    if (!resolvedTelegramId || !productId || !packageId) {
       metric("orders.created", 1, { outcome: "rejected" });
       return res.status(400).json({ error: "telegramId, productId, and packageId are required." });
     }
 
     const result = await mutateDb((db) => {
-      const user = db.users.find((u) => String(u.telegramId) === String(telegramId));
+      let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
+      if (!user && (bodyUser || auth.verified)) {
+        user = upsertUser(db, { ...(bodyUser || {}), ...(auth.verified ? auth.user : {}), id: resolvedTelegramId }).user;
+      }
       if (!user) {
         return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
       }
@@ -278,9 +311,12 @@ app.post(
       const isInstant = product.deliveryType === "Instant Code";
       const cleanNick = String(verifiedNickname || "").trim().slice(0, 80);
       const nowIso = new Date().toISOString();
+      const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
       const order = {
         id: `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`,
         telegramId: String(user.telegramId),
+        buyerName,
+        buyerUsername: user.username || "",
         productId: product.id,
         productName: product.name,
         category: product.category,
@@ -323,8 +359,14 @@ app.post(
 app.get(
   "/api/orders/:telegramId",
   wrap(async (req, res) => {
+    let targetId = String(req.params.telegramId);
+    if (BOT_TOKEN) {
+      const auth = resolveRequestTelegramUser(req);
+      if (auth.error) return res.status(auth.status).json({ error: auth.error });
+      targetId = String(auth.user.id);
+    }
     const db = await loadDb();
-    res.json({ orders: getUserOrders(db, req.params.telegramId) });
+    res.json({ orders: getUserOrders(db, targetId) });
   })
 );
 
@@ -332,12 +374,17 @@ app.post(
   "/api/deposits",
   wrap(async (req, res) => {
     const startedAt = performance.now();
-    const { telegramId, amount, method, referenceId } = req.body || {};
+    const { telegramId: bodyTelegramId, user: bodyUser, amount, method, referenceId } = req.body || {};
+    const auth = resolveRequestTelegramUser(req, bodyUser, bodyTelegramId);
+    if (auth.error) {
+      return res.status(auth.status).json({ error: auth.error });
+    }
+    const resolvedTelegramId = BOT_TOKEN ? String(auth.user.id) : String(bodyTelegramId || auth.user?.id || "");
     const numericAmount = Number(amount);
     const roundedAmount = Math.round(numericAmount);
     const cleanRef = String(referenceId || "").trim();
 
-    if (!telegramId) {
+    if (!resolvedTelegramId) {
       return res.status(400).json({ error: "telegramId is required." });
     }
     if (!Number.isFinite(numericAmount) || roundedAmount <= 0) {
@@ -351,14 +398,20 @@ app.post(
     }
 
     const result = await mutateDb((db) => {
-      const user = db.users.find((u) => String(u.telegramId) === String(telegramId));
+      let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
+      if (!user && (bodyUser || auth.verified)) {
+        user = upsertUser(db, { ...(bodyUser || {}), ...(auth.verified ? auth.user : {}), id: resolvedTelegramId }).user;
+      }
       if (!user) {
         return { save: false, status: 404, error: "User not found." };
       }
 
+      const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
       const deposit = {
         id: `DEP-${Date.now()}-${crypto.randomInt(100, 999)}`,
         telegramId: String(user.telegramId),
+        buyerName,
+        buyerUsername: user.username || "",
         amount: roundedAmount,
         method,
         referenceId: cleanRef,
@@ -385,8 +438,14 @@ app.post(
 app.get(
   "/api/deposits/:telegramId",
   wrap(async (req, res) => {
+    let targetId = String(req.params.telegramId);
+    if (BOT_TOKEN) {
+      const auth = resolveRequestTelegramUser(req);
+      if (auth.error) return res.status(auth.status).json({ error: auth.error });
+      targetId = String(auth.user.id);
+    }
     const db = await loadDb();
-    res.json({ deposits: getUserDeposits(db, req.params.telegramId) });
+    res.json({ deposits: getUserDeposits(db, targetId) });
   })
 );
 
@@ -406,11 +465,18 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-function userLabel(db, telegramId) {
-  const u = db.users.find((x) => String(x.telegramId) === String(telegramId));
-  if (!u) return `#${telegramId}`;
-  const name = [u.firstName, u.lastName].filter(Boolean).join(" ") || "Buyer";
-  return u.username ? `${name} (@${u.username})` : name;
+function buyerMeta(db, record) {
+  const telegramId = String(record.telegramId || "");
+  const u = db.users.find((x) => String(x.telegramId) === telegramId);
+  const buyerName =
+    (u && [u.firstName, u.lastName].filter(Boolean).join(" ")) ||
+    record.buyerName ||
+    "Buyer";
+  const buyerUsername = String(u?.username ?? record.buyerUsername ?? "").replace(/^@/, "");
+  const userLabel = buyerUsername
+    ? `${buyerName} (@${buyerUsername})`
+    : `${buyerName} (#${telegramId})`;
+  return { buyerName, buyerUsername, userLabel };
 }
 
 function buildSummary(db) {
@@ -435,14 +501,14 @@ function buildAdminDeposits(db) {
   return db.deposits
     .map((d) => ({
       ...d,
-      userLabel: userLabel(db, d.telegramId),
+      ...buyerMeta(db, d),
       duplicateRef: refCount.get(String(d.referenceId).trim().toLowerCase()) > 1
     }))
     .sort(newestFirst);
 }
 
 function buildAdminOrders(db) {
-  return db.orders.map((o) => ({ ...o, userLabel: userLabel(db, o.telegramId) })).sort(newestFirst);
+  return db.orders.map((o) => ({ ...o, ...buyerMeta(db, o) })).sort(newestFirst);
 }
 
 function buildAdminUsers(db) {

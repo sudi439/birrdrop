@@ -15,15 +15,18 @@ import {
   createOrder,
   fetchDeposits,
   fetchOrders,
-  fetchProducts
+  fetchProducts,
+  setTelegramInitData
 } from "./utils/api.js";
+import { useTelegram } from "./context/TelegramContext.jsx";
 import { buildShelves } from "./utils/brand.js";
-import { applyAppTheme, initTelegramApp } from "./utils/telegram.js";
+import { applyAppTheme } from "./utils/telegram.js";
 
 const DEFAULT_CATEGORIES = ["All", "Game Currencies", "Game Passes", "Subscriptions"];
 
 export default function App() {
-  const [tgUser, setTgUser] = useState({ id: 1001, first_name: "Sudais", username: "sudais_et" });
+  const telegram = useTelegram();
+  const [tgUser, setTgUser] = useState(() => telegram.user);
   const [walletBalance, setWalletBalance] = useState(0);
   const [activeTab, setActiveTab] = useState("store");
 
@@ -51,7 +54,6 @@ export default function App() {
   const [submittingDeposit, setSubmittingDeposit] = useState(false);
   const [refreshingAccount, setRefreshingAccount] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
-  const sessionRef = useRef(null);
   const syncSeqRef = useRef(0);
   const catalogRef = useRef(null);
 
@@ -63,49 +65,49 @@ export default function App() {
     window.__birrDropToastTimer = window.setTimeout(() => setToast(null), 3200);
   };
 
-  // Pull balance, orders and deposits from the server. Deposits are approved and
-  // orders fulfilled from the admin page, so the app re-syncs automatically.
-  const syncAccount = useCallback(async ({ manual = false } = {}) => {
-    const session = sessionRef.current;
-    if (!session) return;
+  // Pull balance, orders and deposits for the authenticated Telegram user.
+  const syncAccount = useCallback(
+    async ({ manual = false } = {}) => {
+      const seq = ++syncSeqRef.current;
+      if (manual) setRefreshingAccount(true);
+      setTelegramInitData(telegram.initData);
 
-    const seq = ++syncSeqRef.current;
-    if (manual) setRefreshingAccount(true);
-
-    try {
-      const authRes = await authTelegram({
-        initData: session.initData,
-        user: session.user
-      });
-      if (seq !== syncSeqRef.current) return;
-
-      const userObj = {
-        id: authRes.user.telegramId,
-        first_name: authRes.user.firstName,
-        last_name: authRes.user.lastName,
-        username: authRes.user.username,
-        photo_url: session.user?.photo_url || null
-      };
-      setTgUser(userObj);
-      setWalletBalance(authRes.user.walletBalance || 0);
-
-      if (Array.isArray(authRes.orders) && Array.isArray(authRes.deposits)) {
-        setOrders(authRes.orders);
-        setDeposits(authRes.deposits);
-      } else {
-        const [ordersRes, depositsRes] = await Promise.all([
-          fetchOrders(userObj.id),
-          fetchDeposits(userObj.id)
-        ]);
+      try {
+        const authRes = await authTelegram({
+          initData: telegram.initData,
+          user: telegram.user
+        });
         if (seq !== syncSeqRef.current) return;
-        setOrders(ordersRes.orders || []);
-        setDeposits(depositsRes.deposits || []);
+
+        const userObj = {
+          id: String(authRes.user.telegramId),
+          first_name: authRes.user.firstName,
+          last_name: authRes.user.lastName || "",
+          username: authRes.user.username || "",
+          photo_url: telegram.user?.photo_url || null
+        };
+        setTgUser(userObj);
+        setWalletBalance(authRes.user.walletBalance || 0);
+
+        if (Array.isArray(authRes.orders) && Array.isArray(authRes.deposits)) {
+          setOrders(authRes.orders);
+          setDeposits(authRes.deposits);
+        } else {
+          const [ordersRes, depositsRes] = await Promise.all([
+            fetchOrders(userObj.id),
+            fetchDeposits(userObj.id)
+          ]);
+          if (seq !== syncSeqRef.current) return;
+          setOrders(ordersRes.orders || []);
+          setDeposits(depositsRes.deposits || []);
+        }
+        setLastSyncedAt(new Date());
+      } finally {
+        if (manual) setRefreshingAccount(false);
       }
-      setLastSyncedAt(new Date());
-    } finally {
-      if (manual) setRefreshingAccount(false);
-    }
-  }, []);
+    },
+    [telegram]
+  );
 
   const hasActiveOrders = orders.some(
     (o) => o.status === "Pending Fulfillment" || o.status === "Processing"
@@ -114,9 +116,9 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
+    setTelegramInitData(telegram.initData);
 
     async function bootstrap() {
-      sessionRef.current = initTelegramApp();
       try {
         await syncAccount();
       } catch (err) {
@@ -129,7 +131,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [syncAccount]);
+  }, [syncAccount, telegram.initData]);
 
   useEffect(() => {
     const fastSync =
@@ -185,7 +187,8 @@ export default function App() {
     setSubmittingDeposit(true);
     try {
       const res = await createDeposit({
-        telegramId: tgUser.id,
+        telegramId: String(tgUser.id),
+        user: tgUser,
         amount,
         method,
         referenceId
@@ -203,7 +206,8 @@ export default function App() {
     setSubmittingOrder(true);
     try {
       const res = await createOrder({
-        telegramId: tgUser.id,
+        telegramId: String(tgUser.id),
+        user: tgUser,
         productId,
         packageId,
         targetAccount,
@@ -288,6 +292,24 @@ export default function App() {
       window.scrollTo({ top: 0 });
     }
   };
+
+  useEffect(() => {
+    const backBtn = telegram.isTelegram ? telegram.tg?.BackButton : null;
+    if (!backBtn) return undefined;
+
+    if (selectedProduct) {
+      const onNativeBack = () => closeProduct();
+      backBtn.show();
+      backBtn.onClick(onNativeBack);
+      return () => {
+        backBtn.offClick(onNativeBack);
+        backBtn.hide();
+      };
+    }
+
+    backBtn.hide();
+    return undefined;
+  }, [selectedProduct, telegram]);
 
   const goToTab = (tab) => {
     setSelectedProduct(null);
@@ -413,7 +435,12 @@ export default function App() {
               onSubmitDeposit={handleSubmitDeposit}
             />
           ) : activeTab === "account" ? (
-            <AccountTab user={tgUser} walletBalance={walletBalance} orders={orders} />
+            <AccountTab
+              user={tgUser}
+              walletBalance={walletBalance}
+              orders={orders}
+              isMockUser={telegram.isMockUser}
+            />
           ) : (
             <>
               <div className="page-head">

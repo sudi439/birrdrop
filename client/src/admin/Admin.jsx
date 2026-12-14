@@ -67,6 +67,20 @@ function Stat({ label, value, hot }) {
   );
 }
 
+function BuyerCell({ name, username, telegramId, fallback }) {
+  return (
+    <div className="adm-buyer">
+      <span className="strong">{name || fallback || "Buyer"}</span>
+      <span className="adm-buyer-handle">
+        {username ? `@${username}` : "No @username"}
+      </span>
+      <span className="adm-buyer-id">
+        ID: <code>{telegramId}</code>
+      </span>
+    </div>
+  );
+}
+
 const TAG = { pending: "wait", approved: "good", rejected: "bad" };
 const ORDER_TAG = {
   "Pending Fulfillment": "wait",
@@ -183,18 +197,18 @@ export default function Admin() {
   };
 
   const approve = (d) => {
-    if (!window.confirm(`Credit ${etb(d.amount)} to ${d.userLabel}?\nRef: ${d.referenceId} (${d.method})`)) return;
+    if (!window.confirm(`Credit ${etb(d.amount)} to ${d.userLabel} (ID: ${d.telegramId})?\nRef: ${d.referenceId} (${d.method})`)) return;
     act(d.id, () => adminApi.approveDeposit(d.id), "Deposit approved, wallet credited.");
   };
 
   const reject = (d) => {
-    if (!window.confirm(`Reject ${etb(d.amount)} from ${d.userLabel}?`)) return;
+    if (!window.confirm(`Reject ${etb(d.amount)} from ${d.userLabel} (ID: ${d.telegramId})?`)) return;
     act(d.id, () => adminApi.rejectDeposit(d.id), "Deposit rejected.");
   };
 
   const startProcessing = (o) => {
     const note = window.prompt(
-      `Start processing "${o.productName} – ${o.packageLabel}" for ${o.userLabel}.\nOptional progress note shown to the buyer:`,
+      `Start processing "${o.productName} – ${o.packageLabel}" for ${o.userLabel} (ID: ${o.telegramId}).\nOptional progress note shown to the buyer:`,
       ""
     );
     if (note === null) return;
@@ -202,13 +216,13 @@ export default function Admin() {
   };
 
   const fulfill = (o) => {
-    const note = window.prompt(`Mark "${o.productName} – ${o.packageLabel}" as delivered.\nOptional note for the buyer:`, "");
+    const note = window.prompt(`Mark "${o.productName} – ${o.packageLabel}" for ${o.userLabel} (ID: ${o.telegramId}) as delivered.\nOptional note for the buyer:`, "");
     if (note === null) return;
     act(o.id, () => adminApi.fulfillOrder(o.id, note), "Order marked as delivered.");
   };
 
   const refund = (o) => {
-    const note = window.prompt(`Refund ${etb(o.priceEtb)} to ${o.userLabel}.\nReason (shown to the buyer):`, "");
+    const note = window.prompt(`Refund ${etb(o.priceEtb)} to ${o.userLabel} (ID: ${o.telegramId}).\nReason (shown to the buyer):`, "");
     if (note === null) return;
     act(o.id, () => adminApi.refundOrder(o.id, note), "Order refunded to wallet.");
   };
@@ -423,7 +437,14 @@ export default function Admin() {
                 {shownDeposits.map((d) => (
                   <tr key={d.id} className={d.status === "pending" ? "adm-row-hot" : ""}>
                     <td>{when(d.createdAt)}</td>
-                    <td>{d.userLabel}</td>
+                    <td>
+                      <BuyerCell
+                        name={d.buyerName}
+                        username={d.buyerUsername}
+                        telegramId={d.telegramId}
+                        fallback={d.userLabel}
+                      />
+                    </td>
                     <td className="num strong">{etb(d.amount)}</td>
                     <td>{d.method}</td>
                     <td>
@@ -485,7 +506,14 @@ export default function Admin() {
                         <div>{when(o.createdAt)}</div>
                         <code className="adm-sub">{o.id}</code>
                       </td>
-                      <td>{o.userLabel}</td>
+                      <td>
+                        <BuyerCell
+                          name={o.buyerName}
+                          username={o.buyerUsername}
+                          telegramId={o.telegramId}
+                          fallback={o.userLabel}
+                        />
+                      </td>
                       <td>
                         <span className="strong">{o.productName}</span>
                         <br />

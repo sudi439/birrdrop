@@ -58,7 +58,7 @@ function Accordion({ id, open, onToggle, Icon, title, sub, children }) {
   );
 }
 
-export default function AccountTab({ user, walletBalance, orders }) {
+export default function AccountTab({ user, walletBalance, orders, isMockUser = false }) {
   const [open, setOpen] = useState(null);
   const name = [user?.first_name, user?.last_name].filter(Boolean).join(" ") || "Buyer";
   const toggle = (key) => setOpen((cur) => (cur === key ? null : key));
@@ -67,15 +67,19 @@ export default function AccountTab({ user, walletBalance, orders }) {
     <>
       <div className="page-head">
         <h1>Account</h1>
-        <p>Your profile, quick help and support.</p>
+        <p>Your Telegram profile, quick help and support.</p>
       </div>
 
       <section className="me-card" aria-label="Profile">
         <Avatar user={user} name={name} />
         <div className="me-who">
           <strong className="me-name">{name}</strong>
-          {user?.username && <span className="me-handle">@{user.username}</span>}
-          <span className="me-id">Telegram ID {user?.id}</span>
+          <span className="me-handle">
+            {user?.username ? `@${user.username}` : "No Telegram username"}
+          </span>
+          <span className="me-id">
+            Telegram ID {user?.id} · {isMockUser ? "Browser preview" : "Telegram verified"}
+          </span>
         </div>
       </section>
 

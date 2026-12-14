@@ -1,4 +1,9 @@
 const API_BASE = "/api";
+let telegramInitData = "";
+
+export function setTelegramInitData(initData) {
+  telegramInitData = String(initData || "");
+}
 
 async function request(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -6,6 +11,7 @@ async function request(path, options = {}) {
     ...options,
     headers: {
       "Content-Type": "application/json",
+      ...(telegramInitData ? { "X-Telegram-Init-Data": telegramInitData } : {}),
       ...(options.headers || {})
     }
   });

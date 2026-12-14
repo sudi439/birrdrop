@@ -175,6 +175,30 @@
   color: var(--muted);
 }
 
+.adm-buyer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.25;
+}
+
+.adm-buyer-handle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.adm-buyer-id {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.adm-buyer-id code {
+  font-size: 11.5px;
+  color: var(--text-body);
+}
+
 .adm-flag {
   display: inline-block;
   margin-left: 8px;
