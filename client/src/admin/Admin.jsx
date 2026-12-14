@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
+import Art from "../components/Art.jsx";
 import "./admin.css";
 
 const etb = (n) => `${Number(n || 0).toLocaleString("en-US")} ETB`;
@@ -410,11 +411,16 @@ export default function Admin() {
                   return (
                     <tr key={p.id}>
                       <td>
-                        <span className="strong">{p.name}</span>
-                        <br />
-                        <span className="adm-sub">
-                          {p.deliveryType} · {p.packages.length} {p.packages.length === 1 ? "option" : "options"}
-                        </span>
+                        <div className="adm-prod-cell">
+                          <Art product={p} className="adm-thumb" />
+                          <div>
+                            <span className="strong">{p.name}</span>
+                            <br />
+                            <span className="adm-sub">
+                              {p.deliveryType} · {p.packages.length} {p.packages.length === 1 ? "option" : "options"}
+                            </span>
+                          </div>
+                        </div>
                       </td>
                       <td>{p.category}</td>
                       <td className="num strong">

@@ -14,7 +14,7 @@ const BRAND = {
 
 export function brandFor(product) {
   const known = BRAND[product.id];
-  const image = `/images/products/${product.id}.jpg`;
+  const image = product.imageUrl || `/images/products/${product.id}.jpg`;
   if (known) return { ...known, image };
   const mark = product.name
     .split(" ")

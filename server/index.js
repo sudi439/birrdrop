@@ -20,7 +20,7 @@ const ADMIN_TOKEN = ADMIN_TOKEN_GENERATED
 const CATEGORIES = ["All", "Game Currencies", "Game Passes", "Subscriptions"];
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "2mb" }));
 
 /**
  * Verify Telegram WebApp initData HMAC-SHA256 signature using BOT_TOKEN.
@@ -437,6 +437,24 @@ function normalizeProductPayload(body, existing = null) {
       ? String(body.voucherPrefix ?? existing?.voucherPrefix ?? slug.replace(/-/g, "").slice(0, 4).toUpperCase()).trim() || "DROP"
       : null;
 
+  let imageUrl = existing?.imageUrl ?? null;
+  if (body.imageUrl !== undefined) {
+    const rawImg = body.imageUrl === null ? "" : String(body.imageUrl).trim();
+    if (!rawImg) {
+      imageUrl = null;
+    } else if (rawImg.length > 1_000_000) {
+      return { error: "Image is too large. Please upload a smaller image (under 1 MB)." };
+    } else {
+      const isSafeDataUrl = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rawImg);
+      const isSafeHttpUrl = /^https?:\/\/[^\s]+$/i.test(rawImg);
+      const isSafeRelative = /^\/images\/[A-Za-z0-9._/-]+$/i.test(rawImg);
+      if (!isSafeDataUrl && !isSafeHttpUrl && !isSafeRelative) {
+        return { error: "Image must be a PNG/JPG/WebP/GIF upload or a valid http(s) image URL." };
+      }
+      imageUrl = rawImg;
+    }
+  }
+
   return {
     data: {
       name,
@@ -450,6 +468,7 @@ function normalizeProductPayload(body, existing = null) {
       stock,
       accent: String(body.accent ?? existing?.accent ?? "#b8361b").trim(),
       voucherPrefix,
+      imageUrl,
       description,
       packages
     }

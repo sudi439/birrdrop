@@ -1,18 +1,58 @@
-import { useState } from "react";
-import { X } from "lucide-react";
+import { useRef, useState } from "react";
+import { Upload, X } from "lucide-react";
+import Art from "../components/Art.jsx";
 
 const CATEGORIES = ["Game Currencies", "Game Passes", "Subscriptions"];
 const DELIVERY_TYPES = ["UID Top-Up", "Instant Code", "Account Invite", "Account Activation"];
 
+/**
+ * Resize and compress a local image file to a lightweight JPEG data URL
+ * so it uploads fast and stores cleanly in the product record.
+ */
+function compressImageFile(file, maxDim = 800, quality = 0.84) {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#fbf8f1";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL("image/jpeg", quality);
+        resolve(dataUrl);
+      } catch {
+        reject(new Error("Could not process that image file."));
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error("Could not read image. Try a PNG, JPG, or WebP file."));
+    };
+    img.src = objectUrl;
+  });
+}
+
 export default function ProductEditorModal({ product, saving, onClose, onSave }) {
   const isEdit = Boolean(product);
   const initialRequiresId = product ? Boolean(product.requiresId ?? product.inputType !== "none") : true;
+  const fileInputRef = useRef(null);
 
   const [name, setName] = useState(product?.name || "");
   const [category, setCategory] = useState(product?.category || "Game Currencies");
   const [deliveryType, setDeliveryType] = useState(product?.deliveryType || "UID Top-Up");
   const [stock, setStock] = useState(String(product?.stock ?? 10));
   const [description, setDescription] = useState(product?.description || "");
+  const [imageUrl, setImageUrl] = useState(product?.imageUrl || "");
+  const [processingImage, setProcessingImage] = useState(false);
   const [requiresId, setRequiresId] = useState(initialRequiresId);
   const [inputType, setInputType] = useState(
     product?.inputType === "email" ? "email" : "uid"
@@ -34,6 +74,38 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
       : [{ id: "", label: "Standard", priceEtb: "500", tag: "Popular" }]
   );
   const [error, setError] = useState("");
+
+  const isUploadedDataUrl = imageUrl.startsWith("data:image/");
+  const previewProduct = {
+    id: product?.id || "new-product",
+    name: name.trim() || product?.name || "New",
+    imageUrl: imageUrl.trim() || null
+  };
+
+  const handleFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("Please choose an image file (PNG, JPG, WebP, or GIF).");
+      return;
+    }
+    setError("");
+    setProcessingImage(true);
+    try {
+      const dataUrl = await compressImageFile(file);
+      if (dataUrl.length > 950_000) {
+        const smaller = await compressImageFile(file, 640, 0.72);
+        setImageUrl(smaller);
+      } else {
+        setImageUrl(dataUrl);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setProcessingImage(false);
+    }
+  };
 
   const handleToggleRequiresId = (checked) => {
     setRequiresId(checked);
@@ -117,6 +189,7 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
         deliveryType,
         stock: numericStock,
         description: description.trim(),
+        imageUrl: imageUrl.trim() || null,
         requiresId,
         inputType: requiresId ? inputType : "none",
         inputLabel: requiresId ? inputLabel.trim() : null,
@@ -134,7 +207,7 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
         <div className="sheet-head">
           <div className="sheet-title">
             <h2>{isEdit ? `Edit ${product.name}` : "New product"}</h2>
-            <p>Set pricing, available stock, and whether buyers must verify a Player or Account ID.</p>
+            <p>Update product artwork, pricing, available stock, and ID verification settings.</p>
           </div>
           <button type="button" className="close" onClick={onClose} aria-label="Close">
             <X size={16} />
@@ -142,6 +215,61 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
         </div>
 
         <form onSubmit={handleSubmit}>
+          <div className="adm-image-box">
+            <Art product={previewProduct} className="adm-preview-art" />
+            <div className="adm-image-controls">
+              <div className="label" style={{ marginBottom: 4 }}>
+                Product picture
+              </div>
+              <div className="adm-image-actions">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="adm-file-hidden"
+                  onChange={handleFileChange}
+                />
+                <button
+                  type="button"
+                  className="btn-small solid adm-upload-btn"
+                  disabled={processingImage}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload size={13} />
+                  {processingImage ? "Processing…" : "Upload image"}
+                </button>
+                {imageUrl && (
+                  <button
+                    type="button"
+                    className="btn-small"
+                    onClick={() => setImageUrl("")}
+                  >
+                    Reset default
+                  </button>
+                )}
+              </div>
+
+              {isUploadedDataUrl ? (
+                <p className="adm-image-hint">
+                  Custom image uploaded ({Math.max(1, Math.round((imageUrl.length * 0.75) / 1024))} KB). Click <strong>Save</strong> to apply.
+                </p>
+              ) : (
+                <input
+                  id="prod-image-url"
+                  type="url"
+                  className="input adm-url-input"
+                  placeholder="Or paste an image URL (https://...)"
+                  aria-label="Product image URL"
+                  value={imageUrl}
+                  onChange={(e) => {
+                    setImageUrl(e.target.value);
+                    setError("");
+                  }}
+                />
+              )}
+            </div>
+          </div>
+
           <div className="adm-form-grid">
             <div className="field">
               <label className="label" htmlFor="prod-name">
@@ -343,7 +471,7 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
             <button type="button" className="btn-small" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn-main" disabled={saving}>
+            <button type="submit" className="btn-main" disabled={saving || processingImage}>
               {saving ? "Saving…" : isEdit ? "Save changes" : "Create product"}
             </button>
           </div>

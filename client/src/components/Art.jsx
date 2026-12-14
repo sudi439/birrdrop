@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { brandFor } from "../utils/brand.js";
 
 // Minimal geometric icon per product so buyers recognize the brand at a glance.
@@ -67,6 +67,10 @@ function BrandGlyph({ id }) {
 export default function Art({ product, className = "", showBadge = false, children }) {
   const brand = brandFor(product);
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [brand.image]);
 
   return (
     <span className={`art ${className}`} style={{ background: brand.bg, color: brand.fg }}>
