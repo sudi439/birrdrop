@@ -1,8 +1,30 @@
 const KEY = "birrdrop_admin_token";
 
-export const getToken = () => sessionStorage.getItem(KEY) || "";
-export const setToken = (t) => sessionStorage.setItem(KEY, t);
-export const clearToken = () => sessionStorage.removeItem(KEY);
+export const getToken = () => {
+  try {
+    return localStorage.getItem(KEY) || sessionStorage.getItem(KEY) || "";
+  } catch {
+    return "";
+  }
+};
+
+export const setToken = (t) => {
+  try {
+    localStorage.setItem(KEY, t);
+    sessionStorage.setItem(KEY, t);
+  } catch {
+    // Ignore storage errors in restricted webviews
+  }
+};
+
+export const clearToken = () => {
+  try {
+    localStorage.removeItem(KEY);
+    sessionStorage.removeItem(KEY);
+  } catch {
+    // Ignore storage errors in restricted webviews
+  }
+};
 
 async function call(path, options = {}) {
   const res = await fetch(`/api/admin${path}`, {

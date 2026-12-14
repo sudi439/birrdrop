@@ -87,6 +87,7 @@ export default function Admin() {
   const [products, setProducts] = useState([]);
   const [users, setUsers] = useState([]);
   const [busyId, setBusyId] = useState(null);
+  const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState(null);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [editingProduct, setEditingProduct] = useState(undefined); // undefined = closed, null = new, object = edit
@@ -100,12 +101,26 @@ export default function Admin() {
   };
 
   const signOut = useCallback(() => {
+    loadSeqRef.current++;
     clearToken();
+    setSummary(null);
+    setDeposits([]);
+    setOrders([]);
+    setProducts([]);
+    setUsers([]);
+    setLastSyncedAt(null);
+    setEditingProduct(undefined);
+    setMessage(null);
     setAuthed(false);
   }, []);
 
   const load = useCallback(async () => {
+    if (!getToken()) {
+      signOut();
+      return;
+    }
     const seq = ++loadSeqRef.current;
+    setLoading(true);
     try {
       const snap = await adminApi.snapshot();
       if (seq !== loadSeqRef.current) return;
@@ -119,7 +134,20 @@ export default function Admin() {
       if (seq !== loadSeqRef.current) return;
       if (err.status === 401) signOut();
       else flash(err.message, true);
+    } finally {
+      if (seq === loadSeqRef.current) setLoading(false);
     }
+  }, [signOut]);
+
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key === "birrdrop_admin_token") {
+        if (!e.newValue) signOut();
+        else setAuthed(true);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [signOut]);
 
   useEffect(() => {
@@ -276,6 +304,8 @@ export default function Admin() {
     });
   }, [orders, orderFilter]);
 
+  if (!authed) return <Login onDone={() => setAuthed(true)} />;
+
   return (
     <div className="adm">
       <header className="adm-top">
@@ -284,10 +314,10 @@ export default function Admin() {
           {lastSyncedAt && (
             <span className="adm-synced">Synced {lastSyncedAt.toLocaleTimeString()}</span>
           )}
-          <button type="button" className="btn-small" onClick={load}>
-            Refresh
+          <button type="button" className="btn-small" disabled={loading} onClick={load}>
+            {loading ? "Syncing…" : "Refresh"}
           </button>
-          <button type="button" className="btn-small" onClick={signOut}>
+          <button type="button" className="btn-small" onClick={signOut} data-testid="admin-signout">
             Sign out
           </button>
         </div>
