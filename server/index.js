@@ -1229,8 +1229,14 @@ app.post(
       if (!order) {
         return { save: false, status: 404, error: "Order not found." };
       }
-      if (!isOpenOrderStatus(order.status)) {
-        return { save: false, status: 400, error: `Only open orders can be refunded (this one is ${order.status}).` };
+      if (order.status === "Refunded" || order.walletRefunded) {
+        return { save: false, status: 400, error: "Order has already been refunded." };
+      }
+      const failedSupplierUndelivered =
+        !order.voucherCode &&
+        Boolean(order.prostore?.error || order.fazercards?.error);
+      if (!isOpenOrderStatus(order.status) && !failedSupplierUndelivered) {
+        return { save: false, status: 400, error: `Only open or failed-supplier orders can be refunded (this one is ${order.status}).` };
       }
 
       const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
@@ -1244,6 +1250,7 @@ app.post(
         product.stock = (product.stock ?? 0) + 1;
       }
       order.status = "Refunded";
+      order.walletRefunded = true;
       order.refundedAt = new Date().toISOString();
       const note = String((req.body || {}).note || "").trim();
       if (note) order.note = note.slice(0, 300);

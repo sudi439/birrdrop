@@ -679,6 +679,22 @@ export default function Admin() {
                                 Refresh Status
                               </button>
                             )}
+                            {o.prostore?.productId && o.status === "Manual Review" && (
+                              <button
+                                type="button"
+                                className="btn-small solid"
+                                disabled={busyId === o.id}
+                                onClick={() =>
+                                  act(
+                                    o.id,
+                                    () => adminApi.fazercardsFulfillOrder({ orderId: o.id }),
+                                    "Retried order via ProStore."
+                                  )
+                                }
+                              >
+                                Retry ProStore
+                              </button>
+                            )}
                             {o.status === "Pending Fulfillment" && (
                               <button
                                 type="button"
@@ -707,9 +723,24 @@ export default function Admin() {
                             </button>
                           </>
                         ) : (
-                          <span className="adm-sub">
-                            {o.fulfilledAt ? when(o.fulfilledAt) : o.refundedAt ? when(o.refundedAt) : "Done"}
-                          </span>
+                          <>
+                            <span className="adm-sub">
+                              {o.fulfilledAt ? when(o.fulfilledAt) : o.refundedAt ? when(o.refundedAt) : "Done"}
+                            </span>
+                            {o.status !== "Refunded" &&
+                              !o.walletRefunded &&
+                              !o.voucherCode &&
+                              Boolean(o.prostore?.error || o.fazercards?.error) && (
+                                <button
+                                  type="button"
+                                  className="btn-small danger"
+                                  disabled={busyId === o.id}
+                                  onClick={() => refund(o)}
+                                >
+                                  Refund
+                                </button>
+                              )}
+                          </>
                         )}
                       </td>
                     </tr>
