@@ -53,6 +53,7 @@ export default function FazerCardsPanel({
   const [selectedOfferIds, setSelectedOfferIds] = useState([]);
   const [targetProductId, setTargetProductId] = useState("");
   const [mappingBusy, setMappingBusy] = useState(false);
+  const [importingPopular, setImportingPopular] = useState(false);
 
   const webhookUrl = useMemo(() => {
     if (typeof window === "undefined") return "/api/webhooks/fazercards";
@@ -301,6 +302,30 @@ export default function FazerCardsPanel({
     });
   };
 
+  const handleImportPopular = async () => {
+    if (
+      !window.confirm(
+        "Import & sync all 31 curated popular Global & US/MENA FazerCards games and gift cards (PUBG Auto, Free Fire, Mobile Legends, Genshin, Steam, PSN, Xbox, Roblox, Valorant, Google Play, Apple, etc.)?\nPrices will use your current ETB/USD rate & profit margin."
+      )
+    ) {
+      return;
+    }
+    setImportingPopular(true);
+    try {
+      const res = await adminApi.fazercardsImportPopular();
+      onFlash?.(
+        `FazerCards sync complete: ${res.importedCount} imported, ${res.updatedCount} updated (${res.skippedCount} skipped).`
+      );
+      await onProductsChanged?.();
+      await loadCategories(kind, false);
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Popular FazerCards import failed.", true);
+    } finally {
+      setImportingPopular(false);
+    }
+  };
+
   const handleCopyWebhook = async () => {
     try {
       await navigator.clipboard.writeText(webhookUrl);
@@ -333,7 +358,7 @@ export default function FazerCardsPanel({
           <button
             type="button"
             className="btn-small"
-            disabled={loadingAccount || loadingCatalog}
+            disabled={loadingAccount || loadingCatalog || importingPopular}
             onClick={() => {
               loadAccount();
               loadCategories(kind, true);
@@ -342,6 +367,18 @@ export default function FazerCardsPanel({
           >
             <RefreshCw size={13} className={loadingAccount || loadingCatalog ? "spin" : ""} />
             <span>{loadingAccount || loadingCatalog ? "Syncing…" : "Refresh Live Data"}</span>
+          </button>
+          <button
+            type="button"
+            className="btn-small solid"
+            disabled={loadingAccount || loadingCatalog || importingPopular}
+            onClick={handleImportPopular}
+            data-testid="fazercards-import-popular-btn"
+          >
+            <Download size={13} />
+            <span>
+              {importingPopular ? "Importing Catalog…" : "Import Popular Global & US (31)"}
+            </span>
           </button>
         </div>
       </div>

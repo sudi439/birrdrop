@@ -335,6 +335,596 @@ export function classifyFazerCardsStatus(rawStatus) {
   return "unknown";
 }
 
+export const POPULAR_FAZERCARDS_PRESETS = [
+  // Direct Game Top-Ups (UID)
+  {
+    categoryId: "pubg_mobile_auto",
+    kind: "topup",
+    targetId: "pubg-uc",
+    name: "PUBG Mobile UC",
+    birrDropCategory: "Game Currencies",
+    badge: "Popular",
+    inputLabel: "Player ID (UID)",
+    inputPlaceholder: "e.g. 5123456789",
+    preferredCardIds: ["60_uc", "325_uc", "660_uc", "1800_uc", "3850_uc", "8100_uc"],
+    maxOffers: 6,
+    description:
+      "Direct automatic PUBG Mobile Global UC top-up.\n• Delivered straight to your Player ID (UID)\n• Works on PUBG Mobile Global accounts\n• Live nickname verification before checkout"
+  },
+  {
+    categoryId: "free_fire_mena",
+    kind: "topup",
+    targetId: "ff-diamonds",
+    name: "Free Fire Diamonds (MENA)",
+    birrDropCategory: "Game Currencies",
+    badge: "Fast",
+    inputLabel: "Player ID (UID)",
+    inputPlaceholder: "e.g. 2481920341",
+    maxOffers: 6,
+    description:
+      "Automatic Free Fire MENA Diamonds top-up.\n• Credited directly to your Free Fire Player ID\n• Region: Middle East & Africa (MENA)\n• Fast automated delivery via FazerCards"
+  },
+  {
+    categoryId: "garena_free_fire_global",
+    kind: "gift_card",
+    targetId: "ff-global-pins",
+    name: "Free Fire Global Pins",
+    birrDropCategory: "Game Currencies",
+    badge: "Global Pin",
+    maxOffers: 5,
+    description:
+      "Global Garena Free Fire Diamond PIN codes.\n• Instant digital voucher delivered to your Orders tab\n• Redeemable globally on shop.garena.sg"
+  },
+  {
+    categoryId: "mobile_legends_global",
+    kind: "topup",
+    targetId: "mobile-legends",
+    name: "Mobile Legends Diamonds",
+    birrDropCategory: "Game Currencies",
+    badge: "Global",
+    inputLabel: "Player ID & Server ID",
+    inputPlaceholder: "e.g. 123456789 (1234)",
+    extraFieldKey: "server_id",
+    maxOffers: 6,
+    description:
+      "Mobile Legends: Bang Bang Global Diamonds.\n• Enter your User ID and Server/Zone ID like: 123456789 (1234)\n• Direct automated top-up to your MLBB account"
+  },
+  {
+    categoryId: "genshin_impact_global",
+    kind: "topup",
+    targetId: "genshin-impact",
+    name: "Genshin Impact Crystals",
+    birrDropCategory: "Game Currencies",
+    badge: "Global",
+    inputLabel: "UID & Server",
+    inputPlaceholder: "e.g. 701234567 (Europe)",
+    extraFieldKey: "server",
+    maxOffers: 6,
+    description:
+      "Genshin Impact Genesis Crystals (Global).\n• Enter your UID and Server (America, Europe, Asia, TW/HK/MO)\n• Delivered directly to your in-game account"
+  },
+  {
+    categoryId: "honkai_star_rail_global",
+    kind: "topup",
+    targetId: "honkai-star-rail",
+    name: "Honkai: Star Rail Shards",
+    birrDropCategory: "Game Currencies",
+    badge: "Global",
+    inputLabel: "UID & Server",
+    inputPlaceholder: "e.g. 701234567 (Europe)",
+    extraFieldKey: "server",
+    maxOffers: 6,
+    description:
+      "Honkai: Star Rail Oneiric Shards (Global).\n• Enter your UID and Server (America, Europe, Asia, TW/HK/MO)\n• Automated direct top-up"
+  },
+  {
+    categoryId: "zenless_zone_zero_global",
+    kind: "topup",
+    targetId: "zenless-zone-zero",
+    name: "Zenless Zone Zero",
+    birrDropCategory: "Game Currencies",
+    badge: "Global",
+    inputLabel: "UID & Server",
+    inputPlaceholder: "e.g. 1501234567 (Europe)",
+    extraFieldKey: "server",
+    maxOffers: 6,
+    description:
+      "Zenless Zone Zero Monochromes (Global).\n• Enter your UID and Server (America, Europe, Asia, TW/HK/MO)\n• Delivered straight to your ZZZ account"
+  },
+  {
+    categoryId: "wuthering_waves",
+    kind: "topup",
+    targetId: "wuthering-waves",
+    name: "Wuthering Waves Lunite",
+    birrDropCategory: "Game Currencies",
+    badge: "Global",
+    inputLabel: "UID & Server",
+    inputPlaceholder: "e.g. 601234567 (Europe)",
+    extraFieldKey: "server",
+    maxOffers: 6,
+    description:
+      "Wuthering Waves Lunite direct top-up.\n• Enter your Player UID and Server region\n• Fast automated delivery"
+  },
+  {
+    categoryId: "delta_force",
+    kind: "topup",
+    targetId: "delta-force",
+    name: "Delta Force Coins",
+    birrDropCategory: "Game Currencies",
+    badge: "Auto Top-Up",
+    inputLabel: "Player ID (UID)",
+    inputPlaceholder: "e.g. 1234567890",
+    maxOffers: 6,
+    description:
+      "Direct Delta Force Coins top-up via Player ID.\n• Instant automated delivery to your Delta Force account"
+  },
+  {
+    categoryId: "arena_breakout",
+    kind: "topup",
+    targetId: "arena-breakout",
+    name: "Arena Breakout Bonds",
+    birrDropCategory: "Game Currencies",
+    badge: "Auto Top-Up",
+    inputLabel: "Player ID (UID)",
+    inputPlaceholder: "e.g. 1234567890",
+    maxOffers: 6,
+    description:
+      "Direct Arena Breakout Bonds top-up via Player ID.\n• Fast automated credit straight to your account"
+  },
+  {
+    categoryId: "blood_strike",
+    kind: "topup",
+    targetId: "blood-strike",
+    name: "Blood Strike Gold",
+    birrDropCategory: "Game Currencies",
+    badge: "Auto Top-Up",
+    inputLabel: "Player ID (UID)",
+    inputPlaceholder: "e.g. 1234567890",
+    maxOffers: 6,
+    description:
+      "Direct Blood Strike Gold / BC top-up via Player ID.\n• Delivered automatically to your in-game account"
+  },
+  {
+    categoryId: "honor_of_kings",
+    kind: "topup",
+    targetId: "honor-of-kings",
+    name: "Honor of Kings Tokens",
+    birrDropCategory: "Game Currencies",
+    badge: "Auto Top-Up",
+    inputLabel: "Player ID (UID)",
+    inputPlaceholder: "e.g. 1234567890",
+    maxOffers: 6,
+    description:
+      "Honor of Kings Global Tokens top-up via Player ID.\n• Credited directly to your Honor of Kings account"
+  },
+  {
+    categoryId: "8_ball_pool",
+    kind: "topup",
+    targetId: "8-ball-pool",
+    name: "8 Ball Pool",
+    birrDropCategory: "Game Currencies",
+    badge: "Auto Top-Up",
+    inputLabel: "Unique ID (User ID)",
+    inputPlaceholder: "e.g. 123-456-789-0",
+    maxOffers: 6,
+    description:
+      "8 Ball Pool Cash, Coins & Spins delivered directly via your Unique User ID."
+  },
+  {
+    categoryId: "bigo_live",
+    kind: "topup",
+    targetId: "bigo-live",
+    name: "Bigo Live Diamonds",
+    birrDropCategory: "Game Currencies",
+    badge: "Auto Top-Up",
+    inputLabel: "Bigo ID",
+    inputPlaceholder: "e.g. 901234567",
+    maxOffers: 6,
+    description:
+      "Bigo Live Diamonds direct top-up via your numeric Bigo ID."
+  },
+
+  // Gift Cards & Game Passes (Global / US / EU)
+  {
+    categoryId: "steam_wallet_global",
+    kind: "gift_card",
+    targetId: "steam-10",
+    name: "Steam Wallet (Global)",
+    birrDropCategory: "Game Passes",
+    badge: "Global Key",
+    maxOffers: 6,
+    description:
+      "Steam Wallet USD Global digital gift card.\n• Delivered instantly to your BirrDrop Orders tab\n• Redeem directly in Steam → Redeem a Steam Wallet Code"
+  },
+  {
+    categoryId: "playstation_us",
+    kind: "gift_card",
+    targetId: "psn-10",
+    name: "PlayStation Store (US)",
+    birrDropCategory: "Game Passes",
+    badge: "US Store",
+    maxOffers: 6,
+    description:
+      "US Region PlayStation Store digital gift cards.\n• Instant code delivered to your Orders tab\n• Works on US PlayStation Network accounts"
+  },
+  {
+    categoryId: "xbox_game_pass_us",
+    kind: "gift_card",
+    targetId: "xbox-gpu",
+    name: "Xbox Game Pass (US)",
+    birrDropCategory: "Game Passes",
+    badge: "Instant",
+    maxOffers: 6,
+    description:
+      "Official Xbox Game Pass digital redeem codes (US).\n• Play hundreds of console & PC titles\n• Instant digital code in your Orders tab"
+  },
+  {
+    categoryId: "xbox_us",
+    kind: "gift_card",
+    targetId: "xbox-gift-us",
+    name: "Xbox Gift Card (US)",
+    birrDropCategory: "Game Passes",
+    badge: "US Store",
+    maxOffers: 6,
+    description:
+      "Microsoft / Xbox Store US USD digital gift cards.\n• Redeem on Xbox consoles, Windows Store, or microsoft.com"
+  },
+  {
+    categoryId: "roblox_global",
+    kind: "gift_card",
+    targetId: "roblox-global",
+    name: "Roblox Robux (Global)",
+    birrDropCategory: "Game Passes",
+    badge: "Global",
+    maxOffers: 6,
+    description:
+      "Global Roblox digital Robux codes.\n• Instant delivery in your Orders tab\n• Redeem at roblox.com/redeem"
+  },
+  {
+    categoryId: "valorant_us",
+    kind: "gift_card",
+    targetId: "valorant-us",
+    name: "Valorant VP (US)",
+    birrDropCategory: "Game Passes",
+    badge: "US Region",
+    maxOffers: 6,
+    description:
+      "Valorant Points (VP) digital prepaid code for North America / US Riot accounts.\n• Instant delivery to your Orders tab"
+  },
+  {
+    categoryId: "valorant_eu",
+    kind: "gift_card",
+    targetId: "valorant-eu",
+    name: "Valorant VP (EU)",
+    birrDropCategory: "Game Passes",
+    badge: "EU Region",
+    maxOffers: 6,
+    description:
+      "Valorant Points (VP) digital prepaid code for Europe (EU) Riot accounts.\n• Instant delivery to your Orders tab"
+  },
+  {
+    categoryId: "nintendo_us",
+    kind: "gift_card",
+    targetId: "nintendo-us",
+    name: "Nintendo eShop (US)",
+    birrDropCategory: "Game Passes",
+    badge: "US Store",
+    maxOffers: 6,
+    description:
+      "Nintendo eShop US digital gift cards for Nintendo Switch.\n• Instant digital code delivered to your Orders tab"
+  },
+  {
+    categoryId: "razer_gold_global",
+    kind: "gift_card",
+    targetId: "razer-gold-global",
+    name: "Razer Gold (Global)",
+    birrDropCategory: "Game Passes",
+    badge: "Global Pin",
+    maxOffers: 6,
+    description:
+      "Razer Gold Global USD PIN codes.\n• Top up thousands of supported games & earn Razer Silver"
+  },
+  {
+    categoryId: "google_play_us",
+    kind: "gift_card",
+    targetId: "google-play-us",
+    name: "Google Play (US)",
+    birrDropCategory: "Game Passes",
+    badge: "US Store",
+    maxOffers: 6,
+    description:
+      "Google Play Store US USD digital gift cards.\n• Redeem for Android apps, games, and in-app purchases on US Google accounts"
+  },
+  {
+    categoryId: "app_store_itunes_us",
+    kind: "gift_card",
+    targetId: "apple-itunes-us",
+    name: "App Store & iTunes (US)",
+    birrDropCategory: "Game Passes",
+    badge: "US Store",
+    maxOffers: 6,
+    description:
+      "Apple App Store & iTunes US digital gift cards.\n• Redeem for iOS apps, games, iCloud+, and Apple subscriptions on US Apple IDs"
+  },
+  {
+    categoryId: "amazon_us",
+    kind: "gift_card",
+    targetId: "amazon-us",
+    name: "Amazon Gift Card (US)",
+    birrDropCategory: "Game Passes",
+    badge: "US Store",
+    maxOffers: 6,
+    description:
+      "Amazon.com US digital gift cards.\n• Instant code delivered directly in your Orders tab"
+  },
+  {
+    categoryId: "minecraft_java_bedrock_global",
+    kind: "gift_card",
+    targetId: "minecraft-global",
+    name: "Minecraft (Global)",
+    birrDropCategory: "Game Passes",
+    badge: "Global Key",
+    maxOffers: 4,
+    description:
+      "Minecraft Java & Bedrock Edition PC Global digital key.\n• Redeem on minecraft.net / Microsoft account"
+  },
+  {
+    categoryId: "fortnite_us",
+    kind: "gift_card",
+    targetId: "fortnite-us",
+    name: "Fortnite Gift Card (US)",
+    birrDropCategory: "Game Passes",
+    badge: "US Region",
+    maxOffers: 4,
+    description:
+      "Official Fortnite US digital gift card.\n• Instant code delivered to your BirrDrop Orders tab"
+  },
+
+  // Subscriptions Gift Cards
+  {
+    categoryId: "discord_global",
+    kind: "gift_card",
+    targetId: "discord-global",
+    name: "Discord Nitro (Global)",
+    birrDropCategory: "Subscriptions",
+    badge: "Global",
+    maxOffers: 4,
+    description:
+      "Global Discord Basic & Discord Nitro digital subscription codes.\n• Instant code delivered in your BirrDrop Orders tab"
+  },
+  {
+    categoryId: "netflix_us",
+    kind: "gift_card",
+    targetId: "netflix-gift-us",
+    name: "Netflix Gift Card (US)",
+    birrDropCategory: "Subscriptions",
+    badge: "US Card",
+    maxOffers: 6,
+    description:
+      "Netflix US digital gift card codes.\n• Redeem directly at netflix.com/redeem on US billing accounts"
+  },
+  {
+    categoryId: "spotify_us",
+    kind: "gift_card",
+    targetId: "spotify-gift-us",
+    name: "Spotify Gift Card (US)",
+    birrDropCategory: "Subscriptions",
+    badge: "US Card",
+    maxOffers: 4,
+    description:
+      "Spotify Premium US digital gift card.\n• Redeem directly at spotify.com/redeem on US accounts"
+  }
+];
+
+function pickRepresentativeOffers(offers, { preferredCardIds = null, maxOffers = 6, kind = "topup" } = {}) {
+  const available = offers.filter((o) => {
+    if (!o || !o.card_id || !(Number(o.price_usd) > 0)) return false;
+    if (kind === "gift_card") return o.inStock !== false && Number(o.stock || 0) > 0;
+    return true;
+  });
+
+  if (available.length === 0) return [];
+
+  if (Array.isArray(preferredCardIds) && preferredCardIds.length > 0) {
+    const picked = preferredCardIds
+      .map((cid) => available.find((o) => o.card_id === cid))
+      .filter(Boolean);
+    if (picked.length > 0) return picked;
+  }
+
+  const sorted = [...available].sort((a, b) => Number(a.price_usd) - Number(b.price_usd));
+  if (sorted.length <= maxOffers) return sorted;
+
+  // Spread cleanly across the price range (starter, mid, popular, high tiers)
+  const indices = new Set([0, sorted.length - 1]);
+  for (let i = 1; i < maxOffers - 1; i++) {
+    const idx = Math.round((i * (sorted.length - 1)) / (maxOffers - 1));
+    indices.add(idx);
+  }
+  return [...indices]
+    .sort((a, b) => a - b)
+    .slice(0, maxOffers)
+    .map((idx) => sorted[idx]);
+}
+
+function splitTargetAndExtra(rawTarget, extraFieldKey) {
+  const clean = String(rawTarget || "").trim();
+  if (!extraFieldKey || !clean) return { primary: clean, extra: null };
+  // Supports "123456789 (1234)", "123456789 / Europe", "123456789 | 1234", "123456789, Europe"
+  const paren = clean.match(/^([^\s(/|,]+)\s*\(([^)]+)\)\s*$/);
+  if (paren) return { primary: paren[1].trim(), extra: paren[2].trim() };
+  const sep = clean.match(/^([^\s/|,:]+)\s*[/|,: ]\s*(.+)$/);
+  if (sep) return { primary: sep[1].trim(), extra: sep[2].trim() };
+  return { primary: clean, extra: null };
+}
+
+export async function importPopularFazerCardsCatalog() {
+  const dbBefore = await loadDb();
+  const config = dbBefore.fazercardsConfig || { exchangeRateEtb: 200, profitMarginPct: 25 };
+
+  if (!getFazerCardsApiKey()) {
+    return {
+      status: 503,
+      body: { ok: false, error: "FAZERCARDS_API_KEY is not configured on the server." }
+    };
+  }
+
+  // Fetch offers in controlled batches of 5 to stay well under FazerCards rate limits & serverless timeouts
+  const fetched = [];
+  const BATCH_SIZE = 5;
+  for (let i = 0; i < POPULAR_FAZERCARDS_PRESETS.length; i += BATCH_SIZE) {
+    const slice = POPULAR_FAZERCARDS_PRESETS.slice(i, i + BATCH_SIZE);
+    const batchResults = await Promise.all(
+      slice.map(async (preset) => {
+        const res = await fetchCategoryOffers(preset.kind, preset.categoryId, config, {
+          forceRefresh: true
+        });
+        return { preset, res };
+      })
+    );
+    fetched.push(...batchResults);
+  }
+
+  const summary = await mutateDb((db) => {
+    const liveConfig = db.fazercardsConfig || { exchangeRateEtb: 200, profitMarginPct: 25 };
+    const imported = [];
+    const updated = [];
+    const skipped = [];
+
+    for (const { preset, res } of fetched) {
+      if (!res.ok || !Array.isArray(res.offers) || res.offers.length === 0) {
+        skipped.push({ categoryId: preset.categoryId, reason: res.error || "no_offers" });
+        continue;
+      }
+
+      const selectedOffers = pickRepresentativeOffers(res.offers, {
+        preferredCardIds: preset.preferredCardIds,
+        maxOffers: preset.maxOffers || 6,
+        kind: preset.kind
+      });
+
+      if (selectedOffers.length === 0) {
+        skipped.push({ categoryId: preset.categoryId, reason: "out_of_stock" });
+        continue;
+      }
+
+      const primaryFieldKey = res.fields?.[0]?.key || "player_id";
+      const extraFieldKey = preset.extraFieldKey || res.fields?.[1]?.key || null;
+
+      const packages = selectedOffers.map((o, idx) => {
+        const priceEtb = computeEtbPrice(o.price_usd, liveConfig) || 250;
+        const pkg = {
+          id: `${slugify(preset.categoryId)}-${slugify(o.card_id)}`,
+          label: String(o.name || o.card_id).trim(),
+          priceEtb,
+          tag:
+            idx === 0
+              ? "Starter"
+              : idx === 1
+              ? "Popular"
+              : idx === selectedOffers.length - 1
+              ? "Pro Pack"
+              : "Auto",
+          fazercardsCategoryId: preset.categoryId,
+          fazercardsCardId: o.card_id,
+          fazercardsKind: preset.kind,
+          fazercardsFieldKey: primaryFieldKey,
+          wholesaleUsd: Number(o.price_usd)
+        };
+        if (extraFieldKey) pkg.fazercardsExtraFieldKey = extraFieldKey;
+        return pkg;
+      });
+
+      const computedStock =
+        preset.kind === "gift_card"
+          ? Math.max(
+              1,
+              selectedOffers.reduce((s, o) => s + (Number.isFinite(Number(o.stock)) ? Number(o.stock) : 10), 0)
+            )
+          : 50;
+
+      const existing =
+        db.products.find((p) => p.id === preset.targetId) ||
+        db.products.find(
+          (p) => p.fulfillmentType === "auto_fazercards" && p.fazercardsCategoryId === preset.categoryId
+        );
+
+      const fieldsPatch = {
+        name: preset.name,
+        category: preset.birrDropCategory,
+        fulfillmentType: "auto_fazercards",
+        fazercardsKind: preset.kind,
+        fazercardsCategoryId: preset.categoryId,
+        fazercardsFieldKey: primaryFieldKey,
+        fazercardsExtraFieldKey: extraFieldKey,
+        badge: preset.badge || (preset.kind === "gift_card" ? "Instant" : "Auto Top-Up"),
+        deliveryType: preset.kind === "gift_card" ? "Instant Code" : "UID Top-Up",
+        requiresId: preset.kind === "topup",
+        inputType: preset.kind === "topup" ? "uid" : "none",
+        inputLabel: preset.kind === "topup" ? preset.inputLabel || "Player ID (UID)" : null,
+        inputPlaceholder:
+          preset.kind === "topup" ? preset.inputPlaceholder || "e.g. 5123456789" : null,
+        stock: computedStock,
+        description: preset.description,
+        packages
+      };
+
+      if (existing) {
+        Object.assign(existing, fieldsPatch);
+        updated.push({
+          id: existing.id,
+          name: existing.name,
+          categoryId: preset.categoryId,
+          packages: packages.length,
+          stock: computedStock
+        });
+      } else {
+        const created = {
+          id: preset.targetId,
+          productType: null,
+          prostoreProductId: null,
+          accent: "#ff3b30",
+          voucherPrefix: null,
+          imageUrl: null,
+          ...fieldsPatch
+        };
+        db.products.push(created);
+        imported.push({
+          id: created.id,
+          name: created.name,
+          categoryId: preset.categoryId,
+          packages: packages.length,
+          stock: computedStock
+        });
+      }
+    }
+
+    return {
+      save: imported.length > 0 || updated.length > 0,
+      imported,
+      updated,
+      skipped,
+      totalStoreProducts: db.products.length
+    };
+  });
+
+  metric("fazercards.catalog_fetched", 1, { outcome: "success", scope: "bulk_import" });
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      importedCount: summary.imported.length,
+      updatedCount: summary.updated.length,
+      skippedCount: summary.skipped.length,
+      totalStoreProducts: summary.totalStoreProducts,
+      imported: summary.imported,
+      updated: summary.updated,
+      skipped: summary.skipped
+    }
+  };
+}
+
 export async function placeFazerCardsOrder({
   birrDropOrderId,
   kind = "topup",
@@ -342,6 +932,7 @@ export async function placeFazerCardsOrder({
   cardId,
   targetAccount = "",
   fieldKey = "player_id",
+  extraFieldKey = null,
   extraFields = {},
   quantity = 1
 }) {
@@ -386,13 +977,18 @@ export async function placeFazerCardsOrder({
       };
     }
     const key = String(fieldKey || "player_id").trim() || "player_id";
+    const parsed = splitTargetAndExtra(cleanUid, extraFieldKey);
+    const fieldsObj = {
+      ...(extraFields && typeof extraFields === "object" ? extraFields : {}),
+      [key]: parsed.primary
+    };
+    if (extraFieldKey && parsed.extra && !fieldsObj[extraFieldKey]) {
+      fieldsObj[extraFieldKey] = parsed.extra;
+    }
     payload = {
       category_id: cleanCategory,
       offer_id: cleanCard,
-      fields: {
-        ...(extraFields && typeof extraFields === "object" ? extraFields : {}),
-        [key]: cleanUid
-      }
+      fields: fieldsObj
     };
   }
 
@@ -564,11 +1160,13 @@ export function resolveFazerCardsMapping(product, pkg) {
   const fieldKey = String(
     pkg?.fazercardsFieldKey || product?.fazercardsFieldKey || "player_id"
   ).trim() || "player_id";
+  const extraFieldKey =
+    String(pkg?.fazercardsExtraFieldKey || product?.fazercardsExtraFieldKey || "").trim() || null;
 
   const enabled =
     product?.fulfillmentType === "auto_fazercards" && Boolean(categoryId) && Boolean(cardId);
 
-  return { enabled, kind, categoryId, cardId, fieldKey };
+  return { enabled, kind, categoryId, cardId, fieldKey, extraFieldKey };
 }
 
 /**
@@ -583,6 +1181,7 @@ export async function executeFazerCardsFulfillmentForOrder(birrDropOrderId, mapp
     cardId: mapping.cardId,
     targetAccount,
     fieldKey: mapping.fieldKey,
+    extraFieldKey: mapping.extraFieldKey,
     quantity: 1
   });
 
@@ -1325,6 +1924,15 @@ export function registerFazerCardsRoutes(
         refunded: Boolean(updated.refunded),
         order: sanitizeOrder(updated.order)
       });
+    })
+  );
+
+  app.post(
+    "/api/admin/fazercards/import-popular",
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const out = await importPopularFazerCardsCatalog();
+      return res.status(out.status).json(out.body);
     })
   );
 

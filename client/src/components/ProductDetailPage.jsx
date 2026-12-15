@@ -29,10 +29,13 @@ function isReadyForAutoLookup(product, value) {
   if (product.inputType === "email") {
     return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
   }
+  if (product.fazercardsExtraFieldKey) {
+    return /^\d{5,15}\s*\([^)]+\)\s*$/.test(v) || /^\d{5,15}\s*[/|,]\s*\S+/.test(v);
+  }
   const isGameUid =
     product.category === "Game Currencies" || /uid|player\s*id/i.test(product.inputLabel || "");
   if (isGameUid) {
-    return /^\d{6,15}$/.test(v);
+    return /^\d{6,15}$/.test(v.replace(/-/g, ""));
   }
   return v.length >= 3;
 }

@@ -64,21 +64,43 @@ export async function lookupAccount(product, rawAccountId) {
     return { ok: false, status: 400, error: `Please enter your ${product.inputLabel || "Account ID"}.` };
   }
 
+  let primaryUid = accountId;
+  let extraServer = null;
   if (inputType === "email") {
     const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
     if (!emailRe.test(accountId)) {
       return { ok: false, status: 400, error: "Enter a valid email address (e.g. you@example.com)." };
     }
+  } else if (product.fazercardsExtraFieldKey) {
+    // Supports "123456789 (1234)" or "701234567 (Europe)" or "123456789 / 1234"
+    const paren = accountId.match(/^(\d{5,15})\s*\(([^)]+)\)\s*$/);
+    const sep = accountId.match(/^(\d{5,15})\s*[/|,: ]\s*(.+)$/);
+    const m = paren || sep;
+    if (!m) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Enter your ${product.inputLabel || "Player ID & Server"} (e.g. ${
+          product.inputPlaceholder || "123456789 (1234)"
+        }).`
+      };
+    }
+    primaryUid = m[1].trim();
+    extraServer = m[2].trim();
+    if (!extraServer) {
+      return { ok: false, status: 400, error: "Please include both your Player ID and Server/Zone." };
+    }
   } else {
-    // Player ID / numeric UID or handle (accepts 6-15 digits for standard game UIDs, or 3+ chars for custom handles)
+    // Player ID / numeric UID or handle (accepts 6-15 digits, or dashed IDs like 8 Ball Pool 123-456-789-0)
+    const normalizedDigits = accountId.replace(/-/g, "");
     const isGameUid =
       product.category === "Game Currencies" ||
       /uid|player\s*id/i.test(product.inputLabel || "");
     if (isGameUid) {
-      if (!/^\d{6,15}$/.test(accountId)) {
+      if (!/^\d{6,15}$/.test(normalizedDigits)) {
         return { ok: false, status: 400, error: "Player ID must be 6 to 15 digits." };
       }
-      if (/^0+$/.test(accountId)) {
+      if (/^0+$/.test(normalizedDigits)) {
         return { ok: false, status: 404, error: "Player account not found. Check your Player ID." };
       }
     } else if (accountId.length < 3) {
@@ -138,6 +160,8 @@ export async function lookupAccount(product, rawAccountId) {
       ? "pubg_mobile"
       : /free\s*fire|ff-diamonds/.test(prodHint)
       ? "free_fire"
+      : /mobile\s*legends/.test(prodHint) && extraServer
+      ? "mobile_legends"
       : null;
 
     if (validateCategory) {
@@ -147,6 +171,10 @@ export async function lookupAccount(product, rawAccountId) {
         ).replace(/\/+$/, "");
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 6000);
+        const validateFields =
+          validateCategory === "mobile_legends"
+            ? { player_id: primaryUid, zone_id: extraServer }
+            : { [product.fazercardsFieldKey || "player_id"]: primaryUid };
         const res = await fetch(`${fazerBase}/topups/validate-id`, {
           method: "POST",
           headers: {
@@ -156,7 +184,7 @@ export async function lookupAccount(product, rawAccountId) {
           },
           body: JSON.stringify({
             category_id: validateCategory,
-            fields: { [product.fazercardsFieldKey || "player_id"]: accountId }
+            fields: validateFields
           }),
           signal: controller.signal
         });

@@ -108,6 +108,7 @@ export const adminApi = {
   },
   fazercardsSaveConfig: (payload) => post("/fazercards/config", payload),
   fazercardsMapProduct: (payload) => post("/fazercards/map-product", payload),
+  fazercardsImportPopular: () => post("/fazercards/import-popular", {}),
   fazercardsSyncOrder: (orderId) => post("/fazercards/sync-order", { orderId }),
   fazercardsFulfillOrder: (payload) =>
     callRoot("/orders/fulfill", { method: "POST", body: JSON.stringify(payload || {}) })

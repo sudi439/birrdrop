@@ -16,9 +16,29 @@ const KEYWORD_BRANDS = [
   // Games & Passes
   { match: /\bpubg\b/i, mark: "UC", badge: "PUBG", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/pubg-uc.webp" },
   { match: /\bfree\s*fire\b/i, mark: "FF", badge: "FREE FIRE", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/ff-diamonds.webp" },
+  { match: /\bmobile\s*legends\b/i, mark: "ML", badge: "MLBB", bg: "#14161d", fg: "#ffffff", image: "/images/products/mobile-legends.webp" },
+  { match: /\bgenshin\b/i, mark: "GI", badge: "GENSHIN", bg: "#14161d", fg: "#ffffff", image: "/images/products/genshin-impact.webp" },
+  { match: /\bhonkai\b/i, mark: "SR", badge: "STAR RAIL", bg: "#14161d", fg: "#ffffff", image: "/images/products/honkai-star-rail.webp" },
+  { match: /\bzenless\b/i, mark: "ZZ", badge: "ZZZ", bg: "#14161d", fg: "#ffffff", image: "/images/products/zenless-zone-zero.webp" },
+  { match: /\bwuthering\b/i, mark: "WW", badge: "WUWA", bg: "#14161d", fg: "#ffffff", image: "/images/products/wuthering-waves.webp" },
+  { match: /\bdelta\s*force\b/i, mark: "DF", badge: "DELTA", bg: "#14161d", fg: "#ffffff", image: "/images/products/delta-force.webp" },
+  { match: /\barena\s*breakout\b/i, mark: "AB", badge: "ARENA", bg: "#14161d", fg: "#ffffff", image: "/images/products/arena-breakout.webp" },
+  { match: /\bblood\s*strike\b/i, mark: "BS", badge: "STRIKE", bg: "#14161d", fg: "#ffffff", image: "/images/products/blood-strike.webp" },
+  { match: /\bhonor\s*of\s*kings\b/i, mark: "HK", badge: "HOK", bg: "#14161d", fg: "#ffffff", image: "/images/products/honor-of-kings.webp" },
+  { match: /\b8\s*ball\s*pool\b/i, mark: "8B", badge: "8 BALL", bg: "#14161d", fg: "#ffffff", image: "/images/products/8-ball-pool.webp" },
+  { match: /\bbigo\s*live\b/i, mark: "BG", badge: "BIGO", bg: "#14161d", fg: "#ffffff", image: "/images/products/bigo-live.webp" },
+  { match: /\broblox\b/i, mark: "RB", badge: "ROBLOX", bg: "#14161d", fg: "#ffffff", image: "/images/products/roblox.webp" },
+  { match: /\bvalorant\b/i, mark: "VL", badge: "VALORANT", bg: "#14161d", fg: "#ffffff", image: "/images/products/valorant.webp" },
   { match: /\bxbox\b/i, mark: "XB", badge: "XBOX", bg: "#14161d", fg: "#ffffff", image: "/images/products/xbox-gpu.webp" },
   { match: /\b(psn|playstation)\b/i, mark: "PS", badge: "PSN", bg: "#14161d", fg: "#ffffff", image: "/images/products/psn-10.webp" },
   { match: /\bsteam\b/i, mark: "ST", badge: "STEAM", bg: "#14161d", fg: "#f8fafc", image: "/images/products/steam.webp" },
+  { match: /\bnintendo\b/i, mark: "NT", badge: "NINTENDO", bg: "#14161d", fg: "#ffffff", image: "/images/products/nintendo.webp" },
+  { match: /\brazer\s*gold\b/i, mark: "RZ", badge: "RAZER", bg: "#14161d", fg: "#ffffff", image: "/images/products/razer-gold.webp" },
+  { match: /\bgoogle\s*play\b/i, mark: "GP", badge: "PLAY", bg: "#14161d", fg: "#ffffff", image: "/images/products/google-play.webp" },
+  { match: /\b(app\s*store|itunes)\b/i, mark: "AP", badge: "APPLE", bg: "#14161d", fg: "#ffffff", image: "/images/products/apple-itunes.webp" },
+  { match: /\bamazon\b/i, mark: "AZ", badge: "AMAZON", bg: "#14161d", fg: "#ffffff", image: "/images/products/amazon.webp" },
+  { match: /\bfortnite\b/i, mark: "FN", badge: "FORTNITE", bg: "#14161d", fg: "#ffffff", image: "/images/products/fortnite.webp" },
+  { match: /\bminecraft\b/i, mark: "MC", badge: "MINECRAFT", bg: "#14161d", fg: "#ffffff", image: "/images/products/minecraft.webp" },
 
   // AI Models & Platforms (Lobe Icons + Custom)
   { match: /\b(gemini|google\s*ai|google\s*one)\b/i, mark: "Gm", badge: "GEMINI", bg: "#14161d", fg: "#ffffff", image: "/images/products/gemini-pro.webp" },
@@ -186,9 +206,29 @@ export const STORE_CATEGORIES = ["All", "Games & Passes", "Subscriptions"];
 const GAME_GROUPS = [
   { key: "pubg", title: "PUBG Mobile", match: /\bpubg\b/i },
   { key: "free-fire", title: "Free Fire", match: /\bfree\s*fire\b/i },
-  { key: "xbox", title: "Xbox Game Pass", match: /\bxbox\b/i },
+  { key: "mobile-legends", title: "Mobile Legends", match: /\bmobile\s*legends\b/i },
+  { key: "roblox", title: "Roblox", match: /\broblox\b/i },
+  { key: "valorant", title: "Valorant VP", match: /\bvalorant\b/i },
+  { key: "genshin", title: "Genshin Impact", match: /\bgenshin\b/i },
+  { key: "honkai", title: "Honkai: Star Rail", match: /\bhonkai\b/i },
+  { key: "zenless", title: "Zenless Zone Zero", match: /\bzenless\b/i },
+  { key: "wuthering", title: "Wuthering Waves", match: /\bwuthering\b/i },
+  { key: "delta-force", title: "Delta Force", match: /\bdelta\s*force\b/i },
+  { key: "arena-breakout", title: "Arena Breakout", match: /\barena\s*breakout\b/i },
+  { key: "blood-strike", title: "Blood Strike", match: /\bblood\s*strike\b/i },
+  { key: "honor-of-kings", title: "Honor of Kings", match: /\bhonor\s*of\s*kings\b/i },
+  { key: "8-ball-pool", title: "8 Ball Pool", match: /\b8\s*ball\s*pool\b/i },
+  { key: "bigo-live", title: "Bigo Live", match: /\bbigo\s*live\b/i },
   { key: "playstation", title: "PlayStation", match: /\b(psn|playstation)\b/i },
-  { key: "steam", title: "Steam", match: /\bsteam\b/i }
+  { key: "xbox", title: "Xbox & Game Pass", match: /\bxbox\b/i },
+  { key: "steam", title: "Steam Wallet", match: /\bsteam\b/i },
+  { key: "nintendo", title: "Nintendo eShop", match: /\bnintendo\b/i },
+  { key: "razer-gold", title: "Razer Gold", match: /\brazer\s*gold\b/i },
+  { key: "google-play", title: "Google Play", match: /\bgoogle\s*play\b/i },
+  { key: "apple-itunes", title: "App Store & iTunes", match: /\b(app\s*store|itunes)\b/i },
+  { key: "amazon", title: "Amazon Gift Cards", match: /\bamazon\b/i },
+  { key: "fortnite", title: "Fortnite", match: /\bfortnite\b/i },
+  { key: "minecraft", title: "Minecraft", match: /\bminecraft\b/i }
 ];
 
 const SUBSCRIPTION_GROUPS = [
@@ -217,15 +257,19 @@ const SUBSCRIPTION_GROUPS = [
   { key: "learning", title: "Learning & Courses", match: /\b(coursera|udemy|edx|quizlet|duolingo|wordwall|waking\s*up)\b/i }
 ];
 
-// Packages pinned to the "Popular" shelf (matched by package id).
-const POPULAR_PACKAGE_IDS = [
-  "gemini-3m-plan",
-  "pubg-325",
-  "ff-310",
-  "xbox-1m",
-  "gpt-1m",
-  "nf-1m",
-  "canva-1m"
+// Curated flagship picks pinned to the "Popular packages" shelf.
+const POPULAR_PICKS = [
+  { productId: "gemini-pro-3m", labelMatch: /3\s*month/i },
+  { productId: "pubg-uc", labelMatch: /\b325\b/i },
+  { productId: "ff-diamonds", labelMatch: /\b(231|310|341)\b/i },
+  { productId: "mobile-legends", labelMatch: /\b(250|275|500)\b/i },
+  { productId: "roblox-global", labelMatch: /\b(400|800)\b/i },
+  { productId: "xbox-gpu", labelMatch: /1\s*month/i },
+  { productId: "psn-10", labelMatch: /\b10\s*usd\b|\$10/i },
+  { productId: "steam-10", labelMatch: /\b10\s*usd\b|\$10/i },
+  { productId: "chatgpt-plus", labelMatch: /plus/i },
+  { productId: "netflix-4k", labelMatch: /4k/i },
+  { productId: "canva-pro", labelMatch: /pro/i }
 ];
 const BUDGET_LIMIT_ETB = 600;
 
@@ -250,16 +294,42 @@ function flattenProducts(products) {
 
 export function buildShelves(products) {
   const flat = flattenProducts(products);
-  const popular = POPULAR_PACKAGE_IDS.map((id) => flat.find((x) => x.pkg.id === id)).filter(Boolean);
-  const budget = flat
-    .filter((x) => x.pkg.priceEtb <= BUDGET_LIMIT_ETB && (x.product.stock ?? 0) > 0)
-    .sort((a, b) => a.pkg.priceEtb - b.pkg.priceEtb)
-    .slice(0, 10);
+  const popular = [];
+  for (const spec of POPULAR_PICKS) {
+    const prod = products.find((p) => p.id === spec.productId);
+    if (!prod || !prod.packages?.length) continue;
+    const pkg =
+      prod.packages.find((k) => spec.labelMatch && spec.labelMatch.test(k.label || "")) ||
+      prod.packages[Math.min(1, prod.packages.length - 1)] ||
+      prod.packages[0];
+    if (pkg) popular.push({ product: prod, pkg });
+  }
 
-  // Curated highlights for Games & Passes and Top AI & Subscriptions on the All tab
-  const gameHighlights = sortRowItems(
-    flat.filter((x) => isGameCategory(x.product.category))
-  ).slice(0, 10);
+  // Diverse "Under 600 ETB" shelf — at most 1 item per product so it showcases many brands
+  const seenBudgetProd = new Set();
+  const budget = [];
+  for (const x of flat
+    .filter((item) => item.pkg.priceEtb <= BUDGET_LIMIT_ETB && (item.product.stock ?? 0) > 0)
+    .sort((a, b) => a.pkg.priceEtb - b.pkg.priceEtb)) {
+    if (seenBudgetProd.has(x.product.id)) continue;
+    seenBudgetProd.add(x.product.id);
+    budget.push(x);
+    if (budget.length >= 12) break;
+  }
+
+  // Curated highlights: 1 flagship card per top game/card row and per subscription row
+  const gameGroups = buildGroupedRows(products, "Games & Passes");
+  const gameHighlights = [];
+  for (const group of gameGroups) {
+    if (gameHighlights.length >= 14) break;
+    const pick =
+      group.items.find((x) => (x.product.stock ?? 0) > 0 && x.pkg.priceEtb >= 200) ||
+      group.items.find((x) => (x.product.stock ?? 0) > 0) ||
+      group.items[0];
+    if (pick && !gameHighlights.some((h) => h.pkg.id === pick.pkg.id)) {
+      gameHighlights.push(pick);
+    }
+  }
 
   const subGroups = buildGroupedRows(products, "Subscriptions");
   const subHighlights = [];
