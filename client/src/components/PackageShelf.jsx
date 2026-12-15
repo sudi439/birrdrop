@@ -54,7 +54,7 @@ export default function PackageShelf({
                   ) : (
                     <span className={`pkg-stock-pill ${lowStock ? "low" : ""}`} data-testid="card-stock-pill">
                       <i className="pkg-stock-dot" aria-hidden="true" />
-                      {stock} left
+                      {stock > 999 ? "999+" : stock} left
                     </span>
                   )}
                 </Art>
