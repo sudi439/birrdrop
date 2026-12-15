@@ -18,6 +18,8 @@ import {
   fetchGeminiAvailability,
   fetchOrders,
   fetchProducts,
+  fetchProstoreCatalog,
+  fetchProstoreOrderStatus,
   setTelegramInitData,
   submitGeminiOrder,
   syncGeminiOrders
@@ -56,6 +58,7 @@ export default function App() {
   const [deposits, setDeposits] = useState([]);
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [cancellingOrderId, setCancellingOrderId] = useState(null);
+  const [refreshingProstoreId, setRefreshingProstoreId] = useState(null);
   const [submittingDeposit, setSubmittingDeposit] = useState(false);
   const [refreshingAccount, setRefreshingAccount] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -115,7 +118,10 @@ export default function App() {
   );
 
   const hasActiveOrders = orders.some(
-    (o) => o.status === "Pending Fulfillment" || o.status === "Processing"
+    (o) =>
+      o.status === "Pending Fulfillment" ||
+      o.status === "Processing" ||
+      o.status === "Manual Review"
   );
   const hasActiveGeminiOrders = orders.some(
     (o) =>
@@ -218,17 +224,32 @@ export default function App() {
     async function loadCatalog() {
       setLoadingProducts(true);
       try {
-        const [data, geminiAvail] = await Promise.all([
+        const [data, geminiAvail, prostoreCat] = await Promise.all([
           fetchProducts(activeCategory, searchQuery),
-          fetchGeminiAvailability().catch(() => null)
+          fetchGeminiAvailability().catch(() => null),
+          fetchProstoreCatalog().catch(() => null)
         ]);
         if (cancelled) return;
+        const prostoreMap = new Map();
+        if (prostoreCat?.ok && Array.isArray(prostoreCat.products)) {
+          for (const item of prostoreCat.products) {
+            prostoreMap.set(Number(item.productId), item);
+          }
+        }
         const hydrated = (data.products || []).map((p) => {
           if ((p.productType === "gemini-3m" || p.id === "gemini-pro-3m") && geminiAvail) {
             const liveUses = geminiAvail.available
               ? Number(geminiAvail.remaining_uses ?? geminiAvail.remainingUses ?? 0)
               : 0;
             return { ...p, stock: liveUses };
+          }
+          const psId = Number(p.prostoreProductId);
+          if (Number.isFinite(psId) && psId > 0 && prostoreCat?.ok) {
+            const supplierItem = prostoreMap.get(psId);
+            if (!supplierItem || supplierItem.inStock === false || Number(supplierItem.stock || 0) <= 0) {
+              return { ...p, stock: 0, prostoreInStock: false };
+            }
+            return { ...p, stock: Number(supplierItem.stock), prostoreInStock: true };
           }
           return p;
         });
@@ -298,6 +319,10 @@ export default function App() {
       showToast(
         res.order.voucherCode
           ? `Delivered! Code: ${res.order.voucherCode}`
+          : res.order.status === "Manual Review"
+          ? "Payment confirmed! Our team is completing your delivery shortly."
+          : res.order.prostore?.orderCode
+          ? "Order processing! Tap Refresh Status in Orders to fetch your code."
           : "Order placed! Track live progress in the Orders tab."
       );
     } finally {
@@ -358,6 +383,37 @@ export default function App() {
       syncAccount().catch(() => {});
     } finally {
       setCancellingOrderId(null);
+    }
+  };
+
+  const handleRefreshProstoreOrder = async (order) => {
+    const orderCode = order?.prostore?.orderCode;
+    if (!orderCode) return;
+    setRefreshingProstoreId(order.id);
+    try {
+      const res = await fetchProstoreOrderStatus(orderCode, order.id);
+      if (res.birrDropOrder) {
+        setOrders((prev) =>
+          prev.map((o) => (o.id === order.id ? res.birrDropOrder : o))
+        );
+        setLastSyncedAt(new Date());
+        if (res.birrDropOrder.status === "Delivered") {
+          showToast(
+            res.birrDropOrder.voucherCode
+              ? "Delivered! Tap Copy to grab your credential."
+              : "Order delivered!"
+          );
+        } else {
+          showToast("Still preparing your code — check again in a few seconds.");
+        }
+      } else {
+        await syncAccount();
+        showToast("Checked latest supplier order status.");
+      }
+    } catch (err) {
+      showToast(err.message || "Could not check ProStore order status.", true);
+    } finally {
+      setRefreshingProstoreId(null);
     }
   };
 
@@ -469,7 +525,10 @@ export default function App() {
       selectedProduct
     : null;
   const activeOrdersCount = orders.filter(
-    (o) => o.status === "Pending Fulfillment" || o.status === "Processing"
+    (o) =>
+      o.status === "Pending Fulfillment" ||
+      o.status === "Processing" ||
+      o.status === "Manual Review"
   ).length;
   const pendingDepositsCount = deposits.filter((d) => d.status === "pending").length;
 
@@ -598,6 +657,8 @@ export default function App() {
                 lastSyncedAt={lastSyncedAt}
                 onCancelGeminiOrder={handleCancelGeminiOrder}
                 cancellingOrderId={cancellingOrderId}
+                onRefreshProstoreOrder={handleRefreshProstoreOrder}
+                refreshingProstoreId={refreshingProstoreId}
               />
             </>
           )}

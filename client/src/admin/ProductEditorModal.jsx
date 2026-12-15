@@ -42,13 +42,19 @@ function compressImageFile(file, maxDim = 800, quality = 0.84) {
 }
 
 export default function ProductEditorModal({ product, saving, onClose, onSave }) {
-  const isEdit = Boolean(product);
+  const isEdit = Boolean(product?.id);
   const initialRequiresId = product ? Boolean(product.requiresId ?? product.inputType !== "none") : true;
   const fileInputRef = useRef(null);
 
   const [name, setName] = useState(product?.name || "");
   const [category, setCategory] = useState(product?.category || "Game Currencies");
   const [deliveryType, setDeliveryType] = useState(product?.deliveryType || "UID Top-Up");
+  const [fulfillmentType, setFulfillmentType] = useState(
+    product?.fulfillmentType === "auto_prostore" ? "auto_prostore" : "manual"
+  );
+  const [prostoreProductId, setProstoreProductId] = useState(
+    product?.prostoreProductId ? String(product.prostoreProductId) : ""
+  );
   const [stock, setStock] = useState(String(product?.stock ?? 10));
   const [description, setDescription] = useState(product?.description || "");
   const [imageUrl, setImageUrl] = useState(product?.imageUrl || "");
@@ -161,6 +167,20 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
       return;
     }
 
+    let parsedProstoreId = null;
+    if (prostoreProductId.trim()) {
+      const n = Math.floor(Number(prostoreProductId.trim()));
+      if (!Number.isFinite(n) || n <= 0) {
+        setError("ProStore Product ID must be a positive number.");
+        return;
+      }
+      parsedProstoreId = n;
+    }
+    if (fulfillmentType === "auto_prostore" && !parsedProstoreId) {
+      setError("Enter a ProStore Product ID when Fulfillment Type is Auto ProStore.");
+      return;
+    }
+
     const cleanedPackages = [];
     for (let i = 0; i < packages.length; i++) {
       const row = packages[i];
@@ -187,6 +207,8 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
         name: trimmedName,
         category,
         deliveryType,
+        fulfillmentType,
+        prostoreProductId: parsedProstoreId,
         stock: numericStock,
         description: description.trim(),
         imageUrl: imageUrl.trim() || null,
@@ -206,8 +228,20 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
       <div className="sheet adm-modal">
         <div className="sheet-head">
           <div className="sheet-title">
-            <h2>{isEdit ? `Edit ${product.name}` : "New product"}</h2>
-            <p>Update product artwork, pricing, available stock, and ID verification settings.</p>
+            <h2>
+              {isEdit
+                ? `Edit ${product.name}`
+                : product?._prostoreMeta
+                ? "Import from ProStore"
+                : "New product"}
+            </h2>
+            <p>
+              {product?._prostoreMeta
+                ? `Wholesale $${Number(product._prostoreMeta.wholesaleUsd || 0).toFixed(2)} ${
+                    product._prostoreMeta.currency
+                  } · Suggested ETB price pre-filled below (editable).`
+                : "Update product artwork, pricing, available stock, ProStore link, and ID verification settings."}
+            </p>
           </div>
           <button type="button" className="close" onClick={onClose} aria-label="Close">
             <X size={16} />
@@ -349,6 +383,54 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
+          </div>
+
+          <div className="adm-toggle-box">
+            <div className="adm-form-grid">
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label className="label" htmlFor="prod-fulfillment-type">
+                  Fulfillment Type
+                </label>
+                <select
+                  id="prod-fulfillment-type"
+                  className="input"
+                  value={fulfillmentType}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setFulfillmentType(next);
+                    if (next === "auto_prostore") {
+                      setRequiresId(false);
+                      setDeliveryType("Instant Code");
+                    }
+                  }}
+                >
+                  <option value="manual">Manual / Standard</option>
+                  <option value="auto_prostore">Auto ProStore Reseller</option>
+                </select>
+              </div>
+
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label className="label" htmlFor="prod-prostore-id">
+                  ProStore Product ID
+                </label>
+                <input
+                  id="prod-prostore-id"
+                  type="number"
+                  min="1"
+                  step="1"
+                  className="input"
+                  placeholder="e.g. 104"
+                  value={prostoreProductId}
+                  onChange={(e) => {
+                    setProstoreProductId(e.target.value);
+                    setError("");
+                  }}
+                />
+              </div>
+            </div>
+            <small className="adm-sub" style={{ display: "block", marginTop: 8 }}>
+              Link a ProStore product ID for automatic live stock sync and instant order fulfillment.
+            </small>
           </div>
 
           <div className="adm-toggle-box">

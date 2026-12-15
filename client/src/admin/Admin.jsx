@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import GeminiCdkPanel from "./GeminiCdkPanel.jsx";
+import ProStoreCatalogPanel from "./ProStoreCatalogPanel.jsx";
 import Art from "../components/Art.jsx";
 import BrandWordmark from "../components/BrandWordmark.jsx";
 import "./admin.css";
@@ -86,10 +87,12 @@ const TAG = { pending: "wait", approved: "good", rejected: "bad" };
 const ORDER_TAG = {
   "Pending Fulfillment": "wait",
   Processing: "info",
+  "Manual Review": "bad",
   Delivered: "good",
   Refunded: "bad"
 };
-const isOpenOrder = (status) => status === "Pending Fulfillment" || status === "Processing";
+const isOpenOrder = (status) =>
+  status === "Pending Fulfillment" || status === "Processing" || status === "Manual Review";
 
 export default function Admin() {
   const [authed, setAuthed] = useState(Boolean(getToken()));
@@ -228,11 +231,20 @@ export default function Admin() {
     act(o.id, () => adminApi.refundOrder(o.id, note), "Order refunded to wallet.");
   };
 
+  const refreshProstoreOrder = (o) => {
+    if (!o.prostore?.orderCode) return;
+    act(
+      o.id,
+      () => adminApi.prostoreOrderStatus(o.prostore.orderCode, o.id),
+      "Checked latest ProStore order status."
+    );
+  };
+
   const handleSaveProduct = async (payload) => {
     setSavingProduct(true);
     loadSeqRef.current++;
     try {
-      if (editingProduct) {
+      if (editingProduct?.id) {
         await adminApi.updateProduct(editingProduct.id, payload);
         flash(`Updated "${payload.name}".`);
       } else {
@@ -354,6 +366,7 @@ export default function Admin() {
             ["deposits", "Deposits", summary?.pendingDeposits],
             ["orders", "Orders", summary?.pendingOrders],
             ["products", "Products", summary?.outOfStock],
+            ["prostore", "ProStore Catalog", 0],
             ["gemini", "Gemini CDKs", 0],
             ["users", "Buyers", 0]
           ].map(([key, label, n]) => (
@@ -545,6 +558,25 @@ export default function Admin() {
                             </span>
                           </>
                         )}
+                        {o.prostore && (
+                          <>
+                            <br />
+                            <span className="adm-sub">
+                              ProStore: <strong>{o.prostore.status || "processing"}</strong>
+                              {o.prostore.orderCode ? ` · ${o.prostore.orderCode}` : ""}
+                              {o.prostore.productId ? ` · #${o.prostore.productId}` : ""}
+                            </span>
+                            {(o.prostore.error || o.prostore.message) && (
+                              <>
+                                <br />
+                                <span className="adm-prostore-err">
+                                  Supplier error: <code>{o.prostore.error || "failed"}</code>
+                                  {o.prostore.message ? ` — ${o.prostore.message}` : ""}
+                                </span>
+                              </>
+                            )}
+                          </>
+                        )}
                         {o.note && (
                           <>
                             <br />
@@ -559,6 +591,16 @@ export default function Admin() {
                       <td className="adm-actions">
                         {open ? (
                           <>
+                            {o.prostore?.orderCode && o.status === "Processing" && (
+                              <button
+                                type="button"
+                                className="btn-small"
+                                disabled={busyId === o.id}
+                                onClick={() => refreshProstoreOrder(o)}
+                              >
+                                Refresh Status
+                              </button>
+                            )}
                             {o.status === "Pending Fulfillment" && (
                               <button
                                 type="button"
@@ -635,6 +677,7 @@ export default function Admin() {
                             <br />
                             <span className="adm-sub">
                               {p.deliveryType} · {p.packages.length} {p.packages.length === 1 ? "option" : "options"}
+                              {p.prostoreProductId ? ` · ProStore #${p.prostoreProductId}` : ""}
                             </span>
                           </div>
                         </div>
@@ -702,6 +745,16 @@ export default function Admin() {
             </table>
           )}
         </div>
+      )}
+
+      {tab === "prostore" && (
+        <ProStoreCatalogPanel
+          products={products}
+          onImportProduct={(draft) => setEditingProduct(draft)}
+          onEditLinkedProduct={(prod) => setEditingProduct(prod)}
+          onFlash={flash}
+          onUnauthorized={signOut}
+        />
       )}
 
       {tab === "gemini" && (

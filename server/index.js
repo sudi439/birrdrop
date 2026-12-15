@@ -6,6 +6,12 @@ import { metric } from "@vercel/functions";
 import { loadDb, mutateDb } from "./db.js";
 import { lookupAccount } from "./lookup.js";
 import { registerGeminiRoutes, sanitizeOrder } from "./gemini.js";
+import {
+  applyProstoreResultToOrder,
+  interpretProstoreResponse,
+  placeProstoreOrder,
+  registerProstoreRoutes
+} from "./prostore.js";
 
 dotenv.config();
 
@@ -20,7 +26,8 @@ const ADMIN_TOKEN = ADMIN_TOKEN_GENERATED
   : process.env.ADMIN_TOKEN.trim();
 
 const CATEGORIES = ["All", "Game Currencies", "Game Passes", "Subscriptions"];
-const isOpenOrderStatus = (status) => status === "Pending Fulfillment" || status === "Processing";
+const isOpenOrderStatus = (status) =>
+  status === "Pending Fulfillment" || status === "Processing" || status === "Manual Review";
 const newestFirst = (a, b) => new Date(b.createdAt) - new Date(a.createdAt);
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -347,7 +354,12 @@ app.post(
         };
       }
 
-      if ((product.stock ?? 0) <= 0) {
+      const isAutoProstoreProduct =
+        product.fulfillmentType === "auto_prostore" &&
+        Number.isFinite(Number(product.prostoreProductId)) &&
+        Number(product.prostoreProductId) > 0;
+
+      if (!isAutoProstoreProduct && (product.stock ?? 0) <= 0) {
         return { save: false, status: 400, error: "This item is currently out of stock." };
       }
 
@@ -373,7 +385,11 @@ app.post(
       // Atomic balance deduction + stock decrement + order insertion before saving
       user.walletBalance = Number((user.walletBalance - pkg.priceEtb).toFixed(2));
       product.stock = Math.max(0, (product.stock ?? 0) - 1);
-      const isInstant = product.deliveryType === "Instant Code";
+      const isAutoProstore =
+        product.fulfillmentType === "auto_prostore" &&
+        Number.isFinite(Number(product.prostoreProductId)) &&
+        Number(product.prostoreProductId) > 0;
+      const isInstant = !isAutoProstore && product.deliveryType === "Instant Code";
       const cleanNick = String(verifiedNickname || "").trim().slice(0, 80);
       const nowIso = new Date().toISOString();
       const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
@@ -389,12 +405,32 @@ app.post(
         packageLabel: pkg.label,
         priceEtb: pkg.priceEtb,
         deliveryType: product.deliveryType,
+        fulfillmentType: isAutoProstore ? "auto_prostore" : product.fulfillmentType || "manual",
         targetAccount: !needsId ? "Instant Digital Delivery" : trimmedTarget,
         verifiedNickname: needsId && cleanNick ? cleanNick : null,
-        status: isInstant ? "Delivered" : "Pending Fulfillment",
+        status: isAutoProstore
+          ? "Processing"
+          : isInstant
+          ? "Delivered"
+          : "Pending Fulfillment",
         voucherCode: isInstant ? generateVoucherCode(product.voucherPrefix || "DROP") : null,
         createdAt: nowIso,
-        fulfilledAt: isInstant ? nowIso : null
+        processingAt: isAutoProstore ? nowIso : null,
+        fulfilledAt: isInstant ? nowIso : null,
+        ...(isAutoProstore
+          ? {
+              prostore: {
+                productId: Number(product.prostoreProductId),
+                quantity: 1,
+                status: "processing",
+                orderCode: null,
+                value: null,
+                error: null,
+                message: null,
+                updatedAt: nowIso
+              }
+            }
+          : {})
       };
 
       db.orders.unshift(order);
@@ -402,6 +438,8 @@ app.post(
         save: true,
         status: 201,
         isInstant,
+        isAutoProstore,
+        prostoreProductId: isAutoProstore ? Number(product.prostoreProductId) : null,
         body: { order, walletBalance: user.walletBalance, productStock: product.stock }
       };
     });
@@ -410,6 +448,36 @@ app.post(
       metric("orders.created", 1, { outcome: "rejected" });
       metric("orders.duration_ms", performance.now() - startedAt);
       return res.status(result.status).json({ error: result.error });
+    }
+
+    // Automated ProStore fulfillment right after ETB deduction & order creation
+    if (result.isAutoProstore) {
+      const birrDropOrderId = result.body.order.id;
+      const supplierRes = await placeProstoreOrder({
+        birrDropOrderId,
+        prostoreProductId: result.prostoreProductId,
+        quantity: 1
+      });
+      const interpreted = interpretProstoreResponse(supplierRes);
+
+      const finalized = await mutateDb((db) => {
+        const target = db.orders.find((o) => o.id === birrDropOrderId);
+        if (!target) return { save: false, order: result.body.order };
+        applyProstoreResultToOrder(target, interpreted);
+        return { save: true, order: target };
+      });
+
+      metric("orders.created", 1, {
+        outcome: interpreted.outcome,
+        delivery_type: "auto_prostore"
+      });
+      metric("orders.duration_ms", performance.now() - startedAt);
+      return res.status(201).json({
+        order: finalized.order,
+        walletBalance: result.body.walletBalance,
+        productStock: result.body.productStock,
+        prostoreOutcome: interpreted.outcome
+      });
     }
 
     metric("orders.created", 1, {
@@ -743,11 +811,35 @@ function normalizeProductPayload(body, existing = null) {
     }
   }
 
+  let prostoreProductId = existing?.prostoreProductId ?? null;
+  if (body.prostoreProductId !== undefined) {
+    const rawPs = body.prostoreProductId;
+    if (rawPs === null || rawPs === "") {
+      prostoreProductId = null;
+    } else {
+      const parsedId = Math.floor(Number(rawPs));
+      if (!Number.isFinite(parsedId) || parsedId <= 0) {
+        return { error: "ProStore Product ID must be a positive number." };
+      }
+      prostoreProductId = parsedId;
+    }
+  }
+
+  const rawFulfillment = String(
+    body.fulfillmentType ?? existing?.fulfillmentType ?? (prostoreProductId ? "auto_prostore" : "manual")
+  ).trim();
+  const fulfillmentType = rawFulfillment === "auto_prostore" ? "auto_prostore" : "manual";
+  if (fulfillmentType === "auto_prostore" && !prostoreProductId) {
+    return { error: "ProStore Product ID is required when fulfillment type is auto_prostore." };
+  }
+
   return {
     data: {
       name,
       category,
       productType: body.productType ?? existing?.productType ?? null,
+      fulfillmentType,
+      prostoreProductId,
       badge: String(body.badge ?? existing?.badge ?? (deliveryType === "Instant Code" ? "Instant" : "Top-Up")).trim(),
       deliveryType,
       requiresId,
@@ -1036,6 +1128,11 @@ registerGeminiRoutes(app, {
   resolveRequestTelegramUser,
   upsertUser,
   hasBotToken: () => Boolean(BOT_TOKEN)
+});
+
+registerProstoreRoutes(app, {
+  wrap,
+  isAdminRequest
 });
 
 app.use((err, _req, res, _next) => {

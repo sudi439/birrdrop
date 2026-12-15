@@ -2,11 +2,13 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, Check, Clock, Copy, Loader2, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { formatEtb, copyText } from "../utils/telegram.js";
 
-const isOpenStatus = (status) => status === "Pending Fulfillment" || status === "Processing";
+const isOpenStatus = (status) =>
+  status === "Pending Fulfillment" || status === "Processing" || status === "Manual Review";
 
 const STATUS_META = {
   "Pending Fulfillment": { label: "Queued", tone: "wait" },
   Processing: { label: "Processing", tone: "info" },
+  "Manual Review": { label: "In Review", tone: "wait" },
   Delivered: { label: "Delivered", tone: "good" },
   Refunded: { label: "Refunded", tone: "bad" }
 };
@@ -35,6 +37,13 @@ function getTrackingSteps(order) {
         state: "done",
         time: shortTime(order.fulfilledAt || order.createdAt)
       }
+    ];
+  }
+  if (status === "Manual Review") {
+    return [
+      { key: "placed", label: "Paid", state: "done", time: shortTime(order.createdAt) },
+      { key: "processing", label: "Reviewing", state: "active", time: shortTime(order.processingAt) },
+      { key: "delivered", label: "Delivered", state: "pending", time: "" }
     ];
   }
   if (status === "Processing") {
@@ -98,6 +107,12 @@ function getTrackingCaption(order) {
       return `Activation cancelled — ${formatEtb(order.priceEtb)} was refunded to your wallet.`;
     }
   }
+  if (order.status === "Manual Review") {
+    return "Payment received — our team is reviewing and fulfilling your order manually shortly.";
+  }
+  if (order.prostore && order.status === "Processing") {
+    return "Supplier is finalizing your digital credential — tap Refresh Status below to check.";
+  }
   if (order.status === "Pending Fulfillment") {
     return "Order received — waiting in queue for admin fulfillment.";
   }
@@ -121,7 +136,9 @@ export default function OrderHistory({
   refreshing = false,
   lastSyncedAt = null,
   onCancelGeminiOrder = null,
-  cancellingOrderId = null
+  cancellingOrderId = null,
+  onRefreshProstoreOrder = null,
+  refreshingProstoreId = null
 }) {
   const [copiedKey, setCopiedKey] = useState(null);
   const [filter, setFilter] = useState("all");
@@ -358,6 +375,32 @@ export default function OrderHistory({
                         <small>Full ETB refund while status is pending</small>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {order.prostore?.orderCode && order.status === "Processing" && onRefreshProstoreOrder && (
+                  <div className="gemini-live-box" data-testid={`prostore-pending-${order.id}`}>
+                    <div className="gemini-live-head">
+                      <span className="gemini-live-title">
+                        <Clock size={13} aria-hidden="true" />
+                        <span>ProStore Fulfillment · {order.prostore.orderCode}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-small"
+                        disabled={refreshingProstoreId === order.id}
+                        onClick={() => onRefreshProstoreOrder(order)}
+                        data-testid="prostore-refresh-btn"
+                      >
+                        <RefreshCw
+                          size={12}
+                          className={refreshingProstoreId === order.id ? "spin" : ""}
+                        />
+                        <span>
+                          {refreshingProstoreId === order.id ? "Checking…" : "Refresh Status"}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 )}
 

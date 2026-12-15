@@ -88,5 +88,12 @@ export const adminApi = {
   geminiAction: (payload) =>
     callRoot("/gemini/cdk-manage", { method: "POST", body: JSON.stringify(payload || {}) }),
   geminiSyncAll: () =>
-    callRoot("/gemini/sync", { method: "POST", body: JSON.stringify({ all: true }) })
+    callRoot("/gemini/sync", { method: "POST", body: JSON.stringify({ all: true }) }),
+  prostoreCatalog: () => callRoot("/prostore-catalog"),
+  prostoreOrderStatus: (orderCode, orderId = "") =>
+    callRoot(
+      `/prostore-order-status?orderCode=${encodeURIComponent(orderCode)}${
+        orderId ? `&orderId=${encodeURIComponent(orderId)}` : ""
+      }`
+    )
 };

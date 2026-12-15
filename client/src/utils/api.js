@@ -98,3 +98,14 @@ export function cancelGeminiOrder(payload) {
     body: JSON.stringify(payload)
   });
 }
+
+/* ProStore Reseller API (PROSTORE_API_KEY stays strictly server-side) */
+export function fetchProstoreCatalog() {
+  return request("/prostore-catalog");
+}
+
+export function fetchProstoreOrderStatus(orderCode, orderId = "") {
+  const params = new URLSearchParams({ orderCode: String(orderCode) });
+  if (orderId) params.set("orderId", String(orderId));
+  return request(`/prostore-order-status?${params.toString()}`);
+}
