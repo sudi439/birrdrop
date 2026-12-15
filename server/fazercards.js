@@ -3,7 +3,6 @@ import { metric } from "@vercel/functions";
 import { loadDb, mutateDb } from "./db.js";
 import { sanitizeOrder } from "./gemini.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
-import { executeProstoreFulfillmentForOrder } from "./prostore.js";
 import { executeCheapToolsFulfillmentForOrder } from "./cheaptools.js";
 
 const DEFAULT_FAZERCARDS_BASE = "https://reseller.fazercards.com/api/v2";
@@ -830,7 +829,6 @@ export async function importPopularFazerCardsCatalog() {
         const created = {
           id: preset.targetId,
           productType: null,
-          prostoreProductId: null,
           accent: "#ff3b30",
           voucherPrefix: null,
           imageUrl: null,
@@ -1423,42 +1421,6 @@ export async function handleOrderFulfill(
         };
       }
 
-      // Multi-vendor parity: support legacy ProStore fulfillment when the order's product is auto_prostore
-      const isProstore =
-        product?.fulfillmentType === "auto_prostore" &&
-        Number.isFinite(Number(product?.prostoreProductId)) &&
-        Number(product.prostoreProductId) > 0;
-      if (isProstore) {
-        if (order.prostore?.orderCode && order.status === "Processing") {
-          return {
-            save: false,
-            status: 409,
-            error: `Order was already submitted to ProStore (${order.prostore.orderCode}).`
-          };
-        }
-        const regionCheck = evaluateRegionCompatibility(product);
-        if (!regionCheck.allowed) {
-          return { save: false, status: 403, error: regionCheck.reason };
-        }
-        const nowIso = new Date().toISOString();
-        order.status = "Processing";
-        order.processingAt = order.processingAt || nowIso;
-        order.fulfillmentType = "auto_prostore";
-        order.prostore = {
-          ...(order.prostore || {}),
-          productId: Number(product.prostoreProductId),
-          quantity: 1,
-          status: "processing",
-          updatedAt: nowIso
-        };
-        return {
-          save: true,
-          vendor: "prostore",
-          orderId: order.id,
-          prostoreProductId: Number(product.prostoreProductId)
-        };
-      }
-
       const baseMap = resolveFazerCardsMapping(product, pkg);
 
       const categoryId = String(body.category_id || body.categoryId || baseMap.categoryId || "").trim();
@@ -1541,22 +1503,6 @@ export async function handleOrderFulfill(
       });
     }
 
-    if (prep.vendor === "prostore") {
-      const fulfilledPs = await executeProstoreFulfillmentForOrder(
-        prep.orderId,
-        prep.prostoreProductId,
-        1
-      );
-      return res.status(200).json({
-        ok: fulfilledPs.interpreted.outcome !== "manual_review",
-        vendor: "prostore",
-        outcome: fulfilledPs.interpreted.outcome,
-        order: sanitizeOrder(fulfilledPs.order),
-        walletBalance: fulfilledPs.walletBalance,
-        error: fulfilledPs.interpreted.message || undefined
-      });
-    }
-
     const fulfilled = await executeFazerCardsFulfillmentForOrder(
       prep.orderId,
       prep.mapping,
@@ -1619,7 +1565,7 @@ export async function handleOrderFulfill(
     const product = db.products.find((p) => p.id === productId);
     if (!product) return { save: false, status: 404, error: "Product not found." };
 
-    // Strict server-side regional compatibility check (parity across FazerCards & ProStore)
+    // Strict server-side regional compatibility check (parity across FazerCards & CheapTools)
     const regionCheck = evaluateRegionCompatibility(product);
     if (!regionCheck.allowed) {
       metric("orders.region_blocked", 1, {
@@ -1634,13 +1580,7 @@ export async function handleOrderFulfill(
       Number.isFinite(Number(product.cheaptoolsVariantId)) &&
       Number(product.cheaptoolsVariantId) > 0;
 
-    const isAutoProstore =
-      !isAutoCheapTools &&
-      product.fulfillmentType === "auto_prostore" &&
-      Number.isFinite(Number(product.prostoreProductId)) &&
-      Number(product.prostoreProductId) > 0;
-
-    if (!isAutoCheapTools && !isAutoProstore && (product.stock ?? 0) <= 0) {
+    if (!isAutoCheapTools && (product.stock ?? 0) <= 0) {
       return { save: false, status: 400, error: "This item is currently out of stock." };
     }
 
@@ -1648,16 +1588,16 @@ export async function handleOrderFulfill(
     if (!pkg) return { save: false, status: 404, error: "Selected package not found." };
 
     const mapping = resolveFazerCardsMapping(product, pkg);
-    if (!isAutoCheapTools && !isAutoProstore && !mapping.enabled) {
+    if (!isAutoCheapTools && !mapping.enabled) {
       return {
         save: false,
         status: 400,
-        error: "This package is not configured for automated FazerCards, CheapTools, or ProStore fulfillment."
+        error: "This package is not configured for automated FazerCards or CheapTools fulfillment."
       };
     }
 
     const trimmedTarget = String(targetAccount || "").trim();
-    if (!isAutoCheapTools && !isAutoProstore && mapping.kind === "topup" && !trimmedTarget) {
+    if (!isAutoCheapTools && mapping.kind === "topup" && !trimmedTarget) {
       return {
         save: false,
         status: 400,
@@ -1694,18 +1634,14 @@ export async function handleOrderFulfill(
       priceEtb: pkg.priceEtb,
       deliveryType:
         product.deliveryType ||
-        (isAutoCheapTools || isAutoProstore || mapping.kind === "gift_card" ? "Instant Code" : "UID Top-Up"),
-      fulfillmentType: isAutoCheapTools
-        ? "auto_cheaptools"
-        : isAutoProstore
-        ? "auto_prostore"
-        : "auto_fazercards",
+        (isAutoCheapTools || mapping.kind === "gift_card" ? "Instant Code" : "UID Top-Up"),
+      fulfillmentType: isAutoCheapTools ? "auto_cheaptools" : "auto_fazercards",
       targetAccount:
-        !isAutoCheapTools && !isAutoProstore && mapping.kind === "topup"
+        !isAutoCheapTools && mapping.kind === "topup"
           ? trimmedTarget
           : "Instant Digital Delivery",
       verifiedNickname:
-        !isAutoCheapTools && !isAutoProstore && mapping.kind === "topup" && cleanNick ? cleanNick : null,
+        !isAutoCheapTools && mapping.kind === "topup" && cleanNick ? cleanNick : null,
       status: "Processing",
       voucherCode: null,
       walletRefunded: false,
@@ -1721,19 +1657,6 @@ export async function handleOrderFulfill(
               status: "processing",
               orderId: null,
               deliveredCode: null,
-              error: null,
-              message: null,
-              updatedAt: nowIso
-            }
-          }
-        : isAutoProstore
-        ? {
-            prostore: {
-              productId: Number(product.prostoreProductId),
-              quantity: 1,
-              status: "processing",
-              orderCode: null,
-              value: null,
               error: null,
               message: null,
               updatedAt: nowIso
@@ -1760,11 +1683,10 @@ export async function handleOrderFulfill(
 
     return {
       save: true,
-      vendor: isAutoCheapTools ? "cheaptools" : isAutoProstore ? "prostore" : "fazercards",
+      vendor: isAutoCheapTools ? "cheaptools" : "fazercards",
       orderId: order.id,
       cheaptoolsVariantId: isAutoCheapTools ? Number(product.cheaptoolsVariantId) : null,
-      prostoreProductId: isAutoProstore ? Number(product.prostoreProductId) : null,
-      mapping: !isAutoCheapTools && !isAutoProstore ? mapping : null,
+      mapping: !isAutoCheapTools ? mapping : null,
       targetAccount: trimmedTarget,
       productStock: product.stock
     };
@@ -1793,23 +1715,6 @@ export async function handleOrderFulfill(
       walletBalance: fulfilledCt.walletBalance,
       productStock: created.productStock,
       error: fulfilledCt.interpreted.message || undefined
-    });
-  }
-
-  if (created.vendor === "prostore") {
-    const fulfilledPs = await executeProstoreFulfillmentForOrder(
-      created.orderId,
-      created.prostoreProductId,
-      1
-    );
-    return res.status(201).json({
-      ok: fulfilledPs.interpreted.outcome !== "manual_review",
-      vendor: "prostore",
-      outcome: fulfilledPs.interpreted.outcome,
-      order: sanitizeOrder(fulfilledPs.order),
-      walletBalance: fulfilledPs.walletBalance,
-      productStock: created.productStock,
-      error: fulfilledPs.interpreted.message || undefined
     });
   }
 
@@ -2240,7 +2145,6 @@ export function registerFazerCardsRoutes(
           fazercardsKind: kind,
           fazercardsCategoryId: categoryId,
           fazercardsFieldKey: fieldKey,
-          prostoreProductId: null,
           badge: kind === "gift_card" ? "Instant" : "Auto Top-Up",
           deliveryType: kind === "gift_card" ? "Instant Code" : "UID Top-Up",
           requiresId: kind === "topup",

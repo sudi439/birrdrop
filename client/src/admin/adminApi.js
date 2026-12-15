@@ -92,18 +92,9 @@ export const adminApi = {
   cheaptoolsCatalog: () => callRoot("/cheaptools/catalog"),
   cheaptoolsBalance: () => callRoot("/cheaptools/balance"),
   cheaptoolsImportAvailable: (payload = {}) => post("/cheaptools/import-available", payload),
-  cheaptoolsRemoveProstore: () => post("/cheaptools/remove-prostore", {}),
   cheaptoolsOrderStatus: (publicId, orderId = "") =>
     callRoot(
       `/cheaptools/order-status?publicId=${encodeURIComponent(publicId)}${
-        orderId ? `&orderId=${encodeURIComponent(orderId)}` : ""
-      }`
-    ),
-  prostoreCatalog: () => callRoot("/prostore-catalog"),
-  prostoreImportAvailable: (payload = {}) => post("/prostore/import-available", payload),
-  prostoreOrderStatus: (orderCode, orderId = "") =>
-    callRoot(
-      `/prostore-order-status?orderCode=${encodeURIComponent(orderCode)}${
         orderId ? `&orderId=${encodeURIComponent(orderId)}` : ""
       }`
     ),

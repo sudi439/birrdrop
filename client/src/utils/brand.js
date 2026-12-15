@@ -285,8 +285,8 @@ function isGameCategory(category) {
 
 function sortRowItems(items) {
   return [...items].sort((a, b) => {
-    const aIn = (a.product.stock ?? 0) > 0 && a.product.prostoreInStock !== false ? 0 : 1;
-    const bIn = (b.product.stock ?? 0) > 0 && b.product.prostoreInStock !== false ? 0 : 1;
+    const aIn = (a.product.stock ?? 0) > 0 && a.product.supplierInStock !== false ? 0 : 1;
+    const bIn = (b.product.stock ?? 0) > 0 && b.product.supplierInStock !== false ? 0 : 1;
     if (aIn !== bIn) return aIn - bIn;
     return (a.pkg.priceEtb || 0) - (b.pkg.priceEtb || 0);
   });

@@ -105,6 +105,7 @@ export default function Admin() {
   const [orders, setOrders] = useState([]);
   const [products, setProducts] = useState([]);
   const [users, setUsers] = useState([]);
+  const [storageStatus, setStorageStatus] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState(null);
@@ -144,6 +145,7 @@ export default function Admin() {
       const snap = await adminApi.snapshot();
       if (seq !== loadSeqRef.current) return;
       setSummary(snap.summary);
+      setStorageStatus(snap.storageStatus || null);
       setDeposits(snap.deposits || []);
       setOrders(snap.orders || []);
       setProducts(snap.products || []);
@@ -174,7 +176,7 @@ export default function Admin() {
     load();
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") load();
-    }, 6000);
+    }, 30000);
     const onVisible = () => {
       if (document.visibilityState === "visible") load();
     };
@@ -238,15 +240,6 @@ export default function Admin() {
       o.id,
       () => adminApi.cheaptoolsOrderStatus(o.cheaptools.orderId, o.id),
       "Checked latest CheapTools order status."
-    );
-  };
-
-  const refreshProstoreOrder = (o) => {
-    if (!o.prostore?.orderCode) return;
-    act(
-      o.id,
-      () => adminApi.prostoreOrderStatus(o.prostore.orderCode, o.id),
-      "Checked latest ProStore order status."
     );
   };
 
@@ -390,6 +383,14 @@ export default function Admin() {
       </header>
 
       {message && <div className={`toast ${message.isError ? "error" : ""}`}>{message.text}</div>}
+
+      {storageStatus?.warning && (
+        <div className="adm-gemini-alert warn" role="status" style={{ marginBottom: 14 }}>
+          <div>
+            <strong>Storage Notice:</strong> {storageStatus.warning}
+          </div>
+        </div>
+      )}
 
       <section className="adm-stats">
         <Stat label="Deposits to check" value={summary?.pendingDeposits ?? "–"} hot={summary?.pendingDeposits > 0} />
@@ -609,28 +610,9 @@ export default function Admin() {
                             {(o.cheaptools.error || o.cheaptools.message) && (
                               <>
                                 <br />
-                                <span className="adm-prostore-err">
+                                <span className="adm-vendor-err">
                                   Supplier error: <code>{o.cheaptools.error || "failed"}</code>
                                   {o.cheaptools.message ? ` — ${o.cheaptools.message}` : ""}
-                                </span>
-                              </>
-                            )}
-                          </>
-                        )}
-                        {o.prostore && (
-                          <>
-                            <br />
-                            <span className="adm-sub">
-                              ProStore: <strong>{o.prostore.status || "processing"}</strong>
-                              {o.prostore.orderCode ? ` · ${o.prostore.orderCode}` : ""}
-                              {o.prostore.productId ? ` · #${o.prostore.productId}` : ""}
-                            </span>
-                            {(o.prostore.error || o.prostore.message) && (
-                              <>
-                                <br />
-                                <span className="adm-prostore-err">
-                                  Supplier error: <code>{o.prostore.error || "failed"}</code>
-                                  {o.prostore.message ? ` — ${o.prostore.message}` : ""}
                                 </span>
                               </>
                             )}
@@ -649,7 +631,7 @@ export default function Admin() {
                             {o.fazercards.error && (
                               <>
                                 <br />
-                                <span className="adm-prostore-err">
+                                <span className="adm-vendor-err">
                                   FazerCards error: {o.fazercards.error}
                                 </span>
                               </>
@@ -707,17 +689,7 @@ export default function Admin() {
                                 Check CheapTools
                               </button>
                             )}
-                            {o.prostore?.orderCode && o.status === "Processing" && (
-                              <button
-                                type="button"
-                                className="btn-small"
-                                disabled={busyId === o.id}
-                                onClick={() => refreshProstoreOrder(o)}
-                              >
-                                Refresh Status
-                              </button>
-                            )}
-                            {(o.cheaptools?.variantId || o.prostore?.productId) &&
+                            {o.cheaptools?.variantId &&
                               o.status === "Manual Review" && (
                                 <button
                                   type="button"
@@ -769,7 +741,7 @@ export default function Admin() {
                             {o.status !== "Refunded" &&
                               !o.walletRefunded &&
                               !o.voucherCode &&
-                              Boolean(o.cheaptools?.error || o.prostore?.error || o.fazercards?.error) && (
+                              Boolean(o.cheaptools?.error || o.fazercards?.error) && (
                                 <button
                                   type="button"
                                   className="btn-small danger"
@@ -826,7 +798,6 @@ export default function Admin() {
                             <span className="adm-sub">
                               {p.deliveryType} · {p.packages.length} {p.packages.length === 1 ? "option" : "options"}
                               {p.cheaptoolsVariantId ? ` · CheapTools v#${p.cheaptoolsVariantId}` : ""}
-                              {p.prostoreProductId ? ` · ProStore #${p.prostoreProductId}` : ""}
                               {p.fulfillmentType === "auto_fazercards" && p.fazercardsCategoryId
                                 ? ` · FazerCards (${p.fazercardsCategoryId})`
                                 : ""}

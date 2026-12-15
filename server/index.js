@@ -5,14 +5,10 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import { metric } from "@vercel/functions";
-import { loadDb, mutateDb } from "./db.js";
+import { getStorageStatus, loadDb, mutateDb } from "./db.js";
 import { lookupAccount } from "./lookup.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
 import { registerGeminiRoutes, sanitizeOrder } from "./gemini.js";
-import {
-  executeProstoreFulfillmentForOrder,
-  registerProstoreRoutes
-} from "./prostore.js";
 import {
   executeCheapToolsFulfillmentForOrder,
   registerCheapToolsRoutes
@@ -404,12 +400,7 @@ app.post(
         Number.isFinite(Number(product.cheaptoolsVariantId)) &&
         Number(product.cheaptoolsVariantId) > 0;
 
-      const isAutoProstoreProduct =
-        product.fulfillmentType === "auto_prostore" &&
-        Number.isFinite(Number(product.prostoreProductId)) &&
-        Number(product.prostoreProductId) > 0;
-
-      if (!isAutoProstoreProduct && !isAutoCheapToolsProduct && (product.stock ?? 0) <= 0) {
+      if (!isAutoCheapToolsProduct && (product.stock ?? 0) <= 0) {
         return { save: false, status: 400, error: "This item is currently out of stock." };
       }
 
@@ -439,15 +430,10 @@ app.post(
         product.fulfillmentType === "auto_cheaptools" &&
         Number.isFinite(Number(product.cheaptoolsVariantId)) &&
         Number(product.cheaptoolsVariantId) > 0;
-      const isAutoProstore =
-        !isAutoCheapTools &&
-        product.fulfillmentType === "auto_prostore" &&
-        Number.isFinite(Number(product.prostoreProductId)) &&
-        Number(product.prostoreProductId) > 0;
       const fazercardsMap = resolveFazerCardsMapping(product, pkg);
-      const isAutoFazerCards = !isAutoCheapTools && !isAutoProstore && fazercardsMap.enabled;
+      const isAutoFazerCards = !isAutoCheapTools && fazercardsMap.enabled;
       const isInstant =
-        !isAutoCheapTools && !isAutoProstore && !isAutoFazerCards && product.deliveryType === "Instant Code";
+        !isAutoCheapTools && !isAutoFazerCards && product.deliveryType === "Instant Code";
       const cleanNick = String(verifiedNickname || "").trim().slice(0, 80);
       const nowIso = new Date().toISOString();
       const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
@@ -465,14 +451,12 @@ app.post(
         deliveryType: product.deliveryType,
         fulfillmentType: isAutoCheapTools
           ? "auto_cheaptools"
-          : isAutoProstore
-          ? "auto_prostore"
           : isAutoFazerCards
           ? "auto_fazercards"
           : product.fulfillmentType || "manual",
         targetAccount: !needsId ? "Instant Digital Delivery" : trimmedTarget,
         verifiedNickname: needsId && cleanNick ? cleanNick : null,
-        status: isAutoCheapTools || isAutoProstore || isAutoFazerCards
+        status: isAutoCheapTools || isAutoFazerCards
           ? "Processing"
           : isInstant
           ? "Delivered"
@@ -480,7 +464,7 @@ app.post(
         voucherCode: isInstant ? generateVoucherCode(product.voucherPrefix || "DROP") : null,
         walletRefunded: false,
         createdAt: nowIso,
-        processingAt: isAutoCheapTools || isAutoProstore || isAutoFazerCards ? nowIso : null,
+        processingAt: isAutoCheapTools || isAutoFazerCards ? nowIso : null,
         fulfilledAt: isInstant ? nowIso : null,
         ...(isAutoCheapTools
           ? {
@@ -491,20 +475,6 @@ app.post(
                 status: "processing",
                 orderId: null,
                 deliveredCode: null,
-                error: null,
-                message: null,
-                updatedAt: nowIso
-              }
-            }
-          : {}),
-        ...(isAutoProstore
-          ? {
-              prostore: {
-                productId: Number(product.prostoreProductId),
-                quantity: 1,
-                status: "processing",
-                orderCode: null,
-                value: null,
                 error: null,
                 message: null,
                 updatedAt: nowIso
@@ -538,11 +508,9 @@ app.post(
         isInstant,
         isAutoCheapTools,
         cheaptoolsVariantId: isAutoCheapTools ? Number(product.cheaptoolsVariantId) : null,
-        isAutoProstore,
         isAutoFazerCards,
         fazercardsMap: isAutoFazerCards ? fazercardsMap : null,
         targetAccount: trimmedTarget,
-        prostoreProductId: isAutoProstore ? Number(product.prostoreProductId) : null,
         body: { order, walletBalance: user.walletBalance, productStock: product.stock }
       };
     });
@@ -581,31 +549,6 @@ app.post(
             : result.body.walletBalance,
         productStock: result.body.productStock,
         cheaptoolsOutcome: fulfilledCt.interpreted.outcome
-      });
-    }
-
-    // Automated ProStore fulfillment right after atomic ETB deduction & order creation
-    if (result.isAutoProstore) {
-      const birrDropOrderId = result.body.order.id;
-      const fulfilledPs = await executeProstoreFulfillmentForOrder(
-        birrDropOrderId,
-        result.prostoreProductId,
-        1
-      );
-
-      metric("orders.created", 1, {
-        outcome: fulfilledPs.interpreted.outcome,
-        delivery_type: "auto_prostore"
-      });
-      metric("orders.duration_ms", performance.now() - startedAt);
-      return res.status(201).json({
-        order: sanitizeOrder(fulfilledPs.order || result.body.order),
-        walletBalance:
-          typeof fulfilledPs.walletBalance === "number"
-            ? fulfilledPs.walletBalance
-            : result.body.walletBalance,
-        productStock: result.body.productStock,
-        prostoreOutcome: fulfilledPs.interpreted.outcome
       });
     }
 
@@ -820,6 +763,7 @@ function buildAdminUsers(db) {
 function buildAdminSnapshot(db) {
   return {
     summary: buildSummary(db),
+    storageStatus: getStorageStatus(),
     deposits: buildAdminDeposits(db),
     orders: buildAdminOrders(db),
     products: db.products,
@@ -977,20 +921,6 @@ function normalizeProductPayload(body, existing = null) {
     }
   }
 
-  let prostoreProductId = existing?.prostoreProductId ?? null;
-  if (body.prostoreProductId !== undefined) {
-    const rawPs = body.prostoreProductId;
-    if (rawPs === null || rawPs === "") {
-      prostoreProductId = null;
-    } else {
-      const parsedId = Math.floor(Number(rawPs));
-      if (!Number.isFinite(parsedId) || parsedId <= 0) {
-        return { error: "ProStore Product ID must be a positive number." };
-      }
-      prostoreProductId = parsedId;
-    }
-  }
-
   const fazercardsCategoryId =
     body.fazercardsCategoryId !== undefined
       ? String(body.fazercardsCategoryId || "").trim() || null
@@ -1035,8 +965,6 @@ function normalizeProductPayload(body, existing = null) {
       existing?.fulfillmentType ??
       (cheaptoolsVariantId
         ? "auto_cheaptools"
-        : prostoreProductId
-        ? "auto_prostore"
         : fazercardsCategoryId
         ? "auto_fazercards"
         : "manual")
@@ -1044,16 +972,11 @@ function normalizeProductPayload(body, existing = null) {
   const fulfillmentType =
     rawFulfillment === "auto_cheaptools"
       ? "auto_cheaptools"
-      : rawFulfillment === "auto_prostore"
-      ? "auto_prostore"
       : rawFulfillment === "auto_fazercards"
       ? "auto_fazercards"
       : "manual";
   if (fulfillmentType === "auto_cheaptools" && !cheaptoolsVariantId) {
     return { error: "CheapTools Variant ID is required when fulfillment type is auto_cheaptools." };
-  }
-  if (fulfillmentType === "auto_prostore" && !prostoreProductId) {
-    return { error: "ProStore Product ID is required when fulfillment type is auto_prostore." };
   }
   if (fulfillmentType === "auto_fazercards" && !fazercardsCategoryId) {
     return { error: "FazerCards Category ID is required when fulfillment type is auto_fazercards." };
@@ -1084,7 +1007,6 @@ function normalizeProductPayload(body, existing = null) {
         body.warrantyDurationDays !== undefined
           ? Math.max(0, Math.floor(Number(body.warrantyDurationDays) || 0))
           : Number(existing?.warrantyDurationDays || 0),
-      prostoreProductId,
       fazercardsCategoryId,
       fazercardsCardId,
       fazercardsKind: fulfillmentType === "auto_fazercards" ? fazercardsKind : existing?.fazercardsKind ?? null,
@@ -1337,7 +1259,7 @@ app.post(
       }
       const failedSupplierUndelivered =
         !order.voucherCode &&
-        Boolean(order.cheaptools?.error || order.prostore?.error || order.fazercards?.error);
+        Boolean(order.cheaptools?.error || order.fazercards?.error);
       if (!isOpenOrderStatus(order.status) && !failedSupplierUndelivered) {
         return { save: false, status: 400, error: `Only open or failed-supplier orders can be refunded (this one is ${order.status}).` };
       }
@@ -1495,12 +1417,6 @@ registerGeminiRoutes(app, {
   resolveRequestTelegramUser,
   upsertUser,
   hasBotToken: () => Boolean(BOT_TOKEN)
-});
-
-registerProstoreRoutes(app, {
-  wrap,
-  requireAdmin,
-  isAdminRequest
 });
 
 registerCheapToolsRoutes(app, {

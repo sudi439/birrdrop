@@ -10,7 +10,6 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
-  Trash2,
   Wallet
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
@@ -32,7 +31,6 @@ export default function CheapToolsCatalogPanel({
   const [catalog, setCatalog] = useState(null);
   const [loading, setLoading] = useState(true);
   const [importingAll, setImportingAll] = useState(false);
-  const [removingLegacy, setRemovingLegacy] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [onlyInStock, setOnlyInStock] = useState(false);
@@ -75,11 +73,6 @@ export default function CheapToolsCatalogPanel({
     }
     return map;
   }, [products]);
-
-  const legacyProstoreCount = useMemo(
-    () => products.filter((p) => p.fulfillmentType === "auto_prostore" || p.prostoreProductId).length,
-    [products]
-  );
 
   const items = catalog?.products || [];
 
@@ -127,27 +120,6 @@ export default function CheapToolsCatalogPanel({
       else onFlash?.(err.message || "Bulk import failed.", true);
     } finally {
       setImportingAll(false);
-    }
-  };
-
-  const handleRemoveLegacyProstore = async () => {
-    if (
-      !window.confirm(
-        `Remove all ${legacyProstoreCount} un-funded legacy ProStore items from BirrDrop so only CheapTools + FazerCards products remain?`
-      )
-    ) {
-      return;
-    }
-    setRemovingLegacy(true);
-    try {
-      const res = await adminApi.cheaptoolsRemoveProstore();
-      onFlash?.(`Removed ${res.removedCount} legacy ProStore items.`);
-      await onBulkImported?.();
-    } catch (err) {
-      if (err.status === 401) onUnauthorized?.();
-      else onFlash?.(err.message || "Could not remove legacy ProStore items.", true);
-    } finally {
-      setRemovingLegacy(false);
     }
   };
 
@@ -226,27 +198,13 @@ export default function CheapToolsCatalogPanel({
           <button
             type="button"
             className="btn-small"
-            disabled={loading || importingAll || removingLegacy}
+            disabled={loading || importingAll}
             onClick={loadCatalog}
             data-testid="cheaptools-refresh-btn"
           >
             <RefreshCw size={13} className={loading ? "spin" : ""} />
             <span>{loading ? "Syncing…" : "Refresh Catalog"}</span>
           </button>
-          {legacyProstoreCount > 0 && (
-            <button
-              type="button"
-              className="btn-small danger"
-              disabled={loading || importingAll || removingLegacy}
-              onClick={handleRemoveLegacyProstore}
-              data-testid="cheaptools-remove-prostore-btn"
-            >
-              <Trash2 size={13} />
-              <span>
-                {removingLegacy ? "Removing…" : `Remove Legacy ProStore (${legacyProstoreCount})`}
-              </span>
-            </button>
-          )}
           <button
             type="button"
             className="btn-small solid"
@@ -333,8 +291,8 @@ export default function CheapToolsCatalogPanel({
       </div>
 
       <div className="adm-gemini-card">
-        <div className="adm-prostore-toolbar">
-          <div className="adm-prostore-search">
+        <div className="adm-vendor-toolbar">
+          <div className="adm-vendor-search">
             <Search size={14} className="adm-search-icon" aria-hidden="true" />
             <input
               type="search"

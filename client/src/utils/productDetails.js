@@ -452,7 +452,7 @@ export function getProductDetails(product) {
     };
   }
 
-  if (product.fulfillmentType === "auto_prostore" || product.prostoreProductId) {
+  if (product.fulfillmentType === "auto_cheaptools" || product.cheaptoolsVariantId) {
     const views = Number(liveStats?.views ?? 0);
     const sold = Number(liveStats?.sold ?? 0);
     const reviews = Array.isArray(liveStats?.reviews) ? liveStats.reviews : [];

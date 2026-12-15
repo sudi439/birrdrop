@@ -5,20 +5,87 @@ import { fileURLToPath } from "url";
 import { get, put } from "@vercel/blob";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// Local development persists to server/db.json; Vercel persists to private Vercel Blob when configured.
+// Local development persists to server/db.json; Vercel persists to Upstash Redis / Vercel Blob
+// with an automatic in-memory TTL cache and /tmp fallback if Blob quota is suspended.
 const DB_PATH = process.env.VERCEL
   ? path.join(os.tmpdir(), "birrdrop-db.json")
   : path.join(__dirname, "db.json");
 const BLOB_KEY = "db/birrdrop-db.json";
+const REDIS_KEY = "birrdrop:db:v1";
+
+const getUpstashConfig = () => {
+  const url = String(
+    process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  const token = String(
+    process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || ""
+  ).trim();
+  return url && token ? { url, token } : null;
+};
+
 const hasBlobToken = () => Boolean((process.env.BLOB_READ_WRITE_TOKEN || "").trim());
 
+// In-memory read cache (prevents burning Hobby Vercel Blob operation quotas on repeated reads)
+const READ_CACHE_TTL_MS = 20_000;
+const BLOB_SUSPENDED_COOLDOWN_MS = 5 * 60_000;
+let memCacheDb = null;
+let memCacheExpiresAt = 0;
+let blobSuspendedUntil = 0;
+let blobSuspendedReason = null;
 let writeChain = Promise.resolve();
+
+function isBlobQuotaOrAuthError(err) {
+  const status = Number(err?.statusCode || err?.status || 0);
+  const msg = String(err?.message || "").toLowerCase();
+  return (
+    status === 403 ||
+    status === 402 ||
+    status === 429 ||
+    msg.includes("403 forbidden") ||
+    msg.includes("suspended") ||
+    msg.includes("quota") ||
+    msg.includes("limits-exceeded") ||
+    msg.includes("access denied")
+  );
+}
+
+export function getStorageStatus() {
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    return {
+      mode: "upstash-redis",
+      persistent: true,
+      blobSuspended: false,
+      warning: null
+    };
+  }
+  if (hasBlobToken()) {
+    const suspended = Date.now() < blobSuspendedUntil;
+    return {
+      mode: suspended ? "tmp-fallback" : "vercel-blob",
+      persistent: !suspended,
+      blobSuspended: suspended,
+      warning: suspended
+        ? `Vercel Blob storage is currently suspended (${blobSuspendedReason || "403 Forbidden / Hobby quota exceeded"}). Running on temporary instance storage — connect free Upstash Redis in Vercel Marketplace or upgrade Blob for permanent cross-device persistence.`
+        : null
+    };
+  }
+  return {
+    mode: process.env.VERCEL ? "tmp-fallback" : "local-json",
+    persistent: !process.env.VERCEL,
+    blobSuspended: false,
+    warning: process.env.VERCEL
+      ? "No remote database configured. Connect Upstash Redis in Vercel Marketplace for permanent storage."
+      : null
+  };
+}
 
 const DEFAULT_STOCK_BY_ID = {
   "pubg-uc": 25,
   "ff-diamonds": 18,
   "xbox-gpu": 12,
-  "psn-10": 8,
   "steam-10": 15,
   "canva-pro": 20,
   "chatgpt-plus": 10,
@@ -30,6 +97,7 @@ const GEMINI_PRO_PRODUCT = {
   id: "gemini-pro-3m",
   name: "Gemini Pro 3 Months",
   category: "Subscriptions",
+  region: "Global",
   badge: "AI Pro",
   deliveryType: "Automated Activation",
   productType: "gemini-3m",
@@ -40,7 +108,8 @@ const GEMINI_PRO_PRODUCT = {
   stock: 20,
   accent: "#ff3b30",
   voucherPrefix: null,
-  description: "3 Months of Google AI Pro (Gemini Advanced + 2TB Google One) activated directly on your Google account.",
+  description:
+    "3 Months of Google AI Pro (Gemini Advanced + 2TB Google One) activated directly on your Google account.",
   packages: [
     { id: "gemini-3m-plan", label: "Gemini Pro (3 Months)", priceEtb: 850, tag: "Best Value" }
   ]
@@ -63,12 +132,13 @@ const SEED_DATA = {
   },
   productViews: {},
   reviews: [],
-  migrations: { geminiPrice850: true },
+  migrations: { geminiPrice850: true, prostoreRemoved: true },
   products: [
     {
       id: "pubg-uc",
       name: "PUBG Mobile UC",
       category: "Game Currencies",
+      region: "Global",
       badge: "Popular",
       deliveryType: "UID Top-Up",
       requiresId: true,
@@ -89,6 +159,7 @@ const SEED_DATA = {
       id: "ff-diamonds",
       name: "Free Fire Diamonds",
       category: "Game Currencies",
+      region: "MENA",
       badge: "Fast",
       deliveryType: "UID Top-Up",
       requiresId: true,
@@ -108,6 +179,7 @@ const SEED_DATA = {
       id: "xbox-gpu",
       name: "Xbox Game Pass Ultimate",
       category: "Game Passes",
+      region: "Global",
       badge: "Instant",
       deliveryType: "Instant Code",
       requiresId: false,
@@ -117,33 +189,16 @@ const SEED_DATA = {
       stock: 12,
       accent: "#10b981",
       voucherPrefix: "XBOX",
-      description: "1-Month digital redeem code delivered instantly in your Orders tab.",
+      description: "1-Month Global digital redeem code delivered instantly in your Orders tab.",
       packages: [
         { id: "xbox-1m", label: "Xbox Game Pass Ultimate 1 Month", priceEtb: 1850, tag: "Global Key" }
       ]
     },
     {
-      id: "psn-10",
-      name: "PSN Gift Card",
-      category: "Game Passes",
-      badge: "Instant",
-      deliveryType: "Instant Code",
-      requiresId: false,
-      inputType: "none",
-      inputLabel: null,
-      inputPlaceholder: null,
-      stock: 8,
-      accent: "#3b82f6",
-      voucherPrefix: "PSN",
-      description: "US Region PlayStation Store $10 digital code delivered immediately.",
-      packages: [
-        { id: "psn-10-usd", label: "PSN $10 Gift Card", priceEtb: 2100, tag: "US Store" }
-      ]
-    },
-    {
       id: "steam-10",
-      name: "Steam Wallet",
+      name: "Steam Wallet Global",
       category: "Game Passes",
+      region: "Global",
       badge: "Instant",
       deliveryType: "Instant Code",
       requiresId: false,
@@ -153,15 +208,16 @@ const SEED_DATA = {
       stock: 15,
       accent: "#6366f1",
       voucherPrefix: "STM",
-      description: "Steam $10 Wallet digital gift code with instant order delivery.",
+      description: "Steam Global Wallet digital gift code with instant order delivery.",
       packages: [
-        { id: "steam-10-usd", label: "Steam $10 Wallet", priceEtb: 2100, tag: "USD Key" }
+        { id: "steam-10-usd", label: "Steam $10 Global Wallet", priceEtb: 2100, tag: "Global Key" }
       ]
     },
     {
       id: "canva-pro",
       name: "Canva Pro",
       category: "Subscriptions",
+      region: "Global",
       badge: "Team Invite",
       deliveryType: "Account Invite",
       requiresId: true,
@@ -180,6 +236,7 @@ const SEED_DATA = {
       id: "chatgpt-plus",
       name: "ChatGPT Plus",
       category: "Subscriptions",
+      region: "Global",
       badge: "AI Pro",
       deliveryType: "Account Activation",
       requiresId: true,
@@ -198,6 +255,7 @@ const SEED_DATA = {
       id: "netflix-4k",
       name: "Netflix 4K",
       category: "Subscriptions",
+      region: "Global",
       badge: "UHD",
       deliveryType: "Account Activation",
       requiresId: true,
@@ -250,11 +308,17 @@ function normalizeDb(db) {
     };
     migrated = true;
   } else {
-    if (!Number.isFinite(Number(db.fazercardsConfig.exchangeRateEtb)) || Number(db.fazercardsConfig.exchangeRateEtb) <= 0) {
+    if (
+      !Number.isFinite(Number(db.fazercardsConfig.exchangeRateEtb)) ||
+      Number(db.fazercardsConfig.exchangeRateEtb) <= 0
+    ) {
       db.fazercardsConfig.exchangeRateEtb = 200;
       migrated = true;
     }
-    if (!Number.isFinite(Number(db.fazercardsConfig.profitMarginPct)) || Number(db.fazercardsConfig.profitMarginPct) < 0) {
+    if (
+      !Number.isFinite(Number(db.fazercardsConfig.profitMarginPct)) ||
+      Number(db.fazercardsConfig.profitMarginPct) < 0
+    ) {
       db.fazercardsConfig.profitMarginPct = 25;
       migrated = true;
     }
@@ -279,6 +343,16 @@ function normalizeDb(db) {
     db.products = structuredClone(SEED_DATA.products);
     migrated = true;
   }
+
+  // Strip any legacy ProStore-linked products cleanly (CheapTools + FazerCards only)
+  const beforeCount = db.products.length;
+  db.products = db.products.filter(
+    (p) => p && p.fulfillmentType !== "auto_prostore" && !p.prostoreProductId
+  );
+  if (db.products.length !== beforeCount) {
+    migrated = true;
+  }
+
   if (!db.products.some((p) => p.id === "gemini-pro-3m")) {
     db.products.push(structuredClone(GEMINI_PRO_PRODUCT));
     migrated = true;
@@ -293,6 +367,10 @@ function normalizeDb(db) {
     migrated = true;
   }
   for (const p of db.products) {
+    if ("prostoreProductId" in p) {
+      delete p.prostoreProductId;
+      migrated = true;
+    }
     if (typeof p.stock !== "number" || !Number.isFinite(p.stock)) {
       p.stock = DEFAULT_STOCK_BY_ID[p.id] ?? 15;
       migrated = true;
@@ -305,61 +383,171 @@ function normalizeDb(db) {
   return migrated;
 }
 
+function readLocalDb() {
+  if (!fs.existsSync(DB_PATH)) {
+    const seeded = structuredClone(SEED_DATA);
+    writeLocalDb(seeded);
+    return seeded;
+  }
+  const raw = fs.readFileSync(DB_PATH, "utf-8");
+  const db = JSON.parse(raw);
+  if (normalizeDb(db)) {
+    writeLocalDb(db);
+  }
+  return db;
+}
+
+function writeLocalDb(db) {
+  const payload = JSON.stringify(db, null, 2);
+  const tmpPath = `${DB_PATH}.tmp`;
+  fs.writeFileSync(tmpPath, payload, "utf-8");
+  fs.renameSync(tmpPath, DB_PATH);
+}
+
+async function readUpstashDb(upstash) {
+  const res = await fetch(`${upstash.url}/get/${encodeURIComponent(REDIS_KEY)}`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${upstash.token}` }
+  });
+  if (!res.ok) {
+    throw new Error(`Upstash Redis GET failed: HTTP ${res.status}`);
+  }
+  const json = await res.json();
+  if (!json || json.result == null) return null;
+  return typeof json.result === "string" ? JSON.parse(json.result) : json.result;
+}
+
+async function writeUpstashDb(upstash, db) {
+  const payload = JSON.stringify(db);
+  const res = await fetch(`${upstash.url}/set/${encodeURIComponent(REDIS_KEY)}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${upstash.token}`,
+      "Content-Type": "text/plain"
+    },
+    body: payload
+  });
+  if (!res.ok) {
+    throw new Error(`Upstash Redis SET failed: HTTP ${res.status}`);
+  }
+}
+
+function updateMemCache(db) {
+  memCacheDb = structuredClone(db);
+  memCacheExpiresAt = Date.now() + READ_CACHE_TTL_MS;
+}
+
 /**
- * Load JSON database from Vercel Blob (when configured) or local disk, seeding on first run.
+ * Load JSON database from Upstash Redis, Vercel Blob (with in-memory TTL cache + 403 fallback),
+ * or local disk, seeding cleanly on first run.
  */
-export async function loadDb() {
-  if (hasBlobToken()) {
+export async function loadDb({ bypassCache = false } = {}) {
+  if (!bypassCache && memCacheDb && Date.now() < memCacheExpiresAt) {
+    return structuredClone(memCacheDb);
+  }
+
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    const remote = await readUpstashDb(upstash);
+    if (remote) {
+      if (normalizeDb(remote)) {
+        await writeUpstashDb(upstash, remote);
+      }
+      updateMemCache(remote);
+      return structuredClone(remote);
+    }
+    const seeded = structuredClone(SEED_DATA);
+    await writeUpstashDb(upstash, seeded);
+    updateMemCache(seeded);
+    return structuredClone(seeded);
+  }
+
+  if (hasBlobToken() && Date.now() >= blobSuspendedUntil) {
     try {
-      const result = await get(BLOB_KEY, { access: "private", useCache: false });
+      const result = await get(BLOB_KEY, { access: "private", useCache: !bypassCache });
       if (result && result.statusCode === 200 && result.stream) {
         const raw = await new Response(result.stream).text();
         const db = JSON.parse(raw);
         if (normalizeDb(db)) {
           await saveDb(db);
         }
-        return db;
+        // Mirror to local /tmp so fallback retains the latest known state if Blob later throttles
+        try {
+          writeLocalDb(db);
+        } catch {
+          // ignore /tmp mirror errors
+        }
+        blobSuspendedUntil = 0;
+        blobSuspendedReason = null;
+        updateMemCache(db);
+        return structuredClone(db);
       }
+      const seeded = structuredClone(SEED_DATA);
+      await saveDb(seeded);
+      return structuredClone(seeded);
     } catch (err) {
-      if (err?.name !== "BlobNotFoundError" && err?.statusCode !== 404) {
-        throw err;
+      if (err?.name === "BlobNotFoundError" || err?.statusCode === 404) {
+        const seeded = structuredClone(SEED_DATA);
+        await saveDb(seeded);
+        return structuredClone(seeded);
       }
+      if (isBlobQuotaOrAuthError(err)) {
+        blobSuspendedUntil = Date.now() + BLOB_SUSPENDED_COOLDOWN_MS;
+        blobSuspendedReason = err?.message || "403 Forbidden";
+        console.warn(`[db] Vercel Blob unavailable (${blobSuspendedReason}) — using /tmp fallback cache.`);
+        const fallback = memCacheDb ? structuredClone(memCacheDb) : readLocalDb();
+        updateMemCache(fallback);
+        return structuredClone(fallback);
+      }
+      throw err;
     }
-    const seeded = structuredClone(SEED_DATA);
-    await saveDb(seeded);
-    return seeded;
   }
 
-  if (!fs.existsSync(DB_PATH)) {
-    fs.writeFileSync(DB_PATH, JSON.stringify(SEED_DATA, null, 2), "utf-8");
-    return structuredClone(SEED_DATA);
-  }
-  const raw = fs.readFileSync(DB_PATH, "utf-8");
-  const db = JSON.parse(raw);
-  if (normalizeDb(db)) {
-    await saveDb(db);
-  }
-  return db;
+  const local = readLocalDb();
+  updateMemCache(local);
+  return structuredClone(local);
 }
 
 /**
- * Persist JSON database to Vercel Blob (when configured) or atomically to local disk.
+ * Persist JSON database to Upstash Redis, Vercel Blob (with automatic 403 fallback), or local disk.
  */
 export async function saveDb(db) {
-  const payload = JSON.stringify(db, null, 2);
-  if (hasBlobToken()) {
-    await put(BLOB_KEY, payload, {
-      access: "private",
-      contentType: "application/json",
-      addRandomSuffix: false,
-      allowOverwrite: true
-    });
+  updateMemCache(db);
+
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    await writeUpstashDb(upstash, db);
     return;
   }
 
-  const tmpPath = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, payload, "utf-8");
-  fs.renameSync(tmpPath, DB_PATH);
+  if (hasBlobToken() && Date.now() >= blobSuspendedUntil) {
+    try {
+      const payload = JSON.stringify(db, null, 2);
+      await put(BLOB_KEY, payload, {
+        access: "private",
+        contentType: "application/json",
+        addRandomSuffix: false,
+        allowOverwrite: true
+      });
+      try {
+        writeLocalDb(db);
+      } catch {
+        // ignore /tmp mirror errors
+      }
+      return;
+    } catch (err) {
+      if (isBlobQuotaOrAuthError(err)) {
+        blobSuspendedUntil = Date.now() + BLOB_SUSPENDED_COOLDOWN_MS;
+        blobSuspendedReason = err?.message || "403 Forbidden";
+        console.warn(`[db] Vercel Blob write unavailable (${blobSuspendedReason}) — persisting to /tmp fallback.`);
+        writeLocalDb(db);
+        return;
+      }
+      throw err;
+    }
+  }
+
+  writeLocalDb(db);
 }
 
 /**
@@ -367,7 +555,7 @@ export async function saveDb(db) {
  */
 export function mutateDb(mutator) {
   const run = async () => {
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
     const out = await mutator(db);
     if (out?.save !== false) {
       await saveDb(db);

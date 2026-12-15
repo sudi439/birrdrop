@@ -1,6 +1,6 @@
 /**
  * Strict Regional SKU Filtering for BirrDrop (Ethiopia / Africa / MENA / Global).
- * Shared across FazerCards, ProStore, storefront catalog listing, admin ingestion,
+ * Shared across FazerCards, CheapTools, storefront catalog listing, admin ingestion,
  * and server-side order checkout validation so region-locked SKUs that cannot be
  * redeemed in Ethiopia are automatically discarded/hidden and blocked at checkout.
  */
@@ -236,7 +236,7 @@ function classifyRegionToken(raw) {
 
 /**
  * Evaluate whether a vendor catalog entry or BirrDrop product is redeemable in Ethiopia.
- * Accepts Faire/FazerCards categories, ProStore items, or BirrDrop DB product objects.
+ * Accepts FazerCards categories, CheapTools items, or BirrDrop DB product objects.
  */
 export function evaluateRegionCompatibility(item = {}) {
   const title = String(item.name || item.title || "").trim();

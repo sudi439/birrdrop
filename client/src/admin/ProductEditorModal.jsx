@@ -52,17 +52,12 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
   const [fulfillmentType, setFulfillmentType] = useState(
     product?.fulfillmentType === "auto_cheaptools"
       ? "auto_cheaptools"
-      : product?.fulfillmentType === "auto_prostore"
-      ? "auto_prostore"
       : product?.fulfillmentType === "auto_fazercards"
       ? "auto_fazercards"
       : "manual"
   );
   const [cheaptoolsVariantId, setCheaptoolsVariantId] = useState(
     product?.cheaptoolsVariantId ? String(product.cheaptoolsVariantId) : ""
-  );
-  const [prostoreProductId, setProstoreProductId] = useState(
-    product?.prostoreProductId ? String(product.prostoreProductId) : ""
   );
   const [fazercardsKind, setFazercardsKind] = useState(
     product?.fazercardsKind === "gift_card" ? "gift_card" : "topup"
@@ -203,19 +198,6 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
       setError("Enter a CheapTools Variant ID when Fulfillment Type is Auto CheapTools.");
       return;
     }
-    let parsedProstoreId = null;
-    if (prostoreProductId.trim()) {
-      const n = Math.floor(Number(prostoreProductId.trim()));
-      if (!Number.isFinite(n) || n <= 0) {
-        setError("ProStore Product ID must be a positive number.");
-        return;
-      }
-      parsedProstoreId = n;
-    }
-    if (fulfillmentType === "auto_prostore" && !parsedProstoreId) {
-      setError("Enter a ProStore Product ID when Fulfillment Type is Auto ProStore.");
-      return;
-    }
     const cleanFcCategory = fazercardsCategoryId.trim();
     if (fulfillmentType === "auto_fazercards" && !cleanFcCategory) {
       setError("Enter a FazerCards Category ID (e.g. pubg_mobile_auto) when Fulfillment Type is Auto FazerCards.");
@@ -265,7 +247,6 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
           fulfillmentType === "auto_cheaptools" ? product?.cheaptoolsProductId ?? null : null,
         hasWarranty: product?.hasWarranty ?? false,
         warrantyDurationDays: product?.warrantyDurationDays ?? 0,
-        prostoreProductId: parsedProstoreId,
         fazercardsCategoryId: fulfillmentType === "auto_fazercards" ? cleanFcCategory : null,
         fazercardsKind: fulfillmentType === "auto_fazercards" ? fazercardsKind : null,
         fazercardsFieldKey:
@@ -296,8 +277,6 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
                 ? "Import from CheapTools"
                 : product?._fazercardsMeta
                 ? "Import from FazerCards"
-                : product?._prostoreMeta
-                ? "Import from ProStore"
                 : "New product"}
             </h2>
             <p>
@@ -309,10 +288,6 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
                 ? `Wholesale $${Number(product._fazercardsMeta.wholesaleUsd || 0).toFixed(4)} USD (${
                     product._fazercardsMeta.categoryId
                   } / ${product._fazercardsMeta.cardId}) · Dynamic ETB price pre-filled below.`
-                : product?._prostoreMeta
-                ? `Wholesale $${Number(product._prostoreMeta.wholesaleUsd || 0).toFixed(2)} ${
-                    product._prostoreMeta.currency
-                  } · Suggested ETB price pre-filled below (editable).`
                 : "Update product artwork, pricing, available stock, reseller links, and ID verification settings."}
             </p>
           </div>
@@ -471,7 +446,7 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
                   onChange={(e) => {
                     const next = e.target.value;
                     setFulfillmentType(next);
-                    if (next === "auto_cheaptools" || next === "auto_prostore") {
+                    if (next === "auto_cheaptools") {
                       setRequiresId(false);
                       setDeliveryType("Instant Code");
                     } else if (next === "auto_fazercards") {
@@ -484,7 +459,6 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
                   <option value="manual">Manual / Standard</option>
                   <option value="auto_cheaptools">Auto CheapTools (AI &amp; Subscriptions)</option>
                   <option value="auto_fazercards">Auto FazerCards (Games &amp; Gift Cards)</option>
-                  <option value="auto_prostore">Auto ProStore (Legacy)</option>
                 </select>
               </div>
 
@@ -527,26 +501,7 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
                     <option value="gift_card">Gift Card (Instant Code)</option>
                   </select>
                 </div>
-              ) : (
-                <div className="field" style={{ marginBottom: 0 }}>
-                  <label className="label" htmlFor="prod-prostore-id">
-                    ProStore Product ID
-                  </label>
-                  <input
-                    id="prod-prostore-id"
-                    type="number"
-                    min="1"
-                    step="1"
-                    className="input"
-                    placeholder="e.g. 104"
-                    value={prostoreProductId}
-                    onChange={(e) => {
-                      setProstoreProductId(e.target.value);
-                      setError("");
-                    }}
-                  />
-                </div>
-              )}
+              ) : null}
             </div>
 
             {fulfillmentType === "auto_fazercards" && (
@@ -586,7 +541,7 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
             <small className="adm-sub" style={{ display: "block", marginTop: 8 }}>
               {fulfillmentType === "auto_fazercards"
                 ? "Map each package below to its FazerCards card_id / offer_id (e.g. 60_uc, 325_uc) for automated fulfillment & auto-refund on error."
-                : "Link a ProStore or FazerCards product for automated reseller order fulfillment."}
+                : "Link a CheapTools or FazerCards product for automated reseller order fulfillment."}
             </small>
           </div>
 

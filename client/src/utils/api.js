@@ -109,14 +109,3 @@ export function fetchCheapToolsOrderStatus(publicId, orderId = "") {
   if (orderId) params.set("orderId", String(orderId));
   return request(`/cheaptools/order-status?${params.toString()}`);
 }
-
-/* ProStore Reseller API (legacy fallback) */
-export function fetchProstoreCatalog() {
-  return request("/prostore-catalog");
-}
-
-export function fetchProstoreOrderStatus(orderCode, orderId = "") {
-  const params = new URLSearchParams({ orderCode: String(orderCode) });
-  if (orderId) params.set("orderId", String(orderId));
-  return request(`/prostore-order-status?${params.toString()}`);
-}

@@ -19,7 +19,6 @@ import {
   fetchGeminiAvailability,
   fetchOrders,
   fetchProducts,
-  fetchProstoreOrderStatus,
   setTelegramInitData,
   submitGeminiOrder,
   syncGeminiOrders
@@ -56,7 +55,7 @@ export default function App() {
   const [deposits, setDeposits] = useState([]);
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [cancellingOrderId, setCancellingOrderId] = useState(null);
-  const [refreshingProstoreId, setRefreshingProstoreId] = useState(null);
+  const [refreshingSupplierOrderId, setRefreshingSupplierOrderId] = useState(null);
   const [submittingDeposit, setSubmittingDeposit] = useState(false);
   const [refreshingAccount, setRefreshingAccount] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -195,12 +194,8 @@ export default function App() {
   }, [syncAccount, telegram.initData]);
 
   useEffect(() => {
-    const fastSync =
-      activeTab === "orders" ||
-      activeTab === "wallet" ||
-      hasActiveOrders ||
-      hasPendingDeposits;
-    const intervalMs = fastSync ? 5000 : 20000;
+    const fastSync = hasActiveOrders || hasPendingDeposits;
+    const intervalMs = fastSync ? 15000 : 60000;
 
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") syncAccount().catch(() => {});
@@ -249,9 +244,9 @@ export default function App() {
               supplierItem.in_stock === false ||
               Number(supplierItem.available_count || 0) <= 0
             ) {
-              return { ...p, stock: 0, prostoreInStock: false };
+              return { ...p, stock: 0, supplierInStock: false };
             }
-            return { ...p, stock: Number(supplierItem.available_count), prostoreInStock: true };
+            return { ...p, stock: Number(supplierItem.available_count), supplierInStock: true };
           }
           return p;
         });
@@ -322,8 +317,6 @@ export default function App() {
           ? "Top-up sent! Your Orders tab will update automatically once delivered."
           : res.order.cheaptools?.orderId
           ? "Order processing! Tap Refresh Status in Orders to check your credential."
-          : res.order.prostore?.orderCode
-          ? "Order processing! Tap Refresh Status in Orders to fetch your code."
           : "Order placed! Track live progress in the Orders tab.",
         Boolean(res.refunded || res.order.status === "Refunded")
       );
@@ -387,15 +380,12 @@ export default function App() {
     }
   };
 
-  const handleRefreshProstoreOrder = async (order) => {
+  const handleRefreshCheapToolsOrder = async (order) => {
     const ctId = order?.cheaptools?.orderId;
-    const psCode = order?.prostore?.orderCode;
-    if (!ctId && !psCode) return;
-    setRefreshingProstoreId(order.id);
+    if (!ctId) return;
+    setRefreshingSupplierOrderId(order.id);
     try {
-      const res = ctId
-        ? await fetchCheapToolsOrderStatus(ctId, order.id)
-        : await fetchProstoreOrderStatus(psCode, order.id);
+      const res = await fetchCheapToolsOrderStatus(ctId, order.id);
       if (res.birrDropOrder) {
         setOrders((prev) =>
           prev.map((o) => (o.id === order.id ? res.birrDropOrder : o))
@@ -412,12 +402,12 @@ export default function App() {
         }
       } else {
         await syncAccount();
-        showToast("Checked latest supplier order status.");
+        showToast("Checked latest CheapTools order status.");
       }
     } catch (err) {
-      showToast(err.message || "Could not check ProStore order status.", true);
+      showToast(err.message || "Could not check CheapTools order status.", true);
     } finally {
-      setRefreshingProstoreId(null);
+      setRefreshingSupplierOrderId(null);
     }
   };
 
@@ -696,8 +686,8 @@ export default function App() {
                 lastSyncedAt={lastSyncedAt}
                 onCancelGeminiOrder={handleCancelGeminiOrder}
                 cancellingOrderId={cancellingOrderId}
-                onRefreshProstoreOrder={handleRefreshProstoreOrder}
-                refreshingProstoreId={refreshingProstoreId}
+                onRefreshSupplierOrder={handleRefreshCheapToolsOrder}
+                refreshingSupplierOrderId={refreshingSupplierOrderId}
               />
             </>
           )}

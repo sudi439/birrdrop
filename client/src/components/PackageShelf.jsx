@@ -38,7 +38,7 @@ export default function PackageShelf({
       <ul className="shelf-track">
         {items.map(({ product, pkg }) => {
           const stock = Number(product.stock ?? 0);
-          const outOfStock = stock <= 0 || product.prostoreInStock === false;
+          const outOfStock = stock <= 0 || product.supplierInStock === false;
           const lowStock = !outOfStock && stock <= 5;
           const rating = getProductDetails(product).rating;
           return (

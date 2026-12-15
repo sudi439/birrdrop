@@ -879,7 +879,6 @@ export async function bulkImportAvailableCheapToolsProducts({ rate = null, margi
         fulfillmentType: "auto_cheaptools",
         cheaptoolsProductId: item.productId,
         cheaptoolsVariantId: vid,
-        prostoreProductId: null,
         hasWarranty: Boolean(item.has_warranty),
         warrantyDurationDays: item.warranty_duration_days || 0,
         badge: item.has_warranty ? `${item.warranty_duration_days}d Warranty` : "Instant",
@@ -1013,22 +1012,6 @@ export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
         marginPct: body.marginPct ?? null
       });
       return res.status(out.status).json(out.body);
-    })
-  );
-
-  app.post(
-    "/api/admin/cheaptools/remove-prostore",
-    requireAdmin,
-    wrap(async (_req, res) => {
-      const result = await mutateDb((db) => {
-        const before = db.products.length;
-        db.products = db.products.filter(
-          (p) => p.fulfillmentType !== "auto_prostore" && !p.prostoreProductId
-        );
-        const removedCount = before - db.products.length;
-        return { save: removedCount > 0, removedCount, remainingCount: db.products.length };
-      });
-      return res.json({ ok: true, ...result });
     })
   );
 }

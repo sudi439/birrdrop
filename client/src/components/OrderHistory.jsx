@@ -128,9 +128,6 @@ function getTrackingCaption(order) {
   if (order.cheaptools && order.status === "Processing") {
     return "CheapTools is preparing your digital credential — status updates automatically or tap Refresh Status.";
   }
-  if (order.prostore && order.status === "Processing") {
-    return "Supplier is finalizing your digital credential — tap Refresh Status below to check.";
-  }
   if (order.status === "Pending Fulfillment") {
     return "Order received — waiting in queue for admin fulfillment.";
   }
@@ -155,8 +152,8 @@ export default function OrderHistory({
   lastSyncedAt = null,
   onCancelGeminiOrder = null,
   cancellingOrderId = null,
-  onRefreshProstoreOrder = null,
-  refreshingProstoreId = null
+  onRefreshSupplierOrder = null,
+  refreshingSupplierOrderId = null
 }) {
   const [copiedKey, setCopiedKey] = useState(null);
   const [filter, setFilter] = useState("all");
@@ -411,7 +408,7 @@ export default function OrderHistory({
                   </div>
                 )}
 
-                {order.cheaptools?.orderId && order.status === "Processing" && onRefreshProstoreOrder && (
+                {order.cheaptools?.orderId && order.status === "Processing" && onRefreshSupplierOrder && (
                   <div className="gemini-live-box" data-testid={`cheaptools-pending-${order.id}`}>
                     <div className="gemini-live-head">
                       <span className="gemini-live-title">
@@ -421,42 +418,16 @@ export default function OrderHistory({
                       <button
                         type="button"
                         className="btn-small"
-                        disabled={refreshingProstoreId === order.id}
-                        onClick={() => onRefreshProstoreOrder(order)}
+                        disabled={refreshingSupplierOrderId === order.id}
+                        onClick={() => onRefreshSupplierOrder(order)}
                         data-testid="cheaptools-refresh-btn"
                       >
                         <RefreshCw
                           size={12}
-                          className={refreshingProstoreId === order.id ? "spin" : ""}
+                          className={refreshingSupplierOrderId === order.id ? "spin" : ""}
                         />
                         <span>
-                          {refreshingProstoreId === order.id ? "Checking…" : "Refresh Status"}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {order.prostore?.orderCode && order.status === "Processing" && onRefreshProstoreOrder && (
-                  <div className="gemini-live-box" data-testid={`prostore-pending-${order.id}`}>
-                    <div className="gemini-live-head">
-                      <span className="gemini-live-title">
-                        <Clock size={13} aria-hidden="true" />
-                        <span>ProStore Fulfillment · {order.prostore.orderCode}</span>
-                      </span>
-                      <button
-                        type="button"
-                        className="btn-small"
-                        disabled={refreshingProstoreId === order.id}
-                        onClick={() => onRefreshProstoreOrder(order)}
-                        data-testid="prostore-refresh-btn"
-                      >
-                        <RefreshCw
-                          size={12}
-                          className={refreshingProstoreId === order.id ? "spin" : ""}
-                        />
-                        <span>
-                          {refreshingProstoreId === order.id ? "Checking…" : "Refresh Status"}
+                          {refreshingSupplierOrderId === order.id ? "Checking…" : "Refresh Status"}
                         </span>
                       </button>
                     </div>

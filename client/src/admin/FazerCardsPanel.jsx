@@ -575,7 +575,7 @@ export default function FazerCardsPanel({
 
       {/* Catalog Browser & Dynamic Mapper */}
       <div className="adm-gemini-card">
-        <div className="adm-prostore-toolbar">
+        <div className="adm-vendor-toolbar">
           <div className="adm-split-mode" role="tablist" aria-label="FazerCards catalog kind">
             <button
               type="button"
@@ -607,7 +607,7 @@ export default function FazerCardsPanel({
             </button>
           </div>
 
-          <div className="adm-prostore-search">
+          <div className="adm-vendor-search">
             <Search size={14} className="adm-search-icon" aria-hidden="true" />
             <input
               type="search"
