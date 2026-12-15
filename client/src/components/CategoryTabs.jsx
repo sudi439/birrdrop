@@ -2,6 +2,7 @@ import { Coins, Gamepad2, LayoutGrid, Sparkles, Tag } from "lucide-react";
 
 const CATEGORY_ICONS = {
   All: LayoutGrid,
+  "Games & Passes": Gamepad2,
   "Game Currencies": Coins,
   "Game Passes": Gamepad2,
   Subscriptions: Sparkles

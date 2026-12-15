@@ -3,7 +3,6 @@ import Header from "./components/Header.jsx";
 import Hero from "./components/Hero.jsx";
 import CategoryTabs from "./components/CategoryTabs.jsx";
 import PackageShelf from "./components/PackageShelf.jsx";
-import ProductGrid from "./components/ProductGrid.jsx";
 import ProductDetailPage from "./components/ProductDetailPage.jsx";
 import BottomNav from "./components/BottomNav.jsx";
 import WalletTab from "./components/WalletTab.jsx";
@@ -25,10 +24,10 @@ import {
   syncGeminiOrders
 } from "./utils/api.js";
 import { useTelegram } from "./context/TelegramContext.jsx";
-import { buildShelves } from "./utils/brand.js";
+import { buildGroupedRows, buildShelves, STORE_CATEGORIES } from "./utils/brand.js";
 import { applyAppTheme } from "./utils/telegram.js";
 
-const DEFAULT_CATEGORIES = ["All", "Game Currencies", "Game Passes", "Subscriptions"];
+const DEFAULT_CATEGORIES = STORE_CATEGORIES;
 
 export default function App() {
   const telegram = useTelegram();
@@ -36,7 +35,6 @@ export default function App() {
   const [walletBalance, setWalletBalance] = useState(0);
   const [activeTab, setActiveTab] = useState("store");
 
-  const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
   const [activeCategory, setActiveCategory] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -47,7 +45,6 @@ export default function App() {
       return "dark";
     }
   });
-  const [products, setProducts] = useState([]);
   const [allProducts, setAllProducts] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
 
@@ -225,7 +222,7 @@ export default function App() {
       setLoadingProducts(true);
       try {
         const [data, geminiAvail, prostoreCat] = await Promise.all([
-          fetchProducts(activeCategory, searchQuery),
+          fetchProducts("All", ""),
           fetchGeminiAvailability().catch(() => null),
           fetchProstoreCatalog().catch(() => null)
         ]);
@@ -253,13 +250,7 @@ export default function App() {
           }
           return p;
         });
-        setProducts(hydrated);
-        if (activeCategory === "All" && !searchQuery.trim()) {
-          setAllProducts(hydrated);
-        }
-        if (Array.isArray(data.categories) && data.categories.length) {
-          setCategories(data.categories);
-        }
+        setAllProducts(hydrated);
       } catch (err) {
         if (!cancelled) showToast(err.message, true);
       } finally {
@@ -271,7 +262,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeCategory, searchQuery]);
+  }, []);
 
   const handleSubmitDeposit = async ({ amount, method, referenceId }) => {
     setSubmittingDeposit(true);
@@ -310,7 +301,6 @@ export default function App() {
       if (typeof res.productStock === "number") {
         const updateStock = (list) =>
           list.map((p) => (p.id === productId ? { ...p, stock: res.productStock } : p));
-        setProducts(updateStock);
         setAllProducts(updateStock);
       }
       setSelectedProduct(null);
@@ -345,7 +335,6 @@ export default function App() {
       if (typeof res.productStock === "number") {
         const updateStock = (list) =>
           list.map((p) => (p.id === payload.productId ? { ...p, stock: res.productStock } : p));
-        setProducts(updateStock);
         setAllProducts(updateStock);
       }
       setSelectedProduct(null);
@@ -453,8 +442,24 @@ export default function App() {
     });
   };
 
+  const filteredBySearch = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return allProducts;
+    return allProducts.filter(
+      (p) =>
+        String(p.name || "").toLowerCase().includes(q) ||
+        String(p.category || "").toLowerCase().includes(q) ||
+        (p.packages || []).some((pkg) => String(pkg.label || "").toLowerCase().includes(q))
+    );
+  }, [allProducts, searchQuery]);
+
   const shelves = useMemo(() => buildShelves(allProducts), [allProducts]);
-  const showShelves = activeCategory === "All" && !searchQuery.trim() && !loadingProducts;
+  const groupedRows = useMemo(
+    () => buildGroupedRows(filteredBySearch, searchQuery.trim() ? "All" : activeCategory),
+    [filteredBySearch, activeCategory, searchQuery]
+  );
+  const isSearching = Boolean(searchQuery.trim());
+  const showAllHighlights = activeCategory === "All" && !isSearching && !loadingProducts;
 
   useEffect(() => {
     try {
@@ -520,9 +525,7 @@ export default function App() {
   };
 
   const activeProduct = selectedProduct
-    ? products.find((p) => p.id === selectedProduct.id) ||
-      allProducts.find((p) => p.id === selectedProduct.id) ||
-      selectedProduct
+    ? allProducts.find((p) => p.id === selectedProduct.id) || selectedProduct
     : null;
   const activeOrdersCount = orders.filter(
     (o) =>
@@ -577,16 +580,16 @@ export default function App() {
 
               <div ref={catalogRef} className="catalog-anchor">
                 <CategoryTabs
-                  categories={categories}
+                  categories={DEFAULT_CATEGORIES}
                   activeCategory={activeCategory}
                   onSelectCategory={setActiveCategory}
                 />
               </div>
 
-              {searchQuery.trim() && (
+              {isSearching && (
                 <div className="search-banner">
                   <span>
-                    Results for <strong>&ldquo;{searchQuery.trim()}&rdquo;</strong> ({products.length})
+                    Results for <strong>&ldquo;{searchQuery.trim()}&rdquo;</strong> ({filteredBySearch.length})
                   </span>
                   <button
                     type="button"
@@ -601,7 +604,9 @@ export default function App() {
                 </div>
               )}
 
-              {showShelves && (
+              {loadingProducts ? (
+                <p className="empty">Loading catalog…</p>
+              ) : showAllHighlights ? (
                 <>
                   <PackageShelf
                     title="Popular packages"
@@ -615,18 +620,37 @@ export default function App() {
                     items={shelves.budget}
                     onSelect={openProduct}
                   />
-                  <div className="section-head">
-                    <h2>All products</h2>
-                    <span>{products.length} items</span>
-                  </div>
+                  <PackageShelf
+                    title="Games & Passes"
+                    actionLabel="See all"
+                    onAction={() => handleHeroPick("Games & Passes")}
+                    items={shelves.gameHighlights}
+                    onSelect={openProduct}
+                  />
+                  <PackageShelf
+                    title="AI & Subscriptions"
+                    actionLabel="See all"
+                    onAction={() => handleHeroPick("Subscriptions")}
+                    items={shelves.subHighlights}
+                    onSelect={openProduct}
+                  />
                 </>
+              ) : groupedRows.length === 0 ? (
+                <div className="empty">
+                  <strong>Nothing found</strong>
+                  Try a different word or switch category.
+                </div>
+              ) : (
+                groupedRows.map((row) => (
+                  <PackageShelf
+                    key={row.key}
+                    title={row.title}
+                    hint={`${row.items.length} ${row.items.length === 1 ? "item" : "items"}`}
+                    items={row.items}
+                    onSelect={openProduct}
+                  />
+                ))
               )}
-
-              <ProductGrid
-                products={products}
-                loading={loadingProducts}
-                onSelectProduct={(product) => openProduct(product)}
-              />
             </>
           ) : activeTab === "wallet" ? (
             <WalletTab

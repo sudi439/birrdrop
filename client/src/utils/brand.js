@@ -91,8 +91,8 @@ export const HERO_SLIDES = [
     accent: "#ffb300",
     kicker: "Game credit",
     title: "Top up with just a Player ID",
-    cta: "Shop top-ups",
-    category: "Game Currencies"
+    cta: "Shop games & passes",
+    category: "Games & Passes"
   },
   {
     id: "cards",
@@ -102,7 +102,7 @@ export const HERO_SLIDES = [
     kicker: "Gift cards & passes",
     title: "Codes land in your Orders tab",
     cta: "Shop gift cards",
-    category: "Game Passes"
+    category: "Games & Passes"
   },
   {
     id: "subs",
@@ -110,22 +110,184 @@ export const HERO_SLIDES = [
     bg: "#181822",
     accent: "#ff4d30",
     kicker: "Subscriptions",
-    title: "Canva, ChatGPT and Netflix",
+    title: "Gemini, ChatGPT, Claude & more",
     cta: "Shop subscriptions",
     category: "Subscriptions"
   }
 ];
 
+export const STORE_CATEGORIES = ["All", "Games & Passes", "Subscriptions"];
+
+const GAME_GROUPS = [
+  { key: "pubg", title: "PUBG Mobile", match: /\bpubg\b/i },
+  { key: "free-fire", title: "Free Fire", match: /\bfree\s*fire\b/i },
+  { key: "xbox", title: "Xbox Game Pass", match: /\bxbox\b/i },
+  { key: "playstation", title: "PlayStation", match: /\b(psn|playstation)\b/i },
+  { key: "steam", title: "Steam", match: /\bsteam\b/i }
+];
+
+const SUBSCRIPTION_GROUPS = [
+  { key: "gemini", title: "Gemini", match: /\b(gemini|google\s*ai|google\s*one)\b/i },
+  { key: "chatgpt", title: "ChatGPT & OpenAI", match: /\b(chatgpt|openai|codex|sora)\b/i },
+  { key: "claude", title: "Claude", match: /\bclaude\b/i },
+  { key: "kimi", title: "Kimi", match: /\bkimi\b/i },
+  { key: "deepseek", title: "DeepSeek", match: /\bdeepseek\b/i },
+  { key: "grok", title: "Grok", match: /\b(grok|supergrok|xai)\b/i },
+  { key: "cursor", title: "Cursor", match: /\bcursor\b/i },
+  { key: "qwen", title: "Qwen", match: /\bqwen\b/i },
+  { key: "muse-ai", title: "Muse AI", match: /\bmuse\b/i },
+  { key: "perplexity", title: "Perplexity", match: /\bperplexity\b/i },
+  { key: "canva", title: "Canva", match: /\bcanva\b/i },
+  { key: "capcut", title: "CapCut", match: /\bcapcut\b/i },
+  { key: "netflix", title: "Netflix", match: /\bnetflix\b/i },
+  { key: "spotify", title: "Spotify", match: /\bspotify\b/i },
+  { key: "streaming", title: "Streaming & Music", match: /\b(prime\s*video|amazon\s*prime|apple\s*music|youtube|crunchyroll)\b/i },
+  { key: "audio-ai", title: "ElevenLabs & MiniMax", match: /\b(elevenlabs|elevenreader|minimax|midjourney|runway)\b/i },
+  { key: "vpn", title: "VPN Services", match: /\b(vpn|surfshark|expressvpn|proton|hma|v2ray|nord|mullvad)\b/i },
+  { key: "zoom", title: "Zoom", match: /\bzoom\b/i },
+  { key: "notion", title: "Notion", match: /\bnotion\b/i },
+  { key: "microsoft", title: "Microsoft & Office", match: /\b(microsoft|office|windows|copilot)\b/i },
+  { key: "discord", title: "Discord & Social", match: /\b(discord|telegram|linkedin)\b/i },
+  { key: "design-dev", title: "Design & Dev Tools", match: /\b(adobe|autocad|autodesk|solidworks|picsart|mobbin|unity|warp|magic\s*patterns|supercut|grammarly|readwise)\b/i },
+  { key: "learning", title: "Learning & Courses", match: /\b(coursera|udemy|edx|quizlet|duolingo|wordwall|waking\s*up)\b/i }
+];
+
 // Packages pinned to the "Popular" shelf (matched by package id).
-const POPULAR_PACKAGE_IDS = ["gemini-3m-plan", "pubg-325", "ff-310", "xbox-1m", "gpt-1m", "nf-1m"];
+const POPULAR_PACKAGE_IDS = [
+  "gemini-3m-plan",
+  "pubg-325",
+  "ff-310",
+  "xbox-1m",
+  "gpt-1m",
+  "nf-1m",
+  "canva-1m"
+];
 const BUDGET_LIMIT_ETB = 600;
 
+function isGameCategory(category) {
+  return category === "Game Currencies" || category === "Game Passes";
+}
+
+function sortRowItems(items) {
+  return [...items].sort((a, b) => {
+    const aIn = (a.product.stock ?? 0) > 0 && a.product.prostoreInStock !== false ? 0 : 1;
+    const bIn = (b.product.stock ?? 0) > 0 && b.product.prostoreInStock !== false ? 0 : 1;
+    if (aIn !== bIn) return aIn - bIn;
+    return (a.pkg.priceEtb || 0) - (b.pkg.priceEtb || 0);
+  });
+}
+
+function flattenProducts(products) {
+  return products.flatMap((product) =>
+    (product.packages || []).map((pkg) => ({ product, pkg }))
+  );
+}
+
 export function buildShelves(products) {
-  const flat = products.flatMap((product) => product.packages.map((pkg) => ({ product, pkg })));
+  const flat = flattenProducts(products);
   const popular = POPULAR_PACKAGE_IDS.map((id) => flat.find((x) => x.pkg.id === id)).filter(Boolean);
   const budget = flat
-    .filter((x) => x.pkg.priceEtb <= BUDGET_LIMIT_ETB)
+    .filter((x) => x.pkg.priceEtb <= BUDGET_LIMIT_ETB && (x.product.stock ?? 0) > 0)
     .sort((a, b) => a.pkg.priceEtb - b.pkg.priceEtb)
-    .slice(0, 6);
-  return { popular, budget, budgetLimit: BUDGET_LIMIT_ETB };
+    .slice(0, 10);
+
+  // Curated highlights for Games & Passes and Top AI & Subscriptions on the All tab
+  const gameHighlights = sortRowItems(
+    flat.filter((x) => isGameCategory(x.product.category))
+  ).slice(0, 10);
+
+  const subGroups = buildGroupedRows(products, "Subscriptions");
+  const subHighlights = [];
+  for (const group of subGroups) {
+    if (subHighlights.length >= 12) break;
+    const pick = group.items.find((x) => (x.product.stock ?? 0) > 0) || group.items[0];
+    if (pick && !subHighlights.some((h) => h.pkg.id === pick.pkg.id)) {
+      subHighlights.push(pick);
+    }
+  }
+
+  return {
+    popular,
+    budget,
+    budgetLimit: BUDGET_LIMIT_ETB,
+    gameHighlights,
+    subHighlights
+  };
+}
+
+export function buildGroupedRows(products, activeCategory) {
+  const isGamesTab = activeCategory === "Games & Passes";
+  const isSubsTab = activeCategory === "Subscriptions";
+
+  const scoped = products.filter((p) => {
+    if (isGamesTab) return isGameCategory(p.category);
+    if (isSubsTab) return p.category === "Subscriptions";
+    return true;
+  });
+
+  const rules = isGamesTab
+    ? GAME_GROUPS
+    : isSubsTab
+    ? SUBSCRIPTION_GROUPS
+    : [...GAME_GROUPS, ...SUBSCRIPTION_GROUPS];
+
+  const buckets = new Map();
+  const dynamicBuckets = new Map();
+
+  for (const product of scoped) {
+    const entries = (product.packages || []).map((pkg) => ({ product, pkg }));
+    if (!entries.length) continue;
+
+    const matchedRule = rules.find((r) => r.match.test(product.name || ""));
+    if (matchedRule) {
+      if (!buckets.has(matchedRule.key)) {
+        buckets.set(matchedRule.key, {
+          key: matchedRule.key,
+          title: matchedRule.title,
+          items: []
+        });
+      }
+      buckets.get(matchedRule.key).items.push(...entries);
+    } else if (isGamesTab) {
+      const dynKey = `other-${product.id}`;
+      dynamicBuckets.set(dynKey, {
+        key: dynKey,
+        title: product.name,
+        items: entries
+      });
+    } else {
+      const fallbackKey = "more-subscriptions";
+      if (!dynamicBuckets.has(fallbackKey)) {
+        dynamicBuckets.set(fallbackKey, {
+          key: fallbackKey,
+          title: "More Subscriptions",
+          items: []
+        });
+      }
+      dynamicBuckets.get(fallbackKey).items.push(...entries);
+    }
+  }
+
+  const ordered = [];
+  for (const rule of rules) {
+    const b = buckets.get(rule.key);
+    if (b && b.items.length > 0) {
+      ordered.push({
+        key: b.key,
+        title: b.title,
+        items: sortRowItems(b.items)
+      });
+    }
+  }
+  for (const b of dynamicBuckets.values()) {
+    if (b.items.length > 0) {
+      ordered.push({
+        key: b.key,
+        title: b.title,
+        items: sortRowItems(b.items)
+      });
+    }
+  }
+
+  return ordered;
 }

@@ -10,32 +10,53 @@ function shortLabel(pkgLabel, productName) {
   return pkgLabel;
 }
 
-// Horizontal shelf of single packages. Tapping one opens the buy sheet with
-// that package already selected.
-export default function PackageShelf({ title, hint, items, onSelect }) {
+// Horizontal shelf of unified fixed-size package cards. Tapping a card opens
+// the product detail view with that package already selected.
+export default function PackageShelf({
+  title,
+  hint,
+  actionLabel = "",
+  onAction = null,
+  items,
+  onSelect
+}) {
   if (!items.length) return null;
 
   return (
-    <section className="shelf" aria-label={title}>
+    <section className="shelf" aria-label={title} data-testid={`shelf-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>
       <div className="section-head">
         <h2>{title}</h2>
-        {hint && <span>{hint}</span>}
+        {actionLabel && onAction ? (
+          <button type="button" className="section-head-btn" onClick={onAction}>
+            {actionLabel}
+          </button>
+        ) : (
+          hint && <span>{hint}</span>
+        )}
       </div>
 
       <ul className="shelf-track">
         {items.map(({ product, pkg }) => {
-          const stock = product.stock ?? 0;
-          const outOfStock = stock <= 0;
+          const stock = Number(product.stock ?? 0);
+          const outOfStock = stock <= 0 || product.prostoreInStock === false;
+          const lowStock = !outOfStock && stock <= 5;
           const rating = getProductDetails(product).rating;
           return (
-            <li key={pkg.id}>
+            <li key={`${product.id}:${pkg.id}`}>
               <button
                 type="button"
                 className={`pkg ${outOfStock ? "out" : ""}`}
                 onClick={() => onSelect(product, pkg.id)}
               >
                 <Art product={product} className="pkg-art" showBadge>
-                  {outOfStock && <span className="oos-stamp">Out of Stock</span>}
+                  {outOfStock ? (
+                    <span className="oos-stamp">OUT OF STOCK</span>
+                  ) : (
+                    <span className={`pkg-stock-pill ${lowStock ? "low" : ""}`} data-testid="card-stock-pill">
+                      <i className="pkg-stock-dot" aria-hidden="true" />
+                      {stock} left
+                    </span>
+                  )}
                 </Art>
                 <span className="pkg-body">
                   <span className="pkg-head-row">
