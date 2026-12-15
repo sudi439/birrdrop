@@ -1,10 +1,21 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { createRequire } from "module";
 import { fileURLToPath } from "url";
 import { get, put } from "@vercel/blob";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+let BUNDLED_CATALOG_SEED = null;
+try {
+  const loaded = require("./catalogSeed.json");
+  if (Array.isArray(loaded) && loaded.length > 0) {
+    BUNDLED_CATALOG_SEED = loaded;
+  }
+} catch {
+  BUNDLED_CATALOG_SEED = null;
+}
 // Local development persists to server/db.json; Vercel persists to Upstash Redis / Vercel Blob
 // with an automatic in-memory TTL cache and /tmp fallback if Blob quota is suspended.
 const DB_PATH = process.env.VERCEL
@@ -132,8 +143,8 @@ const SEED_DATA = {
   },
   productViews: {},
   reviews: [],
-  migrations: { geminiPrice850: true, prostoreRemoved: true },
-  products: [
+  migrations: { geminiPrice850: true, prostoreRemoved: true, cheaptoolsSeededV1: true },
+  products: BUNDLED_CATALOG_SEED || [
     {
       id: "pubg-uc",
       name: "PUBG Mobile UC",
@@ -366,6 +377,27 @@ function normalizeDb(db) {
     db.migrations.geminiPrice850 = true;
     migrated = true;
   }
+  if (!db.migrations.cheaptoolsSeededV1 && Array.isArray(BUNDLED_CATALOG_SEED)) {
+    const existingIds = new Set(db.products.map((p) => p.id));
+    const existingVariants = new Set(
+      db.products
+        .map((p) => Number(p.cheaptoolsVariantId))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    );
+    for (const item of BUNDLED_CATALOG_SEED) {
+      if (item.fulfillmentType !== "auto_cheaptools") continue;
+      const vid = Number(item.cheaptoolsVariantId);
+      if (existingIds.has(item.id) || (Number.isFinite(vid) && existingVariants.has(vid))) {
+        continue;
+      }
+      db.products.push(structuredClone(item));
+      existingIds.add(item.id);
+      if (Number.isFinite(vid) && vid > 0) existingVariants.add(vid);
+    }
+    db.migrations.cheaptoolsSeededV1 = true;
+    migrated = true;
+  }
+
   for (const p of db.products) {
     if ("prostoreProductId" in p) {
       delete p.prostoreProductId;
