@@ -22,7 +22,8 @@ const KEYWORD_BRANDS = [
 
   // AI Models & Platforms (Lobe Icons + Custom)
   { match: /\b(gemini|google\s*ai|google\s*one)\b/i, mark: "Gm", badge: "GEMINI", bg: "#14161d", fg: "#ffffff", image: "/images/products/gemini-pro.webp" },
-  { match: /\b(chatgpt|openai|codex|sora)\b/i, mark: "GP", badge: "OPENAI", bg: "#14161d", fg: "#ffffff", image: "/images/products/chatgpt.webp" },
+  { match: /\bcodex\b/i, mark: ">_", badge: "CODEX", bg: "#14161d", fg: "#ffffff", image: "/images/products/codex-api.webp" },
+  { match: /\b(chatgpt|openai|sora)\b/i, mark: "GP", badge: "OPENAI", bg: "#14161d", fg: "#ffffff", image: "/images/products/chatgpt.webp" },
   { match: /\bclaude\b/i, mark: "CL", badge: "CLAUDE", bg: "#14161d", fg: "#ffffff", image: "/images/products/claude-ai.webp" },
   { match: /\bkimi\b/i, mark: "KM", badge: "KIMI", bg: "#14161d", fg: "#ffffff", image: "/images/products/kimi-ai.webp" },
   { match: /\bdeepseek\b/i, mark: "DS", badge: "DEEPSEEK", bg: "#14161d", fg: "#ffffff", image: "/images/products/deepseek-ai.webp" },
