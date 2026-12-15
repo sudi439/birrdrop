@@ -110,6 +110,21 @@ function getTrackingCaption(order) {
   if (order.status === "Manual Review") {
     return "Payment received — our team is reviewing and fulfilling your order manually shortly.";
   }
+  if (order.fazercards) {
+    if (order.status === "Processing") {
+      return "Automated top-up sent — status updates live as soon as the game server confirms.";
+    }
+    if (order.status === "Delivered") {
+      return order.voucherCode
+        ? "Delivered automatically — copy your redeem code below."
+        : "Top-up delivered automatically to your Player ID.";
+    }
+    if (order.status === "Refunded") {
+      return `Automated top-up could not be completed — ${formatEtb(
+        order.priceEtb
+      )} was refunded to your BirrDrop wallet automatically.`;
+    }
+  }
   if (order.prostore && order.status === "Processing") {
     return "Supplier is finalizing your digital credential — tap Refresh Status below to check.";
   }
@@ -375,6 +390,21 @@ export default function OrderHistory({
                         <small>Full ETB refund while status is pending</small>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {order.fazercards && order.status === "Processing" && (
+                  <div className="gemini-live-box" data-testid={`fazercards-live-${order.id}`}>
+                    <div className="gemini-live-head">
+                      <span className="gemini-live-title">
+                        <Clock size={13} aria-hidden="true" />
+                        <span>
+                          Automated Top-Up
+                          {order.fazercards.orderId ? ` · ${order.fazercards.orderId}` : ""}
+                        </span>
+                      </span>
+                      <span className="tag info">Live tracking</span>
+                    </div>
                   </div>
                 )}
 

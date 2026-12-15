@@ -56,6 +56,11 @@ const SEED_DATA = {
     simulatedUses: 10,
     simulatedOutcome: "success"
   },
+  fazercardsConfig: {
+    exchangeRateEtb: 200,
+    profitMarginPct: 25,
+    webhookSecret: ""
+  },
   productViews: {},
   reviews: [],
   migrations: { geminiPrice850: true },
@@ -236,6 +241,27 @@ function normalizeDb(db) {
       simulatedOutcome: "success"
     };
     migrated = true;
+  }
+  if (!db.fazercardsConfig || typeof db.fazercardsConfig !== "object") {
+    db.fazercardsConfig = {
+      exchangeRateEtb: 200,
+      profitMarginPct: 25,
+      webhookSecret: ""
+    };
+    migrated = true;
+  } else {
+    if (!Number.isFinite(Number(db.fazercardsConfig.exchangeRateEtb)) || Number(db.fazercardsConfig.exchangeRateEtb) <= 0) {
+      db.fazercardsConfig.exchangeRateEtb = 200;
+      migrated = true;
+    }
+    if (!Number.isFinite(Number(db.fazercardsConfig.profitMarginPct)) || Number(db.fazercardsConfig.profitMarginPct) < 0) {
+      db.fazercardsConfig.profitMarginPct = 25;
+      migrated = true;
+    }
+    if (typeof db.fazercardsConfig.webhookSecret !== "string") {
+      db.fazercardsConfig.webhookSecret = "";
+      migrated = true;
+    }
   }
   if (!db.productViews || typeof db.productViews !== "object" || Array.isArray(db.productViews)) {
     db.productViews = {};

@@ -50,10 +50,23 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
   const [category, setCategory] = useState(product?.category || "Game Currencies");
   const [deliveryType, setDeliveryType] = useState(product?.deliveryType || "UID Top-Up");
   const [fulfillmentType, setFulfillmentType] = useState(
-    product?.fulfillmentType === "auto_prostore" ? "auto_prostore" : "manual"
+    product?.fulfillmentType === "auto_prostore"
+      ? "auto_prostore"
+      : product?.fulfillmentType === "auto_fazercards"
+      ? "auto_fazercards"
+      : "manual"
   );
   const [prostoreProductId, setProstoreProductId] = useState(
     product?.prostoreProductId ? String(product.prostoreProductId) : ""
+  );
+  const [fazercardsKind, setFazercardsKind] = useState(
+    product?.fazercardsKind === "gift_card" ? "gift_card" : "topup"
+  );
+  const [fazercardsCategoryId, setFazercardsCategoryId] = useState(
+    product?.fazercardsCategoryId || ""
+  );
+  const [fazercardsFieldKey, setFazercardsFieldKey] = useState(
+    product?.fazercardsFieldKey || "player_id"
   );
   const [stock, setStock] = useState(String(product?.stock ?? 10));
   const [description, setDescription] = useState(product?.description || "");
@@ -75,9 +88,11 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
           id: pkg.id,
           label: pkg.label,
           priceEtb: String(pkg.priceEtb),
-          tag: pkg.tag || "Standard"
+          tag: pkg.tag || "Standard",
+          fazercardsCardId: pkg.fazercardsCardId || pkg.fazercardsOfferId || "",
+          wholesaleUsd: pkg.wholesaleUsd != null ? String(pkg.wholesaleUsd) : ""
         }))
-      : [{ id: "", label: "Standard", priceEtb: "500", tag: "Popular" }]
+      : [{ id: "", label: "Standard", priceEtb: "500", tag: "Popular", fazercardsCardId: "", wholesaleUsd: "" }]
   );
   const [error, setError] = useState("");
 
@@ -144,7 +159,10 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
   };
 
   const addPkg = () => {
-    setPackages((prev) => [...prev, { id: "", label: "", priceEtb: "", tag: "Standard" }]);
+    setPackages((prev) => [
+      ...prev,
+      { id: "", label: "", priceEtb: "", tag: "Standard", fazercardsCardId: "", wholesaleUsd: "" }
+    ]);
   };
 
   const removePkg = (idx) => {
@@ -180,6 +198,11 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
       setError("Enter a ProStore Product ID when Fulfillment Type is Auto ProStore.");
       return;
     }
+    const cleanFcCategory = fazercardsCategoryId.trim();
+    if (fulfillmentType === "auto_fazercards" && !cleanFcCategory) {
+      setError("Enter a FazerCards Category ID (e.g. pubg_mobile_auto) when Fulfillment Type is Auto FazerCards.");
+      return;
+    }
 
     const cleanedPackages = [];
     for (let i = 0; i < packages.length; i++) {
@@ -194,11 +217,22 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
         setError(`Package "${label}" needs a price greater than 0 ETB.`);
         return;
       }
+      const fcCardId = String(row.fazercardsCardId || "").trim();
+      const usdVal = Number(row.wholesaleUsd);
       cleanedPackages.push({
         ...(row.id ? { id: row.id } : {}),
         label,
         priceEtb,
-        tag: row.tag.trim() || "Standard"
+        tag: row.tag.trim() || "Standard",
+        ...(fulfillmentType === "auto_fazercards"
+          ? {
+              fazercardsCategoryId: cleanFcCategory,
+              fazercardsKind,
+              fazercardsFieldKey: fazercardsFieldKey.trim() || "player_id",
+              ...(fcCardId ? { fazercardsCardId: fcCardId } : {}),
+              ...(Number.isFinite(usdVal) && usdVal > 0 ? { wholesaleUsd: usdVal } : {})
+            }
+          : {})
       });
     }
 
@@ -209,6 +243,10 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
         deliveryType,
         fulfillmentType,
         prostoreProductId: parsedProstoreId,
+        fazercardsCategoryId: fulfillmentType === "auto_fazercards" ? cleanFcCategory : null,
+        fazercardsKind: fulfillmentType === "auto_fazercards" ? fazercardsKind : null,
+        fazercardsFieldKey:
+          fulfillmentType === "auto_fazercards" ? fazercardsFieldKey.trim() || "player_id" : null,
         stock: numericStock,
         description: description.trim(),
         imageUrl: imageUrl.trim() || null,
@@ -231,16 +269,22 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
             <h2>
               {isEdit
                 ? `Edit ${product.name}`
+                : product?._fazercardsMeta
+                ? "Import from FazerCards"
                 : product?._prostoreMeta
                 ? "Import from ProStore"
                 : "New product"}
             </h2>
             <p>
-              {product?._prostoreMeta
+              {product?._fazercardsMeta
+                ? `Wholesale $${Number(product._fazercardsMeta.wholesaleUsd || 0).toFixed(4)} USD (${
+                    product._fazercardsMeta.categoryId
+                  } / ${product._fazercardsMeta.cardId}) · Dynamic ETB price pre-filled below.`
+                : product?._prostoreMeta
                 ? `Wholesale $${Number(product._prostoreMeta.wholesaleUsd || 0).toFixed(2)} ${
                     product._prostoreMeta.currency
                   } · Suggested ETB price pre-filled below (editable).`
-                : "Update product artwork, pricing, available stock, ProStore link, and ID verification settings."}
+                : "Update product artwork, pricing, available stock, reseller links, and ID verification settings."}
             </p>
           </div>
           <button type="button" className="close" onClick={onClose} aria-label="Close">
@@ -401,35 +445,99 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
                     if (next === "auto_prostore") {
                       setRequiresId(false);
                       setDeliveryType("Instant Code");
+                    } else if (next === "auto_fazercards") {
+                      const isTopup = fazercardsKind !== "gift_card";
+                      setRequiresId(isTopup);
+                      setDeliveryType(isTopup ? "UID Top-Up" : "Instant Code");
                     }
                   }}
                 >
                   <option value="manual">Manual / Standard</option>
+                  <option value="auto_fazercards">Auto FazerCards Reseller</option>
                   <option value="auto_prostore">Auto ProStore Reseller</option>
                 </select>
               </div>
 
-              <div className="field" style={{ marginBottom: 0 }}>
-                <label className="label" htmlFor="prod-prostore-id">
-                  ProStore Product ID
-                </label>
-                <input
-                  id="prod-prostore-id"
-                  type="number"
-                  min="1"
-                  step="1"
-                  className="input"
-                  placeholder="e.g. 104"
-                  value={prostoreProductId}
-                  onChange={(e) => {
-                    setProstoreProductId(e.target.value);
-                    setError("");
-                  }}
-                />
-              </div>
+              {fulfillmentType === "auto_fazercards" ? (
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label className="label" htmlFor="prod-fc-kind">
+                    FazerCards Kind
+                  </label>
+                  <select
+                    id="prod-fc-kind"
+                    className="input"
+                    value={fazercardsKind}
+                    onChange={(e) => {
+                      const nextKind = e.target.value;
+                      setFazercardsKind(nextKind);
+                      setRequiresId(nextKind === "topup");
+                      setDeliveryType(nextKind === "topup" ? "UID Top-Up" : "Instant Code");
+                    }}
+                  >
+                    <option value="topup">Game Top-Up (Player UID)</option>
+                    <option value="gift_card">Gift Card (Instant Code)</option>
+                  </select>
+                </div>
+              ) : (
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label className="label" htmlFor="prod-prostore-id">
+                    ProStore Product ID
+                  </label>
+                  <input
+                    id="prod-prostore-id"
+                    type="number"
+                    min="1"
+                    step="1"
+                    className="input"
+                    placeholder="e.g. 104"
+                    value={prostoreProductId}
+                    onChange={(e) => {
+                      setProstoreProductId(e.target.value);
+                      setError("");
+                    }}
+                  />
+                </div>
+              )}
             </div>
+
+            {fulfillmentType === "auto_fazercards" && (
+              <div className="adm-form-grid" style={{ marginTop: 10, marginBottom: 0 }}>
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label className="label" htmlFor="prod-fc-cat">
+                    FazerCards Category ID
+                  </label>
+                  <input
+                    id="prod-fc-cat"
+                    type="text"
+                    className="input"
+                    placeholder="e.g. pubg_mobile_auto or free_fire_mena"
+                    value={fazercardsCategoryId}
+                    onChange={(e) => {
+                      setFazercardsCategoryId(e.target.value);
+                      setError("");
+                    }}
+                  />
+                </div>
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label className="label" htmlFor="prod-fc-field">
+                    Target Field Key
+                  </label>
+                  <input
+                    id="prod-fc-field"
+                    type="text"
+                    className="input"
+                    placeholder="player_id"
+                    value={fazercardsFieldKey}
+                    onChange={(e) => setFazercardsFieldKey(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+
             <small className="adm-sub" style={{ display: "block", marginTop: 8 }}>
-              Link a ProStore product ID for automatic live stock sync and instant order fulfillment.
+              {fulfillmentType === "auto_fazercards"
+                ? "Map each package below to its FazerCards card_id / offer_id (e.g. 60_uc, 325_uc) for automated fulfillment & auto-refund on error."
+                : "Link a ProStore or FazerCards product for automated reseller order fulfillment."}
             </small>
           </div>
 
@@ -506,7 +614,10 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
 
             <div className="adm-pkgs-list">
               {packages.map((row, idx) => (
-                <div key={idx} className="adm-pkg-row">
+                <div
+                  key={idx}
+                  className={fulfillmentType === "auto_fazercards" ? "adm-pkg-row-fc" : "adm-pkg-row"}
+                >
                   <input
                     type="text"
                     className="input"
@@ -533,6 +644,28 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
                     value={row.tag}
                     onChange={(e) => updatePkg(idx, "tag", e.target.value)}
                   />
+                  {fulfillmentType === "auto_fazercards" && (
+                    <>
+                      <input
+                        type="text"
+                        className="input"
+                        placeholder="card_id (e.g. 60_uc)"
+                        aria-label={`Package ${idx + 1} FazerCards card_id`}
+                        value={row.fazercardsCardId || ""}
+                        onChange={(e) => updatePkg(idx, "fazercardsCardId", e.target.value)}
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.0001"
+                        className="input"
+                        placeholder="USD"
+                        aria-label={`Package ${idx + 1} wholesale USD`}
+                        value={row.wholesaleUsd || ""}
+                        onChange={(e) => updatePkg(idx, "wholesaleUsd", e.target.value)}
+                      />
+                    </>
+                  )}
                   <button
                     type="button"
                     className="btn-small"

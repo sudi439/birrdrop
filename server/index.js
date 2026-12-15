@@ -1,4 +1,6 @@
 import crypto from "crypto";
+import path from "path";
+import { fileURLToPath } from "url";
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
@@ -12,7 +14,15 @@ import {
   placeProstoreOrder,
   registerProstoreRoutes
 } from "./prostore.js";
+import {
+  executeFazerCardsFulfillmentForOrder,
+  registerFazerCardsRoutes,
+  resolveFazerCardsMapping
+} from "./fazercards.js";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.resolve(__dirname, "../.env.local") });
+dotenv.config({ path: path.resolve(__dirname, ".env") });
 dotenv.config();
 
 const app = express();
@@ -32,7 +42,14 @@ const newestFirst = (a, b) => new Date(b.createdAt) - new Date(a.createdAt);
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 app.use(cors());
-app.use(express.json({ limit: "2mb" }));
+app.use(
+  express.json({
+    limit: "2mb",
+    verify: (req, _res, buf) => {
+      req.rawBody = buf.toString("utf8");
+    }
+  })
+);
 app.use("/api", (_req, res, next) => {
   res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
   res.set("Pragma", "no-cache");
@@ -389,7 +406,9 @@ app.post(
         product.fulfillmentType === "auto_prostore" &&
         Number.isFinite(Number(product.prostoreProductId)) &&
         Number(product.prostoreProductId) > 0;
-      const isInstant = !isAutoProstore && product.deliveryType === "Instant Code";
+      const fazercardsMap = resolveFazerCardsMapping(product, pkg);
+      const isAutoFazerCards = !isAutoProstore && fazercardsMap.enabled;
+      const isInstant = !isAutoProstore && !isAutoFazerCards && product.deliveryType === "Instant Code";
       const cleanNick = String(verifiedNickname || "").trim().slice(0, 80);
       const nowIso = new Date().toISOString();
       const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
@@ -405,17 +424,22 @@ app.post(
         packageLabel: pkg.label,
         priceEtb: pkg.priceEtb,
         deliveryType: product.deliveryType,
-        fulfillmentType: isAutoProstore ? "auto_prostore" : product.fulfillmentType || "manual",
+        fulfillmentType: isAutoProstore
+          ? "auto_prostore"
+          : isAutoFazerCards
+          ? "auto_fazercards"
+          : product.fulfillmentType || "manual",
         targetAccount: !needsId ? "Instant Digital Delivery" : trimmedTarget,
         verifiedNickname: needsId && cleanNick ? cleanNick : null,
-        status: isAutoProstore
+        status: isAutoProstore || isAutoFazerCards
           ? "Processing"
           : isInstant
           ? "Delivered"
           : "Pending Fulfillment",
         voucherCode: isInstant ? generateVoucherCode(product.voucherPrefix || "DROP") : null,
+        walletRefunded: false,
         createdAt: nowIso,
-        processingAt: isAutoProstore ? nowIso : null,
+        processingAt: isAutoProstore || isAutoFazerCards ? nowIso : null,
         fulfilledAt: isInstant ? nowIso : null,
         ...(isAutoProstore
           ? {
@@ -430,8 +454,26 @@ app.post(
                 updatedAt: nowIso
               }
             }
+          : {}),
+        ...(isAutoFazerCards
+          ? {
+              fazercards: {
+                kind: fazercardsMap.kind,
+                categoryId: fazercardsMap.categoryId,
+                cardId: fazercardsMap.cardId,
+                fieldKey: fazercardsMap.fieldKey,
+                idempotencyKey: null,
+                orderId: null,
+                status: "submitting",
+                error: null,
+                updatedAt: nowIso
+              }
+            }
           : {})
       };
+      if (isAutoFazerCards && order.fazercards) {
+        order.fazercards.idempotencyKey = order.id;
+      }
 
       db.orders.unshift(order);
       return {
@@ -439,6 +481,9 @@ app.post(
         status: 201,
         isInstant,
         isAutoProstore,
+        isAutoFazerCards,
+        fazercardsMap: isAutoFazerCards ? fazercardsMap : null,
+        targetAccount: trimmedTarget,
         prostoreProductId: isAutoProstore ? Number(product.prostoreProductId) : null,
         body: { order, walletBalance: user.walletBalance, productStock: product.stock }
       };
@@ -477,6 +522,32 @@ app.post(
         walletBalance: result.body.walletBalance,
         productStock: result.body.productStock,
         prostoreOutcome: interpreted.outcome
+      });
+    }
+
+    // Automated FazerCards fulfillment right after atomic ETB deduction
+    if (result.isAutoFazerCards && result.fazercardsMap) {
+      const birrDropOrderId = result.body.order.id;
+      const fulfilled = await executeFazerCardsFulfillmentForOrder(
+        birrDropOrderId,
+        result.fazercardsMap,
+        result.targetAccount
+      );
+
+      metric("orders.created", 1, {
+        outcome: fulfilled.interpreted.outcome,
+        delivery_type: "auto_fazercards"
+      });
+      metric("orders.duration_ms", performance.now() - startedAt);
+      return res.status(201).json({
+        order: sanitizeOrder(fulfilled.order || result.body.order),
+        walletBalance:
+          typeof fulfilled.walletBalance === "number"
+            ? fulfilled.walletBalance
+            : result.body.walletBalance,
+        productStock: result.body.productStock,
+        fazercardsOutcome: fulfilled.interpreted.outcome,
+        refunded: Boolean(fulfilled.refunded)
       });
     }
 
@@ -761,12 +832,23 @@ function normalizeProductPayload(body, existing = null) {
       if (!Number.isFinite(priceEtb) || priceEtb <= 0) {
         return { error: `Package "${label}" price must be greater than 0 ETB.` };
       }
-      packages.push({
+      const pkgObj = {
         id: String(rawPkg.id || `${slug}-pkg-${i + 1}-${crypto.randomInt(10, 99)}`).trim(),
         label,
         priceEtb,
         tag: String(rawPkg.tag || "Standard").trim() || "Standard"
-      });
+      };
+      const pkgFcCat = String(rawPkg.fazercardsCategoryId || "").trim();
+      const pkgFcCard = String(rawPkg.fazercardsCardId || rawPkg.fazercardsOfferId || "").trim();
+      const pkgFcKind = rawPkg.fazercardsKind === "gift_card" ? "gift_card" : rawPkg.fazercardsKind === "topup" ? "topup" : null;
+      const pkgFcFieldKey = String(rawPkg.fazercardsFieldKey || "").trim();
+      const pkgUsd = Number(rawPkg.wholesaleUsd);
+      if (pkgFcCat) pkgObj.fazercardsCategoryId = pkgFcCat;
+      if (pkgFcCard) pkgObj.fazercardsCardId = pkgFcCard;
+      if (pkgFcKind) pkgObj.fazercardsKind = pkgFcKind;
+      if (pkgFcFieldKey) pkgObj.fazercardsFieldKey = pkgFcFieldKey;
+      if (Number.isFinite(pkgUsd) && pkgUsd > 0) pkgObj.wholesaleUsd = pkgUsd;
+      packages.push(pkgObj);
     }
   } else if (body.priceEtb !== undefined) {
     const priceEtb = Math.round(Number(body.priceEtb));
@@ -825,12 +907,41 @@ function normalizeProductPayload(body, existing = null) {
     }
   }
 
+  const fazercardsCategoryId =
+    body.fazercardsCategoryId !== undefined
+      ? String(body.fazercardsCategoryId || "").trim() || null
+      : existing?.fazercardsCategoryId ?? null;
+  const fazercardsCardId =
+    body.fazercardsCardId !== undefined
+      ? String(body.fazercardsCardId || "").trim() || null
+      : existing?.fazercardsCardId ?? null;
+  const fazercardsKind =
+    body.fazercardsKind !== undefined
+      ? body.fazercardsKind === "gift_card"
+        ? "gift_card"
+        : "topup"
+      : existing?.fazercardsKind ?? "topup";
+  const fazercardsFieldKey =
+    body.fazercardsFieldKey !== undefined
+      ? String(body.fazercardsFieldKey || "").trim() || "player_id"
+      : existing?.fazercardsFieldKey ?? "player_id";
+
   const rawFulfillment = String(
-    body.fulfillmentType ?? existing?.fulfillmentType ?? (prostoreProductId ? "auto_prostore" : "manual")
+    body.fulfillmentType ??
+      existing?.fulfillmentType ??
+      (prostoreProductId ? "auto_prostore" : fazercardsCategoryId ? "auto_fazercards" : "manual")
   ).trim();
-  const fulfillmentType = rawFulfillment === "auto_prostore" ? "auto_prostore" : "manual";
+  const fulfillmentType =
+    rawFulfillment === "auto_prostore"
+      ? "auto_prostore"
+      : rawFulfillment === "auto_fazercards"
+      ? "auto_fazercards"
+      : "manual";
   if (fulfillmentType === "auto_prostore" && !prostoreProductId) {
     return { error: "ProStore Product ID is required when fulfillment type is auto_prostore." };
+  }
+  if (fulfillmentType === "auto_fazercards" && !fazercardsCategoryId) {
+    return { error: "FazerCards Category ID is required when fulfillment type is auto_fazercards." };
   }
 
   return {
@@ -840,6 +951,10 @@ function normalizeProductPayload(body, existing = null) {
       productType: body.productType ?? existing?.productType ?? null,
       fulfillmentType,
       prostoreProductId,
+      fazercardsCategoryId,
+      fazercardsCardId,
+      fazercardsKind: fulfillmentType === "auto_fazercards" ? fazercardsKind : existing?.fazercardsKind ?? null,
+      fazercardsFieldKey: fulfillmentType === "auto_fazercards" ? fazercardsFieldKey : existing?.fazercardsFieldKey ?? null,
       badge: String(body.badge ?? existing?.badge ?? (deliveryType === "Instant Code" ? "Instant" : "Top-Up")).trim(),
       deliveryType,
       requiresId,
@@ -1134,6 +1249,15 @@ registerProstoreRoutes(app, {
   wrap,
   requireAdmin,
   isAdminRequest
+});
+
+registerFazerCardsRoutes(app, {
+  wrap,
+  requireAdmin,
+  isAdminRequest,
+  resolveRequestTelegramUser,
+  upsertUser,
+  hasBotToken: () => Boolean(BOT_TOKEN)
 });
 
 app.use((err, _req, res, _next) => {

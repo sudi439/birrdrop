@@ -130,6 +130,66 @@ export async function lookupAccount(product, rawAccountId) {
     }
   }
 
+  // Live FazerCards Player ID validation for supported top-up games (PUBG Mobile, Free Fire, etc.)
+  const fazerApiKey = (process.env.FAZERCARDS_API_KEY || "").trim();
+  if (fazerApiKey && inputType !== "email") {
+    const prodHint = `${product.id || ""} ${product.name || ""} ${product.fazercardsCategoryId || ""}`.toLowerCase();
+    const validateCategory = /pubg/.test(prodHint)
+      ? "pubg_mobile"
+      : /free\s*fire|ff-diamonds/.test(prodHint)
+      ? "free_fire"
+      : null;
+
+    if (validateCategory) {
+      try {
+        const fazerBase = String(
+          process.env.FAZERCARDS_API_BASE || "https://reseller.fazercards.com/api/v2"
+        ).replace(/\/+$/, "");
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6000);
+        const res = await fetch(`${fazerBase}/topups/validate-id`, {
+          method: "POST",
+          headers: {
+            "X-API-Key": fazerApiKey,
+            "Content-Type": "application/json",
+            Accept: "application/json"
+          },
+          body: JSON.stringify({
+            category_id: validateCategory,
+            fields: { [product.fazercardsFieldKey || "player_id"]: accountId }
+          }),
+          signal: controller.signal
+        });
+        clearTimeout(timer);
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.ok) {
+          if (data.valid === false) {
+            return {
+              ok: false,
+              status: 404,
+              error: "Player ID not found. Double-check your in-game Player ID and try again."
+            };
+          }
+          if (data.valid === true && data.player_name) {
+            return {
+              ok: true,
+              status: 200,
+              account: {
+                accountId,
+                nickname: String(data.player_name),
+                region: data.region ? String(data.region) : "Global",
+                provider: product.name,
+                source: "fazercards"
+              }
+            };
+          }
+        }
+      } catch {
+        // Fall through cleanly to built-in lookup if FazerCards validator times out
+      }
+    }
+  }
+
   // Built-in lookup fallback for local/dev mode
   if (inputType === "email") {
     const [localPart, domain] = accountId.split("@");

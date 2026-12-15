@@ -307,13 +307,18 @@ export default function App() {
       setSelectedPackageId(null);
       setActiveTab("orders");
       showToast(
-        res.order.voucherCode
+        res.refunded || res.order.status === "Refunded"
+          ? `Automated delivery failed — ${res.order.priceEtb.toLocaleString()} ETB refunded to your wallet.`
+          : res.order.voucherCode
           ? `Delivered! Code: ${res.order.voucherCode}`
           : res.order.status === "Manual Review"
           ? "Payment confirmed! Our team is completing your delivery shortly."
+          : res.order.fazercards?.orderId && res.order.status === "Processing"
+          ? "Top-up sent! Your Orders tab will update automatically once delivered."
           : res.order.prostore?.orderCode
           ? "Order processing! Tap Refresh Status in Orders to fetch your code."
-          : "Order placed! Track live progress in the Orders tab."
+          : "Order placed! Track live progress in the Orders tab.",
+        Boolean(res.refunded || res.order.status === "Refunded")
       );
     } finally {
       setSubmittingOrder(false);

@@ -96,5 +96,19 @@ export const adminApi = {
       `/prostore-order-status?orderCode=${encodeURIComponent(orderCode)}${
         orderId ? `&orderId=${encodeURIComponent(orderId)}` : ""
       }`
-    )
+    ),
+  fazercardsMe: () => call("/fazercards/me"),
+  fazercardsCatalog: ({ kind = "topup", category_id = "", q = "", refresh = false } = {}) => {
+    const params = new URLSearchParams();
+    if (kind) params.set("kind", kind);
+    if (category_id) params.set("category_id", category_id);
+    if (q) params.set("q", q);
+    if (refresh) params.set("refresh", "true");
+    return callRoot(`/fazercards/catalog?${params.toString()}`);
+  },
+  fazercardsSaveConfig: (payload) => post("/fazercards/config", payload),
+  fazercardsMapProduct: (payload) => post("/fazercards/map-product", payload),
+  fazercardsSyncOrder: (orderId) => post("/fazercards/sync-order", { orderId }),
+  fazercardsFulfillOrder: (payload) =>
+    callRoot("/orders/fulfill", { method: "POST", body: JSON.stringify(payload || {}) })
 };

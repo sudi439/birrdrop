@@ -3,6 +3,7 @@ import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import GeminiCdkPanel from "./GeminiCdkPanel.jsx";
 import ProStoreCatalogPanel from "./ProStoreCatalogPanel.jsx";
+import FazerCardsPanel from "./FazerCardsPanel.jsx";
 import Art from "../components/Art.jsx";
 import BrandWordmark from "../components/BrandWordmark.jsx";
 import "./admin.css";
@@ -240,6 +241,35 @@ export default function Admin() {
     );
   };
 
+  const syncFazerCardsOrder = (o) => {
+    if (!o.fazercards?.orderId) return;
+    act(
+      o.id,
+      () => adminApi.fazercardsSyncOrder(o.id),
+      "Synced latest FazerCards order status."
+    );
+  };
+
+  const fulfillViaFazerCards = (o) => {
+    if (
+      !window.confirm(
+        `Send "${o.productName} – ${o.packageLabel}" (${o.targetAccount}) to FazerCards API now?\nIf FazerCards rejects the order, ${etb(o.priceEtb)} will automatically be refunded to the buyer.`
+      )
+    ) {
+      return;
+    }
+    act(
+      o.id,
+      async () => {
+        const res = await adminApi.fazercardsFulfillOrder({ orderId: o.id });
+        if (!res.ok && res.error) {
+          throw new Error(res.refunded ? `${res.error} (Buyer refunded automatically)` : res.error);
+        }
+      },
+      "Order submitted to FazerCards."
+    );
+  };
+
   const handleSaveProduct = async (payload) => {
     setSavingProduct(true);
     loadSeqRef.current++;
@@ -366,6 +396,7 @@ export default function Admin() {
             ["deposits", "Deposits", summary?.pendingDeposits],
             ["orders", "Orders", summary?.pendingOrders],
             ["products", "Products", summary?.outOfStock],
+            ["fazercards", "FazerCards", 0],
             ["prostore", "ProStore Catalog", 0],
             ["gemini", "Gemini CDKs", 0],
             ["users", "Buyers", 0]
@@ -577,6 +608,26 @@ export default function Admin() {
                             )}
                           </>
                         )}
+                        {o.fazercards && (
+                          <>
+                            <br />
+                            <span className="adm-sub">
+                              FazerCards: <strong>{o.fazercards.status || "processing"}</strong>
+                              {o.fazercards.orderId ? ` · ${o.fazercards.orderId}` : ""}
+                              {o.fazercards.categoryId
+                                ? ` · ${o.fazercards.categoryId}/${o.fazercards.cardId || ""}`
+                                : ""}
+                            </span>
+                            {o.fazercards.error && (
+                              <>
+                                <br />
+                                <span className="adm-prostore-err">
+                                  FazerCards error: {o.fazercards.error}
+                                </span>
+                              </>
+                            )}
+                          </>
+                        )}
                         {o.note && (
                           <>
                             <br />
@@ -591,6 +642,33 @@ export default function Admin() {
                       <td className="adm-actions">
                         {open ? (
                           <>
+                            {o.fazercards?.orderId && o.status === "Processing" && (
+                              <button
+                                type="button"
+                                className="btn-small"
+                                disabled={busyId === o.id}
+                                onClick={() => syncFazerCardsOrder(o)}
+                              >
+                                Check FazerCards
+                              </button>
+                            )}
+                            {!o.fazercards?.orderId &&
+                              o.status === "Pending Fulfillment" &&
+                              products.some(
+                                (prod) =>
+                                  prod.id === o.productId &&
+                                  prod.fulfillmentType === "auto_fazercards" &&
+                                  prod.fazercardsCategoryId
+                              ) && (
+                                <button
+                                  type="button"
+                                  className="btn-small solid"
+                                  disabled={busyId === o.id}
+                                  onClick={() => fulfillViaFazerCards(o)}
+                                >
+                                  Send to FazerCards
+                                </button>
+                              )}
                             {o.prostore?.orderCode && o.status === "Processing" && (
                               <button
                                 type="button"
@@ -678,6 +756,9 @@ export default function Admin() {
                             <span className="adm-sub">
                               {p.deliveryType} · {p.packages.length} {p.packages.length === 1 ? "option" : "options"}
                               {p.prostoreProductId ? ` · ProStore #${p.prostoreProductId}` : ""}
+                              {p.fulfillmentType === "auto_fazercards" && p.fazercardsCategoryId
+                                ? ` · FazerCards (${p.fazercardsCategoryId})`
+                                : ""}
                             </span>
                           </div>
                         </div>
@@ -745,6 +826,16 @@ export default function Admin() {
             </table>
           )}
         </div>
+      )}
+
+      {tab === "fazercards" && (
+        <FazerCardsPanel
+          products={products}
+          onImportProduct={(draft) => setEditingProduct(draft)}
+          onProductsChanged={load}
+          onFlash={flash}
+          onUnauthorized={signOut}
+        />
       )}
 
       {tab === "prostore" && (
