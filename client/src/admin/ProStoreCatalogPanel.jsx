@@ -159,6 +159,10 @@ export default function ProStoreCatalogPanel({
           </h2>
           <p className="adm-sub">
             Live wholesale inventory from ProStore Reseller API (<code>PROSTORE_API_KEY</code> stays strictly server-side).
+            {Number(catalog?.filteredOutCount || 0) > 0 && (
+              <> · <strong>{catalog.filteredOutCount}</strong> region-locked non-Ethiopia SKUs auto-filtered.</>
+            )}
+            {" · "}Webhook: <code>{typeof window !== "undefined" ? `${window.location.origin}/api/webhooks/prostore` : "/api/webhooks/prostore"}</code>
           </p>
         </div>
 

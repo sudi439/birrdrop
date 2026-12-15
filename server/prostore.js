@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { metric } from "@vercel/functions";
 import { loadDb, mutateDb } from "./db.js";
+import { evaluateRegionCompatibility } from "./regionFilter.js";
 
 const DEFAULT_PROSTORE_BASE = "https://api.renqis.online/api/reseller/v1";
 
@@ -42,6 +43,14 @@ export function normalizeProstoreProduct(raw) {
       ? raw.in_stock && stock > 0
       : stock > 0;
 
+  const rawRegion = raw.region ?? raw.country ?? raw.regionCode ?? raw.region_code ?? "";
+  const description = raw.description ? String(raw.description) : null;
+  const regionCheck = evaluateRegionCompatibility({
+    name: title,
+    region: rawRegion,
+    description: description || ""
+  });
+
   return {
     productId,
     title,
@@ -50,7 +59,10 @@ export function normalizeProstoreProduct(raw) {
     stock,
     inStock,
     category: raw.category ? String(raw.category) : null,
-    description: raw.description ? String(raw.description) : null
+    description,
+    region: regionCheck.region,
+    ethiopiaCompatible: regionCheck.allowed,
+    regionBlockedReason: regionCheck.reason
   };
 }
 
@@ -160,7 +172,12 @@ export async function fetchProstoreCatalog() {
     ? productsRes.data.data
     : [];
 
-  const products = rawProducts.map(normalizeProstoreProduct).filter(Boolean);
+  const normalizedAll = rawProducts.map(normalizeProstoreProduct).filter(Boolean);
+  const products = normalizedAll.filter((p) => p.ethiopiaCompatible !== false);
+  const filteredOutCount = normalizedAll.length - products.length;
+  if (filteredOutCount > 0) {
+    metric("catalog.regional_filtered", filteredOutCount, { vendor: "prostore" });
+  }
 
   const balRoot =
     balanceRes.data?.account && typeof balanceRes.data.account === "object"
@@ -180,7 +197,8 @@ export async function fetchProstoreCatalog() {
       configured: true,
       balance,
       currency,
-      products
+      products,
+      filteredOutCount
     }
   };
 }
@@ -390,7 +408,231 @@ export async function handleProstoreCatalog(req, res) {
 }
 
 /**
+ * Execute automated ProStore fulfillment for an already-created & paid BirrDrop order.
+ */
+export async function executeProstoreFulfillmentForOrder(birrDropOrderId, prostoreProductId, quantity = 1) {
+  const supplierRes = await placeProstoreOrder({
+    birrDropOrderId,
+    prostoreProductId,
+    quantity
+  });
+  const interpreted = interpretProstoreResponse(supplierRes);
+
+  const finalized = await mutateDb((db) => {
+    const target = db.orders.find((o) => o.id === birrDropOrderId);
+    if (!target) return { save: false, order: null, walletBalance: null };
+    applyProstoreResultToOrder(target, interpreted);
+    const user = db.users.find((u) => String(u.telegramId) === String(target.telegramId));
+    return {
+      save: true,
+      order: target,
+      walletBalance: user ? user.walletBalance : null
+    };
+  });
+
+  return {
+    order: finalized.order,
+    walletBalance: finalized.walletBalance,
+    interpreted,
+    upstreamStatus: supplierRes.status
+  };
+}
+
+/**
+ * Verify ProStore HMAC-SHA256 webhook signature when PROSTORE_WEBHOOK_SECRET is configured.
+ */
+export function verifyProstoreWebhookSignature(rawBody, signatureHeader, secret) {
+  const cleanSecret = String(secret || "").trim();
+  if (!cleanSecret) return { verified: true, enforced: false };
+  const sig = String(signatureHeader || "").trim();
+  if (!sig) return { verified: false, enforced: true };
+
+  const hex = crypto.createHmac("sha256", cleanSecret).update(rawBody, "utf8").digest("hex");
+  const expectedPrefixed = `sha256=${hex}`;
+  const candidates = [expectedPrefixed, hex];
+  for (const exp of candidates) {
+    const a = Buffer.from(sig, "utf8");
+    const b = Buffer.from(exp, "utf8");
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return { verified: true, enforced: true };
+    }
+  }
+  return { verified: false, enforced: true };
+}
+
+/**
+ * Automated ProStore webhook listener (POST /api/webhooks/prostore) for real-time parity
+ * with FazerCards webhooks.
+ */
+export async function handleProstoreWebhook(req, res) {
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ ok: false, error: "Method not allowed." });
+  }
+
+  const startedAt = performance.now();
+  const secret = String(process.env.PROSTORE_WEBHOOK_SECRET || "").trim();
+  const rawBody =
+    typeof req.rawBody === "string"
+      ? req.rawBody
+      : typeof req.body === "string"
+      ? req.body
+      : JSON.stringify(req.body || {});
+  const signature =
+    req.headers?.["x-webhook-signature"] || req.headers?.["x-prostore-signature"] || "";
+
+  const sigCheck = verifyProstoreWebhookSignature(rawBody, signature, secret);
+  if (!sigCheck.verified) {
+    metric("prostore.webhook_received", 1, { outcome: "unauthorized", event: "invalid_signature" });
+    metric("prostore.duration_ms", performance.now() - startedAt);
+    return res.status(401).json({ ok: false, error: "Invalid ProStore webhook signature." });
+  }
+
+  let payload = req.body;
+  if (typeof payload === "string") {
+    try {
+      payload = JSON.parse(payload);
+    } catch {
+      return res.status(400).json({ ok: false, error: "Invalid JSON webhook payload." });
+    }
+  }
+  payload = payload && typeof payload === "object" ? payload : {};
+
+  const event = String(payload.event || req.headers?.["x-webhook-event"] || "order.updated").trim();
+  const eventId = String(payload.event_id || payload.eventId || req.headers?.["x-webhook-event-id"] || "").trim() || null;
+  const data = payload.data && typeof payload.data === "object" ? payload.data : payload;
+  const orderObj = data.order && typeof data.order === "object" ? data.order : data;
+
+  if (event === "webhook.test") {
+    metric("prostore.webhook_received", 1, { outcome: "ignored", event });
+    return res.status(200).json({ ok: true, received: "webhook.test" });
+  }
+
+  const orderCode = String(orderObj.orderCode ?? orderObj.order_code ?? data.orderCode ?? "").trim();
+  const externalId = String(
+    orderObj.idempotencyKey ?? orderObj.externalId ?? orderObj.birrDropOrderId ?? data.birrDropOrderId ?? ""
+  ).trim();
+  const rawStatus = String(orderObj.status ?? data.status ?? "").trim().toLowerCase();
+  let value = extractCredentialValue(orderObj.value ?? data.value ?? null) || null;
+
+  if (!orderCode && !externalId) {
+    metric("prostore.webhook_received", 1, { outcome: "ignored", event });
+    return res.status(400).json({ ok: false, error: "Missing orderCode or externalId in webhook payload." });
+  }
+
+  const isCompleted = ["completed", "delivered", "success", "fulfilled"].includes(rawStatus);
+  const isRefunded = ["refunded", "cancelled", "canceled"].includes(rawStatus) || orderObj.refunded === true;
+  const isFailed = ["failed", "error", "rejected"].includes(rawStatus);
+
+  // If completed without credential value in minimal webhook, pull authoritative value from ProStore API
+  if (isCompleted && !value && orderCode && getProstoreApiKey()) {
+    const fullRes = await getProstoreOrderStatus(orderCode).catch(() => null);
+    if (fullRes?.ok) {
+      const fullInterpreted = interpretProstoreResponse(fullRes);
+      if (fullInterpreted.value) value = fullInterpreted.value;
+    }
+  }
+
+  const updated = await mutateDb((db) => {
+    const order = db.orders.find(
+      (o) =>
+        (orderCode && o.prostore?.orderCode && String(o.prostore.orderCode) === orderCode) ||
+        (externalId && String(o.id) === externalId)
+    );
+    if (!order) return { save: false, found: false };
+
+    const seen = Array.isArray(order.prostore?.processedEventIds)
+      ? order.prostore.processedEventIds
+      : [];
+    if (eventId && seen.includes(eventId)) {
+      return { save: false, found: true, duplicate: true, order };
+    }
+
+    if (isCompleted) {
+      applyProstoreResultToOrder(order, {
+        outcome: "delivered",
+        orderCode: orderCode || order.prostore?.orderCode || null,
+        value,
+        supplierStatus: "completed",
+        error: null,
+        message: null,
+        httpStatus: 200
+      });
+      if (eventId) order.prostore.processedEventIds = [...seen.slice(-19), eventId];
+      return { save: true, found: true, outcome: "delivered", refunded: false, order };
+    }
+
+    if (isRefunded) {
+      let refundedNow = false;
+      if (!order.walletRefunded) {
+        const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
+        if (user) {
+          user.walletBalance = Number((Number(user.walletBalance || 0) + Number(order.priceEtb || 0)).toFixed(2));
+          order.walletRefunded = true;
+          refundedNow = true;
+        }
+        const product = db.products.find((p) => p.id === order.productId);
+        if (product) product.stock = (product.stock ?? 0) + 1;
+      }
+      const nowIso = new Date().toISOString();
+      order.status = "Refunded";
+      order.refundedAt = order.refundedAt || nowIso;
+      order.prostore = {
+        ...(order.prostore || {}),
+        orderCode: orderCode || order.prostore?.orderCode || null,
+        status: "refunded",
+        error: String(orderObj.error || "supplier_refunded"),
+        message: String(orderObj.message || "Supplier refunded order."),
+        updatedAt: nowIso
+      };
+      order.note = `Supplier could not fulfill this item — ${Number(order.priceEtb || 0).toLocaleString(
+        "en-US"
+      )} ETB has been refunded to your BirrDrop wallet.`;
+      if (eventId) order.prostore.processedEventIds = [...seen.slice(-19), eventId];
+      return { save: true, found: true, outcome: "refunded", refunded: refundedNow, order };
+    }
+
+    if (isFailed) {
+      applyProstoreResultToOrder(order, {
+        outcome: "manual_review",
+        orderCode: orderCode || order.prostore?.orderCode || null,
+        value: null,
+        supplierStatus: "failed",
+        error: String(orderObj.error || "webhook_failed"),
+        message: String(orderObj.message || "ProStore reported a fulfillment failure."),
+        httpStatus: 200
+      });
+      if (eventId) order.prostore.processedEventIds = [...seen.slice(-19), eventId];
+      return { save: true, found: true, outcome: "manual_review", refunded: false, order };
+    }
+
+    return { save: false, found: true, outcome: "ignored", order };
+  });
+
+  metric("prostore.duration_ms", performance.now() - startedAt);
+  metric("prostore.webhook_received", 1, {
+    outcome: !updated.found ? "ignored" : updated.outcome || "ignored",
+    event
+  });
+
+  if (!updated.found) {
+    return res.status(200).json({ ok: true, matched: false, message: "No matching BirrDrop order found." });
+  }
+
+  return res.status(200).json({
+    ok: true,
+    matched: true,
+    duplicate: Boolean(updated.duplicate),
+    orderId: updated.order.id,
+    status: updated.order.status,
+    refunded: Boolean(updated.refunded)
+  });
+}
+
+/**
  * Standalone / Express handler for POST /api/prostore-order
+ * Strictly restricted to Admin authorization — customer checkout always triggers
+ * ProStore exclusively server-side inside POST /api/orders after atomic wallet deduction.
  */
 export async function handleProstoreOrder(req, res, { isAdminRequest } = {}) {
   if (req.method !== "POST") {
@@ -398,24 +640,17 @@ export async function handleProstoreOrder(req, res, { isAdminRequest } = {}) {
     return res.status(405).json({ ok: false, error: "Method not allowed." });
   }
 
-  const body = req.body || {};
-  const { birrDropOrderId, prostoreProductId, quantity = 1 } = body;
-
-  // Guard against anonymous calls draining ProStore USD balance:
-  // allow Admin Bearer token OR a verified existing BirrDrop order in db.orders.
   const isAdmin = Boolean(isAdminRequest && isAdminRequest(req));
   if (!isAdmin) {
-    const db = await loadDb();
-    const matchedOrder = db.orders.find((o) => o.id === String(birrDropOrderId || ""));
-    if (!matchedOrder) {
-      return res.status(401).json({
-        ok: false,
-        error: "unauthorized",
-        message: "Valid BirrDrop order or admin authorization is required."
-      });
-    }
+    return res.status(401).json({
+      ok: false,
+      error: "unauthorized",
+      message: "Direct vendor order endpoints require server-side admin authorization."
+    });
   }
 
+  const body = req.body || {};
+  const { birrDropOrderId, prostoreProductId, quantity = 1 } = body;
   const apiRes = await placeProstoreOrder({ birrDropOrderId, prostoreProductId, quantity });
   return res.status(apiRes.status).json(apiRes.data);
 }
@@ -490,7 +725,12 @@ export async function bulkImportAvailableProstoreProducts({ rate = 200, margin =
   }
 
   const availableItems = (catalogRes.body.products || []).filter(
-    (item) => item && item.inStock === true && Number(item.stock || 0) > 0
+    (item) =>
+      item &&
+      item.inStock === true &&
+      Number(item.stock || 0) > 0 &&
+      item.ethiopiaCompatible !== false &&
+      evaluateRegionCompatibility(item).allowed
   );
 
   const result = await mutateDb((db) => {
@@ -534,6 +774,7 @@ export async function bulkImportAvailableProstoreProducts({ rate = 200, margin =
         id,
         name: title,
         category,
+        region: item.region || "Global",
         productType: null,
         fulfillmentType: "auto_prostore",
         prostoreProductId: pid,
@@ -612,6 +853,11 @@ export function registerProstoreRoutes(app, { wrap, requireAdmin, isAdminRequest
   app.get(
     "/api/prostore-order-status",
     wrap(async (req, res) => handleProstoreOrderStatus(req, res))
+  );
+
+  app.post(
+    "/api/webhooks/prostore",
+    wrap(async (req, res) => handleProstoreWebhook(req, res))
   );
 
   app.post(

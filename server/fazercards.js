@@ -2,6 +2,8 @@ import crypto from "crypto";
 import { metric } from "@vercel/functions";
 import { loadDb, mutateDb } from "./db.js";
 import { sanitizeOrder } from "./gemini.js";
+import { evaluateRegionCompatibility } from "./regionFilter.js";
+import { executeProstoreFulfillmentForOrder } from "./prostore.js";
 
 const DEFAULT_FAZERCARDS_BASE = "https://reseller.fazercards.com/api/v2";
 const CATALOG_CACHE_TTL_MS = 3 * 60 * 1000;
@@ -524,7 +526,7 @@ export const POPULAR_FAZERCARDS_PRESETS = [
       "Bigo Live Diamonds direct top-up via your numeric Bigo ID."
   },
 
-  // Gift Cards & Game Passes (Global / US / EU)
+  // Gift Cards & Game Passes (100% Global & Ethiopia/MENA Compatible Only)
   {
     categoryId: "steam_wallet_global",
     kind: "gift_card",
@@ -537,37 +539,15 @@ export const POPULAR_FAZERCARDS_PRESETS = [
       "Steam Wallet USD Global digital gift card.\n• Delivered instantly to your BirrDrop Orders tab\n• Redeem directly in Steam → Redeem a Steam Wallet Code"
   },
   {
-    categoryId: "playstation_us",
-    kind: "gift_card",
-    targetId: "psn-10",
-    name: "PlayStation Store (US)",
-    birrDropCategory: "Game Passes",
-    badge: "US Store",
-    maxOffers: 6,
-    description:
-      "US Region PlayStation Store digital gift cards.\n• Instant code delivered to your Orders tab\n• Works on US PlayStation Network accounts"
-  },
-  {
-    categoryId: "xbox_game_pass_us",
+    categoryId: "xbox_game_pass_mena",
     kind: "gift_card",
     targetId: "xbox-gpu",
-    name: "Xbox Game Pass (US)",
+    name: "Xbox Game Pass (MENA)",
     birrDropCategory: "Game Passes",
-    badge: "Instant",
+    badge: "MENA",
     maxOffers: 6,
     description:
-      "Official Xbox Game Pass digital redeem codes (US).\n• Play hundreds of console & PC titles\n• Instant digital code in your Orders tab"
-  },
-  {
-    categoryId: "xbox_us",
-    kind: "gift_card",
-    targetId: "xbox-gift-us",
-    name: "Xbox Gift Card (US)",
-    birrDropCategory: "Game Passes",
-    badge: "US Store",
-    maxOffers: 6,
-    description:
-      "Microsoft / Xbox Store US USD digital gift cards.\n• Redeem on Xbox consoles, Windows Store, or microsoft.com"
+      "Official Xbox Game Pass MENA digital redeem codes.\n• Compatible with Middle East & Africa (MENA) accounts\n• Instant digital code in your Orders tab"
   },
   {
     categoryId: "roblox_global",
@@ -581,39 +561,6 @@ export const POPULAR_FAZERCARDS_PRESETS = [
       "Global Roblox digital Robux codes.\n• Instant delivery in your Orders tab\n• Redeem at roblox.com/redeem"
   },
   {
-    categoryId: "valorant_us",
-    kind: "gift_card",
-    targetId: "valorant-us",
-    name: "Valorant VP (US)",
-    birrDropCategory: "Game Passes",
-    badge: "US Region",
-    maxOffers: 6,
-    description:
-      "Valorant Points (VP) digital prepaid code for North America / US Riot accounts.\n• Instant delivery to your Orders tab"
-  },
-  {
-    categoryId: "valorant_eu",
-    kind: "gift_card",
-    targetId: "valorant-eu",
-    name: "Valorant VP (EU)",
-    birrDropCategory: "Game Passes",
-    badge: "EU Region",
-    maxOffers: 6,
-    description:
-      "Valorant Points (VP) digital prepaid code for Europe (EU) Riot accounts.\n• Instant delivery to your Orders tab"
-  },
-  {
-    categoryId: "nintendo_us",
-    kind: "gift_card",
-    targetId: "nintendo-us",
-    name: "Nintendo eShop (US)",
-    birrDropCategory: "Game Passes",
-    badge: "US Store",
-    maxOffers: 6,
-    description:
-      "Nintendo eShop US digital gift cards for Nintendo Switch.\n• Instant digital code delivered to your Orders tab"
-  },
-  {
     categoryId: "razer_gold_global",
     kind: "gift_card",
     targetId: "razer-gold-global",
@@ -623,39 +570,6 @@ export const POPULAR_FAZERCARDS_PRESETS = [
     maxOffers: 6,
     description:
       "Razer Gold Global USD PIN codes.\n• Top up thousands of supported games & earn Razer Silver"
-  },
-  {
-    categoryId: "google_play_us",
-    kind: "gift_card",
-    targetId: "google-play-us",
-    name: "Google Play (US)",
-    birrDropCategory: "Game Passes",
-    badge: "US Store",
-    maxOffers: 6,
-    description:
-      "Google Play Store US USD digital gift cards.\n• Redeem for Android apps, games, and in-app purchases on US Google accounts"
-  },
-  {
-    categoryId: "app_store_itunes_us",
-    kind: "gift_card",
-    targetId: "apple-itunes-us",
-    name: "App Store & iTunes (US)",
-    birrDropCategory: "Game Passes",
-    badge: "US Store",
-    maxOffers: 6,
-    description:
-      "Apple App Store & iTunes US digital gift cards.\n• Redeem for iOS apps, games, iCloud+, and Apple subscriptions on US Apple IDs"
-  },
-  {
-    categoryId: "amazon_us",
-    kind: "gift_card",
-    targetId: "amazon-us",
-    name: "Amazon Gift Card (US)",
-    birrDropCategory: "Game Passes",
-    badge: "US Store",
-    maxOffers: 6,
-    description:
-      "Amazon.com US digital gift cards.\n• Instant code delivered directly in your Orders tab"
   },
   {
     categoryId: "minecraft_java_bedrock_global",
@@ -669,18 +583,51 @@ export const POPULAR_FAZERCARDS_PRESETS = [
       "Minecraft Java & Bedrock Edition PC Global digital key.\n• Redeem on minecraft.net / Microsoft account"
   },
   {
-    categoryId: "fortnite_us",
+    categoryId: "pubg_mobile",
     kind: "gift_card",
-    targetId: "fortnite-us",
-    name: "Fortnite Gift Card (US)",
-    birrDropCategory: "Game Passes",
-    badge: "US Region",
-    maxOffers: 4,
+    targetId: "pubg-global-pins",
+    name: "PUBG Mobile Global Pins",
+    birrDropCategory: "Game Currencies",
+    badge: "Global Pin",
+    maxOffers: 6,
     description:
-      "Official Fortnite US digital gift card.\n• Instant code delivered to your BirrDrop Orders tab"
+      "Global PUBG Mobile UC digital redeem PIN codes.\n• Redeemable worldwide via Midasbuy\n• Instant digital voucher in your Orders tab"
+  },
+  {
+    categoryId: "ea_sports_fctm_26_ea_points",
+    kind: "gift_card",
+    targetId: "ea-fc-26-points",
+    name: "EA SPORTS FC 26 Points (Global)",
+    birrDropCategory: "Game Passes",
+    badge: "Global",
+    maxOffers: 6,
+    description:
+      "EA SPORTS FC 26 Global EA Points digital codes.\n• Instant delivery to your BirrDrop Orders tab"
+  },
+  {
+    categoryId: "apex_legendstm_ea",
+    kind: "gift_card",
+    targetId: "apex-legends-coins",
+    name: "Apex Legends Coins (Global)",
+    birrDropCategory: "Game Passes",
+    badge: "Global",
+    maxOffers: 6,
+    description:
+      "Apex Legends Global EA Coins digital codes.\n• Redeemable globally on EA accounts"
+  },
+  {
+    categoryId: "yalla_ludo_diamond",
+    kind: "gift_card",
+    targetId: "yalla-ludo-diamonds",
+    name: "Yalla Ludo Diamonds (Global)",
+    birrDropCategory: "Game Currencies",
+    badge: "Global",
+    maxOffers: 6,
+    description:
+      "Yalla Ludo Global Diamonds digital voucher codes.\n• Instant delivery in your BirrDrop Orders tab"
   },
 
-  // Subscriptions Gift Cards
+  // Subscriptions Gift Cards (Global & MENA Compatible)
   {
     categoryId: "discord_global",
     kind: "gift_card",
@@ -693,26 +640,15 @@ export const POPULAR_FAZERCARDS_PRESETS = [
       "Global Discord Basic & Discord Nitro digital subscription codes.\n• Instant code delivered in your BirrDrop Orders tab"
   },
   {
-    categoryId: "netflix_us",
+    categoryId: "adobe_digital_code",
     kind: "gift_card",
-    targetId: "netflix-gift-us",
-    name: "Netflix Gift Card (US)",
+    targetId: "adobe-mena-code",
+    name: "Adobe Digital Code (MENA)",
     birrDropCategory: "Subscriptions",
-    badge: "US Card",
-    maxOffers: 6,
-    description:
-      "Netflix US digital gift card codes.\n• Redeem directly at netflix.com/redeem on US billing accounts"
-  },
-  {
-    categoryId: "spotify_us",
-    kind: "gift_card",
-    targetId: "spotify-gift-us",
-    name: "Spotify Gift Card (US)",
-    birrDropCategory: "Subscriptions",
-    badge: "US Card",
+    badge: "MENA",
     maxOffers: 4,
     description:
-      "Spotify Premium US digital gift card.\n• Redeem directly at spotify.com/redeem on US accounts"
+      "Official Adobe Creative Cloud MENA digital redeem codes.\n• Compatible across Middle East & Africa"
   }
 ];
 
@@ -792,6 +728,16 @@ export async function importPopularFazerCardsCatalog() {
     const skipped = [];
 
     for (const { preset, res } of fetched) {
+      const regionCheck = evaluateRegionCompatibility({
+        category_id: preset.categoryId,
+        name: preset.name,
+        description: preset.description
+      });
+      if (!regionCheck.allowed) {
+        skipped.push({ categoryId: preset.categoryId, reason: regionCheck.reason || "region_blocked" });
+        continue;
+      }
+
       if (!res.ok || !Array.isArray(res.offers) || res.offers.length === 0) {
         skipped.push({ categoryId: preset.categoryId, reason: res.error || "no_offers" });
         continue;
@@ -852,6 +798,7 @@ export async function importPopularFazerCardsCatalog() {
       const fieldsPatch = {
         name: preset.name,
         category: preset.birrDropCategory,
+        region: regionCheck.region || "Global",
         fulfillmentType: "auto_fazercards",
         fazercardsKind: preset.kind,
         fazercardsCategoryId: preset.categoryId,
@@ -1266,6 +1213,14 @@ export async function handleFazerCardsCatalog(req, res, { isAdminRequest } = {})
   }
 
   if (categoryId) {
+    const preCheck = evaluateRegionCompatibility({ category_id: categoryId });
+    if (!preCheck.allowed) {
+      return res.status(403).json({
+        ok: false,
+        error: preCheck.reason,
+        region: preCheck.region
+      });
+    }
     const offersRes = await fetchCategoryOffers(kind, categoryId, config, { forceRefresh });
     metric("fazercards.duration_ms", performance.now() - startedAt);
     metric("fazercards.catalog_fetched", 1, {
@@ -1278,9 +1233,22 @@ export async function handleFazerCardsCatalog(req, res, { isAdminRequest } = {})
         error: offersRes.error
       });
     }
+    const postCheck = evaluateRegionCompatibility({
+      category_id: categoryId,
+      name: offersRes.name,
+      note: offersRes.note || ""
+    });
+    if (!postCheck.allowed) {
+      return res.status(403).json({
+        ok: false,
+        error: postCheck.reason,
+        region: postCheck.region
+      });
+    }
     return res.status(200).json({
       ok: true,
       configured: true,
+      region: postCheck.region,
       config: {
         exchangeRateEtb: config.exchangeRateEtb,
         profitMarginPct: config.profitMarginPct
@@ -1311,7 +1279,22 @@ export async function handleFazerCardsCatalog(req, res, { isAdminRequest } = {})
     });
   }
 
-  let categories = results.flatMap((r) => (r.ok ? r.items : []));
+  const rawCategories = results.flatMap((r) => (r.ok ? r.items : []));
+  // Strict regional SKU filtering: only Global & Ethiopia/MENA compatible categories pass
+  let categories = [];
+  let filteredOutCount = 0;
+  for (const c of rawCategories) {
+    const check = evaluateRegionCompatibility(c);
+    if (!check.allowed) {
+      filteredOutCount++;
+      continue;
+    }
+    categories.push({ ...c, region: check.region });
+  }
+  if (filteredOutCount > 0) {
+    metric("catalog.regional_filtered", filteredOutCount, { vendor: "fazercards" });
+  }
+
   if (search) {
     categories = categories.filter(
       (c) =>
@@ -1335,6 +1318,7 @@ export async function handleFazerCardsCatalog(req, res, { isAdminRequest } = {})
       profitMarginPct: config.profitMarginPct
     },
     total: categories.length,
+    filteredOutCount,
     categories,
     ...(accountInfo?.ok
       ? {
@@ -1393,12 +1377,50 @@ export async function handleOrderFulfill(
 
       const product = db.products.find((p) => p.id === order.productId);
       const pkg = product?.packages?.find((p) => p.id === order.packageId);
+
+      // Multi-vendor parity: support ProStore fulfillment when the order's product is auto_prostore
+      const isProstore =
+        product?.fulfillmentType === "auto_prostore" &&
+        Number.isFinite(Number(product?.prostoreProductId)) &&
+        Number(product.prostoreProductId) > 0;
+      if (isProstore) {
+        if (order.prostore?.orderCode && order.status === "Processing") {
+          return {
+            save: false,
+            status: 409,
+            error: `Order was already submitted to ProStore (${order.prostore.orderCode}).`
+          };
+        }
+        const regionCheck = evaluateRegionCompatibility(product);
+        if (!regionCheck.allowed) {
+          return { save: false, status: 403, error: regionCheck.reason };
+        }
+        const nowIso = new Date().toISOString();
+        order.status = "Processing";
+        order.processingAt = order.processingAt || nowIso;
+        order.fulfillmentType = "auto_prostore";
+        order.prostore = {
+          ...(order.prostore || {}),
+          productId: Number(product.prostoreProductId),
+          quantity: 1,
+          status: "processing",
+          updatedAt: nowIso
+        };
+        return {
+          save: true,
+          vendor: "prostore",
+          orderId: order.id,
+          prostoreProductId: Number(product.prostoreProductId)
+        };
+      }
+
       const baseMap = resolveFazerCardsMapping(product, pkg);
 
       const categoryId = String(body.category_id || body.categoryId || baseMap.categoryId || "").trim();
       const cardId = String(body.card_id || body.cardId || body.offer_id || baseMap.cardId || "").trim();
       const kind = body.kind === "gift_card" || baseMap.kind === "gift_card" ? "gift_card" : "topup";
       const fieldKey = String(body.fieldKey || baseMap.fieldKey || "player_id").trim() || "player_id";
+      const extraFieldKey = body.extraFieldKey || baseMap.extraFieldKey || null;
       const targetAccount = String(body.targetAccount || order.targetAccount || "").trim();
 
       if (!categoryId || !cardId) {
@@ -1407,6 +1429,16 @@ export async function handleOrderFulfill(
           status: 400,
           error: "This order is not mapped to a FazerCards category_id and card_id yet."
         };
+      }
+      const regionCheck = evaluateRegionCompatibility({
+        category_id: categoryId,
+        name: product?.name || order.productName,
+        region: product?.region || "",
+        description: product?.description || ""
+      });
+      if (!regionCheck.allowed) {
+        metric("orders.region_blocked", 1, { vendor: "fazercards", region: regionCheck.region });
+        return { save: false, status: 403, error: regionCheck.reason };
       }
       if (kind === "topup" && (!targetAccount || targetAccount === "Instant Digital Delivery")) {
         return {
@@ -1433,14 +1465,31 @@ export async function handleOrderFulfill(
 
       return {
         save: true,
+        vendor: "fazercards",
         orderId: order.id,
-        mapping: { kind, categoryId, cardId, fieldKey },
+        mapping: { kind, categoryId, cardId, fieldKey, extraFieldKey },
         targetAccount
       };
     });
 
     if (prep.error) {
       return res.status(prep.status || 400).json({ ok: false, error: prep.error });
+    }
+
+    if (prep.vendor === "prostore") {
+      const fulfilledPs = await executeProstoreFulfillmentForOrder(
+        prep.orderId,
+        prep.prostoreProductId,
+        1
+      );
+      return res.status(200).json({
+        ok: fulfilledPs.interpreted.outcome !== "manual_review",
+        vendor: "prostore",
+        outcome: fulfilledPs.interpreted.outcome,
+        order: sanitizeOrder(fulfilledPs.order),
+        walletBalance: fulfilledPs.walletBalance,
+        error: fulfilledPs.interpreted.message || undefined
+      });
     }
 
     const fulfilled = await executeFazerCardsFulfillmentForOrder(
@@ -1451,6 +1500,7 @@ export async function handleOrderFulfill(
 
     return res.status(200).json({
       ok: fulfilled.interpreted.outcome !== "failed",
+      vendor: "fazercards",
       outcome: fulfilled.interpreted.outcome,
       refunded: fulfilled.refunded,
       order: sanitizeOrder(fulfilled.order),
@@ -1503,7 +1553,23 @@ export async function handleOrderFulfill(
 
     const product = db.products.find((p) => p.id === productId);
     if (!product) return { save: false, status: 404, error: "Product not found." };
-    if ((product.stock ?? 0) <= 0) {
+
+    // Strict server-side regional compatibility check (parity across FazerCards & ProStore)
+    const regionCheck = evaluateRegionCompatibility(product);
+    if (!regionCheck.allowed) {
+      metric("orders.region_blocked", 1, {
+        vendor: product.fulfillmentType || "unknown",
+        region: regionCheck.region
+      });
+      return { save: false, status: 403, error: regionCheck.reason };
+    }
+
+    const isAutoProstore =
+      product.fulfillmentType === "auto_prostore" &&
+      Number.isFinite(Number(product.prostoreProductId)) &&
+      Number(product.prostoreProductId) > 0;
+
+    if (!isAutoProstore && (product.stock ?? 0) <= 0) {
       return { save: false, status: 400, error: "This item is currently out of stock." };
     }
 
@@ -1511,16 +1577,16 @@ export async function handleOrderFulfill(
     if (!pkg) return { save: false, status: 404, error: "Selected package not found." };
 
     const mapping = resolveFazerCardsMapping(product, pkg);
-    if (!mapping.enabled) {
+    if (!isAutoProstore && !mapping.enabled) {
       return {
         save: false,
         status: 400,
-        error: "This package is not configured for automated FazerCards fulfillment."
+        error: "This package is not configured for automated FazerCards or ProStore fulfillment."
       };
     }
 
     const trimmedTarget = String(targetAccount || "").trim();
-    if (mapping.kind === "topup" && !trimmedTarget) {
+    if (!isAutoProstore && mapping.kind === "topup" && !trimmedTarget) {
       return {
         save: false,
         status: 400,
@@ -1551,38 +1617,60 @@ export async function handleOrderFulfill(
       productId: product.id,
       productName: product.name,
       category: product.category,
+      region: regionCheck.region,
       packageId: pkg.id,
       packageLabel: pkg.label,
       priceEtb: pkg.priceEtb,
-      deliveryType: product.deliveryType || (mapping.kind === "gift_card" ? "Instant Code" : "UID Top-Up"),
-      fulfillmentType: "auto_fazercards",
-      targetAccount: mapping.kind === "topup" ? trimmedTarget : "Instant Digital Delivery",
-      verifiedNickname: mapping.kind === "topup" && cleanNick ? cleanNick : null,
+      deliveryType:
+        product.deliveryType ||
+        (isAutoProstore || mapping.kind === "gift_card" ? "Instant Code" : "UID Top-Up"),
+      fulfillmentType: isAutoProstore ? "auto_prostore" : "auto_fazercards",
+      targetAccount: !isAutoProstore && mapping.kind === "topup" ? trimmedTarget : "Instant Digital Delivery",
+      verifiedNickname: !isAutoProstore && mapping.kind === "topup" && cleanNick ? cleanNick : null,
       status: "Processing",
       voucherCode: null,
       walletRefunded: false,
       createdAt: nowIso,
       processingAt: nowIso,
       fulfilledAt: null,
-      fazercards: {
-        kind: mapping.kind,
-        categoryId: mapping.categoryId,
-        cardId: mapping.cardId,
-        fieldKey: mapping.fieldKey,
-        idempotencyKey: null,
-        orderId: null,
-        status: "submitting",
-        error: null,
-        updatedAt: nowIso
-      }
+      ...(isAutoProstore
+        ? {
+            prostore: {
+              productId: Number(product.prostoreProductId),
+              quantity: 1,
+              status: "processing",
+              orderCode: null,
+              value: null,
+              error: null,
+              message: null,
+              updatedAt: nowIso
+            }
+          }
+        : {
+            fazercards: {
+              kind: mapping.kind,
+              categoryId: mapping.categoryId,
+              cardId: mapping.cardId,
+              fieldKey: mapping.fieldKey,
+              idempotencyKey: null,
+              orderId: null,
+              status: "submitting",
+              error: null,
+              updatedAt: nowIso
+            }
+          })
     };
-    order.fazercards.idempotencyKey = order.id;
+    if (order.fazercards) {
+      order.fazercards.idempotencyKey = order.id;
+    }
     db.orders.unshift(order);
 
     return {
       save: true,
+      vendor: isAutoProstore ? "prostore" : "fazercards",
       orderId: order.id,
-      mapping,
+      prostoreProductId: isAutoProstore ? Number(product.prostoreProductId) : null,
+      mapping: isAutoProstore ? null : mapping,
       targetAccount: trimmedTarget,
       productStock: product.stock
     };
@@ -1590,6 +1678,23 @@ export async function handleOrderFulfill(
 
   if (created.error) {
     return res.status(created.status || 400).json({ ok: false, error: created.error });
+  }
+
+  if (created.vendor === "prostore") {
+    const fulfilledPs = await executeProstoreFulfillmentForOrder(
+      created.orderId,
+      created.prostoreProductId,
+      1
+    );
+    return res.status(201).json({
+      ok: fulfilledPs.interpreted.outcome !== "manual_review",
+      vendor: "prostore",
+      outcome: fulfilledPs.interpreted.outcome,
+      order: sanitizeOrder(fulfilledPs.order),
+      walletBalance: fulfilledPs.walletBalance,
+      productStock: created.productStock,
+      error: fulfilledPs.interpreted.message || undefined
+    });
   }
 
   const fulfilled = await executeFazerCardsFulfillmentForOrder(
@@ -1600,6 +1705,7 @@ export async function handleOrderFulfill(
 
   return res.status(201).json({
     ok: fulfilled.interpreted.outcome !== "failed",
+    vendor: "fazercards",
     outcome: fulfilled.interpreted.outcome,
     refunded: fulfilled.refunded,
     order: sanitizeOrder(fulfilled.order),
@@ -1952,6 +2058,15 @@ export function registerFazerCardsRoutes(
         return res.status(400).json({ error: "category_id and at least one offer are required." });
       }
 
+      const regionCheck = evaluateRegionCompatibility({
+        category_id: categoryId,
+        name: categoryName,
+        description: body.description || ""
+      });
+      if (!regionCheck.allowed) {
+        return res.status(400).json({ error: regionCheck.reason, region: regionCheck.region });
+      }
+
       const result = await mutateDb((db) => {
         const config = db.fazercardsConfig || { exchangeRateEtb: 200, profitMarginPct: 25 };
         const builtPackages = offers.map((o, idx) => {
@@ -1976,6 +2091,7 @@ export function registerFazerCardsRoutes(
           const existing = db.products.find((p) => p.id === targetProductId);
           if (!existing) return { save: false, status: 404, error: "Target BirrDrop product not found." };
           existing.fulfillmentType = "auto_fazercards";
+          existing.region = regionCheck.region;
           existing.fazercardsKind = kind;
           existing.fazercardsCategoryId = categoryId;
           existing.fazercardsFieldKey = fieldKey;
@@ -2002,6 +2118,7 @@ export function registerFazerCardsRoutes(
           id,
           name: categoryName,
           category: String(body.birrDropCategory || guessBirrDropCategory(categoryName, kind)),
+          region: regionCheck.region,
           productType: null,
           fulfillmentType: "auto_fazercards",
           fazercardsKind: kind,

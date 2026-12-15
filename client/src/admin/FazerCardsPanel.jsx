@@ -43,6 +43,7 @@ export default function FazerCardsPanel({
 
   const [kind, setKind] = useState("topup");
   const [categories, setCategories] = useState([]);
+  const [filteredOutCount, setFilteredOutCount] = useState(0);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [catalogError, setCatalogError] = useState("");
   const [query, setQuery] = useState("");
@@ -88,6 +89,7 @@ export default function FazerCardsPanel({
       try {
         const res = await adminApi.fazercardsCatalog({ kind: activeKind, refresh });
         setCategories(res.categories || []);
+        setFilteredOutCount(Number(res.filteredOutCount || 0));
         if (res.config) {
           setExchangeRateEtb(String(res.config.exchangeRateEtb ?? 200));
           setProfitMarginPct(String(res.config.profitMarginPct ?? 25));
@@ -305,7 +307,7 @@ export default function FazerCardsPanel({
   const handleImportPopular = async () => {
     if (
       !window.confirm(
-        "Import & sync all 31 curated popular Global & US/MENA FazerCards games and gift cards (PUBG Auto, Free Fire, Mobile Legends, Genshin, Steam, PSN, Xbox, Roblox, Valorant, Google Play, Apple, etc.)?\nPrices will use your current ETB/USD rate & profit margin."
+        "Import & sync all 25 curated Global & Ethiopia/MENA compatible FazerCards games and gift cards (PUBG Auto, Free Fire MENA & Global Pins, Mobile Legends, Genshin, Xbox Game Pass MENA, Steam Global, Roblox Global, Razer Gold, etc.)?\nRegion-locked non-Ethiopia SKUs are automatically excluded."
       )
     ) {
       return;
@@ -351,6 +353,9 @@ export default function FazerCardsPanel({
           <p className="adm-sub">
             Automated game top-ups (PUBG Mobile Auto, Free Fire) &amp; gift cards via{" "}
             <code>FAZERCARDS_API_KEY</code> (server-side only).
+            {filteredOutCount > 0 && (
+              <> · <strong>{filteredOutCount}</strong> region-locked non-Ethiopia SKUs auto-filtered.</>
+            )}
           </p>
         </div>
 
@@ -377,7 +382,7 @@ export default function FazerCardsPanel({
           >
             <Download size={13} />
             <span>
-              {importingPopular ? "Importing Catalog…" : "Import Popular Global & US (31)"}
+              {importingPopular ? "Importing Catalog…" : "Import Global & MENA (25)"}
             </span>
           </button>
         </div>

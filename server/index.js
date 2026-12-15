@@ -7,11 +7,10 @@ import dotenv from "dotenv";
 import { metric } from "@vercel/functions";
 import { loadDb, mutateDb } from "./db.js";
 import { lookupAccount } from "./lookup.js";
+import { evaluateRegionCompatibility } from "./regionFilter.js";
 import { registerGeminiRoutes, sanitizeOrder } from "./gemini.js";
 import {
-  applyProstoreResultToOrder,
-  interpretProstoreResponse,
-  placeProstoreOrder,
+  executeProstoreFulfillmentForOrder,
   registerProstoreRoutes
 } from "./prostore.js";
 import {
@@ -268,7 +267,21 @@ app.get(
   wrap(async (req, res) => {
     const { category, q } = req.query;
     const db = await loadDb();
-    let products = db.products;
+
+    // Strict defense-in-depth regional filter: only Global or Ethiopia-compatible products surface to the storefront
+    let hiddenRegionalCount = 0;
+    let products = [];
+    for (const p of db.products) {
+      const regionCheck = evaluateRegionCompatibility(p);
+      if (!regionCheck.allowed) {
+        hiddenRegionalCount++;
+        continue;
+      }
+      products.push({ ...p, region: p.region || regionCheck.region });
+    }
+    if (hiddenRegionalCount > 0) {
+      metric("catalog.regional_filtered", hiddenRegionalCount, { vendor: "storefront" });
+    }
 
     if (category && category !== "All") {
       products = products.filter((p) => p.category === category);
@@ -285,7 +298,8 @@ app.get(
 
     res.json({
       products: products.map((p) => attachProductStats(db, p)),
-      categories: CATEGORIES
+      categories: CATEGORIES,
+      filteredOutCount: hiddenRegionalCount
     });
   })
 );
@@ -361,6 +375,16 @@ app.post(
       const product = db.products.find((p) => p.id === productId);
       if (!product) {
         return { save: false, status: 404, error: "Product not found." };
+      }
+
+      // Strict server-side regional compatibility check across all vendors
+      const regionCheck = evaluateRegionCompatibility(product);
+      if (!regionCheck.allowed) {
+        metric("orders.region_blocked", 1, {
+          vendor: product.fulfillmentType || "manual",
+          region: regionCheck.region
+        });
+        return { save: false, status: 403, error: regionCheck.reason };
       }
 
       if (product.productType === "gemini-3m") {
@@ -495,33 +519,28 @@ app.post(
       return res.status(result.status).json({ error: result.error });
     }
 
-    // Automated ProStore fulfillment right after ETB deduction & order creation
+    // Automated ProStore fulfillment right after atomic ETB deduction & order creation
     if (result.isAutoProstore) {
       const birrDropOrderId = result.body.order.id;
-      const supplierRes = await placeProstoreOrder({
+      const fulfilledPs = await executeProstoreFulfillmentForOrder(
         birrDropOrderId,
-        prostoreProductId: result.prostoreProductId,
-        quantity: 1
-      });
-      const interpreted = interpretProstoreResponse(supplierRes);
-
-      const finalized = await mutateDb((db) => {
-        const target = db.orders.find((o) => o.id === birrDropOrderId);
-        if (!target) return { save: false, order: result.body.order };
-        applyProstoreResultToOrder(target, interpreted);
-        return { save: true, order: target };
-      });
+        result.prostoreProductId,
+        1
+      );
 
       metric("orders.created", 1, {
-        outcome: interpreted.outcome,
+        outcome: fulfilledPs.interpreted.outcome,
         delivery_type: "auto_prostore"
       });
       metric("orders.duration_ms", performance.now() - startedAt);
       return res.status(201).json({
-        order: finalized.order,
-        walletBalance: result.body.walletBalance,
+        order: sanitizeOrder(fulfilledPs.order || result.body.order),
+        walletBalance:
+          typeof fulfilledPs.walletBalance === "number"
+            ? fulfilledPs.walletBalance
+            : result.body.walletBalance,
         productStock: result.body.productStock,
-        prostoreOutcome: interpreted.outcome
+        prostoreOutcome: fulfilledPs.interpreted.outcome
       });
     }
 
@@ -944,10 +963,22 @@ function normalizeProductPayload(body, existing = null) {
     return { error: "FazerCards Category ID is required when fulfillment type is auto_fazercards." };
   }
 
+  const rawRegion = body.region !== undefined ? String(body.region || "").trim() : existing?.region ?? "";
+  const regionCheck = evaluateRegionCompatibility({
+    name,
+    category_id: fazercardsCategoryId || existing?.id || "",
+    region: rawRegion,
+    description
+  });
+  if (!regionCheck.allowed) {
+    return { error: regionCheck.reason };
+  }
+
   return {
     data: {
       name,
       category,
+      region: regionCheck.region,
       productType: body.productType ?? existing?.productType ?? null,
       fulfillmentType,
       prostoreProductId,
@@ -1224,6 +1255,117 @@ app.post(
     }
     metric("orders.status_changed", 1, { status: "refunded" });
     return res.json({ order: sanitizeOrder(result.order), walletBalance: result.walletBalance });
+  })
+);
+
+app.post(
+  "/api/admin/catalog/prune-regional",
+  requireAdmin,
+  wrap(async (_req, res) => {
+    const result = await mutateDb((db) => {
+      const kept = [];
+      const removed = [];
+      for (const p of db.products) {
+        const check = evaluateRegionCompatibility(p);
+        if (!check.allowed) {
+          removed.push({ id: p.id, name: p.name, region: check.region, reason: check.reason });
+        } else {
+          kept.push({ ...p, region: p.region || check.region });
+        }
+      }
+      db.products = kept;
+      return {
+        save: removed.length > 0,
+        removedCount: removed.length,
+        remainingCount: kept.length,
+        removed
+      };
+    });
+    if (result.removedCount > 0) {
+      metric("catalog.regional_filtered", result.removedCount, { vendor: "admin_prune" });
+    }
+    return res.json({ ok: true, ...result });
+  })
+);
+
+/**
+ * Signed server-side payment confirmation webhook (Telebirr / CBE automated deposit approval).
+ * Requires PAYMENT_WEBHOOK_SECRET and HMAC-SHA256 X-Payment-Signature header.
+ */
+app.post(
+  "/api/webhooks/payments",
+  wrap(async (req, res) => {
+    const secret = String(process.env.PAYMENT_WEBHOOK_SECRET || "").trim();
+    if (!secret) {
+      return res.status(503).json({
+        ok: false,
+        error: "PAYMENT_WEBHOOK_SECRET is not configured. Confirm Telebirr/CBE deposits via Admin."
+      });
+    }
+    const rawBody =
+      typeof req.rawBody === "string" ? req.rawBody : JSON.stringify(req.body || {});
+    const sig = String(req.headers["x-payment-signature"] || req.headers["x-webhook-signature"] || "").trim();
+    const hex = crypto.createHmac("sha256", secret).update(rawBody, "utf8").digest("hex");
+    const valid = [hex, `sha256=${hex}`].some((exp) => {
+      const a = Buffer.from(sig, "utf8");
+      const b = Buffer.from(exp, "utf8");
+      return a.length === b.length && crypto.timingSafeEqual(a, b);
+    });
+    if (!valid) {
+      return res.status(401).json({ ok: false, error: "Invalid payment webhook signature." });
+    }
+
+    const body = req.body || {};
+    const referenceId = String(body.referenceId || body.reference_id || body.txRef || "").trim();
+    const depositId = String(body.depositId || body.deposit_id || "").trim();
+    const status = String(body.status || "confirmed").trim().toLowerCase();
+    const paidAmount = body.amount !== undefined ? Number(body.amount) : null;
+
+    if (!referenceId && !depositId) {
+      return res.status(400).json({ ok: false, error: "referenceId or depositId is required." });
+    }
+
+    const result = await mutateDb((db) => {
+      const deposit = db.deposits.find(
+        (d) =>
+          (depositId && d.id === depositId) ||
+          (referenceId && String(d.referenceId).trim().toLowerCase() === referenceId.toLowerCase())
+      );
+      if (!deposit) return { save: false, status: 404, error: "Matching deposit request not found." };
+      if (deposit.status === "approved") {
+        return { save: false, status: 200, alreadyApproved: true, deposit };
+      }
+      if (deposit.status !== "pending") {
+        return { save: false, status: 400, error: `Deposit is already ${deposit.status}.` };
+      }
+      if (paidAmount !== null && Number.isFinite(paidAmount) && Math.round(paidAmount) < deposit.amount) {
+        return { save: false, status: 400, error: "Confirmed payment amount is less than requested deposit." };
+      }
+      if (!["confirmed", "approved", "completed", "success", "paid"].includes(status)) {
+        deposit.status = "rejected";
+        deposit.rejectedAt = new Date().toISOString();
+        return { save: true, status: 200, deposit };
+      }
+      const user = db.users.find((u) => String(u.telegramId) === String(deposit.telegramId));
+      if (!user) return { save: false, status: 404, error: "Associated user not found." };
+
+      deposit.status = "approved";
+      deposit.approvedAt = new Date().toISOString();
+      deposit.verifiedBy = "payment_webhook";
+      user.walletBalance = Number((user.walletBalance + deposit.amount).toFixed(2));
+      return { save: true, status: 200, deposit, walletBalance: user.walletBalance };
+    });
+
+    if (result.error) {
+      return res.status(result.status).json({ ok: false, error: result.error });
+    }
+    metric("deposits.reviewed", 1, { status: result.deposit.status, source: "webhook" });
+    return res.status(200).json({
+      ok: true,
+      alreadyApproved: Boolean(result.alreadyApproved),
+      deposit: result.deposit,
+      walletBalance: result.walletBalance
+    });
   })
 );
 

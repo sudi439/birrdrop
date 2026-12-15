@@ -39,6 +39,9 @@ const KEYWORD_BRANDS = [
   { match: /\bamazon\b/i, mark: "AZ", badge: "AMAZON", bg: "#14161d", fg: "#ffffff", image: "/images/products/amazon.webp" },
   { match: /\bfortnite\b/i, mark: "FN", badge: "FORTNITE", bg: "#14161d", fg: "#ffffff", image: "/images/products/fortnite.webp" },
   { match: /\bminecraft\b/i, mark: "MC", badge: "MINECRAFT", bg: "#14161d", fg: "#ffffff", image: "/images/products/minecraft.webp" },
+  { match: /\b(ea\s*sports|fc\s*26)\b/i, mark: "FC", badge: "EA FC", bg: "#14161d", fg: "#ffffff", image: "/images/products/ea-fc-26.webp" },
+  { match: /\bapex\s*legends\b/i, mark: "AP", badge: "APEX", bg: "#14161d", fg: "#ffffff", image: "/images/products/apex-legends.webp" },
+  { match: /\byalla\s*ludo\b/i, mark: "YL", badge: "YALLA LUDO", bg: "#14161d", fg: "#ffffff", image: "/images/products/yalla-ludo.webp" },
 
   // AI Models & Platforms (Lobe Icons + Custom)
   { match: /\b(gemini|google\s*ai|google\s*one)\b/i, mark: "Gm", badge: "GEMINI", bg: "#14161d", fg: "#ffffff", image: "/images/products/gemini-pro.webp" },
@@ -228,7 +231,10 @@ const GAME_GROUPS = [
   { key: "apple-itunes", title: "App Store & iTunes", match: /\b(app\s*store|itunes)\b/i },
   { key: "amazon", title: "Amazon Gift Cards", match: /\bamazon\b/i },
   { key: "fortnite", title: "Fortnite", match: /\bfortnite\b/i },
-  { key: "minecraft", title: "Minecraft", match: /\bminecraft\b/i }
+  { key: "minecraft", title: "Minecraft", match: /\bminecraft\b/i },
+  { key: "ea-fc", title: "EA SPORTS FC", match: /\b(ea\s*sports|fc\s*26)\b/i },
+  { key: "apex-legends", title: "Apex Legends", match: /\bapex\s*legends\b/i },
+  { key: "yalla-ludo", title: "Yalla Ludo", match: /\byalla\s*ludo\b/i }
 ];
 
 const SUBSCRIPTION_GROUPS = [
