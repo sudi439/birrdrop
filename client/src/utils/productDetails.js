@@ -452,6 +452,38 @@ export function getProductDetails(product) {
     };
   }
 
+  if (product.fulfillmentType === "auto_prostore" || product.prostoreProductId) {
+    const views = Number(liveStats?.views ?? 0);
+    const sold = Number(liveStats?.sold ?? 0);
+    const reviews = Array.isArray(liveStats?.reviews) ? liveStats.reviews : [];
+    const reviewCount = Number(liveStats?.reviewCount ?? reviews.length);
+    const rating = liveStats?.rating ?? null;
+    return {
+      useRealStats: true,
+      views: String(views),
+      sold: String(sold),
+      rating,
+      reviewCount,
+      warranty: "Verified digital delivery",
+      region: "Global",
+      deliveryTime: "Instant (automated)",
+      overview:
+        product.description ||
+        `${product.name} — instant automated delivery straight to your BirrDrop Orders tab.`,
+      specs: [
+        { label: "Delivery format", value: product.deliveryType || "Instant Code" },
+        { label: "Fulfillment", value: "Automated Instant Delivery" },
+        { label: "Estimated time", value: "Instant (seconds)" }
+      ],
+      steps: [
+        "Complete checkout with your BirrDrop ETB wallet.",
+        "Your delivered code or credential appears immediately in your Orders tab.",
+        "Tap Copy to use or redeem your credential right away."
+      ],
+      reviews
+    };
+  }
+
   return {
     views: "840",
     sold: "120+",

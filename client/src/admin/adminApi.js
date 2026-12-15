@@ -90,6 +90,7 @@ export const adminApi = {
   geminiSyncAll: () =>
     callRoot("/gemini/sync", { method: "POST", body: JSON.stringify({ all: true }) }),
   prostoreCatalog: () => callRoot("/prostore-catalog"),
+  prostoreImportAvailable: (payload = {}) => post("/prostore/import-available", payload),
   prostoreOrderStatus: (orderCode, orderId = "") =>
     callRoot(
       `/prostore-order-status?orderCode=${encodeURIComponent(orderCode)}${

@@ -1132,6 +1132,7 @@ registerGeminiRoutes(app, {
 
 registerProstoreRoutes(app, {
   wrap,
+  requireAdmin,
   isAdminRequest
 });
 

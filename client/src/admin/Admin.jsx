@@ -752,6 +752,7 @@ export default function Admin() {
           products={products}
           onImportProduct={(draft) => setEditingProduct(draft)}
           onEditLinkedProduct={(prod) => setEditingProduct(prod)}
+          onBulkImported={load}
           onFlash={flash}
           onUnauthorized={signOut}
         />

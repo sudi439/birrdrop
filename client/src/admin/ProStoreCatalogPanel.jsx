@@ -23,11 +23,13 @@ export default function ProStoreCatalogPanel({
   products = [],
   onImportProduct,
   onEditLinkedProduct,
+  onBulkImported,
   onFlash,
   onUnauthorized
 }) {
   const [catalog, setCatalog] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [importingAll, setImportingAll] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [onlyInStock, setOnlyInStock] = useState(false);
@@ -83,8 +85,39 @@ export default function ProStoreCatalogPanel({
   const stats = useMemo(() => {
     const inStock = items.filter((i) => i.inStock && i.stock > 0).length;
     const linked = items.filter((i) => linkedByProstoreId.has(i.productId)).length;
-    return { total: items.length, inStock, linked };
+    const unlinkedInStock = items.filter(
+      (i) => i.inStock && i.stock > 0 && !linkedByProstoreId.has(i.productId)
+    ).length;
+    return { total: items.length, inStock, linked, unlinkedInStock };
   }, [items, linkedByProstoreId]);
+
+  const handleImportAllAvailable = async () => {
+    if (stats.unlinkedInStock <= 0) {
+      onFlash?.("All available ProStore items are already linked in BirrDrop.");
+      return;
+    }
+    if (
+      !window.confirm(
+        `Import all ${stats.unlinkedInStock} available in-stock ProStore items into BirrDrop?\nPrices will be auto-calculated as ceil(USD × 200 × 1.25) ETB and can be edited anytime.`
+      )
+    ) {
+      return;
+    }
+    setImportingAll(true);
+    try {
+      const res = await adminApi.prostoreImportAvailable();
+      onFlash?.(
+        `Imported ${res.importedCount} available ProStore items (${res.skippedCount} already linked).`
+      );
+      await onBulkImported?.();
+      await loadCatalog();
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Bulk import failed.", true);
+    } finally {
+      setImportingAll(false);
+    }
+  };
 
   const handleImportClick = (item) => {
     const suggestedEtb = suggestEtbPrice(item.price);
@@ -132,13 +165,29 @@ export default function ProStoreCatalogPanel({
         <div className="adm-gemini-actions">
           <button
             type="button"
-            className="btn-small solid"
-            disabled={loading}
+            className="btn-small"
+            disabled={loading || importingAll}
             onClick={loadCatalog}
             data-testid="prostore-refresh-btn"
           >
             <RefreshCw size={13} className={loading ? "spin" : ""} />
             <span>{loading ? "Syncing…" : "Refresh Catalog"}</span>
+          </button>
+          <button
+            type="button"
+            className="btn-small solid"
+            disabled={loading || importingAll || stats.unlinkedInStock <= 0}
+            onClick={handleImportAllAvailable}
+            data-testid="prostore-import-all-btn"
+          >
+            <Download size={13} />
+            <span>
+              {importingAll
+                ? "Importing…"
+                : stats.unlinkedInStock > 0
+                ? `Import All Available (${stats.unlinkedInStock})`
+                : "All Available Imported"}
+            </span>
           </button>
         </div>
       </div>

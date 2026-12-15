@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { metric } from "@vercel/functions";
 import { loadDb, mutateDb } from "./db.js";
 
@@ -442,7 +443,162 @@ export async function handleProstoreOrderStatus(req, res) {
   });
 }
 
-export function registerProstoreRoutes(app, { wrap, isAdminRequest }) {
+function cleanTitle(raw) {
+  return String(raw || "")
+    .replace(/[\u200B-\u200F\u2060-\u206F\uFEFF]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function slugifyProduct(value) {
+  return (
+    cleanTitle(value)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 36) || "prostore-item"
+  );
+}
+
+function guessProstoreCategory(title = "", rawCategory = "") {
+  const text = `${title} ${rawCategory}`.toLowerCase();
+  if (/uc|diamond|robux|vbuck|valorant|cp|coin|top[- ]?up|pubg|free fire/i.test(text)) {
+    return "Game Currencies";
+  }
+  if (/xbox|psn|playstation|steam|nintendo|gift|card|pass|voucher|itunes|apple gift/i.test(text)) {
+    return "Game Passes";
+  }
+  return "Subscriptions";
+}
+
+function suggestEtbPrice(usdPrice, rate = 200, margin = 1.25) {
+  const n = Number(usdPrice);
+  if (!Number.isFinite(n) || n <= 0) return 250;
+  return Math.ceil(n * rate * margin);
+}
+
+export async function bulkImportAvailableProstoreProducts({ rate = 200, margin = 1.25 } = {}) {
+  const catalogRes = await fetchProstoreCatalog();
+  if (catalogRes.status !== 200 || !catalogRes.body?.ok) {
+    return {
+      status: catalogRes.status || 502,
+      body: {
+        ok: false,
+        error: catalogRes.body?.error || "Failed to fetch live ProStore catalog."
+      }
+    };
+  }
+
+  const availableItems = (catalogRes.body.products || []).filter(
+    (item) => item && item.inStock === true && Number(item.stock || 0) > 0
+  );
+
+  const result = await mutateDb((db) => {
+    const existingByProstoreId = new Map();
+    const usedIds = new Set(db.products.map((p) => p.id));
+
+    for (const prod of db.products) {
+      const pid = Number(prod.prostoreProductId);
+      if (Number.isFinite(pid) && pid > 0) {
+        existingByProstoreId.set(pid, prod);
+      }
+    }
+
+    const imported = [];
+    let updatedExisting = 0;
+
+    for (const item of availableItems) {
+      const pid = Number(item.productId);
+      const existing = existingByProstoreId.get(pid);
+      if (existing) {
+        if (existing.stock !== item.stock) {
+          existing.stock = item.stock;
+          updatedExisting++;
+        }
+        continue;
+      }
+
+      const title = cleanTitle(item.title) || `ProStore Product #${pid}`;
+      const category = guessProstoreCategory(title, item.category || "");
+      const priceEtb = suggestEtbPrice(item.price, rate, margin);
+      let id = slugifyProduct(title);
+      if (usedIds.has(id)) {
+        id = `${id}-${pid}`;
+      }
+      if (usedIds.has(id)) {
+        id = `${id}-${crypto.randomInt(10, 99)}`;
+      }
+      usedIds.add(id);
+
+      const created = {
+        id,
+        name: title,
+        category,
+        productType: null,
+        fulfillmentType: "auto_prostore",
+        prostoreProductId: pid,
+        badge: "Instant",
+        deliveryType: "Instant Code",
+        requiresId: false,
+        inputType: "none",
+        inputLabel: null,
+        inputPlaceholder: null,
+        stock: item.stock,
+        accent: "#ff3b30",
+        voucherPrefix: null,
+        imageUrl: null,
+        description:
+          item.description ||
+          `${title} — instant automated delivery straight to your BirrDrop Orders tab.`,
+        packages: [
+          {
+            id: `${id}-ps-${pid}`,
+            label: title,
+            priceEtb,
+            tag: "Instant"
+          }
+        ]
+      };
+
+      db.products.push(created);
+      existingByProstoreId.set(pid, created);
+      imported.push({
+        id: created.id,
+        name: created.name,
+        category: created.category,
+        prostoreProductId: pid,
+        priceEtb,
+        stock: created.stock
+      });
+    }
+
+    return {
+      save: imported.length > 0 || updatedExisting > 0,
+      imported,
+      skippedAlreadyLinked: availableItems.length - imported.length,
+      updatedExisting,
+      totalAvailableInProstore: availableItems.length,
+      totalStoreProducts: db.products.length
+    };
+  });
+
+  metric("prostore.bulk_imported", result.imported.length, { outcome: "success" });
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      importedCount: result.imported.length,
+      skippedCount: result.skippedAlreadyLinked,
+      updatedExisting: result.updatedExisting,
+      totalAvailableInProstore: result.totalAvailableInProstore,
+      totalStoreProducts: result.totalStoreProducts,
+      imported: result.imported
+    }
+  };
+}
+
+export function registerProstoreRoutes(app, { wrap, requireAdmin, isAdminRequest }) {
   app.get(
     "/api/prostore-catalog",
     wrap(async (req, res) => handleProstoreCatalog(req, res))
@@ -456,5 +612,17 @@ export function registerProstoreRoutes(app, { wrap, isAdminRequest }) {
   app.get(
     "/api/prostore-order-status",
     wrap(async (req, res) => handleProstoreOrderStatus(req, res))
+  );
+
+  app.post(
+    "/api/admin/prostore/import-available",
+    requireAdmin,
+    wrap(async (req, res) => {
+      const body = req.body || {};
+      const rate = Number(body.rate) > 0 ? Number(body.rate) : 200;
+      const margin = Number(body.margin) > 0 ? Number(body.margin) : 1.25;
+      const out = await bulkImportAvailableProstoreProducts({ rate, margin });
+      return res.status(out.status).json(out.body);
+    })
   );
 }
