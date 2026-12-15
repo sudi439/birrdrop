@@ -265,25 +265,27 @@ export async function fetchCheapToolsBalance({ sandboxOverride = null } = {}) {
 
 export async function fetchCheapToolsCatalog({ sandboxOverride = null } = {}) {
   const startedAt = performance.now();
-  const sandbox = isCheapToolsSandbox(sandboxOverride);
   const hasKey = Boolean(getCheapToolsApiKey());
+  // Automatically fall back to public /api/v1/sandbox/products when CHEAPTOOLS_API_KEY is unset
+  const useSandbox = isCheapToolsSandbox(sandboxOverride) || !hasKey;
+  const sandboxFallback = !hasKey && !isCheapToolsSandbox(sandboxOverride);
 
   const [productsRes, balanceRes] = await Promise.all([
     callCheapToolsApi("/products", {
       method: "GET",
       timeoutMs: 12000,
       requireAuth: false,
-      sandboxOverride: sandbox
+      sandboxOverride: useSandbox
     }),
     hasKey
-      ? fetchCheapToolsBalance({ sandboxOverride: sandbox })
+      ? fetchCheapToolsBalance({ sandboxOverride: useSandbox })
       : Promise.resolve({
           ok: false,
-          status: 503,
-          sandbox,
+          status: 200,
+          sandbox: useSandbox,
           wallet_balance_usd: 0,
           currency: "USD",
-          error: "CHEAPTOOLS_API_KEY is not configured on the server."
+          error: null
         })
   ]);
 
@@ -296,7 +298,8 @@ export async function fetchCheapToolsCatalog({ sandboxOverride = null } = {}) {
       body: {
         ok: false,
         configured: hasKey,
-        sandbox,
+        sandbox: useSandbox,
+        sandboxFallback,
         webhookSecretConfigured: Boolean(String(process.env.CHEAPTOOLS_WEBHOOK_SECRET || "").trim()),
         wallet_balance_usd: balanceRes.ok ? balanceRes.wallet_balance_usd : 0,
         balance: balanceRes.ok ? balanceRes.wallet_balance_usd : 0,
@@ -333,7 +336,8 @@ export async function fetchCheapToolsCatalog({ sandboxOverride = null } = {}) {
     body: {
       ok: true,
       configured: hasKey,
-      sandbox,
+      sandbox: useSandbox,
+      sandboxFallback,
       webhookSecretConfigured: Boolean(String(process.env.CHEAPTOOLS_WEBHOOK_SECRET || "").trim()),
       wallet_balance_usd: balanceRes.ok ? balanceRes.wallet_balance_usd : 0,
       balance: balanceRes.ok ? balanceRes.wallet_balance_usd : 0,
@@ -797,7 +801,11 @@ function suggestEtbPrice(usdPrice, rate = 200, marginPct = 25) {
   return Math.max(1, Math.ceil(n * rate * (1 + marginPct / 100)));
 }
 
-export async function bulkImportAvailableCheapToolsProducts({ rate = null, marginPct = null } = {}) {
+export async function bulkImportAvailableCheapToolsProducts({
+  rate = null,
+  marginPct = null,
+  variantIds = null
+} = {}) {
   const catalogRes = await fetchCheapToolsCatalog();
   if (catalogRes.status !== 200 || !catalogRes.body?.ok) {
     return {
@@ -809,14 +817,20 @@ export async function bulkImportAvailableCheapToolsProducts({ rate = null, margi
     };
   }
 
-  const availableItems = (catalogRes.body.products || []).filter(
-    (item) =>
-      item &&
-      item.in_stock === true &&
-      Number(item.available_count || 0) > 0 &&
-      item.ethiopiaCompatible !== false &&
-      evaluateRegionCompatibility(item).allowed
-  );
+  const requestedIds =
+    Array.isArray(variantIds) && variantIds.length > 0
+      ? new Set(variantIds.map((id) => Number(id)).filter((n) => Number.isFinite(n) && n > 0))
+      : null;
+
+  const availableItems = (catalogRes.body.products || []).filter((item) => {
+    if (!item || item.ethiopiaCompatible === false || !evaluateRegionCompatibility(item).allowed) {
+      return false;
+    }
+    if (requestedIds) {
+      return requestedIds.has(Number(item.variant_id));
+    }
+    return item.in_stock === true && Number(item.available_count || 0) > 0;
+  });
 
   const result = await mutateDb((db) => {
     const cfg = db.fazercardsConfig || { exchangeRateEtb: 200, profitMarginPct: 25 };
@@ -1009,7 +1023,8 @@ export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
       const body = req.body || {};
       const out = await bulkImportAvailableCheapToolsProducts({
         rate: body.rate ?? null,
-        marginPct: body.marginPct ?? null
+        marginPct: body.marginPct ?? null,
+        variantIds: Array.isArray(body.variantIds) ? body.variantIds : null
       });
       return res.status(out.status).json(out.body);
     })

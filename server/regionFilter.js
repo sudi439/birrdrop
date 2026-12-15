@@ -36,6 +36,11 @@ const BLOCKED_REGION_CODES = new Set([
   "in",
   "ind",
   "india",
+  "upi",
+  "jio",
+  "rupay",
+  "paytm",
+  "inr",
   "us",
   "usa",
   "united_states",
@@ -334,7 +339,21 @@ export function evaluateRegionCompatibility(item = {}) {
     }
   }
 
-  // 5. Explicit foreign-country lock / mandatory foreign VPN wording in description
+  // 5. Explicit India-locked / UPI payment-rail SKUs (e.g. "ChatGPT Plus 1M UPI-NW", "Jio India", "(IN)")
+  const combinedText = `${title}\n${noteOrDesc}`;
+  if (
+    /(?:^|[\s\-_/([|])(upi|jio|rupay|paytm)(?:$|[\s\-_/)\]|,.])/i.test(title) ||
+    /\(\s*(?:in|ind|india|upi)\s*\)|\[\s*(?:in|ind|india|upi)\s*\]/i.test(combinedText) ||
+    /\b(?:upi\s+(?:only|account|plan|payment)|india\s+(?:only|exclusive|offer|account|region))\b/i.test(combinedText)
+  ) {
+    return {
+      allowed: false,
+      region: "IN",
+      reason: "India / UPI-locked SKU (IN) is not redeemable in Ethiopia."
+    };
+  }
+
+  // 6. Explicit foreign-country lock / mandatory foreign VPN wording in description
   const vpnLock = noteOrDesc.match(
     /(?:must\s+connect\s+to\s+a\s+vpn[^.\n]*?(?:united\s+states|usa|india|turkey|brazil|russia|uk|europe|japan|china)|(?:only\s+(?:redeemable|valid|works?)|region[- ]?locked\s+to)\s+(?:in\s+|for\s+)?(?:the\s+)?(united\s+states|usa|us\b|india|turkey|brazil|russia|vietnam|indonesia|philippines|bangladesh|pakistan|europe|eu\b|uk|japan|korea|china|australia|canada|mexico|argentina))/i
   );

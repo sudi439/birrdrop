@@ -34,6 +34,7 @@ export default function CheapToolsCatalogPanel({
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [onlyInStock, setOnlyInStock] = useState(false);
+  const [selectedVariantIds, setSelectedVariantIds] = useState(() => new Set());
   const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   const webhookUrl = useMemo(() => {
@@ -98,6 +99,59 @@ export default function CheapToolsCatalogPanel({
     ).length;
     return { total: items.length, inStock, linked, unlinkedInStock };
   }, [items, linkedByVariantId]);
+
+  const toggleVariantSelection = (variantId) => {
+    setSelectedVariantIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(variantId)) next.delete(variantId);
+      else next.add(variantId);
+      return next;
+    });
+  };
+
+  const allFilteredSelected =
+    filteredItems.length > 0 && filteredItems.every((item) => selectedVariantIds.has(item.variant_id));
+
+  const toggleSelectAllFiltered = () => {
+    setSelectedVariantIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        for (const item of filteredItems) next.delete(item.variant_id);
+      } else {
+        for (const item of filteredItems) next.add(item.variant_id);
+      }
+      return next;
+    });
+  };
+
+  const handleImportSelected = async () => {
+    const ids = [...selectedVariantIds];
+    if (ids.length === 0) return;
+    if (
+      !window.confirm(
+        `Import & sync ${ids.length} selected CheapTools ${
+          ids.length === 1 ? "item" : "items"
+        } into BirrDrop with automatic ETB retail pricing?`
+      )
+    ) {
+      return;
+    }
+    setImportingAll(true);
+    try {
+      const res = await adminApi.cheaptoolsImportAvailable({ variantIds: ids });
+      onFlash?.(
+        `Imported ${res.importedCount} selected items (${res.updatedExisting} updated, ${res.skippedCount} already linked).`
+      );
+      setSelectedVariantIds(new Set());
+      await onBulkImported?.();
+      await loadCatalog();
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Selected import failed.", true);
+    } finally {
+      setImportingAll(false);
+    }
+  };
 
   const handleImportAllAvailable = async () => {
     if (
@@ -180,14 +234,28 @@ export default function CheapToolsCatalogPanel({
           <h2>
             <Package size={17} aria-hidden="true" />
             <span>CheapTools Catalog &amp; Importer</span>
-            {catalog?.sandbox && (
+            {catalog && !catalog.configured ? (
+              <span
+                className="tag wait"
+                style={{ marginLeft: 8, fontSize: 11 }}
+                data-testid="cheaptools-sandbox-fallback-badge"
+              >
+                Sandbox Catalog Mode (No API Key)
+              </span>
+            ) : catalog?.sandbox ? (
               <span className="tag wait" style={{ marginLeft: 8, fontSize: 11 }}>
                 SANDBOX MODE
               </span>
-            )}
+            ) : null}
           </h2>
           <p className="adm-sub">
-            AI &amp; digital subscriptions via <code>CHEAPTOOLS_API_KEY</code> (server-side only).
+            AI &amp; digital subscriptions via{" "}
+            <code>
+              {catalog && !catalog.configured
+                ? "/api/v1/sandbox/products"
+                : "CHEAPTOOLS_API_KEY"}
+            </code>{" "}
+            (server-side only).
             {Number(catalog?.filteredOutCount || 0) > 0 && (
               <> · <strong>{catalog.filteredOutCount}</strong> region-locked non-Ethiopia SKUs auto-filtered.</>
             )}
@@ -205,9 +273,25 @@ export default function CheapToolsCatalogPanel({
             <RefreshCw size={13} className={loading ? "spin" : ""} />
             <span>{loading ? "Syncing…" : "Refresh Catalog"}</span>
           </button>
+          {selectedVariantIds.size > 0 && (
+            <button
+              type="button"
+              className="btn-small solid"
+              disabled={loading || importingAll}
+              onClick={handleImportSelected}
+              data-testid="cheaptools-import-selected-btn"
+            >
+              <Download size={13} />
+              <span>
+                {importingAll
+                  ? "Importing…"
+                  : `Import Selected (${selectedVariantIds.size})`}
+              </span>
+            </button>
+          )}
           <button
             type="button"
-            className="btn-small solid"
+            className={selectedVariantIds.size > 0 ? "btn-small" : "btn-small solid"}
             disabled={loading || importingAll || stats.inStock <= 0}
             onClick={handleImportAllAvailable}
             data-testid="cheaptools-import-all-btn"
@@ -237,8 +321,9 @@ export default function CheapToolsCatalogPanel({
         <div className="adm-gemini-alert warn" role="status">
           <AlertTriangle size={16} aria-hidden="true" />
           <div>
-            <strong>CHEAPTOOLS_API_KEY not configured yet:</strong> Public catalog is loaded, but
-            live/sandbox balance &amp; automated purchases require setting <code>CHEAPTOOLS_API_KEY</code> in Vercel.
+            <strong>Sandbox Catalog Mode (No API Key):</strong> Automatically fetching Ethiopia-compatible
+            products from <code>/api/v1/sandbox/products</code> so you can browse and bulk-import items now.
+            Set <code>CHEAPTOOLS_API_KEY</code> in Vercel when ready for live wallet balance &amp; automated purchases.
           </div>
         </div>
       )}
@@ -326,6 +411,14 @@ export default function CheapToolsCatalogPanel({
             <table className="adm-table" data-testid="cheaptools-catalog-table">
               <thead>
                 <tr>
+                  <th style={{ width: 32 }}>
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible CheapTools items"
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAllFiltered}
+                    />
+                  </th>
                   <th>Variant</th>
                   <th>Product Title</th>
                   <th>Warranty</th>
@@ -341,9 +434,18 @@ export default function CheapToolsCatalogPanel({
                   const linked = linkedByVariantId.get(item.variant_id);
                   const isOos = !item.in_stock || item.available_count <= 0;
                   const suggested = suggestEtbPrice(item.price_usd);
+                  const checked = selectedVariantIds.has(item.variant_id);
 
                   return (
                     <tr key={item.variant_id} className={linked ? "adm-row-linked" : ""}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${item.title}`}
+                          checked={checked}
+                          onChange={() => toggleVariantSelection(item.variant_id)}
+                        />
+                      </td>
                       <td style={{ whiteSpace: "nowrap" }}>
                         <code style={{ wordBreak: "normal" }}>v#{item.variant_id}</code>
                       </td>
