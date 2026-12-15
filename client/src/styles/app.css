@@ -2794,6 +2794,131 @@ ul {
   line-height: 1.5;
 }
 
+.pdp-desc {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pdp-desc-para {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-body);
+  word-break: break-word;
+}
+
+.pdp-desc-heading {
+  margin: 6px 0 -2px;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.pdp-desc-heading:first-child {
+  margin-top: 0;
+}
+
+.pdp-desc-heading.warn {
+  color: var(--gold);
+}
+
+.pdp-desc-bullets {
+  margin: 0;
+  padding-left: 18px;
+  list-style: disc;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-body);
+}
+
+.pdp-desc-bullets li::marker {
+  color: var(--accent);
+}
+
+.pdp-desc-steps {
+  margin: 0;
+  padding: 10px 12px 10px 30px;
+  list-style: decimal;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-body);
+}
+
+.pdp-desc-steps li::marker {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.pdp-desc-kv {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pdp-desc-kv > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.pdp-desc-kv dt {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.pdp-desc-kv dd {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 600;
+  text-align: right;
+  word-break: break-word;
+}
+
+.pdp-desc-callout {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(255, 179, 0, 0.1);
+  border: 1px solid rgba(255, 179, 0, 0.32);
+  border-left: 3px solid var(--gold);
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--text-body);
+  word-break: break-word;
+}
+
+.pdp-inline-link {
+  color: #60a5fa;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+
+:root[data-theme="light"] .pdp-inline-link {
+  color: #1d4ed8;
+}
+
 .pdp-spec-list {
   margin-top: 12px;
   padding: 10px 12px;

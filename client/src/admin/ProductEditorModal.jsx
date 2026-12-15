@@ -375,11 +375,11 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
             <label className="label" htmlFor="prod-desc">
               Description
             </label>
-            <input
+            <textarea
               id="prod-desc"
-              type="text"
-              className="input"
-              placeholder="Short description shown in the purchase sheet"
+              rows={5}
+              className="input adm-textarea"
+              placeholder="Multi-line product overview, benefits, and activation steps"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />

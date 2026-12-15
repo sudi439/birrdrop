@@ -281,6 +281,136 @@ const PRODUCT_META = {
   }
 };
 
+const SECTION_HEADING_EXACT = new Set([
+  "activation instructions",
+  "delivery and activation",
+  "links",
+  "base url",
+  "features",
+  "benefits",
+  "requirements",
+  "important",
+  "important information",
+  "how to log in",
+  "how to activate",
+  "delivery format",
+  "account requirement",
+  "check the remaining quota and expiration date"
+]);
+
+function isHeadingLine(line) {
+  const clean = line.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u, "").trim();
+  if (!clean || clean.length > 72) return false;
+  if (/^https?:\/\//i.test(clean)) return false;
+  if (/^[•\-*]\s+/.test(clean) || /^(\d+[.)]|[\d]\uFE0F?\u20E3)\s+/.test(clean)) return false;
+  if (clean.endsWith(":") && clean.length <= 52 && !/^https?:/i.test(clean)) return true;
+  if (SECTION_HEADING_EXACT.has(clean.toLowerCase())) return true;
+  if (clean.length >= 6 && clean.length <= 44 && clean === clean.toUpperCase() && /[A-Z]/.test(clean)) {
+    return true;
+  }
+  return false;
+}
+
+function isCalloutLine(line) {
+  return /^(⚠️|⚠|no warranty\b|do not change\b|important:|⚠️\s*important)/i.test(line.trim());
+}
+
+/**
+ * Turn raw multi-line (or imported supplier) descriptions into structured
+ * headings, bullet lists, numbered steps, callouts, and paragraphs so the
+ * "About this product" card is clean and easy to scan on mobile.
+ */
+export function parseDescriptionBlocks(rawText, productName = "") {
+  const text = String(rawText || "").replace(/\r\n/g, "\n").trim();
+  if (!text) return { blocks: [], hasSteps: false };
+
+  const rawLines = text.split("\n").map((l) => l.trim());
+  const normalizedName = String(productName || "").trim().toLowerCase();
+
+  // Drop leading empty lines or a first line that merely repeats the product title
+  let start = 0;
+  while (start < rawLines.length && !rawLines[start]) start++;
+  if (
+    start < rawLines.length &&
+    normalizedName &&
+    rawLines[start].toLowerCase() === normalizedName
+  ) {
+    start++;
+    while (start < rawLines.length && !rawLines[start]) start++;
+  }
+
+  const blocks = [];
+  let hasSteps = false;
+  let i = start;
+
+  while (i < rawLines.length) {
+    const line = rawLines[i];
+    if (!line) {
+      i++;
+      continue;
+    }
+
+    // Bullet list items (•, -, *)
+    if (/^[•\-*]\s+/.test(line)) {
+      const items = [];
+      while (i < rawLines.length && /^[•\-*]\s+/.test(rawLines[i])) {
+        items.push(rawLines[i].replace(/^[•\-*]\s+/, "").trim());
+        i++;
+      }
+      blocks.push({ type: "bullets", items });
+      continue;
+    }
+
+    // Numbered steps (1., 2), or emoji keycaps 1️⃣, 2️⃣)
+    if (/^(\d+[.)]|[1-9]\uFE0F?\u20E3)\s+/.test(line)) {
+      const items = [];
+      while (i < rawLines.length && /^(\d+[.)]|[1-9]\uFE0F?\u20E3)\s+/.test(rawLines[i])) {
+        items.push(rawLines[i].replace(/^(\d+[.)]|[1-9]\uFE0F?\u20E3)\s+/, "").trim());
+        i++;
+      }
+      hasSteps = true;
+      blocks.push({ type: "steps", items });
+      continue;
+    }
+
+    // Important / warning / warranty callouts (unless it's a heading like "⚠️ IMPORTANT:")
+    if (isCalloutLine(line) && !line.trim().endsWith(":")) {
+      blocks.push({ type: "callout", text: line.replace(/^⚠️?\s*/, "").trim() });
+      i++;
+      continue;
+    }
+
+    // Section heading
+    if (isHeadingLine(line)) {
+      const cleanHeading = line.replace(/:$/, "").trim();
+      const isWarnHeading = /^⚠️?\s*important/i.test(cleanHeading) || /^only for new/i.test(cleanHeading);
+      blocks.push({ type: "heading", text: cleanHeading, warn: isWarnHeading });
+      i++;
+      continue;
+    }
+
+    // Key: Value single-line spec (e.g. "Quota: 50M tokens", "Validity: 2 days")
+    const kvMatch = line.match(/^([A-Za-z][A-Za-z0-9 /&-]{1,26}):\s+(.+)$/);
+    if (kvMatch && !/^https?$/i.test(kvMatch[1])) {
+      const pairs = [];
+      while (i < rawLines.length) {
+        const m = rawLines[i].match(/^([A-Za-z][A-Za-z0-9 /&-]{1,26}):\s+(.+)$/);
+        if (!m || /^https?$/i.test(m[1])) break;
+        pairs.push({ label: m[1].trim(), value: m[2].trim() });
+        i++;
+      }
+      blocks.push({ type: "kv", pairs });
+      continue;
+    }
+
+    // Regular paragraph
+    blocks.push({ type: "paragraph", text: line });
+    i++;
+  }
+
+  return { blocks, hasSteps };
+}
+
 export function getProductDetails(product) {
   const known = PRODUCT_META[product.id];
   const isInstant = product.deliveryType === "Instant Code";

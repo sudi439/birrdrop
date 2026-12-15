@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { fetchGeminiAvailability, lookupAccount, recordProductView } from "../utils/api.js";
 import { brandFor } from "../utils/brand.js";
-import { getProductDetails } from "../utils/productDetails.js";
+import { getProductDetails, parseDescriptionBlocks } from "../utils/productDetails.js";
 import { formatEtb } from "../utils/telegram.js";
 import BrandWordmark from "./BrandWordmark.jsx";
 
@@ -35,6 +35,98 @@ function isReadyForAutoLookup(product, value) {
     return /^\d{6,15}$/.test(v);
   }
   return v.length >= 3;
+}
+
+function renderTextWithLinks(text) {
+  const parts = String(text || "").split(/(https?:\/\/[^\s)]+)/gi);
+  return parts.map((part, idx) => {
+    if (/^https?:\/\//i.test(part)) {
+      const cleanHref = part.replace(/[.,;!?]+$/, "");
+      const trailing = part.slice(cleanHref.length);
+      return (
+        <span key={idx}>
+          <a
+            href={cleanHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="pdp-inline-link"
+          >
+            {cleanHref}
+          </a>
+          {trailing}
+        </span>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function FormattedDescription({ text, productName }) {
+  const { blocks } = useMemo(
+    () => parseDescriptionBlocks(text, productName),
+    [text, productName]
+  );
+
+  if (!blocks.length) return null;
+
+  return (
+    <div className="pdp-desc" data-testid="pdp-formatted-desc">
+      {blocks.map((block, idx) => {
+        if (block.type === "heading") {
+          return (
+            <h3
+              key={idx}
+              className={`pdp-desc-heading ${block.warn ? "warn" : ""}`}
+            >
+              {block.text}
+            </h3>
+          );
+        }
+        if (block.type === "bullets") {
+          return (
+            <ul key={idx} className="pdp-desc-bullets">
+              {block.items.map((item, j) => (
+                <li key={j}>{renderTextWithLinks(item)}</li>
+              ))}
+            </ul>
+          );
+        }
+        if (block.type === "steps") {
+          return (
+            <ol key={idx} className="pdp-desc-steps">
+              {block.items.map((item, j) => (
+                <li key={j}>{renderTextWithLinks(item)}</li>
+              ))}
+            </ol>
+          );
+        }
+        if (block.type === "kv") {
+          return (
+            <dl key={idx} className="pdp-desc-kv">
+              {block.pairs.map((pair, j) => (
+                <div key={j}>
+                  <dt>{pair.label}</dt>
+                  <dd>{renderTextWithLinks(pair.value)}</dd>
+                </div>
+              ))}
+            </dl>
+          );
+        }
+        if (block.type === "callout") {
+          return (
+            <p key={idx} className="pdp-desc-callout">
+              {renderTextWithLinks(block.text)}
+            </p>
+          );
+        }
+        return (
+          <p key={idx} className="pdp-desc-para">
+            {renderTextWithLinks(block.text)}
+          </p>
+        );
+      })}
+    </div>
+  );
 }
 
 function Stars({ value = 5, size = 13 }) {
@@ -106,6 +198,10 @@ export default function ProductDetailPage({
 
   const brand = useMemo(() => brandFor(product), [product]);
   const details = useMemo(() => getProductDetails(product), [product]);
+  const parsedDesc = useMemo(
+    () => parseDescriptionBlocks(details.overview, product.name),
+    [details.overview, product.name]
+  );
 
   useEffect(() => {
     setSelectedPkgId(
@@ -864,7 +960,7 @@ export default function ProductDetailPage({
             </button>
             {openSections.about && (
               <div className="pdp-acc-body">
-                <p className="pdp-overview">{details.overview}</p>
+                <FormattedDescription text={details.overview} productName={product.name} />
 
                 <ul className="pdp-spec-list">
                   {details.specs.map((spec) => (
@@ -875,12 +971,16 @@ export default function ProductDetailPage({
                   ))}
                 </ul>
 
-                <h3 className="pdp-subhead">How to activate / redeem</h3>
-                <ol className="pdp-step-list">
-                  {details.steps.map((step, idx) => (
-                    <li key={idx}>{step}</li>
-                  ))}
-                </ol>
+                {!parsedDesc.hasSteps && details.steps?.length > 0 && (
+                  <>
+                    <h3 className="pdp-subhead">How to activate / redeem</h3>
+                    <ol className="pdp-step-list">
+                      {details.steps.map((step, idx) => (
+                        <li key={idx}>{step}</li>
+                      ))}
+                    </ol>
+                  </>
+                )}
               </div>
             )}
           </div>
