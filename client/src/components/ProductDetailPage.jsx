@@ -550,12 +550,22 @@ export default function ProductDetailPage({
         <section className="pdp-hero" aria-label="Product overview">
           <div className="pdp-image-stage">
             <div className="pdp-image-box" style={{ "--brand-bg": brand.bg }}>
-              {brand.image && !imgFailed ? (
+              {(brand.squareImage || brand.image) && !imgFailed ? (
                 <img
-                  src={brand.image}
+                  src={brand.squareImage || brand.image}
                   alt={product.name}
                   className="pdp-image"
-                  onError={() => setImgFailed(true)}
+                  onError={(e) => {
+                    if (
+                      brand.squareImage &&
+                      brand.image &&
+                      e.currentTarget.getAttribute("src") !== brand.image
+                    ) {
+                      e.currentTarget.src = brand.image;
+                    } else {
+                      setImgFailed(true);
+                    }
+                  }}
                 />
               ) : (
                 <span className="pdp-image-mark" style={{ background: brand.bg, color: brand.fg }}>

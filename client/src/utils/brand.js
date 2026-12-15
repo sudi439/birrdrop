@@ -100,21 +100,34 @@ const FALLBACK_PALETTE = [
   { bg: "#334155", fg: "#f8fafc" }
 ];
 
+function toSquarePath(imgPath) {
+  if (!imgPath || !imgPath.startsWith("/images/products/") || !imgPath.endsWith(".webp")) {
+    return imgPath || null;
+  }
+  if (imgPath.endsWith("-square.webp")) return imgPath;
+  return imgPath.replace(/\.webp$/, "-square.webp");
+}
+
 export function brandFor(product) {
   const known = BRAND[product.id];
   if (known) {
-    return { ...known, image: product.imageUrl || known.image };
+    const image = product.imageUrl || known.image;
+    const squareImage = product.imageUrl || toSquarePath(known.image);
+    return { ...known, image, squareImage };
   }
 
   const name = String(product.name || "");
   const matched = KEYWORD_BRANDS.find((b) => b.match.test(name));
   if (matched) {
+    const image = product.imageUrl || matched.image || null;
+    const squareImage = product.imageUrl || toSquarePath(matched.image);
     return {
       mark: matched.mark,
       badge: matched.badge,
       bg: matched.bg,
       fg: matched.fg,
-      image: product.imageUrl || matched.image || null
+      image,
+      squareImage
     };
   }
 
@@ -123,7 +136,14 @@ export function brandFor(product) {
   const badge = (words[0] || "PRO").slice(0, 10).toUpperCase();
   const hash = name.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
   const tone = FALLBACK_PALETTE[hash % FALLBACK_PALETTE.length];
-  return { mark, badge, bg: tone.bg, fg: tone.fg, image: product.imageUrl || null };
+  return {
+    mark,
+    badge,
+    bg: tone.bg,
+    fg: tone.fg,
+    image: product.imageUrl || null,
+    squareImage: product.imageUrl || null
+  };
 }
 
 // Hero banner slides. `category` is the catalog filter the button jumps to.
