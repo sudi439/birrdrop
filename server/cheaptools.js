@@ -1,0 +1,1034 @@
+import crypto from "crypto";
+import { metric } from "@vercel/functions";
+import { loadDb, mutateDb } from "./db.js";
+import { evaluateRegionCompatibility } from "./regionFilter.js";
+
+const DEFAULT_CHEAPTOOLS_BASE = "https://www.cheaptools.shop/api/v1";
+
+export const getCheapToolsBaseUrl = () =>
+  String(process.env.CHEAPTOOLS_BASE_URL || DEFAULT_CHEAPTOOLS_BASE).replace(/\/+$/, "");
+
+export const getCheapToolsApiKey = () => String(process.env.CHEAPTOOLS_API_KEY || "").trim();
+
+export const isCheapToolsSandbox = (override = null) => {
+  if (typeof override === "boolean") return override;
+  return /^(1|true|yes)$/i.test(String(process.env.CHEAPTOOLS_SANDBOX || "").trim());
+};
+
+function buildEndpointUrl(endpointPath, sandbox = false) {
+  const base = getCheapToolsBaseUrl();
+  const cleanPath = endpointPath.startsWith("/") ? endpointPath : `/${endpointPath}`;
+  if (sandbox && !/\/sandbox(?:\/|$)/i.test(base) && !/^\/sandbox(?:\/|$)/i.test(cleanPath)) {
+    return `${base}/sandbox${cleanPath}`;
+  }
+  return `${base}${cleanPath}`;
+}
+
+function extractDeliveriesCode(deliveries) {
+  if (!deliveries) return "";
+  if (typeof deliveries === "string") return deliveries.trim();
+  if (Array.isArray(deliveries)) {
+    return deliveries
+      .map((item) => {
+        if (!item) return "";
+        if (typeof item === "string") return item.trim();
+        if (typeof item === "object") {
+          const direct =
+            item.delivered_code ??
+            item.code ??
+            item.credential ??
+            item.key ??
+            item.pin ??
+            item.value;
+          if (typeof direct === "string" && direct.trim()) return direct.trim();
+          return JSON.stringify(item);
+        }
+        return String(item).trim();
+      })
+      .filter(Boolean)
+      .join("\n");
+  }
+  if (typeof deliveries === "object") {
+    const direct =
+      deliveries.delivered_code ??
+      deliveries.code ??
+      deliveries.credential ??
+      deliveries.key ??
+      deliveries.value;
+    if (typeof direct === "string" && direct.trim()) return direct.trim();
+    return JSON.stringify(deliveries);
+  }
+  return String(deliveries).trim();
+}
+
+export async function callCheapToolsApi(
+  endpointPath,
+  {
+    method = "GET",
+    headers = {},
+    body = undefined,
+    timeoutMs = 15000,
+    requireAuth = true,
+    sandboxOverride = null
+  } = {}
+) {
+  const apiKey = getCheapToolsApiKey();
+  const sandbox = isCheapToolsSandbox(sandboxOverride);
+
+  if (requireAuth && !apiKey) {
+    return {
+      ok: false,
+      status: 503,
+      sandbox,
+      data: {
+        success: false,
+        error: "cheaptools_not_configured",
+        message: "CHEAPTOOLS_API_KEY is not configured on the server."
+      },
+      timeout: false
+    };
+  }
+
+  const url = buildEndpointUrl(endpointPath, sandbox);
+  const reqHeaders = {
+    Accept: "application/json",
+    "User-Agent": "BirrDrop-Reseller/1.0",
+    ...(apiKey ? { "X-API-Key": apiKey } : {}),
+    ...(sandbox ? { "X-Sandbox": "true" } : {}),
+    ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+    ...headers
+  };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: reqHeaders,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal
+    });
+    const text = await res.text();
+    let data = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { raw: text };
+    }
+    return { ok: res.ok, status: res.status, sandbox, data, timeout: false };
+  } catch (err) {
+    const isAbort = err?.name === "AbortError";
+    return {
+      ok: false,
+      status: 504,
+      sandbox,
+      data: {
+        success: false,
+        error: isAbort ? "supplier_timeout" : "supplier_network_error",
+        message: isAbort
+          ? "CheapTools API request timed out."
+          : err?.message || "Network error contacting CheapTools."
+      },
+      timeout: true
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function cleanTitle(raw) {
+  return String(raw || "")
+    .replace(/[\u200B-\u200F\u2060-\u206F\uFEFF]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function flattenCheapToolsProducts(rawProducts = []) {
+  const flat = [];
+  for (const prod of rawProducts) {
+    if (!prod || typeof prod !== "object") continue;
+    const productId = Number(prod.id ?? prod.product_id);
+    const productName = cleanTitle(prod.name ?? prod.title ?? `Product #${productId}`);
+    const slug = String(prod.slug || "").trim();
+    const rawCategory = prod.category ? String(prod.category).trim() : null;
+    const subtitle = prod.subtitle ? String(prod.subtitle).trim() : "";
+    const description = prod.description ? String(prod.description).trim() : subtitle;
+    const deliveryType = String(prod.delivery_type || "supplier_api").trim();
+    const hasWarranty = Boolean(prod.has_warranty);
+    const warrantyDurationDays = Number.isFinite(Number(prod.warranty_duration_days))
+      ? Math.max(0, Math.floor(Number(prod.warranty_duration_days)))
+      : 0;
+    const rawRegion = prod.region ?? prod.country ?? prod.region_code ?? "";
+
+    const variants = Array.isArray(prod.variants) && prod.variants.length > 0
+      ? prod.variants
+      : [
+          {
+            id: prod.variant_id ?? productId,
+            name: "Standard Access",
+            duration_type: prod.duration_type || null,
+            price_usd: prod.price_usd ?? prod.price ?? 0,
+            in_stock: prod.in_stock ?? true,
+            available_count: prod.available_count ?? prod.stock ?? 0
+          }
+        ];
+
+    for (const v of variants) {
+      const variantId = Number(v.id ?? v.variant_id);
+      if (!Number.isFinite(variantId) || variantId <= 0) continue;
+      const variantName = cleanTitle(v.name || "Standard Access");
+      const showVariantSuffix =
+        variants.length > 1 ||
+        (variantName && !/^standard(\s+access)?$/i.test(variantName));
+      const title = showVariantSuffix ? `${productName} — ${variantName}` : productName;
+      const priceUsd = Number(v.price_usd ?? v.price ?? 0);
+      const availableCountRaw = v.available_count ?? v.stock ?? 0;
+      const availableCount = Number.isFinite(Number(availableCountRaw))
+        ? Math.max(0, Math.floor(Number(availableCountRaw)))
+        : 0;
+      const inStock =
+        typeof v.in_stock === "boolean"
+          ? v.in_stock && availableCount > 0
+          : availableCount > 0;
+
+      const regionCheck = evaluateRegionCompatibility({
+        name: title,
+        category_id: slug,
+        region: v.region ?? rawRegion,
+        description
+      });
+
+      flat.push({
+        productId: Number.isFinite(productId) ? productId : variantId,
+        variant_id: variantId,
+        variantId,
+        title,
+        productName,
+        variantName,
+        slug,
+        category: rawCategory,
+        subtitle,
+        description,
+        delivery_type: deliveryType,
+        duration_type: v.duration_type ? String(v.duration_type) : null,
+        price_usd: Number.isFinite(priceUsd) ? priceUsd : 0,
+        price: Number.isFinite(priceUsd) ? priceUsd : 0,
+        currency: "USD",
+        in_stock: inStock,
+        inStock,
+        available_count: availableCount,
+        stock: availableCount,
+        has_warranty: hasWarranty,
+        warranty_duration_days: warrantyDurationDays,
+        region: regionCheck.region,
+        ethiopiaCompatible: regionCheck.allowed,
+        regionBlockedReason: regionCheck.reason
+      });
+    }
+  }
+  return flat;
+}
+
+export async function fetchCheapToolsBalance({ sandboxOverride = null } = {}) {
+  const startedAt = performance.now();
+  const sandbox = isCheapToolsSandbox(sandboxOverride);
+  const res = await callCheapToolsApi("/balance", {
+    method: "GET",
+    timeoutMs: 10000,
+    requireAuth: true,
+    sandboxOverride: sandbox
+  });
+  metric("cheaptools.duration_ms", performance.now() - startedAt);
+
+  if (!res.ok || res.data?.success === false) {
+    return {
+      ok: false,
+      status: res.status || 502,
+      sandbox,
+      wallet_balance_usd: 0,
+      currency: "USD",
+      error: res.data?.error || res.data?.message || "Failed to fetch CheapTools balance."
+    };
+  }
+
+  const root = res.data?.data && typeof res.data.data === "object" ? res.data.data : res.data || {};
+  const balNum = Number(root.wallet_balance_usd ?? root.balance_usd ?? root.balance ?? 0);
+  return {
+    ok: true,
+    status: 200,
+    sandbox,
+    wallet_balance_usd: Number.isFinite(balNum) ? balNum : 0,
+    currency: String(root.currency || "USD"),
+    raw: root
+  };
+}
+
+export async function fetchCheapToolsCatalog({ sandboxOverride = null } = {}) {
+  const startedAt = performance.now();
+  const sandbox = isCheapToolsSandbox(sandboxOverride);
+  const hasKey = Boolean(getCheapToolsApiKey());
+
+  const [productsRes, balanceRes] = await Promise.all([
+    callCheapToolsApi("/products", {
+      method: "GET",
+      timeoutMs: 12000,
+      requireAuth: false,
+      sandboxOverride: sandbox
+    }),
+    hasKey
+      ? fetchCheapToolsBalance({ sandboxOverride: sandbox })
+      : Promise.resolve({
+          ok: false,
+          status: 503,
+          sandbox,
+          wallet_balance_usd: 0,
+          currency: "USD",
+          error: "CHEAPTOOLS_API_KEY is not configured on the server."
+        })
+  ]);
+
+  metric("cheaptools.duration_ms", performance.now() - startedAt);
+
+  if (!productsRes.ok || productsRes.data?.success === false) {
+    metric("cheaptools.catalog_fetched", 1, { outcome: "error" });
+    return {
+      status: productsRes.status || 502,
+      body: {
+        ok: false,
+        configured: hasKey,
+        sandbox,
+        webhookSecretConfigured: Boolean(String(process.env.CHEAPTOOLS_WEBHOOK_SECRET || "").trim()),
+        wallet_balance_usd: balanceRes.ok ? balanceRes.wallet_balance_usd : 0,
+        balance: balanceRes.ok ? balanceRes.wallet_balance_usd : 0,
+        currency: "USD",
+        products: [],
+        filteredOutCount: 0,
+        error:
+          productsRes.data?.message ||
+          productsRes.data?.error ||
+          "Failed to load CheapTools catalog."
+      }
+    };
+  }
+
+  const rawList = Array.isArray(productsRes.data?.data)
+    ? productsRes.data.data
+    : Array.isArray(productsRes.data?.products)
+    ? productsRes.data.products
+    : Array.isArray(productsRes.data)
+    ? productsRes.data
+    : [];
+
+  const flattened = flattenCheapToolsProducts(rawList);
+  const products = flattened.filter((item) => item.ethiopiaCompatible !== false);
+  const filteredOutCount = flattened.length - products.length;
+  if (filteredOutCount > 0) {
+    metric("catalog.regional_filtered", filteredOutCount, { vendor: "cheaptools" });
+  }
+
+  metric("cheaptools.catalog_fetched", 1, { outcome: "success" });
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      configured: hasKey,
+      sandbox,
+      webhookSecretConfigured: Boolean(String(process.env.CHEAPTOOLS_WEBHOOK_SECRET || "").trim()),
+      wallet_balance_usd: balanceRes.ok ? balanceRes.wallet_balance_usd : 0,
+      balance: balanceRes.ok ? balanceRes.wallet_balance_usd : 0,
+      balanceError: hasKey && !balanceRes.ok ? balanceRes.error : null,
+      currency: balanceRes.currency || "USD",
+      products,
+      filteredOutCount
+    }
+  };
+}
+
+export async function placeCheapToolsPurchase({
+  birrDropOrderId,
+  variantId,
+  quantity = 1,
+  customerEmail = "",
+  sandboxScenario = null,
+  sandboxOverride = null
+}) {
+  const startedAt = performance.now();
+  const sandbox = isCheapToolsSandbox(sandboxOverride);
+  const cleanRef = String(birrDropOrderId || "").trim();
+  const vId = Number(variantId);
+  const qty = Math.max(1, Math.floor(Number(quantity || 1)));
+
+  if (!cleanRef) {
+    return {
+      ok: false,
+      status: 400,
+      sandbox,
+      data: { success: false, error: "invalid_reference", message: "birrDropOrderId reference is required." }
+    };
+  }
+  if (!Number.isFinite(vId) || vId <= 0) {
+    return {
+      ok: false,
+      status: 400,
+      sandbox,
+      data: { success: false, error: "invalid_variant_id", message: "variant_id must be a positive number." }
+    };
+  }
+
+  const email =
+    customerEmail && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(customerEmail).trim())
+      ? String(customerEmail).trim()
+      : "orders@birrdrop.app";
+
+  const body = {
+    variant_id: vId,
+    quantity: qty,
+    customer_email: email,
+    payment_method: "balance",
+    reference: cleanRef,
+    ...(sandbox && sandboxScenario ? { sandbox_scenario: String(sandboxScenario).trim() } : {})
+  };
+
+  const res = await callCheapToolsApi("/purchase", {
+    method: "POST",
+    headers: {
+      "X-Idempotency-Key": cleanRef
+    },
+    body,
+    timeoutMs: 18000,
+    requireAuth: true,
+    sandboxOverride: sandbox
+  });
+
+  metric("cheaptools.duration_ms", performance.now() - startedAt);
+  metric("cheaptools.order_purchased", 1, {
+    outcome: res.ok ? "success" : `http_${res.status || 502}`,
+    sandbox: String(sandbox)
+  });
+  return res;
+}
+
+export async function getCheapToolsOrder(publicId, { sandboxOverride = null } = {}) {
+  const startedAt = performance.now();
+  const cleanId = String(publicId || "").trim();
+  const sandbox = isCheapToolsSandbox(sandboxOverride);
+  if (!cleanId) {
+    return {
+      ok: false,
+      status: 400,
+      sandbox,
+      data: { success: false, error: "missing_order_id", message: "CheapTools publicId / order_id is required." }
+    };
+  }
+  const res = await callCheapToolsApi(`/orders/${encodeURIComponent(cleanId)}`, {
+    method: "GET",
+    timeoutMs: 12000,
+    requireAuth: true,
+    sandboxOverride: sandbox
+  });
+  metric("cheaptools.duration_ms", performance.now() - startedAt);
+  return res;
+}
+
+function normalizeCheapToolsErrorCode(status, rawError = "", rawMessage = "") {
+  const combined = `${rawError} ${rawMessage}`.toLowerCase();
+  if (status === 401 || /unauth|api.?key|invalid token/i.test(combined)) return "auth_failed";
+  if (status === 402 || /insufficient|balance/i.test(combined)) return "insufficient_balance";
+  if (status === 422 || /validation|invalid/i.test(combined)) return "validation_error";
+  if (status === 400 || /out.?of.?stock|stock/i.test(combined)) return "out_of_stock";
+  return rawError ? String(rawError).trim() : `http_${status || 502}`;
+}
+
+export function interpretCheapToolsResponse(apiRes) {
+  const raw = apiRes?.data || {};
+  const payload = raw.data && typeof raw.data === "object" ? raw.data : raw;
+  const orderId =
+    String(payload.order_id ?? payload.public_id ?? payload.id ?? "").trim() || null;
+  const rawStatus = String(payload.status ?? raw.status ?? "").trim().toLowerCase();
+  const deliveries = Array.isArray(payload.deliveries)
+    ? payload.deliveries
+    : Array.isArray(raw.deliveries)
+    ? raw.deliveries
+    : [];
+  const deliveredCode =
+    extractDeliveriesCode(
+      deliveries.length
+        ? deliveries
+        : payload.delivered_credentials ?? payload.delivered_code ?? payload.credentials ?? null
+    ) || null;
+
+  const succeeded = Boolean(apiRes.ok && raw.success !== false);
+  const isFulfilled =
+    succeeded &&
+    (Boolean(deliveredCode) ||
+      ["fulfilled", "completed", "delivered", "success"].includes(rawStatus));
+
+  if (isFulfilled) {
+    return {
+      outcome: "delivered",
+      orderId,
+      supplierStatus: rawStatus || "fulfilled",
+      deliveredCode,
+      deliveries,
+      sandbox: Boolean(apiRes.sandbox || (orderId && orderId.startsWith("SBX-"))),
+      error: null,
+      message: null,
+      httpStatus: apiRes.status || 200
+    };
+  }
+
+  if (succeeded && ["pending", "processing", "queued", "paid"].includes(rawStatus)) {
+    return {
+      outcome: "pending",
+      orderId,
+      supplierStatus: rawStatus || "processing",
+      deliveredCode: null,
+      deliveries: [],
+      sandbox: Boolean(apiRes.sandbox || (orderId && orderId.startsWith("SBX-"))),
+      error: null,
+      message: null,
+      httpStatus: apiRes.status || 200
+    };
+  }
+
+  // Normalize 400 (out_of_stock), 401 (auth_failed), 402 (insufficient_balance), 422 (validation_error), 5xx -> manual_review
+  const rawErr = String(raw.error || payload.error || "").trim();
+  const rawMsg = String(raw.message || payload.message || rawErr || "").trim();
+  const normalizedCode = normalizeCheapToolsErrorCode(apiRes.status, rawErr, rawMsg);
+
+  return {
+    outcome: "manual_review",
+    orderId,
+    supplierStatus: "manual_review",
+    deliveredCode: null,
+    deliveries: [],
+    sandbox: Boolean(apiRes.sandbox),
+    error: normalizedCode,
+    message: rawMsg || `CheapTools returned ${normalizedCode} (HTTP ${apiRes.status || 502}).`,
+    httpStatus: apiRes.status || 502
+  };
+}
+
+export function applyCheapToolsResultToOrder(order, interpreted) {
+  const nowIso = new Date().toISOString();
+  order.fulfillmentType = "auto_cheaptools";
+  order.cheaptools = {
+    ...(order.cheaptools || {}),
+    orderId: interpreted.orderId || order.cheaptools?.orderId || null,
+    status: interpreted.outcome === "delivered" ? "fulfilled" : interpreted.outcome,
+    sandbox: Boolean(interpreted.sandbox || order.cheaptools?.sandbox),
+    deliveredCode: interpreted.deliveredCode || order.cheaptools?.deliveredCode || null,
+    error: interpreted.error || null,
+    message: interpreted.message || null,
+    httpStatus: interpreted.httpStatus || null,
+    updatedAt: nowIso
+  };
+
+  if (interpreted.outcome === "delivered") {
+    order.status = "Delivered";
+    order.fulfilledAt = order.fulfilledAt || nowIso;
+    if (interpreted.deliveredCode) {
+      order.voucherCode = interpreted.deliveredCode;
+    }
+    order.note = interpreted.sandbox
+      ? "Delivered automatically via CheapTools (Sandbox)."
+      : "Delivered automatically via CheapTools.";
+    return;
+  }
+
+  if (interpreted.outcome === "pending") {
+    order.status = "Processing";
+    order.processingAt = order.processingAt || nowIso;
+    order.note = "CheapTools is preparing your digital credential — status will update automatically.";
+    return;
+  }
+
+  // Failed supplier call -> Manual Review (paid order is NEVER dropped!)
+  order.status = "Manual Review";
+  order.note =
+    "Payment confirmed. Automated delivery hit a supplier issue and has been queued for fast admin review or refund.";
+}
+
+export async function executeCheapToolsFulfillmentForOrder(
+  birrDropOrderId,
+  variantId,
+  { quantity = 1, customerEmail = "", sandboxScenario = null, sandboxOverride = null } = {}
+) {
+  const apiRes = await placeCheapToolsPurchase({
+    birrDropOrderId,
+    variantId,
+    quantity,
+    customerEmail,
+    sandboxScenario,
+    sandboxOverride
+  });
+  const interpreted = interpretCheapToolsResponse(apiRes);
+
+  const finalized = await mutateDb((db) => {
+    const target = db.orders.find((o) => o.id === birrDropOrderId);
+    if (!target) return { save: false, order: null, walletBalance: null };
+    applyCheapToolsResultToOrder(target, interpreted);
+    const user = db.users.find((u) => String(u.telegramId) === String(target.telegramId));
+    return {
+      save: true,
+      order: target,
+      walletBalance: user ? user.walletBalance : null
+    };
+  });
+
+  return {
+    order: finalized.order,
+    walletBalance: finalized.walletBalance,
+    interpreted,
+    upstreamStatus: apiRes.status
+  };
+}
+
+export async function syncBirrDropOrderWithCheapTools(publicId, explicitOrderId = null) {
+  const statusRes = await getCheapToolsOrder(publicId);
+  const interpreted = interpretCheapToolsResponse(statusRes);
+
+  let updatedOrder = null;
+  if (statusRes.ok || interpreted.outcome === "pending" || interpreted.outcome === "delivered") {
+    const dbRes = await mutateDb((db) => {
+      const target = db.orders.find(
+        (o) =>
+          (explicitOrderId && o.id === explicitOrderId) ||
+          (o.cheaptools?.orderId && String(o.cheaptools.orderId) === String(publicId))
+      );
+      if (!target) return { save: false, order: null };
+      if (interpreted.outcome === "delivered" || interpreted.outcome === "pending") {
+        applyCheapToolsResultToOrder(target, interpreted);
+        return { save: true, order: target };
+      }
+      return { save: false, order: target };
+    });
+    updatedOrder = dbRes.order;
+  }
+
+  return {
+    httpStatus: statusRes.status,
+    upstream: statusRes.data,
+    interpreted,
+    birrDropOrder: updatedOrder
+  };
+}
+
+export function verifyCheapToolsWebhookSignature(rawBody, signatureHeader, secret) {
+  const cleanSecret = String(secret || "").trim();
+  if (!cleanSecret) return { verified: true, enforced: false };
+  const sig = String(signatureHeader || "").trim();
+  if (!sig) return { verified: false, enforced: true };
+
+  const hex = crypto.createHmac("sha256", cleanSecret).update(rawBody, "utf8").digest("hex");
+  for (const exp of [`sha256=${hex}`, hex]) {
+    const a = Buffer.from(sig, "utf8");
+    const b = Buffer.from(exp, "utf8");
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return { verified: true, enforced: true };
+    }
+  }
+  return { verified: false, enforced: true };
+}
+
+/**
+ * Inbound CheapTools webhook listener: POST /api/webhooks/cheaptools
+ * Handles `order.fulfilled` (`order_id`, `reference`, `delivered_credentials`, `timestamp`)
+ * with HMAC verification (when CHEAPTOOLS_WEBHOOK_SECRET is configured) and idempotency checks.
+ */
+export async function handleCheapToolsWebhook(req, res) {
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ ok: false, error: "Method not allowed." });
+  }
+
+  const startedAt = performance.now();
+  const secret = String(process.env.CHEAPTOOLS_WEBHOOK_SECRET || "").trim();
+  const rawBody =
+    typeof req.rawBody === "string"
+      ? req.rawBody
+      : typeof req.body === "string"
+      ? req.body
+      : JSON.stringify(req.body || {});
+  const signature =
+    req.headers?.["x-webhook-signature"] || req.headers?.["x-cheaptools-signature"] || "";
+
+  const sigCheck = verifyCheapToolsWebhookSignature(rawBody, signature, secret);
+  if (!sigCheck.verified) {
+    metric("cheaptools.webhook_received", 1, { outcome: "unauthorized", event: "invalid_signature" });
+    metric("cheaptools.duration_ms", performance.now() - startedAt);
+    return res.status(401).json({ ok: false, error: "Invalid CheapTools webhook signature." });
+  }
+
+  let payload = req.body;
+  if (typeof payload === "string") {
+    try {
+      payload = JSON.parse(payload);
+    } catch {
+      return res.status(400).json({ ok: false, error: "Invalid JSON webhook payload." });
+    }
+  }
+  payload = payload && typeof payload === "object" ? payload : {};
+
+  const event = String(
+    payload.event || req.headers?.["x-webhook-event"] || "order.fulfilled"
+  ).trim();
+  const data = payload.data && typeof payload.data === "object" ? payload.data : payload;
+
+  if (event === "webhook.test") {
+    metric("cheaptools.webhook_received", 1, { outcome: "ignored", event });
+    return res.status(200).json({ ok: true, received: "webhook.test" });
+  }
+
+  const supplierOrderId = String(data.order_id ?? payload.order_id ?? "").trim();
+  const reference = String(data.reference ?? payload.reference ?? "").trim();
+  const timestamp = String(data.timestamp ?? payload.timestamp ?? "").trim();
+  const eventId =
+    String(
+      payload.event_id ??
+        req.headers?.["x-webhook-event-id"] ??
+        (supplierOrderId || reference ? `${event}:${supplierOrderId || reference}:${timestamp || "v1"}` : "")
+    ).trim() || null;
+
+  if (!supplierOrderId && !reference) {
+    metric("cheaptools.webhook_received", 1, { outcome: "ignored", event });
+    return res.status(400).json({ ok: false, error: "Missing order_id or reference in webhook payload." });
+  }
+
+  let deliveredCode =
+    extractDeliveriesCode(
+      data.delivered_credentials ??
+        payload.delivered_credentials ??
+        data.deliveries ??
+        payload.deliveries ??
+        null
+    ) || null;
+
+  if (event === "order.fulfilled" && !deliveredCode && supplierOrderId && getCheapToolsApiKey()) {
+    const fullRes = await getCheapToolsOrder(supplierOrderId).catch(() => null);
+    if (fullRes?.ok) {
+      const fullInterpreted = interpretCheapToolsResponse(fullRes);
+      if (fullInterpreted.deliveredCode) {
+        deliveredCode = fullInterpreted.deliveredCode;
+      }
+    }
+  }
+
+  const updated = await mutateDb((db) => {
+    const order = db.orders.find(
+      (o) =>
+        (supplierOrderId && o.cheaptools?.orderId && String(o.cheaptools.orderId) === supplierOrderId) ||
+        (reference && String(o.id) === reference)
+    );
+    if (!order) return { save: false, found: false };
+
+    const seen = Array.isArray(order.cheaptools?.processedEventIds)
+      ? order.cheaptools.processedEventIds
+      : [];
+    if (eventId && seen.includes(eventId)) {
+      return { save: false, found: true, duplicate: true, order };
+    }
+
+    if (event === "order.fulfilled" || event === "order.completed") {
+      // Idempotency: if already delivered with the same credential, record eventId without overwriting timestamps
+      if (order.status === "Delivered" && order.voucherCode && (!deliveredCode || order.voucherCode === deliveredCode)) {
+        order.cheaptools = {
+          ...(order.cheaptools || {}),
+          orderId: supplierOrderId || order.cheaptools?.orderId || null,
+          processedEventIds: eventId ? [...seen.slice(-19), eventId] : seen
+        };
+        return { save: true, found: true, duplicate: true, outcome: "delivered", order };
+      }
+
+      applyCheapToolsResultToOrder(order, {
+        outcome: "delivered",
+        orderId: supplierOrderId || order.cheaptools?.orderId || null,
+        supplierStatus: "fulfilled",
+        deliveredCode,
+        deliveries: [],
+        sandbox: Boolean(supplierOrderId && supplierOrderId.startsWith("SBX-")),
+        error: null,
+        message: null,
+        httpStatus: 200
+      });
+      if (eventId) {
+        order.cheaptools.processedEventIds = [...seen.slice(-19), eventId];
+      }
+      return { save: true, found: true, duplicate: false, outcome: "delivered", order };
+    }
+
+    return { save: false, found: true, outcome: "ignored", order };
+  });
+
+  metric("cheaptools.duration_ms", performance.now() - startedAt);
+  metric("cheaptools.webhook_received", 1, {
+    outcome: !updated.found ? "ignored" : updated.duplicate ? "duplicate" : updated.outcome || "ignored",
+    event
+  });
+
+  if (!updated.found) {
+    return res.status(200).json({ ok: true, matched: false, message: "No matching BirrDrop order found." });
+  }
+
+  return res.status(200).json({
+    ok: true,
+    matched: true,
+    duplicate: Boolean(updated.duplicate),
+    orderId: updated.order.id,
+    status: updated.order.status,
+    voucherCodePresent: Boolean(updated.order.voucherCode)
+  });
+}
+
+function slugifyProduct(value) {
+  return (
+    cleanTitle(value)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 38) || "cheaptools-item"
+  );
+}
+
+function suggestEtbPrice(usdPrice, rate = 200, marginPct = 25) {
+  const n = Number(usdPrice);
+  if (!Number.isFinite(n) || n <= 0) return 250;
+  return Math.max(1, Math.ceil(n * rate * (1 + marginPct / 100)));
+}
+
+export async function bulkImportAvailableCheapToolsProducts({ rate = null, marginPct = null } = {}) {
+  const catalogRes = await fetchCheapToolsCatalog();
+  if (catalogRes.status !== 200 || !catalogRes.body?.ok) {
+    return {
+      status: catalogRes.status || 502,
+      body: {
+        ok: false,
+        error: catalogRes.body?.error || "Failed to fetch live CheapTools catalog."
+      }
+    };
+  }
+
+  const availableItems = (catalogRes.body.products || []).filter(
+    (item) =>
+      item &&
+      item.in_stock === true &&
+      Number(item.available_count || 0) > 0 &&
+      item.ethiopiaCompatible !== false &&
+      evaluateRegionCompatibility(item).allowed
+  );
+
+  const result = await mutateDb((db) => {
+    const cfg = db.fazercardsConfig || { exchangeRateEtb: 200, profitMarginPct: 25 };
+    const useRate = Number(rate) > 0 ? Number(rate) : Number(cfg.exchangeRateEtb) || 200;
+    const useMargin =
+      marginPct !== null && Number.isFinite(Number(marginPct)) && Number(marginPct) >= 0
+        ? Number(marginPct)
+        : Number(cfg.profitMarginPct ?? 25);
+
+    const existingByVariant = new Map();
+    const usedIds = new Set(db.products.map((p) => p.id));
+
+    for (const prod of db.products) {
+      const vid = Number(prod.cheaptoolsVariantId);
+      if (Number.isFinite(vid) && vid > 0) {
+        existingByVariant.set(vid, prod);
+      }
+    }
+
+    const imported = [];
+    let updatedExisting = 0;
+
+    for (const item of availableItems) {
+      const vid = Number(item.variant_id);
+      const existing = existingByVariant.get(vid);
+      const priceEtb = suggestEtbPrice(item.price_usd, useRate, useMargin);
+
+      if (existing) {
+        let changed = false;
+        if (existing.stock !== item.available_count) {
+          existing.stock = item.available_count;
+          changed = true;
+        }
+        if (existing.packages?.[0] && existing.packages[0].priceEtb !== priceEtb) {
+          existing.packages[0].priceEtb = priceEtb;
+          existing.packages[0].wholesaleUsd = item.price_usd;
+          changed = true;
+        }
+        if (changed) updatedExisting++;
+        continue;
+      }
+
+      const title = cleanTitle(item.title) || `CheapTools Variant #${vid}`;
+      let id = slugifyProduct(title);
+      if (usedIds.has(id)) id = `${id}-ct-${vid}`;
+      if (usedIds.has(id)) id = `${id}-${crypto.randomInt(10, 99)}`;
+      usedIds.add(id);
+
+      const warrantyNote =
+        item.has_warranty && item.warranty_duration_days > 0
+          ? `\n• Warranty: ${item.warranty_duration_days} days included`
+          : "";
+
+      const created = {
+        id,
+        name: title,
+        category: "Subscriptions",
+        region: item.region || "Global",
+        productType: null,
+        fulfillmentType: "auto_cheaptools",
+        cheaptoolsProductId: item.productId,
+        cheaptoolsVariantId: vid,
+        prostoreProductId: null,
+        hasWarranty: Boolean(item.has_warranty),
+        warrantyDurationDays: item.warranty_duration_days || 0,
+        badge: item.has_warranty ? `${item.warranty_duration_days}d Warranty` : "Instant",
+        deliveryType: "Instant Code",
+        requiresId: false,
+        inputType: "none",
+        inputLabel: null,
+        inputPlaceholder: null,
+        stock: item.available_count,
+        accent: "#ff3b30",
+        voucherPrefix: null,
+        imageUrl: null,
+        description:
+          (item.description || `${title} — instant automated digital delivery to your BirrDrop Orders tab.`) +
+          warrantyNote,
+        packages: [
+          {
+            id: `${id}-ct-${vid}`,
+            label: title,
+            priceEtb,
+            wholesaleUsd: item.price_usd,
+            tag: "Instant"
+          }
+        ]
+      };
+
+      db.products.push(created);
+      existingByVariant.set(vid, created);
+      imported.push({
+        id: created.id,
+        name: created.name,
+        variant_id: vid,
+        priceEtb,
+        stock: created.stock
+      });
+    }
+
+    return {
+      save: imported.length > 0 || updatedExisting > 0,
+      imported,
+      skippedAlreadyLinked: availableItems.length - imported.length,
+      updatedExisting,
+      totalAvailableInCheapTools: availableItems.length,
+      totalStoreProducts: db.products.length
+    };
+  });
+
+  metric("cheaptools.bulk_imported", result.imported.length, { outcome: "success" });
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      importedCount: result.imported.length,
+      skippedCount: result.skippedAlreadyLinked,
+      updatedExisting: result.updatedExisting,
+      totalAvailableInCheapTools: result.totalAvailableInCheapTools,
+      totalStoreProducts: result.totalStoreProducts,
+      imported: result.imported
+    }
+  };
+}
+
+export async function handleCheapToolsCatalog(req, res) {
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return res.status(405).json({ ok: false, error: "Method not allowed." });
+  }
+  const result = await fetchCheapToolsCatalog();
+  if (result.status === 200) {
+    res.removeHeader?.("Pragma");
+    res.removeHeader?.("Expires");
+    res.setHeader("Cache-Control", "s-maxage=60, stale-while-revalidate=30");
+  } else {
+    res.setHeader("Cache-Control", "no-store");
+  }
+  return res.status(result.status).json(result.body);
+}
+
+export async function handleCheapToolsOrderStatus(req, res) {
+  if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
+    return res.status(405).json({ ok: false, error: "Method not allowed." });
+  }
+  const publicId = String(req.query?.publicId || req.query?.orderCode || req.query?.cheaptoolsOrderId || "").trim();
+  const orderId = String(req.query?.orderId || "").trim() || null;
+  if (!publicId) {
+    return res.status(400).json({ ok: false, error: "publicId query parameter is required." });
+  }
+  const synced = await syncBirrDropOrderWithCheapTools(publicId, orderId);
+  res.setHeader("Cache-Control", "no-store");
+  return res.status(synced.httpStatus || 200).json({
+    ok: synced.httpStatus >= 200 && synced.httpStatus < 300,
+    ...(synced.upstream && typeof synced.upstream === "object" ? synced.upstream : {}),
+    birrDropOrder: synced.birrDropOrder || undefined
+  });
+}
+
+export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
+  app.get(
+    "/api/cheaptools/catalog",
+    wrap(async (req, res) => handleCheapToolsCatalog(req, res))
+  );
+
+  app.get(
+    "/api/cheaptools/balance",
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const bal = await fetchCheapToolsBalance();
+      return res.status(bal.status || 200).json(bal);
+    })
+  );
+
+  app.get(
+    "/api/cheaptools/order-status",
+    wrap(async (req, res) => handleCheapToolsOrderStatus(req, res))
+  );
+
+  app.post(
+    "/api/webhooks/cheaptools",
+    wrap(async (req, res) => handleCheapToolsWebhook(req, res))
+  );
+
+  app.post(
+    "/api/admin/cheaptools/import-available",
+    requireAdmin,
+    wrap(async (req, res) => {
+      const body = req.body || {};
+      const out = await bulkImportAvailableCheapToolsProducts({
+        rate: body.rate ?? null,
+        marginPct: body.marginPct ?? null
+      });
+      return res.status(out.status).json(out.body);
+    })
+  );
+
+  app.post(
+    "/api/admin/cheaptools/remove-prostore",
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const result = await mutateDb((db) => {
+        const before = db.products.length;
+        db.products = db.products.filter(
+          (p) => p.fulfillmentType !== "auto_prostore" && !p.prostoreProductId
+        );
+        const removedCount = before - db.products.length;
+        return { save: removedCount > 0, removedCount, remainingCount: db.products.length };
+      });
+      return res.json({ ok: true, ...result });
+    })
+  );
+}

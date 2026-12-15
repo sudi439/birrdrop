@@ -99,7 +99,18 @@ export function cancelGeminiOrder(payload) {
   });
 }
 
-/* ProStore Reseller API (PROSTORE_API_KEY stays strictly server-side) */
+/* CheapTools Reseller API (CHEAPTOOLS_API_KEY stays strictly server-side) */
+export function fetchCheapToolsCatalog() {
+  return request("/cheaptools/catalog");
+}
+
+export function fetchCheapToolsOrderStatus(publicId, orderId = "") {
+  const params = new URLSearchParams({ publicId: String(publicId) });
+  if (orderId) params.set("orderId", String(orderId));
+  return request(`/cheaptools/order-status?${params.toString()}`);
+}
+
+/* ProStore Reseller API (legacy fallback) */
 export function fetchProstoreCatalog() {
   return request("/prostore-catalog");
 }

@@ -50,11 +50,16 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
   const [category, setCategory] = useState(product?.category || "Game Currencies");
   const [deliveryType, setDeliveryType] = useState(product?.deliveryType || "UID Top-Up");
   const [fulfillmentType, setFulfillmentType] = useState(
-    product?.fulfillmentType === "auto_prostore"
+    product?.fulfillmentType === "auto_cheaptools"
+      ? "auto_cheaptools"
+      : product?.fulfillmentType === "auto_prostore"
       ? "auto_prostore"
       : product?.fulfillmentType === "auto_fazercards"
       ? "auto_fazercards"
       : "manual"
+  );
+  const [cheaptoolsVariantId, setCheaptoolsVariantId] = useState(
+    product?.cheaptoolsVariantId ? String(product.cheaptoolsVariantId) : ""
   );
   const [prostoreProductId, setProstoreProductId] = useState(
     product?.prostoreProductId ? String(product.prostoreProductId) : ""
@@ -185,6 +190,19 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
       return;
     }
 
+    let parsedCheaptoolsVariant = null;
+    if (cheaptoolsVariantId.trim()) {
+      const n = Math.floor(Number(cheaptoolsVariantId.trim()));
+      if (!Number.isFinite(n) || n <= 0) {
+        setError("CheapTools Variant ID must be a positive number.");
+        return;
+      }
+      parsedCheaptoolsVariant = n;
+    }
+    if (fulfillmentType === "auto_cheaptools" && !parsedCheaptoolsVariant) {
+      setError("Enter a CheapTools Variant ID when Fulfillment Type is Auto CheapTools.");
+      return;
+    }
     let parsedProstoreId = null;
     if (prostoreProductId.trim()) {
       const n = Math.floor(Number(prostoreProductId.trim()));
@@ -242,6 +260,11 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
         category,
         deliveryType,
         fulfillmentType,
+        cheaptoolsVariantId: fulfillmentType === "auto_cheaptools" ? parsedCheaptoolsVariant : null,
+        cheaptoolsProductId:
+          fulfillmentType === "auto_cheaptools" ? product?.cheaptoolsProductId ?? null : null,
+        hasWarranty: product?.hasWarranty ?? false,
+        warrantyDurationDays: product?.warrantyDurationDays ?? 0,
         prostoreProductId: parsedProstoreId,
         fazercardsCategoryId: fulfillmentType === "auto_fazercards" ? cleanFcCategory : null,
         fazercardsKind: fulfillmentType === "auto_fazercards" ? fazercardsKind : null,
@@ -269,6 +292,8 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
             <h2>
               {isEdit
                 ? `Edit ${product.name}`
+                : product?._cheaptoolsMeta
+                ? "Import from CheapTools"
                 : product?._fazercardsMeta
                 ? "Import from FazerCards"
                 : product?._prostoreMeta
@@ -276,7 +301,11 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
                 : "New product"}
             </h2>
             <p>
-              {product?._fazercardsMeta
+              {product?._cheaptoolsMeta
+                ? `Wholesale $${Number(product._cheaptoolsMeta.wholesaleUsd || 0).toFixed(2)} USD (Variant #${
+                    product._cheaptoolsMeta.variantId
+                  }) · Suggested ETB price pre-filled below (editable).`
+                : product?._fazercardsMeta
                 ? `Wholesale $${Number(product._fazercardsMeta.wholesaleUsd || 0).toFixed(4)} USD (${
                     product._fazercardsMeta.categoryId
                   } / ${product._fazercardsMeta.cardId}) · Dynamic ETB price pre-filled below.`
@@ -442,7 +471,7 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
                   onChange={(e) => {
                     const next = e.target.value;
                     setFulfillmentType(next);
-                    if (next === "auto_prostore") {
+                    if (next === "auto_cheaptools" || next === "auto_prostore") {
                       setRequiresId(false);
                       setDeliveryType("Instant Code");
                     } else if (next === "auto_fazercards") {
@@ -453,12 +482,32 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
                   }}
                 >
                   <option value="manual">Manual / Standard</option>
-                  <option value="auto_fazercards">Auto FazerCards Reseller</option>
-                  <option value="auto_prostore">Auto ProStore Reseller</option>
+                  <option value="auto_cheaptools">Auto CheapTools (AI &amp; Subscriptions)</option>
+                  <option value="auto_fazercards">Auto FazerCards (Games &amp; Gift Cards)</option>
+                  <option value="auto_prostore">Auto ProStore (Legacy)</option>
                 </select>
               </div>
 
-              {fulfillmentType === "auto_fazercards" ? (
+              {fulfillmentType === "auto_cheaptools" ? (
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label className="label" htmlFor="prod-ct-variant">
+                    CheapTools Variant ID
+                  </label>
+                  <input
+                    id="prod-ct-variant"
+                    type="number"
+                    min="1"
+                    step="1"
+                    className="input"
+                    placeholder="e.g. 157"
+                    value={cheaptoolsVariantId}
+                    onChange={(e) => {
+                      setCheaptoolsVariantId(e.target.value);
+                      setError("");
+                    }}
+                  />
+                </div>
+              ) : fulfillmentType === "auto_fazercards" ? (
                 <div className="field" style={{ marginBottom: 0 }}>
                   <label className="label" htmlFor="prod-fc-kind">
                     FazerCards Kind

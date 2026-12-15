@@ -89,6 +89,16 @@ export const adminApi = {
     callRoot("/gemini/cdk-manage", { method: "POST", body: JSON.stringify(payload || {}) }),
   geminiSyncAll: () =>
     callRoot("/gemini/sync", { method: "POST", body: JSON.stringify({ all: true }) }),
+  cheaptoolsCatalog: () => callRoot("/cheaptools/catalog"),
+  cheaptoolsBalance: () => callRoot("/cheaptools/balance"),
+  cheaptoolsImportAvailable: (payload = {}) => post("/cheaptools/import-available", payload),
+  cheaptoolsRemoveProstore: () => post("/cheaptools/remove-prostore", {}),
+  cheaptoolsOrderStatus: (publicId, orderId = "") =>
+    callRoot(
+      `/cheaptools/order-status?publicId=${encodeURIComponent(publicId)}${
+        orderId ? `&orderId=${encodeURIComponent(orderId)}` : ""
+      }`
+    ),
   prostoreCatalog: () => callRoot("/prostore-catalog"),
   prostoreImportAvailable: (payload = {}) => post("/prostore/import-available", payload),
   prostoreOrderStatus: (orderCode, orderId = "") =>
@@ -111,5 +121,7 @@ export const adminApi = {
   fazercardsImportPopular: () => post("/fazercards/import-popular", {}),
   fazercardsSyncOrder: (orderId) => post("/fazercards/sync-order", { orderId }),
   fazercardsFulfillOrder: (payload) =>
+    callRoot("/orders/fulfill", { method: "POST", body: JSON.stringify(payload || {}) }),
+  retryFulfillment: (payload) =>
     callRoot("/orders/fulfill", { method: "POST", body: JSON.stringify(payload || {}) })
 };

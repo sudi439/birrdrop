@@ -13,11 +13,12 @@ import {
   cancelGeminiOrder,
   createDeposit,
   createOrder,
+  fetchCheapToolsCatalog,
+  fetchCheapToolsOrderStatus,
   fetchDeposits,
   fetchGeminiAvailability,
   fetchOrders,
   fetchProducts,
-  fetchProstoreCatalog,
   fetchProstoreOrderStatus,
   setTelegramInitData,
   submitGeminiOrder,
@@ -221,16 +222,16 @@ export default function App() {
     async function loadCatalog() {
       setLoadingProducts(true);
       try {
-        const [data, geminiAvail, prostoreCat] = await Promise.all([
+        const [data, geminiAvail, cheaptoolsCat] = await Promise.all([
           fetchProducts("All", ""),
           fetchGeminiAvailability().catch(() => null),
-          fetchProstoreCatalog().catch(() => null)
+          fetchCheapToolsCatalog().catch(() => null)
         ]);
         if (cancelled) return;
-        const prostoreMap = new Map();
-        if (prostoreCat?.ok && Array.isArray(prostoreCat.products)) {
-          for (const item of prostoreCat.products) {
-            prostoreMap.set(Number(item.productId), item);
+        const ctMap = new Map();
+        if (cheaptoolsCat?.ok && Array.isArray(cheaptoolsCat.products)) {
+          for (const item of cheaptoolsCat.products) {
+            ctMap.set(Number(item.variant_id), item);
           }
         }
         const hydrated = (data.products || []).map((p) => {
@@ -240,13 +241,17 @@ export default function App() {
               : 0;
             return { ...p, stock: liveUses };
           }
-          const psId = Number(p.prostoreProductId);
-          if (Number.isFinite(psId) && psId > 0 && prostoreCat?.ok) {
-            const supplierItem = prostoreMap.get(psId);
-            if (!supplierItem || supplierItem.inStock === false || Number(supplierItem.stock || 0) <= 0) {
+          const ctVarId = Number(p.cheaptoolsVariantId);
+          if (Number.isFinite(ctVarId) && ctVarId > 0 && cheaptoolsCat?.ok) {
+            const supplierItem = ctMap.get(ctVarId);
+            if (
+              !supplierItem ||
+              supplierItem.in_stock === false ||
+              Number(supplierItem.available_count || 0) <= 0
+            ) {
               return { ...p, stock: 0, prostoreInStock: false };
             }
-            return { ...p, stock: Number(supplierItem.stock), prostoreInStock: true };
+            return { ...p, stock: Number(supplierItem.available_count), prostoreInStock: true };
           }
           return p;
         });
@@ -315,6 +320,8 @@ export default function App() {
           ? "Payment confirmed! Our team is completing your delivery shortly."
           : res.order.fazercards?.orderId && res.order.status === "Processing"
           ? "Top-up sent! Your Orders tab will update automatically once delivered."
+          : res.order.cheaptools?.orderId
+          ? "Order processing! Tap Refresh Status in Orders to check your credential."
           : res.order.prostore?.orderCode
           ? "Order processing! Tap Refresh Status in Orders to fetch your code."
           : "Order placed! Track live progress in the Orders tab.",
@@ -381,11 +388,14 @@ export default function App() {
   };
 
   const handleRefreshProstoreOrder = async (order) => {
-    const orderCode = order?.prostore?.orderCode;
-    if (!orderCode) return;
+    const ctId = order?.cheaptools?.orderId;
+    const psCode = order?.prostore?.orderCode;
+    if (!ctId && !psCode) return;
     setRefreshingProstoreId(order.id);
     try {
-      const res = await fetchProstoreOrderStatus(orderCode, order.id);
+      const res = ctId
+        ? await fetchCheapToolsOrderStatus(ctId, order.id)
+        : await fetchProstoreOrderStatus(psCode, order.id);
       if (res.birrDropOrder) {
         setOrders((prev) =>
           prev.map((o) => (o.id === order.id ? res.birrDropOrder : o))

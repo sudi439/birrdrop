@@ -125,6 +125,9 @@ function getTrackingCaption(order) {
       )} was refunded to your BirrDrop wallet automatically.`;
     }
   }
+  if (order.cheaptools && order.status === "Processing") {
+    return "CheapTools is preparing your digital credential — status updates automatically or tap Refresh Status.";
+  }
   if (order.prostore && order.status === "Processing") {
     return "Supplier is finalizing your digital credential — tap Refresh Status below to check.";
   }
@@ -404,6 +407,32 @@ export default function OrderHistory({
                         </span>
                       </span>
                       <span className="tag info">Live tracking</span>
+                    </div>
+                  </div>
+                )}
+
+                {order.cheaptools?.orderId && order.status === "Processing" && onRefreshProstoreOrder && (
+                  <div className="gemini-live-box" data-testid={`cheaptools-pending-${order.id}`}>
+                    <div className="gemini-live-head">
+                      <span className="gemini-live-title">
+                        <Clock size={13} aria-hidden="true" />
+                        <span>Automated Delivery · {order.cheaptools.orderId}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-small"
+                        disabled={refreshingProstoreId === order.id}
+                        onClick={() => onRefreshProstoreOrder(order)}
+                        data-testid="cheaptools-refresh-btn"
+                      >
+                        <RefreshCw
+                          size={12}
+                          className={refreshingProstoreId === order.id ? "spin" : ""}
+                        />
+                        <span>
+                          {refreshingProstoreId === order.id ? "Checking…" : "Refresh Status"}
+                        </span>
+                      </button>
                     </div>
                   </div>
                 )}

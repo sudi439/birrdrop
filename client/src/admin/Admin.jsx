@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import GeminiCdkPanel from "./GeminiCdkPanel.jsx";
-import ProStoreCatalogPanel from "./ProStoreCatalogPanel.jsx";
+import CheapToolsCatalogPanel from "./CheapToolsCatalogPanel.jsx";
 import FazerCardsPanel from "./FazerCardsPanel.jsx";
 import Art from "../components/Art.jsx";
 import BrandWordmark from "../components/BrandWordmark.jsx";
@@ -232,6 +232,15 @@ export default function Admin() {
     act(o.id, () => adminApi.refundOrder(o.id, note), "Order refunded to wallet.");
   };
 
+  const refreshCheapToolsOrder = (o) => {
+    if (!o.cheaptools?.orderId) return;
+    act(
+      o.id,
+      () => adminApi.cheaptoolsOrderStatus(o.cheaptools.orderId, o.id),
+      "Checked latest CheapTools order status."
+    );
+  };
+
   const refreshProstoreOrder = (o) => {
     if (!o.prostore?.orderCode) return;
     act(
@@ -396,8 +405,8 @@ export default function Admin() {
             ["deposits", "Deposits", summary?.pendingDeposits],
             ["orders", "Orders", summary?.pendingOrders],
             ["products", "Products", summary?.outOfStock],
+            ["cheaptools", "CheapTools Catalog", 0],
             ["fazercards", "FazerCards", 0],
-            ["prostore", "ProStore Catalog", 0],
             ["gemini", "Gemini CDKs", 0],
             ["users", "Buyers", 0]
           ].map(([key, label, n]) => (
@@ -589,6 +598,25 @@ export default function Admin() {
                             </span>
                           </>
                         )}
+                        {o.cheaptools && (
+                          <>
+                            <br />
+                            <span className="adm-sub">
+                              CheapTools: <strong>{o.cheaptools.status || "processing"}</strong>
+                              {o.cheaptools.orderId ? ` · ${o.cheaptools.orderId}` : ""}
+                              {o.cheaptools.variantId ? ` · v#${o.cheaptools.variantId}` : ""}
+                            </span>
+                            {(o.cheaptools.error || o.cheaptools.message) && (
+                              <>
+                                <br />
+                                <span className="adm-prostore-err">
+                                  Supplier error: <code>{o.cheaptools.error || "failed"}</code>
+                                  {o.cheaptools.message ? ` — ${o.cheaptools.message}` : ""}
+                                </span>
+                              </>
+                            )}
+                          </>
+                        )}
                         {o.prostore && (
                           <>
                             <br />
@@ -669,6 +697,16 @@ export default function Admin() {
                                   Send to FazerCards
                                 </button>
                               )}
+                            {o.cheaptools?.orderId && o.status === "Processing" && (
+                              <button
+                                type="button"
+                                className="btn-small"
+                                disabled={busyId === o.id}
+                                onClick={() => refreshCheapToolsOrder(o)}
+                              >
+                                Check CheapTools
+                              </button>
+                            )}
                             {o.prostore?.orderCode && o.status === "Processing" && (
                               <button
                                 type="button"
@@ -679,22 +717,23 @@ export default function Admin() {
                                 Refresh Status
                               </button>
                             )}
-                            {o.prostore?.productId && o.status === "Manual Review" && (
-                              <button
-                                type="button"
-                                className="btn-small solid"
-                                disabled={busyId === o.id}
-                                onClick={() =>
-                                  act(
-                                    o.id,
-                                    () => adminApi.fazercardsFulfillOrder({ orderId: o.id }),
-                                    "Retried order via ProStore."
-                                  )
-                                }
-                              >
-                                Retry ProStore
-                              </button>
-                            )}
+                            {(o.cheaptools?.variantId || o.prostore?.productId) &&
+                              o.status === "Manual Review" && (
+                                <button
+                                  type="button"
+                                  className="btn-small solid"
+                                  disabled={busyId === o.id}
+                                  onClick={() =>
+                                    act(
+                                      o.id,
+                                      () => adminApi.retryFulfillment({ orderId: o.id }),
+                                      "Retried automated supplier fulfillment."
+                                    )
+                                  }
+                                >
+                                  Retry Fulfillment
+                                </button>
+                              )}
                             {o.status === "Pending Fulfillment" && (
                               <button
                                 type="button"
@@ -730,7 +769,7 @@ export default function Admin() {
                             {o.status !== "Refunded" &&
                               !o.walletRefunded &&
                               !o.voucherCode &&
-                              Boolean(o.prostore?.error || o.fazercards?.error) && (
+                              Boolean(o.cheaptools?.error || o.prostore?.error || o.fazercards?.error) && (
                                 <button
                                   type="button"
                                   className="btn-small danger"
@@ -786,6 +825,7 @@ export default function Admin() {
                             <br />
                             <span className="adm-sub">
                               {p.deliveryType} · {p.packages.length} {p.packages.length === 1 ? "option" : "options"}
+                              {p.cheaptoolsVariantId ? ` · CheapTools v#${p.cheaptoolsVariantId}` : ""}
                               {p.prostoreProductId ? ` · ProStore #${p.prostoreProductId}` : ""}
                               {p.fulfillmentType === "auto_fazercards" && p.fazercardsCategoryId
                                 ? ` · FazerCards (${p.fazercardsCategoryId})`
@@ -859,22 +899,22 @@ export default function Admin() {
         </div>
       )}
 
-      {tab === "fazercards" && (
-        <FazerCardsPanel
+      {tab === "cheaptools" && (
+        <CheapToolsCatalogPanel
           products={products}
           onImportProduct={(draft) => setEditingProduct(draft)}
-          onProductsChanged={load}
+          onEditLinkedProduct={(prod) => setEditingProduct(prod)}
+          onBulkImported={load}
           onFlash={flash}
           onUnauthorized={signOut}
         />
       )}
 
-      {tab === "prostore" && (
-        <ProStoreCatalogPanel
+      {tab === "fazercards" && (
+        <FazerCardsPanel
           products={products}
           onImportProduct={(draft) => setEditingProduct(draft)}
-          onEditLinkedProduct={(prod) => setEditingProduct(prod)}
-          onBulkImported={load}
+          onProductsChanged={load}
           onFlash={flash}
           onUnauthorized={signOut}
         />
