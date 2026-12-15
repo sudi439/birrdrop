@@ -6,7 +6,14 @@ import { evaluateRegionCompatibility } from "./regionFilter.js";
 const DEFAULT_PROSTORE_BASE = "https://api.renqis.online/api/reseller/v1";
 
 export const getProstoreBaseUrl = () =>
-  String(process.env.PROSTORE_API_BASE || DEFAULT_PROSTORE_BASE).replace(/\/+$/, "");
+  String(
+    process.env.PROSTORE_BASE_URL ||
+      process.env.PROSTORE_API_BASE ||
+      DEFAULT_PROSTORE_BASE
+  ).replace(/\/+$/, "");
+
+export const isProstoreSandboxEnabled = () =>
+  /^(1|true|yes)$/i.test(String(process.env.PROSTORE_SANDBOX || "").trim());
 
 export const getProstoreApiKey = () => String(process.env.PROSTORE_API_KEY || "").trim();
 
@@ -78,9 +85,11 @@ async function callProstoreApi(endpointPath, { method = "GET", headers = {}, bod
   }
 
   const url = `${getProstoreBaseUrl()}${endpointPath}`;
+  const sandboxMode = isProstoreSandboxEnabled();
   const reqHeaders = {
     Accept: "application/json",
     "X-API-Key": apiKey,
+    ...(sandboxMode ? { "X-Sandbox": "true" } : {}),
     ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
     ...headers
   };
@@ -195,6 +204,8 @@ export async function fetchProstoreCatalog() {
     body: {
       ok: true,
       configured: true,
+      sandbox: isProstoreSandboxEnabled(),
+      webhookSecretConfigured: Boolean(String(process.env.PROSTORE_WEBHOOK_SECRET || "").trim()),
       balance,
       currency,
       products,
