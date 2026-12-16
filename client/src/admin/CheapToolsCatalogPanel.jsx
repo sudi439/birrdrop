@@ -93,11 +93,10 @@ export default function CheapToolsCatalogPanel({
 
   const stats = useMemo(() => {
     const inStock = items.filter((i) => i.in_stock && i.available_count > 0).length;
+    const outOfStock = items.length - inStock;
     const linked = items.filter((i) => linkedByVariantId.has(i.variant_id)).length;
-    const unlinkedInStock = items.filter(
-      (i) => i.in_stock && i.available_count > 0 && !linkedByVariantId.has(i.variant_id)
-    ).length;
-    return { total: items.length, inStock, linked, unlinkedInStock };
+    const unlinkedTotal = items.filter((i) => !linkedByVariantId.has(i.variant_id)).length;
+    return { total: items.length, inStock, outOfStock, linked, unlinkedTotal };
   }, [items, linkedByVariantId]);
 
   const toggleVariantSelection = (variantId) => {
@@ -156,16 +155,16 @@ export default function CheapToolsCatalogPanel({
   const handleImportAllAvailable = async () => {
     if (
       !window.confirm(
-        `Import & sync all ${stats.inStock} available Ethiopia-compatible CheapTools subscriptions into BirrDrop?\nPrices use your saved ETB/USD rate & profit margin and can be edited anytime.`
+        `Import & sync all ${stats.total} Ethiopia-compatible CheapTools subscriptions (${stats.inStock} in stock + ${stats.outOfStock} labeled Out of Stock) into BirrDrop?\nPrices use your saved ETB/USD rate & profit margin and can be edited anytime.`
       )
     ) {
       return;
     }
     setImportingAll(true);
     try {
-      const res = await adminApi.cheaptoolsImportAvailable();
+      const res = await adminApi.cheaptoolsImportAvailable({ includeOutOfStock: true });
       onFlash?.(
-        `CheapTools synced: ${res.importedCount} imported, ${res.updatedExisting} updated (${res.skippedCount} already linked).`
+        `CheapTools synced: ${res.importedCount} imported (${res.importedOutOfStockCount || 0} Out of Stock), ${res.updatedExisting} updated (${res.skippedCount} already linked).`
       );
       await onBulkImported?.();
       await loadCatalog();
@@ -292,7 +291,7 @@ export default function CheapToolsCatalogPanel({
           <button
             type="button"
             className={selectedVariantIds.size > 0 ? "btn-small" : "btn-small solid"}
-            disabled={loading || importingAll || stats.inStock <= 0}
+            disabled={loading || importingAll || stats.total <= 0}
             onClick={handleImportAllAvailable}
             data-testid="cheaptools-import-all-btn"
           >
@@ -300,9 +299,9 @@ export default function CheapToolsCatalogPanel({
             <span>
               {importingAll
                 ? "Importing…"
-                : stats.unlinkedInStock > 0
-                ? `Import All Available (${stats.unlinkedInStock})`
-                : `Sync All Available (${stats.inStock})`}
+                : stats.unlinkedTotal > 0
+                ? `Import All (${stats.unlinkedTotal})`
+                : `Sync All (${stats.total})`}
             </span>
           </button>
         </div>

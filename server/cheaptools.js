@@ -828,7 +828,8 @@ function suggestEtbPrice(usdPrice, rate = 200, marginPct = 25) {
 export async function bulkImportAvailableCheapToolsProducts({
   rate = null,
   marginPct = null,
-  variantIds = null
+  variantIds = null,
+  includeOutOfStock = true
 } = {}) {
   const catalogRes = await fetchCheapToolsCatalog();
   if (catalogRes.status !== 200 || !catalogRes.body?.ok) {
@@ -846,12 +847,15 @@ export async function bulkImportAvailableCheapToolsProducts({
       ? new Set(variantIds.map((id) => Number(id)).filter((n) => Number.isFinite(n) && n > 0))
       : null;
 
-  const availableItems = (catalogRes.body.products || []).filter((item) => {
+  const targetItems = (catalogRes.body.products || []).filter((item) => {
     if (!item || item.ethiopiaCompatible === false || !evaluateRegionCompatibility(item).allowed) {
       return false;
     }
     if (requestedIds) {
       return requestedIds.has(Number(item.variant_id));
+    }
+    if (includeOutOfStock) {
+      return true;
     }
     return item.in_stock === true && Number(item.available_count || 0) > 0;
   });
@@ -877,21 +881,43 @@ export async function bulkImportAvailableCheapToolsProducts({
     const imported = [];
     let updatedExisting = 0;
 
-    for (const item of availableItems) {
+    for (const item of targetItems) {
       const vid = Number(item.variant_id);
       const existing = existingByVariant.get(vid);
       const priceEtb = suggestEtbPrice(item.price_usd, useRate, useMargin);
+      const isInStock = item.in_stock === true && Number(item.available_count || 0) > 0;
+      const stockCount = isInStock ? Number(item.available_count) : 0;
+      const nextBadge = isInStock
+        ? item.has_warranty && item.warranty_duration_days > 0
+          ? `${item.warranty_duration_days}d Warranty`
+          : "Instant"
+        : "Out of Stock";
+      const nextTag = isInStock ? "Instant" : "Out of Stock";
 
       if (existing) {
         let changed = false;
-        if (existing.stock !== item.available_count) {
-          existing.stock = item.available_count;
+        if (existing.stock !== stockCount) {
+          existing.stock = stockCount;
           changed = true;
         }
-        if (existing.packages?.[0] && existing.packages[0].priceEtb !== priceEtb) {
-          existing.packages[0].priceEtb = priceEtb;
-          existing.packages[0].wholesaleUsd = item.price_usd;
+        if (existing.supplierInStock !== isInStock) {
+          existing.supplierInStock = isInStock;
           changed = true;
+        }
+        if (existing.badge !== nextBadge) {
+          existing.badge = nextBadge;
+          changed = true;
+        }
+        if (existing.packages?.[0]) {
+          if (existing.packages[0].priceEtb !== priceEtb) {
+            existing.packages[0].priceEtb = priceEtb;
+            existing.packages[0].wholesaleUsd = item.price_usd;
+            changed = true;
+          }
+          if (existing.packages[0].tag !== nextTag) {
+            existing.packages[0].tag = nextTag;
+            changed = true;
+          }
         }
         if (changed) updatedExisting++;
         continue;
@@ -919,13 +945,14 @@ export async function bulkImportAvailableCheapToolsProducts({
         cheaptoolsVariantId: vid,
         hasWarranty: Boolean(item.has_warranty),
         warrantyDurationDays: item.warranty_duration_days || 0,
-        badge: item.has_warranty ? `${item.warranty_duration_days}d Warranty` : "Instant",
+        badge: nextBadge,
         deliveryType: "Instant Code",
         requiresId: false,
         inputType: "none",
         inputLabel: null,
         inputPlaceholder: null,
-        stock: item.available_count,
+        stock: stockCount,
+        supplierInStock: isInStock,
         accent: "#ff3b30",
         voucherPrefix: null,
         imageUrl: null,
@@ -938,7 +965,7 @@ export async function bulkImportAvailableCheapToolsProducts({
             label: title,
             priceEtb,
             wholesaleUsd: item.price_usd,
-            tag: "Instant"
+            tag: nextTag
           }
         ]
       };
@@ -950,16 +977,21 @@ export async function bulkImportAvailableCheapToolsProducts({
         name: created.name,
         variant_id: vid,
         priceEtb,
-        stock: created.stock
+        stock: created.stock,
+        outOfStock: !isInStock
       });
     }
 
     return {
       save: imported.length > 0 || updatedExisting > 0,
       imported,
-      skippedAlreadyLinked: availableItems.length - imported.length,
+      importedInStockCount: imported.filter((i) => !i.outOfStock).length,
+      importedOutOfStockCount: imported.filter((i) => i.outOfStock).length,
+      skippedAlreadyLinked: targetItems.length - imported.length,
       updatedExisting,
-      totalAvailableInCheapTools: availableItems.length,
+      totalInCheapTools: targetItems.length,
+      totalAvailableInCheapTools: targetItems.filter((i) => i.in_stock && i.available_count > 0).length,
+      totalOutOfStockInCheapTools: targetItems.filter((i) => !i.in_stock || i.available_count <= 0).length,
       totalStoreProducts: db.products.length
     };
   });
@@ -971,9 +1003,13 @@ export async function bulkImportAvailableCheapToolsProducts({
     body: {
       ok: true,
       importedCount: result.imported.length,
+      importedInStockCount: result.importedInStockCount,
+      importedOutOfStockCount: result.importedOutOfStockCount,
       skippedCount: result.skippedAlreadyLinked,
       updatedExisting: result.updatedExisting,
+      totalInCheapTools: result.totalInCheapTools,
       totalAvailableInCheapTools: result.totalAvailableInCheapTools,
+      totalOutOfStockInCheapTools: result.totalOutOfStockInCheapTools,
       totalStoreProducts: result.totalStoreProducts,
       imported: result.imported
     }
@@ -1048,7 +1084,8 @@ export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
       const out = await bulkImportAvailableCheapToolsProducts({
         rate: body.rate ?? null,
         marginPct: body.marginPct ?? null,
-        variantIds: Array.isArray(body.variantIds) ? body.variantIds : null
+        variantIds: Array.isArray(body.variantIds) ? body.variantIds : null,
+        includeOutOfStock: body.includeOutOfStock !== false
       });
       return res.status(out.status).json(out.body);
     })

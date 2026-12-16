@@ -400,12 +400,7 @@ app.post(
         };
       }
 
-      const isAutoCheapToolsProduct =
-        product.fulfillmentType === "auto_cheaptools" &&
-        Number.isFinite(Number(product.cheaptoolsVariantId)) &&
-        Number(product.cheaptoolsVariantId) > 0;
-
-      if (!isAutoCheapToolsProduct && (product.stock ?? 0) <= 0) {
+      if ((product.stock ?? 0) <= 0 || product.supplierInStock === false) {
         return { save: false, status: 400, error: "This item is currently out of stock." };
       }
 
