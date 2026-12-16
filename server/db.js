@@ -356,6 +356,10 @@ function normalizeDb(db) {
     db.reviews = [];
     migrated = true;
   }
+  if (!Array.isArray(db.redemptions)) {
+    db.redemptions = [];
+    migrated = true;
+  }
   if (!db.migrations || typeof db.migrations !== "object") {
     db.migrations = {};
     migrated = true;

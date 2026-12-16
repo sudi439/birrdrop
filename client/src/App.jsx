@@ -50,6 +50,7 @@ export default function App() {
 
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedPackageId, setSelectedPackageId] = useState(null);
+  const [focusReviews, setFocusReviews] = useState(false);
 
   const [orders, setOrders] = useState([]);
   const [deposits, setDeposits] = useState([]);
@@ -443,15 +444,17 @@ export default function App() {
     await syncAccount({ manual: true });
   };
 
-  const openProduct = (product, packageId = null) => {
+  const openProduct = (product, packageId = null, shouldFocusReviews = false) => {
     setSelectedProduct(product);
     setSelectedPackageId(packageId);
+    setFocusReviews(Boolean(shouldFocusReviews));
     window.scrollTo({ top: 0 });
   };
 
   const closeProduct = () => {
     setSelectedProduct(null);
     setSelectedPackageId(null);
+    setFocusReviews(false);
   };
 
   const handleHeroPick = (category) => {
@@ -580,6 +583,7 @@ export default function App() {
         <ProductDetailPage
           product={activeProduct}
           initialPackageId={selectedPackageId}
+          focusReviews={focusReviews}
           walletBalance={walletBalance}
           submitting={submittingOrder}
           theme={theme}
@@ -588,7 +592,6 @@ export default function App() {
           pendingDepositsCount={pendingDepositsCount}
           onBack={closeProduct}
           onBuy={handleBuyPackage}
-          onBuyGemini={handleBuyGeminiOrder}
           onOpenWallet={() => goToTab("wallet")}
           onOpenOrders={() => goToTab("orders")}
         />
@@ -696,6 +699,10 @@ export default function App() {
 
               <OrderHistory
                 orders={orders}
+                products={allProducts}
+                onViewProduct={(prod, pkgId, shouldFocusReviews) =>
+                  openProduct(prod, pkgId, shouldFocusReviews)
+                }
                 onRefresh={handleManualOrdersRefresh}
                 refreshing={refreshingAccount}
                 lastSyncedAt={lastSyncedAt}

@@ -109,3 +109,16 @@ export function fetchCheapToolsOrderStatus(publicId, orderId = "") {
   if (orderId) params.set("orderId", String(orderId));
   return request(`/cheaptools/order-status?${params.toString()}`);
 }
+
+/* BirrDrop Standalone SDK Redemption Portal (/redeem) */
+export function fetchRedeemStatus(code) {
+  const params = new URLSearchParams({ code: String(code || "").trim() });
+  return request(`/redeem/status?${params.toString()}`);
+}
+
+export function submitRedeemRequest(payload) {
+  return request("/redeem/submit", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}

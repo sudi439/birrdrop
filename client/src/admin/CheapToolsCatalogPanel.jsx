@@ -14,6 +14,7 @@ import {
   Send,
   ShieldCheck,
   Sliders,
+  Terminal,
   Trash2,
   Wallet
 } from "lucide-react";
@@ -86,6 +87,7 @@ export default function CheapToolsCatalogPanel({
   const [sentOrderQuery, setSentOrderQuery] = useState("");
   const [sentOrderFilter, setSentOrderFilter] = useState("all");
   const [copiedCredId, setCopiedCredId] = useState(null);
+  const [openLogIds, setOpenLogIds] = useState(() => new Set());
 
   // Search, stock filter chips & category tabs
   const [query, setQuery] = useState("");
@@ -992,21 +994,58 @@ export default function CheapToolsCatalogPanel({
 
                   <div className="ct-sent-foot">
                     <span className="adm-sub">BirrDrop status: {ord.birrDropStatus}</span>
-                    {ord.cheaptoolsOrderId && (
+                    <div className="ct-sent-foot-actions">
                       <button
                         type="button"
-                        className="btn-small"
-                        disabled={refreshingOrderId === ord.id || syncingAllOrders}
-                        onClick={() => handleRefreshSingleOrder(ord)}
-                        data-testid={`ct-refresh-order-${ord.id}`}
+                        className={`btn-small ${openLogIds.has(ord.id) ? "solid" : ""}`}
+                        onClick={() =>
+                          setOpenLogIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(ord.id)) next.delete(ord.id);
+                            else next.add(ord.id);
+                            return next;
+                          })
+                        }
+                        data-testid={`ct-raw-log-btn-${ord.id}`}
                       >
-                        <RefreshCw size={12} className={refreshingOrderId === ord.id ? "spin" : ""} />
-                        <span>
-                          {refreshingOrderId === ord.id ? "Checking…" : "Refresh Status"}
-                        </span>
+                        <Terminal size={12} />
+                        <span>{openLogIds.has(ord.id) ? "Hide API Log" : "API Log"}</span>
                       </button>
-                    )}
+                      {ord.cheaptoolsOrderId && (
+                        <button
+                          type="button"
+                          className="btn-small"
+                          disabled={refreshingOrderId === ord.id || syncingAllOrders}
+                          onClick={() => handleRefreshSingleOrder(ord)}
+                          data-testid={`ct-refresh-order-${ord.id}`}
+                        >
+                          <RefreshCw size={12} className={refreshingOrderId === ord.id ? "spin" : ""} />
+                          <span>
+                            {refreshingOrderId === ord.id ? "Checking…" : "Re-sync Status"}
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {openLogIds.has(ord.id) && (
+                    <pre className="ct-raw-log" data-testid={`ct-raw-log-${ord.id}`}>
+                      {JSON.stringify(
+                        ord.rawResponse || {
+                          orderId: ord.cheaptoolsOrderId || null,
+                          status: ord.cheaptoolsStatus,
+                          birrDropStatus: ord.birrDropStatus,
+                          error: ord.error || null,
+                          message: ord.message || null,
+                          costUsd: ord.costUsd,
+                          sandbox: Boolean(ord.sandbox),
+                          updatedAt: ord.updatedAt || ord.dispatchedAt || null
+                        },
+                        null,
+                        2
+                      )}
+                    </pre>
+                  )}
                 </div>
               ))}
             </div>

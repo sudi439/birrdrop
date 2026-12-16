@@ -14,6 +14,7 @@ import {
 import { lookupAccount } from "./lookup.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
 import { registerGeminiRoutes, sanitizeOrder } from "./gemini.js";
+import { registerRedeemRoutes } from "./redeem.js";
 import {
   executeCheapToolsFulfillmentForOrder,
   registerCheapToolsRoutes
@@ -199,7 +200,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     mode: BOT_TOKEN ? "verified" : "dev",
-    storage: (process.env.BLOB_READ_WRITE_TOKEN || "").trim() ? "blob" : "disk"
+    storage: getStorageStatus().mode
   });
 });
 
@@ -396,13 +397,11 @@ app.post(
         return { save: false, status: 403, error: regionCheck.reason };
       }
 
-      if (product.productType === "gemini-3m") {
-        return {
-          save: false,
-          status: 400,
-          error: "Gemini Pro 3 Months orders must be submitted through /api/gemini/submit with Google activation credentials."
-        };
-      }
+      const isSdkActivationProduct =
+        product.productType === "gemini-3m" ||
+        product.id === "gemini-pro-3m" ||
+        product.inputType === "gemini_account" ||
+        /\b(cdk|sdk|gemini\s*(?:ai\s*)?pro|google\s+ai\s+pro)\b/i.test(product.name || "");
 
       if ((product.stock ?? 0) <= 0 || product.supplierInStock === false) {
         return { save: false, status: 400, error: "This item is currently out of stock." };
@@ -413,7 +412,10 @@ app.post(
         return { save: false, status: 404, error: "Selected package not found." };
       }
 
-      const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
+      // SDK/Gemini products no longer collect inline credentials at checkout — customers redeem post-purchase at /redeem
+      const needsId = isSdkActivationProduct
+        ? false
+        : Boolean(product.requiresId ?? product.inputType !== "none");
       const trimmedTarget = String(targetAccount || "").trim();
       if (needsId && !trimmedTarget) {
         return { save: false, status: 400, error: `${product.inputLabel || "Account ID"} is required.` };
@@ -469,6 +471,8 @@ app.post(
         verifiedNickname: needsId && cleanNick ? cleanNick : null,
         status: "pending_approval",
         voucherCode: null,
+        sdkCode: null,
+        redemptionRequired: isSdkActivationProduct,
         cheaptoolsOrderId: null,
         walletRefunded: false,
         createdAt: nowIso,
@@ -1226,7 +1230,25 @@ app.post(
         };
       }
 
-      // 3. Instant local code product -> generate code & deliver upon approval
+      // 3. BirrDrop SDK Activation product (e.g. Gemini Pro 3 Months) -> generate unique SDK code for /redeem portal
+      const isSdkOrder =
+        product?.productType === "gemini-3m" ||
+        order.productId === "gemini-pro-3m" ||
+        product?.inputType === "gemini_account" ||
+        order.redemptionRequired === true;
+      if (isSdkOrder) {
+        const sdkCode = order.sdkCode || order.voucherCode || generateVoucherCode("BDSDK");
+        order.status = "Delivered";
+        order.fulfilledAt = nowIso;
+        order.sdkCode = sdkCode;
+        order.voucherCode = sdkCode;
+        order.redemptionRequired = true;
+        order.note =
+          "Approved by admin — copy your SDK Activation Code and open the Redemption Portal (/redeem) to activate.";
+        return { save: true, mode: "sdk_code", order };
+      }
+
+      // 4. Instant local code product -> generate code & deliver upon approval
       if (order.deliveryType === "Instant Code") {
         order.status = "Delivered";
         order.fulfilledAt = nowIso;
@@ -1235,7 +1257,7 @@ app.post(
         return { save: true, mode: "instant", order };
       }
 
-      // 4. Manual fulfillment product -> move to Processing for admin completion
+      // 5. Manual fulfillment product -> move to Processing for admin completion
       order.status = "Processing";
       order.processingAt = nowIso;
       order.note = String((req.body || {}).note || "").trim().slice(0, 300) || "Approved by admin — fulfillment in progress.";
@@ -1578,6 +1600,11 @@ registerGeminiRoutes(app, {
 });
 
 registerCheapToolsRoutes(app, {
+  wrap,
+  requireAdmin
+});
+
+registerRedeemRoutes(app, {
   wrap,
   requireAdmin
 });

@@ -1,6 +1,27 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, Check, Clock, Copy, Loader2, RefreshCw, Search, Sparkles, X } from "lucide-react";
-import { formatEtb, copyText } from "../utils/telegram.js";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  Clock,
+  Copy,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  KeyRound,
+  Loader2,
+  Lock,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  X
+} from "lucide-react";
+import { brandFor } from "../utils/brand.js";
+import { copyText, formatEtb } from "../utils/telegram.js";
 
 const isOpenStatus = (status) =>
   status === "pending_approval" ||
@@ -11,67 +32,13 @@ const isOpenStatus = (status) =>
 
 const STATUS_META = {
   pending_approval: { label: "Pending Approval", tone: "wait" },
-  approved_failed: { label: "Admin Review", tone: "wait" },
-  "Pending Fulfillment": { label: "Queued", tone: "wait" },
+  approved_failed: { label: "Processing", tone: "wait" },
+  "Pending Fulfillment": { label: "Processing", tone: "wait" },
   Processing: { label: "Processing", tone: "info" },
-  "Manual Review": { label: "In Review", tone: "wait" },
+  "Manual Review": { label: "Processing", tone: "wait" },
   Delivered: { label: "Delivered", tone: "good" },
   Refunded: { label: "Refunded", tone: "bad" }
 };
-
-function shortTime(iso) {
-  if (!iso) return "";
-  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
-function getTrackingSteps(order) {
-  const status = order.status;
-  if (status === "Refunded") {
-    return [
-      { key: "placed", label: "Placed", state: "done", time: shortTime(order.createdAt) },
-      { key: "processing", label: "Reviewed", state: "done", time: shortTime(order.processingAt) },
-      { key: "refunded", label: "Refunded", state: "bad", time: shortTime(order.refundedAt) }
-    ];
-  }
-  if (status === "Delivered") {
-    return [
-      { key: "placed", label: "Placed", state: "done", time: shortTime(order.createdAt) },
-      { key: "processing", label: "Processed", state: "done", time: shortTime(order.processingAt) },
-      {
-        key: "delivered",
-        label: "Delivered",
-        state: "done",
-        time: shortTime(order.fulfilledAt || order.createdAt)
-      }
-    ];
-  }
-  if (status === "pending_approval") {
-    return [
-      { key: "placed", label: "Paid", state: "done", time: shortTime(order.createdAt) },
-      { key: "processing", label: "Approval", state: "active", time: "" },
-      { key: "delivered", label: "Delivered", state: "pending", time: "" }
-    ];
-  }
-  if (status === "Manual Review" || status === "approved_failed") {
-    return [
-      { key: "placed", label: "Paid", state: "done", time: shortTime(order.createdAt) },
-      { key: "processing", label: "Reviewing", state: "active", time: shortTime(order.processingAt) },
-      { key: "delivered", label: "Delivered", state: "pending", time: "" }
-    ];
-  }
-  if (status === "Processing") {
-    return [
-      { key: "placed", label: "Placed", state: "done", time: shortTime(order.createdAt) },
-      { key: "processing", label: "Processing", state: "active", time: shortTime(order.processingAt) },
-      { key: "delivered", label: "Delivered", state: "pending", time: "" }
-    ];
-  }
-  return [
-    { key: "placed", label: "Placed", state: "done", time: shortTime(order.createdAt) },
-    { key: "processing", label: "In Queue", state: "active", time: "" },
-    { key: "delivered", label: "Delivered", state: "pending", time: "" }
-  ];
-}
 
 const GEMINI_STATUS_LABELS = {
   submitting: { label: "Submitting", tone: "wait" },
@@ -86,6 +53,30 @@ const GEMINI_STATUS_LABELS = {
   cancelled: { label: "Cancelled · Refunded", tone: "bad" }
 };
 
+function shortTime(iso) {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
+function fullTimestamp(iso) {
+  if (!iso) return "—";
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  } catch {
+    return String(iso);
+  }
+}
+
 function formatEta(g) {
   if (!g) return null;
   const min = g.eta_min_minutes;
@@ -98,6 +89,52 @@ function formatEta(g) {
   return null;
 }
 
+function getYeneSteps(order) {
+  const status = order.status;
+  if (status === "Refunded") {
+    return {
+      progressPct: 100,
+      isRefunded: true,
+      steps: [
+        { key: "placed", label: "Order placed", state: "done", time: shortTime(order.createdAt) },
+        { key: "paid", label: "Payment received", state: "done", time: shortTime(order.createdAt) },
+        { key: "delivered", label: "Refunded", state: "bad", time: shortTime(order.refundedAt) }
+      ]
+    };
+  }
+  if (status === "Delivered") {
+    return {
+      progressPct: 100,
+      isRefunded: false,
+      steps: [
+        { key: "placed", label: "Order placed", state: "done", time: shortTime(order.createdAt) },
+        { key: "paid", label: "Payment received", state: "done", time: shortTime(order.processingAt || order.createdAt) },
+        { key: "delivered", label: "Delivered", state: "done", time: shortTime(order.fulfilledAt || order.createdAt) }
+      ]
+    };
+  }
+  if (status === "pending_approval") {
+    return {
+      progressPct: 50,
+      isRefunded: false,
+      steps: [
+        { key: "placed", label: "Order placed", state: "done", time: shortTime(order.createdAt) },
+        { key: "paid", label: "Payment received", state: "active", time: shortTime(order.createdAt) },
+        { key: "delivered", label: "Delivered", state: "pending", time: "" }
+      ]
+    };
+  }
+  return {
+    progressPct: 68,
+    isRefunded: false,
+    steps: [
+      { key: "placed", label: "Order placed", state: "done", time: shortTime(order.createdAt) },
+      { key: "paid", label: "Payment received", state: "done", time: shortTime(order.processingAt || order.createdAt) },
+      { key: "delivered", label: "Delivered", state: "active", time: "" }
+    ]
+  };
+}
+
 function getTrackingCaption(order) {
   if (order.gemini) {
     const gs = order.gemini.status;
@@ -106,9 +143,6 @@ function getTrackingCaption(order) {
     }
     if (gs === "queued" || gs === "processing" || gs === "running") {
       return "Automated activation is currently running on your Google account.";
-    }
-    if (gs === "submission_outcome_unknown" || gs === "rate_limited" || gs === "submitting") {
-      return "Confirming task submission safely with the activation server (auto-syncing).";
     }
     if (gs === "success") {
       return "Gemini Pro 3 Months is active on your Google account. Credentials have been permanently deleted.";
@@ -121,39 +155,23 @@ function getTrackingCaption(order) {
     }
   }
   if (order.status === "pending_approval") {
-    return "Payment held safely — awaiting admin approval before dispatch.";
+    return "Your ETB payment is held safely and awaiting quick admin approval before dispatch.";
   }
   if (order.status === "Manual Review" || order.status === "approved_failed") {
-    return "Payment received — our team is reviewing and fulfilling your order shortly.";
-  }
-  if (order.fazercards) {
-    if (order.status === "Processing") {
-      return "Automated top-up sent — status updates live as soon as the game server confirms.";
-    }
-    if (order.status === "Delivered") {
-      return order.voucherCode
-        ? "Delivered automatically — copy your redeem code below."
-        : "Top-up delivered automatically to your Player ID.";
-    }
-    if (order.status === "Refunded") {
-      return `Automated top-up could not be completed — ${formatEtb(
-        order.priceEtb
-      )} was refunded to your BirrDrop wallet automatically.`;
-    }
-  }
-  if (order.cheaptools && order.status === "Processing") {
-    return "CheapTools is preparing your digital credential — status updates automatically or tap Refresh Status.";
-  }
-  if (order.status === "Pending Fulfillment") {
-    return "Order received — waiting in queue for admin fulfillment.";
+    return "Payment received — our fulfillment team is completing your delivery shortly.";
   }
   if (order.status === "Processing") {
-    return "Admin is actively processing your top-up or activation now.";
+    return order.cheaptools?.orderId
+      ? "Preparing your digital credential — status updates automatically or tap Refresh Status."
+      : "Your top-up or digital item is actively being processed now.";
   }
   if (order.status === "Delivered") {
-    return order.voucherCode
-      ? "Instant code delivered — copy your redeem code below."
-      : "Delivered to your account.";
+    if (isOrderSdkRedeem(order)) {
+      return "Your SDK Activation Code is ready! Reveal your digital item below and open the redemption portal.";
+    }
+    return getOrderDigitalCode(order)
+      ? "Your digital code is delivered! Tap Show my items below to reveal and copy it."
+      : "Delivered directly to your verified account.";
   }
   if (order.status === "Refunded") {
     return `Order cancelled — ${formatEtb(order.priceEtb)} was returned to your BirrDrop wallet.`;
@@ -161,8 +179,85 @@ function getTrackingCaption(order) {
   return "";
 }
 
+function getOrderDigitalCode(order) {
+  return String(
+    order?.sdkCode ||
+      order?.voucherCode ||
+      order?.cheaptools?.deliveredCode ||
+      ""
+  ).trim();
+}
+
+function isOrderSdkRedeem(order) {
+  if (!order) return false;
+  if (order.redemptionRequired || order.sdkCode) return true;
+  const hay = `${order.productId || ""} ${order.productName || ""} ${order.packageLabel || ""}`.toLowerCase();
+  return (
+    hay.includes("gemini-pro-3m") ||
+    hay.includes("gemini pro") ||
+    /\b(sdk|cdk)\b/i.test(hay)
+  );
+}
+
+function getHowToUseBullets(order, isSdk) {
+  if (isSdk) {
+    return [
+      `Plan included: ${order.packageLabel || order.productName} (1 verified digital activation).`,
+      "Tap the Copy button above to copy your unique SDK Activation Code.",
+      "Tap Open redemption portal ↗ — your SDK code will pre-fill automatically.",
+      "Enter your Google Email, Password, and 2FA Authenticator Key (or 2 Backup Codes) on the portal and submit.",
+      "Track live activation progress on /redeem. All submitted credentials are permanently deleted once activation finishes."
+    ];
+  }
+  if (order.deliveryType === "UID Top-Up" || order.fazercards) {
+    return [
+      `Top-up package: ${order.packageLabel || order.productName}.`,
+      order.targetAccount
+        ? `Credited to Player ID: ${order.targetAccount}${order.verifiedNickname ? ` (${order.verifiedNickname})` : ""}.`
+        : "Credited directly to your verified game account.",
+      "Restart your game client if the new balance doesn't appear immediately.",
+      "Keep your Order ID handy if you ever need BirrDrop Telegram support."
+    ];
+  }
+  return [
+    `Item included: ${order.packageLabel || order.productName}.`,
+    "Tap Copy above to copy your private digital key or credentials safely.",
+    "Open the official store/app redeem screen and paste your code exactly as shown.",
+    "Never share your digital code with anyone else — codes are single-use."
+  ];
+}
+
+function OrderThumb({ order, matchedProduct }) {
+  const [failed, setFailed] = useState(false);
+  const brand = useMemo(
+    () =>
+      brandFor(
+        matchedProduct || {
+          id: order.productId || "",
+          name: order.productName || "",
+          category: order.category || ""
+        }
+      ),
+    [matchedProduct, order.productId, order.productName, order.category]
+  );
+  const src = brand.squareImage || brand.image;
+  return (
+    <div className="od-thumb" style={{ "--brand-bg": brand.bg }}>
+      {src && !failed ? (
+        <img src={src} alt={order.productName} onError={() => setFailed(true)} />
+      ) : (
+        <span className="od-thumb-mark" style={{ background: brand.bg, color: brand.fg }}>
+          {brand.mark}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export default function OrderHistory({
   orders,
+  products = [],
+  onViewProduct = null,
   onRefresh,
   refreshing = false,
   lastSyncedAt = null,
@@ -171,9 +266,19 @@ export default function OrderHistory({
   onRefreshSupplierOrder = null,
   refreshingSupplierOrderId = null
 }) {
+  const [selectedOrderId, setSelectedOrderId] = useState(null);
+  const [revealedIds, setRevealedIds] = useState(() => new Set());
   const [copiedKey, setCopiedKey] = useState(null);
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
+
+  const productById = useMemo(() => {
+    const map = new Map();
+    for (const p of products) {
+      if (p?.id) map.set(p.id, p);
+    }
+    return map;
+  }, [products]);
 
   const copyValue = async (key, text) => {
     if (!text) return;
@@ -184,6 +289,15 @@ export default function OrderHistory({
         setCopiedKey((prev) => (prev === key ? null : prev));
       }, 1800);
     }
+  };
+
+  const toggleReveal = (orderId) => {
+    setRevealedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(orderId)) next.delete(orderId);
+      else next.add(orderId);
+      return next;
+    });
   };
 
   const counts = useMemo(
@@ -204,14 +318,444 @@ export default function OrderHistory({
       if (filter === "refunded" && o.status !== "Refunded") return false;
       if (!q) return true;
       return (
-        o.id.toLowerCase().includes(q) ||
-        o.productName.toLowerCase().includes(q) ||
-        o.packageLabel.toLowerCase().includes(q) ||
+        String(o.id || "").toLowerCase().includes(q) ||
+        String(o.productName || "").toLowerCase().includes(q) ||
+        String(o.packageLabel || "").toLowerCase().includes(q) ||
         String(o.targetAccount || "").toLowerCase().includes(q)
       );
     });
   }, [orders, filter, query]);
 
+  const activeOrder = useMemo(
+    () => (selectedOrderId ? orders.find((o) => o.id === selectedOrderId) || null : null),
+    [orders, selectedOrderId]
+  );
+
+  // =========================================================================
+  // YeneShop-Style Structured Order Details View
+  // =========================================================================
+  if (activeOrder) {
+    const meta = STATUS_META[activeOrder.status] || { label: activeOrder.status, tone: "wait" };
+    const tracker = getYeneSteps(activeOrder);
+    const caption = getTrackingCaption(activeOrder);
+    const digitalCode = getOrderDigitalCode(activeOrder);
+    const isSdk = isOrderSdkRedeem(activeOrder);
+    const isRevealed = revealedIds.has(activeOrder.id);
+    const matchedProduct = productById.get(activeOrder.productId) || null;
+    const redeemHref = digitalCode
+      ? `/redeem?code=${encodeURIComponent(digitalCode)}`
+      : "/redeem";
+    const howToBullets = getHowToUseBullets(activeOrder, isSdk);
+    const supportText = encodeURIComponent(
+      `Hi BirrDrop Support, I need help with order ${activeOrder.id} (${activeOrder.productName}).`
+    );
+    const supportHref = `https://t.me/BirrDropBot?start=help_${encodeURIComponent(activeOrder.id)}`;
+    const copiedCode = copiedKey === `code:${activeOrder.id}`;
+    const copiedId = copiedKey === `id:${activeOrder.id}`;
+
+    return (
+      <div className="od-wrap" data-testid="order-details-view">
+        <div className="od-nav">
+          <button
+            type="button"
+            className="od-back-btn"
+            onClick={() => setSelectedOrderId(null)}
+            data-testid="order-details-back"
+          >
+            <ArrowLeft size={15} strokeWidth={2.4} aria-hidden="true" />
+            <span>All orders</span>
+          </button>
+
+          {onRefresh && (
+            <button
+              type="button"
+              className="btn-small track-refresh"
+              disabled={refreshing}
+              onClick={onRefresh}
+            >
+              <RefreshCw size={13} className={refreshing ? "spin" : ""} />
+              <span>{refreshing ? "Syncing" : "Refresh"}</span>
+            </button>
+          )}
+        </div>
+
+        {/* 1. Status Tracker Header Card */}
+        <section className="od-card od-status-card" data-testid="od-status-tracker">
+          <div className="od-status-top">
+            <div>
+              <span className="od-kicker">Order status</span>
+              <h2 className="od-status-heading">{meta.label}</h2>
+            </div>
+            <span className={`tag ${meta.tone} od-status-pill`} data-testid="od-status-pill">
+              {meta.label}
+            </span>
+          </div>
+
+          <div className="od-progress-wrap" aria-label="Order progress">
+            <div className="od-progress-rail">
+              <div
+                className={`od-progress-fill ${tracker.isRefunded ? "bad" : ""}`}
+                style={{ width: `${tracker.progressPct}%` }}
+              />
+            </div>
+            <ol className="od-steps">
+              {tracker.steps.map((step) => (
+                <li key={step.key} className={`od-step ${step.state}`}>
+                  <span className="od-step-dot" aria-hidden="true">
+                    {step.state === "done" ? (
+                      <Check size={11} strokeWidth={2.8} />
+                    ) : step.state === "bad" ? (
+                      <X size={11} strokeWidth={2.8} />
+                    ) : (
+                      <Clock size={11} strokeWidth={2.4} />
+                    )}
+                  </span>
+                  <span className="od-step-label">{step.label}</span>
+                  <span className="od-step-time">{step.time || "—"}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+
+          {caption && <p className="od-caption">{caption}</p>}
+
+          {activeOrder.note && !(activeOrder.gemini && activeOrder.gemini.status === "failed") && (
+            <p className="order-note od-admin-note">
+              <strong>Update:</strong> {activeOrder.note}
+            </p>
+          )}
+
+          {/* Legacy / Direct Gemini Live Queue Status */}
+          {activeOrder.gemini && (
+            <div className="gemini-live-box" data-testid={`gemini-order-${activeOrder.id}`}>
+              <div className="gemini-live-head">
+                <span className="gemini-live-title">
+                  <Sparkles size={13} aria-hidden="true" />
+                  <span>
+                    {activeOrder.gemini.simulated
+                      ? "Gemini Queue (Simulation)"
+                      : "Gemini Automated Queue"}
+                  </span>
+                </span>
+                <span
+                  className={`tag ${
+                    (GEMINI_STATUS_LABELS[activeOrder.gemini.status] || { tone: "wait" }).tone
+                  }`}
+                >
+                  {(GEMINI_STATUS_LABELS[activeOrder.gemini.status] || { label: activeOrder.gemini.status }).label}
+                </span>
+              </div>
+
+              {(activeOrder.gemini.queue_position != null || formatEta(activeOrder.gemini)) && (
+                <div className="gemini-live-metrics">
+                  {activeOrder.gemini.queue_position != null && (
+                    <div className="gemini-metric">
+                      <span>Queue position</span>
+                      <strong>
+                        #{activeOrder.gemini.queue_position}
+                        {activeOrder.gemini.queue_total ? ` of ${activeOrder.gemini.queue_total}` : ""}
+                      </strong>
+                    </div>
+                  )}
+                  {formatEta(activeOrder.gemini) && (
+                    <div className="gemini-metric">
+                      <span>Estimated wait</span>
+                      <strong>{formatEta(activeOrder.gemini)}</strong>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeOrder.gemini.status === "failed" && activeOrder.gemini.error_message && (
+                <div className="gemini-err-banner" role="alert">
+                  <AlertTriangle size={14} aria-hidden="true" />
+                  <span>{activeOrder.gemini.error_message}</span>
+                </div>
+              )}
+
+              {activeOrder.gemini.status === "pending" && onCancelGeminiOrder && (
+                <div className="gemini-cancel-row">
+                  <button
+                    type="button"
+                    className="gemini-cancel-btn"
+                    disabled={cancellingOrderId === activeOrder.id}
+                    onClick={() => onCancelGeminiOrder(activeOrder.id)}
+                  >
+                    {cancellingOrderId === activeOrder.id ? (
+                      <>
+                        <Loader2 size={13} className="spin" aria-hidden="true" />
+                        <span>Cancelling…</span>
+                      </>
+                    ) : (
+                      <span>Cancel Order</span>
+                    )}
+                  </button>
+                  <small>Full ETB refund while status is pending</small>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* CheapTools pending refresh */}
+          {activeOrder.cheaptools?.orderId &&
+            activeOrder.status === "Processing" &&
+            onRefreshSupplierOrder && (
+              <div className="gemini-live-box" data-testid={`cheaptools-pending-${activeOrder.id}`}>
+                <div className="gemini-live-head">
+                  <span className="gemini-live-title">
+                    <Clock size={13} aria-hidden="true" />
+                    <span>Automated Delivery · {activeOrder.cheaptools.orderId}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-small"
+                    disabled={refreshingSupplierOrderId === activeOrder.id}
+                    onClick={() => onRefreshSupplierOrder(activeOrder)}
+                    data-testid="cheaptools-refresh-btn"
+                  >
+                    <RefreshCw
+                      size={12}
+                      className={refreshingSupplierOrderId === activeOrder.id ? "spin" : ""}
+                    />
+                    <span>
+                      {refreshingSupplierOrderId === activeOrder.id ? "Checking…" : "Refresh Status"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+        </section>
+
+        {/* 2. Product Summary Card */}
+        <section className="od-card od-prod-card" data-testid="od-product-summary">
+          <div className="od-prod-row">
+            <OrderThumb order={activeOrder} matchedProduct={matchedProduct} />
+            <div className="od-prod-info">
+              <div className="od-prod-badges">
+                <span className="od-seller-badge">
+                  <ShieldCheck size={12} strokeWidth={2.4} aria-hidden="true" />
+                  Sold by BirrDrop
+                </span>
+                <span className="od-qty-pill">Qty: 1</span>
+              </div>
+              <h3 className="od-prod-title">{activeOrder.productName}</h3>
+              <p className="od-prod-sub">{activeOrder.packageLabel}</p>
+              {activeOrder.targetAccount &&
+                activeOrder.targetAccount !== "Instant Code" &&
+                activeOrder.targetAccount !== "Redeem via /redeem" && (
+                  <p className="od-prod-target">
+                    Account: <strong>{activeOrder.targetAccount}</strong>
+                    {activeOrder.verifiedNickname ? ` (${activeOrder.verifiedNickname})` : ""}
+                  </p>
+                )}
+            </div>
+          </div>
+
+          <div className="od-prod-actions">
+            <button
+              type="button"
+              className="od-action-btn"
+              disabled={!onViewProduct || !matchedProduct}
+              onClick={() =>
+                matchedProduct && onViewProduct?.(matchedProduct, activeOrder.packageId, false)
+              }
+              data-testid="od-view-product-btn"
+            >
+              <span>View product</span>
+            </button>
+            <button
+              type="button"
+              className="od-action-btn accent"
+              disabled={!onViewProduct || !matchedProduct}
+              onClick={() =>
+                matchedProduct && onViewProduct?.(matchedProduct, activeOrder.packageId, true)
+              }
+              data-testid="od-write-review-btn"
+            >
+              <Star size={13} strokeWidth={2.2} aria-hidden="true" />
+              <span>Write a review</span>
+            </button>
+          </div>
+        </section>
+
+        {/* 3. "Your digital item" Collapsible Privacy Card */}
+        <section className="od-card od-digital-card" data-testid="od-digital-item-card">
+          <div className="od-digital-head">
+            <div>
+              <div className="od-digital-title-row">
+                <h3>Your digital item</h3>
+                <span className="od-item-count">1 Item</span>
+              </div>
+              <p className="od-digital-sub">Keep your codes and download details private.</p>
+            </div>
+            <button
+              type="button"
+              className={`od-reveal-btn ${isRevealed ? "open" : ""}`}
+              onClick={() => toggleReveal(activeOrder.id)}
+              aria-expanded={isRevealed}
+              data-testid="od-toggle-digital-btn"
+            >
+              {isRevealed ? (
+                <>
+                  <EyeOff size={14} aria-hidden="true" />
+                  <span>Hide my items</span>
+                </>
+              ) : (
+                <>
+                  <Eye size={14} aria-hidden="true" />
+                  <span>Show my items</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {!isRevealed ? (
+            <div className="od-masked-preview" data-testid="od-digital-masked">
+              <Lock size={14} aria-hidden="true" />
+              <span>
+                {activeOrder.status === "Delivered"
+                  ? "Hidden for privacy · Tap “Show my items” to reveal your code and activation steps."
+                  : activeOrder.status === "Refunded"
+                  ? "This order was refunded and its digital item is disabled."
+                  : "Locked until admin approval & delivery completes."}
+              </span>
+            </div>
+          ) : (
+            <div className="od-digital-body" data-testid="od-digital-revealed">
+              {activeOrder.status === "Refunded" ? (
+                <p className="note warn">
+                  This order was refunded ({formatEtb(activeOrder.priceEtb)} returned to wallet).
+                </p>
+              ) : activeOrder.status !== "Delivered" && !digitalCode ? (
+                <div className="od-pending-lock">
+                  <Clock size={15} aria-hidden="true" />
+                  <div>
+                    <strong>Awaiting approval &amp; fulfillment</strong>
+                    <p>
+                      Once approved by BirrDrop, your {isSdk ? "SDK Activation Code & redemption link" : "digital code"} will unlock right here automatically.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {digitalCode ? (
+                    <div className="od-code-block">
+                      <span className="od-code-label">
+                        <KeyRound size={12} aria-hidden="true" />
+                        <span>{isSdk ? "SDK Activation Code" : "Digital Key / Code"}</span>
+                      </span>
+                      <div className="od-code-row">
+                        <code data-testid="od-revealed-code">{digitalCode}</code>
+                        <button
+                          type="button"
+                          className="btn-small solid od-copy-btn"
+                          onClick={() => copyValue(`code:${activeOrder.id}`, digitalCode)}
+                          data-testid="od-copy-code-btn"
+                        >
+                          {copiedCode ? <Check size={12} /> : <Copy size={12} />}
+                          <span>{copiedCode ? "Copied" : "Copy"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="note ok">
+                      Delivered directly to{" "}
+                      <strong>
+                        {activeOrder.targetAccount}
+                        {activeOrder.verifiedNickname ? ` (${activeOrder.verifiedNickname})` : ""}
+                      </strong>
+                      . No manual code needed.
+                    </p>
+                  )}
+
+                  {isSdk && (
+                    <a
+                      href={redeemHref}
+                      className="od-redeem-cta"
+                      data-testid="od-open-redeem-portal"
+                    >
+                      <span>Open redemption portal</span>
+                      <ArrowUpRight size={16} strokeWidth={2.4} aria-hidden="true" />
+                    </a>
+                  )}
+
+                  {activeOrder.redemption?.status && (
+                    <div className="od-redeem-status-chip">
+                      <span>Redemption status:</span>
+                      <strong>{activeOrder.redemption.status}</strong>
+                    </div>
+                  )}
+
+                  <div className="od-howto" data-testid="od-how-to-use">
+                    <h4>How to use it</h4>
+                    <ul>
+                      {howToBullets.map((line, idx) => (
+                        <li key={idx}>{line}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* 4. Order Summary Footer Card */}
+        <section className="od-card od-summary-card" data-testid="od-order-summary">
+          <h3 className="od-summary-title">Order summary</h3>
+          <dl className="od-summary-rows">
+            <div>
+              <dt>Order ID</dt>
+              <dd>
+                <button
+                  type="button"
+                  className="order-id-btn"
+                  onClick={() => copyValue(`id:${activeOrder.id}`, activeOrder.id)}
+                  title="Copy Order ID"
+                >
+                  <span>{copiedId ? "Copied" : activeOrder.id}</span>
+                  <Copy size={11} />
+                </button>
+              </dd>
+            </div>
+            <div>
+              <dt>Placed on</dt>
+              <dd>{fullTimestamp(activeOrder.createdAt)}</dd>
+            </div>
+            <div>
+              <dt>Quantity</dt>
+              <dd>1</dd>
+            </div>
+            <div>
+              <dt>Order type</dt>
+              <dd>Digital purchase</dd>
+            </div>
+            <div className="od-summary-total">
+              <dt>Order total</dt>
+              <dd>{formatEtb(activeOrder.priceEtb)}</dd>
+            </div>
+          </dl>
+
+          <a
+            href={supportHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="od-help-link"
+            title={`Get help with order ${activeOrder.id}`}
+            data-testid="od-help-link"
+            aria-label={`Get help with order ${activeOrder.id} (${supportText})`}
+          >
+            <HelpCircle size={15} aria-hidden="true" />
+            <span>Get help with this order →</span>
+          </a>
+        </section>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // Clean Order List View (Tap any order to open YeneShop Order Details)
+  // =========================================================================
   return (
     <div className="orders-wrap">
       <div className="track-bar">
@@ -289,216 +833,54 @@ export default function OrderHistory({
           Try clearing your search or switching the status filter.
         </div>
       ) : (
-        <ul className="orders" aria-label="Order history">
+        <ul className="od-list" aria-label="Order history">
           {visibleOrders.map((order) => {
             const meta = STATUS_META[order.status] || { label: order.status, tone: "wait" };
-            const steps = getTrackingSteps(order);
-            const caption = getTrackingCaption(order);
-            const copiedVoucher = copiedKey === `v:${order.id}`;
-            const copiedId = copiedKey === `id:${order.id}`;
+            const matchedProduct = productById.get(order.productId) || null;
+            const hasDigitalItem = Boolean(getOrderDigitalCode(order)) && order.status === "Delivered";
+            const isSdk = isOrderSdkRedeem(order);
 
             return (
-              <li key={order.id} className={`order ${isOpenStatus(order.status) ? "order-live" : ""}`}>
-                <div className="order-head">
-                  <div>
-                    <h3>{order.productName}</h3>
-                    <p>{order.packageLabel}</p>
+              <li key={order.id}>
+                <button
+                  type="button"
+                  className={`od-list-card ${isOpenStatus(order.status) ? "live" : ""}`}
+                  onClick={() => setSelectedOrderId(order.id)}
+                  data-testid={`order-list-item-${order.id}`}
+                >
+                  <div className="od-list-top">
+                    <span className="od-list-id">{order.id}</span>
+                    <span className={`tag ${meta.tone}`}>{meta.label}</span>
                   </div>
-                  <span className={`tag ${meta.tone}`}>{meta.label}</span>
-                </div>
 
-                <div className="tracker" aria-label={`Tracking steps for ${order.id}`}>
-                  <ol className="track-steps">
-                    {steps.map((step) => (
-                      <li key={step.key} className={`track-step ${step.state}`}>
-                        <span className="track-dot" aria-hidden="true">
-                          {step.state === "done" ? (
-                            <Check size={11} />
-                          ) : step.state === "bad" ? (
-                            <X size={11} />
-                          ) : (
-                            <Clock size={11} />
-                          )}
-                        </span>
-                        <span className="track-label">{step.label}</span>
-                        <span className="track-time">{step.time || "—"}</span>
-                      </li>
-                    ))}
-                  </ol>
-                  {caption && <p className="track-caption">{caption}</p>}
-                </div>
-
-                {order.gemini && (
-                  <div className="gemini-live-box" data-testid={`gemini-order-${order.id}`}>
-                    <div className="gemini-live-head">
-                      <span className="gemini-live-title">
-                        <Sparkles size={13} aria-hidden="true" />
-                        <span>
-                          {order.gemini.simulated
-                            ? "Gemini Queue (Simulation)"
-                            : "Gemini Automated Queue"}
-                        </span>
-                      </span>
-                      <span
-                        className={`tag ${
-                          (GEMINI_STATUS_LABELS[order.gemini.status] || { tone: "wait" }).tone
-                        }`}
-                        data-testid="gemini-order-status"
-                      >
-                        {(GEMINI_STATUS_LABELS[order.gemini.status] || { label: order.gemini.status }).label}
-                      </span>
-                    </div>
-
-                    {(order.gemini.queue_position !== null && order.gemini.queue_position !== undefined) ||
-                    formatEta(order.gemini) ||
-                    order.gemini.task_id ? (
-                      <div className="gemini-live-metrics">
-                        {order.gemini.queue_position !== null &&
-                          order.gemini.queue_position !== undefined && (
-                            <div className="gemini-metric" data-testid="gemini-queue-pos">
-                              <span>Queue position</span>
-                              <strong>
-                                #{order.gemini.queue_position}
-                                {order.gemini.queue_total ? ` of ${order.gemini.queue_total}` : ""}
-                              </strong>
-                            </div>
-                          )}
-                        {formatEta(order.gemini) && (
-                          <div className="gemini-metric" data-testid="gemini-eta">
-                            <span>Estimated wait</span>
-                            <strong>{formatEta(order.gemini)}</strong>
-                          </div>
-                        )}
-                        {order.gemini.task_id && (
-                          <div className="gemini-metric">
-                            <span>Task ID</span>
-                            <strong className="mono-text">{order.gemini.task_id}</strong>
-                          </div>
-                        )}
+                  <div className="od-list-main">
+                    <OrderThumb order={order} matchedProduct={matchedProduct} />
+                    <div className="od-list-info">
+                      <h3>{order.productName}</h3>
+                      <p>{order.packageLabel}</p>
+                      <div className="od-list-meta">
+                        <strong>{formatEtb(order.priceEtb)}</strong>
+                        <span>· {fullTimestamp(order.createdAt)}</span>
                       </div>
-                    ) : null}
-
-                    {order.gemini.status === "failed" && order.gemini.error_message && (
-                      <div className="gemini-err-banner" role="alert">
-                        <AlertTriangle size={14} aria-hidden="true" />
-                        <span>{order.gemini.error_message}</span>
-                      </div>
-                    )}
-
-                    {order.gemini.status === "pending" && onCancelGeminiOrder && (
-                      <div className="gemini-cancel-row">
-                        <button
-                          type="button"
-                          className="gemini-cancel-btn"
-                          disabled={cancellingOrderId === order.id}
-                          onClick={() => onCancelGeminiOrder(order.id)}
-                          data-testid="gemini-cancel-btn"
-                        >
-                          {cancellingOrderId === order.id ? (
-                            <>
-                              <Loader2 size={13} className="spin" aria-hidden="true" />
-                              <span>Cancelling…</span>
-                            </>
-                          ) : (
-                            <span>Cancel Order</span>
-                          )}
-                        </button>
-                        <small>Full ETB refund while status is pending</small>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {order.fazercards && order.status === "Processing" && (
-                  <div className="gemini-live-box" data-testid={`fazercards-live-${order.id}`}>
-                    <div className="gemini-live-head">
-                      <span className="gemini-live-title">
-                        <Clock size={13} aria-hidden="true" />
-                        <span>
-                          Automated Top-Up
-                          {order.fazercards.orderId ? ` · ${order.fazercards.orderId}` : ""}
-                        </span>
-                      </span>
-                      <span className="tag info">Live tracking</span>
                     </div>
+                    <ChevronRight size={18} className="od-list-chev" aria-hidden="true" />
                   </div>
-                )}
 
-                {order.cheaptools?.orderId && order.status === "Processing" && onRefreshSupplierOrder && (
-                  <div className="gemini-live-box" data-testid={`cheaptools-pending-${order.id}`}>
-                    <div className="gemini-live-head">
-                      <span className="gemini-live-title">
-                        <Clock size={13} aria-hidden="true" />
-                        <span>Automated Delivery · {order.cheaptools.orderId}</span>
-                      </span>
-                      <button
-                        type="button"
-                        className="btn-small"
-                        disabled={refreshingSupplierOrderId === order.id}
-                        onClick={() => onRefreshSupplierOrder(order)}
-                        data-testid="cheaptools-refresh-btn"
-                      >
-                        <RefreshCw
-                          size={12}
-                          className={refreshingSupplierOrderId === order.id ? "spin" : ""}
-                        />
-                        <span>
-                          {refreshingSupplierOrderId === order.id ? "Checking…" : "Refresh Status"}
-                        </span>
-                      </button>
-                    </div>
+                  <div className="od-list-foot">
+                    <span className="od-list-hint">
+                      {hasDigitalItem
+                        ? isSdk
+                          ? "SDK Code ready · Open to redeem"
+                          : "Digital code ready · Tap to reveal"
+                        : order.status === "pending_approval"
+                        ? "Awaiting admin approval"
+                        : order.status === "Refunded"
+                        ? "Refunded to wallet"
+                        : "Tap for live tracking & order details"}
+                    </span>
+                    <span className="od-list-cta">Details</span>
                   </div>
-                )}
-
-                {order.voucherCode && (
-                  <div className="voucher">
-                    <code>{order.voucherCode}</code>
-                    <button
-                      type="button"
-                      className="btn-small"
-                      onClick={() => copyValue(`v:${order.id}`, order.voucherCode)}
-                    >
-                      {copiedVoucher ? "Copied" : "Copy"}
-                    </button>
-                  </div>
-                )}
-
-                {order.note && !(order.gemini && order.gemini.status === "failed") && (
-                  <p className="order-note">
-                    <strong>{order.gemini ? "Status update:" : "Admin update:"}</strong> {order.note}
-                  </p>
-                )}
-
-                <dl className="order-rows">
-                  <div>
-                    <dt>For</dt>
-                    <dd>
-                      {order.targetAccount}
-                      {order.verifiedNickname ? ` (${order.verifiedNickname})` : ""}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Method</dt>
-                    <dd>{order.deliveryType || "Digital Delivery"}</dd>
-                  </div>
-                  <div>
-                    <dt>Paid</dt>
-                    <dd>{formatEtb(order.priceEtb)}</dd>
-                  </div>
-                </dl>
-
-                <div className="order-foot">
-                  <button
-                    type="button"
-                    className="order-id-btn"
-                    onClick={() => copyValue(`id:${order.id}`, order.id)}
-                    title="Copy Order ID"
-                  >
-                    <span>{copiedId ? "Copied ID" : order.id}</span>
-                    <Copy size={11} />
-                  </button>
-                  <span>{new Date(order.createdAt).toLocaleString()}</span>
-                </div>
+                </button>
               </li>
             );
           })}

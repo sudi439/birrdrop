@@ -497,6 +497,18 @@ export function interpretCheapToolsResponse(apiRes) {
     (Boolean(deliveredCode) ||
       ["fulfilled", "completed", "delivered", "success"].includes(rawStatus));
 
+  const rawResponse = {
+    httpStatus: apiRes.status || 200,
+    success: raw.success ?? apiRes.ok,
+    mode: payload.mode || (isSandboxOrder ? "sandbox" : "live"),
+    status: rawStatus || null,
+    orderId,
+    costUsd,
+    message: raw.message || payload.message || null,
+    error: raw.error || payload.error || null,
+    receivedAt: new Date().toISOString()
+  };
+
   if (isFulfilled) {
     return {
       outcome: "delivered",
@@ -506,6 +518,7 @@ export function interpretCheapToolsResponse(apiRes) {
       deliveries,
       costUsd,
       sandbox: isSandboxOrder,
+      rawResponse,
       error: null,
       message: null,
       httpStatus: apiRes.status || 200
@@ -521,6 +534,7 @@ export function interpretCheapToolsResponse(apiRes) {
       deliveries: [],
       costUsd,
       sandbox: isSandboxOrder,
+      rawResponse,
       error: null,
       message: null,
       httpStatus: apiRes.status || 200
@@ -540,6 +554,7 @@ export function interpretCheapToolsResponse(apiRes) {
     deliveries: [],
     costUsd,
     sandbox: isSandboxOrder,
+    rawResponse,
     error: normalizedCode,
     message: rawMsg || `CheapTools returned ${normalizedCode} (HTTP ${apiRes.status || 502}).`,
     httpStatus: apiRes.status || 502
@@ -585,6 +600,7 @@ export function applyCheapToolsResultToOrder(
     error: interpreted.error || null,
     message: interpreted.message || null,
     httpStatus: interpreted.httpStatus || null,
+    rawResponse: interpreted.rawResponse || order.cheaptools?.rawResponse || null,
     dispatchedAt: order.cheaptools?.dispatchedAt || nowIso,
     updatedAt: nowIso
   };
@@ -594,6 +610,13 @@ export function applyCheapToolsResultToOrder(
     order.fulfilledAt = order.fulfilledAt || nowIso;
     if (interpreted.deliveredCode) {
       order.voucherCode = interpreted.deliveredCode;
+      if (
+        order.redemptionRequired ||
+        /\b(cdk|sdk|gemini\s*(?:ai\s*)?pro|google\s+ai\s+pro)\b/i.test(order.productName || "")
+      ) {
+        order.sdkCode = interpreted.deliveredCode;
+        order.redemptionRequired = true;
+      }
     }
     order.note = interpreted.sandbox
       ? "Delivered automatically via CheapTools (Sandbox)."
@@ -1329,6 +1352,7 @@ function buildSentCheapToolsOrdersList(db) {
         deliveredCode: o.voucherCode || o.cheaptools?.deliveredCode || null,
         error: o.cheaptools?.error || null,
         message: o.cheaptools?.message || null,
+        rawResponse: o.cheaptools?.rawResponse || null,
         sandbox: Boolean(o.cheaptools?.sandbox || String(o.cheaptoolsOrderId || o.cheaptools?.orderId || "").startsWith("SBX-")),
         dispatchedAt: o.cheaptools?.dispatchedAt || o.approvedAt || o.createdAt,
         createdAt: o.createdAt,
