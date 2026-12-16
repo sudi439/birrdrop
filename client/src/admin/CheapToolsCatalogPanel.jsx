@@ -8,16 +8,32 @@ import {
   Edit3,
   Package,
   RefreshCw,
+  RotateCcw,
+  Save,
   Search,
   ShieldCheck,
+  Sliders,
+  Trash2,
   Wallet
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
 
-function suggestEtbPrice(usdPrice) {
-  const n = Number(usdPrice);
-  if (!Number.isFinite(n) || n <= 0) return 250;
-  return Math.max(1, Math.ceil(n * 200 * 1.25));
+function computeRetailEtb(usdPrice, rate, markupMode, markupValue) {
+  const usd = Number(usdPrice);
+  const r = Number(rate);
+  const m = Number(markupValue);
+  if (!Number.isFinite(usd) || usd <= 0 || !Number.isFinite(r) || r <= 0) return 250;
+  const baseEtb = usd * r;
+  const safeM = Number.isFinite(m) && m >= 0 ? m : 0;
+  if (markupMode === "flat") {
+    return Math.max(1, Math.ceil(baseEtb + safeM));
+  }
+  return Math.max(1, Math.ceil(baseEtb * (1 + safeM / 100)));
+}
+
+function normalizeCategoryLabel(raw) {
+  const s = String(raw || "").trim();
+  return s || "General";
 }
 
 export default function CheapToolsCatalogPanel({
@@ -29,11 +45,27 @@ export default function CheapToolsCatalogPanel({
   onUnauthorized
 }) {
   const [catalog, setCatalog] = useState(null);
+  const [balanceInfo, setBalanceInfo] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [importingAll, setImportingAll] = useState(false);
+  const [refreshingBalance, setRefreshingBalance] = useState(false);
+  const [syncingStock, setSyncingStock] = useState(false);
+  const [importingBusy, setImportingBusy] = useState(false);
+  const [removingBusy, setRemovingBusy] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
   const [error, setError] = useState("");
+
+  // Search, stock filter chips & category tabs
   const [query, setQuery] = useState("");
-  const [onlyInStock, setOnlyInStock] = useState(false);
+  const [stockFilter, setStockFilter] = useState("all"); // all | in_stock | out_of_stock | not_imported | imported
+  const [activeCategory, setActiveCategory] = useState("All");
+
+  // ETB Markup & per-item override controls
+  const [exchangeRateEtb, setExchangeRateEtb] = useState("200");
+  const [markupMode, setMarkupMode] = useState("percent"); // percent | flat
+  const [markupValue, setMarkupValue] = useState("25");
+  const [priceOverrides, setPriceOverrides] = useState({}); // { [variant_id]: "650" }
+
+  // Bulk selection
   const [selectedVariantIds, setSelectedVariantIds] = useState(() => new Set());
   const [copiedWebhook, setCopiedWebhook] = useState(false);
 
@@ -42,12 +74,49 @@ export default function CheapToolsCatalogPanel({
     return `${window.location.origin}/api/webhooks/cheaptools`;
   }, []);
 
+  const refreshBalance = useCallback(
+    async ({ silent = false } = {}) => {
+      setRefreshingBalance(true);
+      try {
+        const res = await adminApi.cheaptoolsBalance();
+        setBalanceInfo(res);
+        if (res?.pricingConfig) {
+          setExchangeRateEtb(String(res.pricingConfig.exchangeRateEtb ?? 200));
+          setMarkupMode(res.pricingConfig.markupMode === "flat" ? "flat" : "percent");
+          setMarkupValue(String(res.pricingConfig.markupValue ?? 25));
+        }
+        if (!silent) {
+          onFlash?.(
+            `CheapTools balance refreshed: $${Number(res.wallet_balance_usd || 0).toFixed(2)} ${
+              res.currency || "USD"
+            }`
+          );
+        }
+      } catch (err) {
+        if (err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        // When API key is unset (503), keep graceful null balance without scaring the admin
+        if (err.status !== 503 && !silent) {
+          onFlash?.(err.message || "Could not refresh CheapTools balance.", true);
+        }
+      } finally {
+        setRefreshingBalance(false);
+      }
+    },
+    [onFlash, onUnauthorized]
+  );
+
   const loadCatalog = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const res = await adminApi.cheaptoolsCatalog();
-      setCatalog(res);
+      const [catRes] = await Promise.all([
+        adminApi.cheaptoolsCatalog(),
+        refreshBalance({ silent: true })
+      ]);
+      setCatalog(catRes);
     } catch (err) {
       if (err.status === 401) {
         onUnauthorized?.();
@@ -58,7 +127,7 @@ export default function CheapToolsCatalogPanel({
     } finally {
       setLoading(false);
     }
-  }, [onFlash, onUnauthorized]);
+  }, [onFlash, onUnauthorized, refreshBalance]);
 
   useEffect(() => {
     loadCatalog();
@@ -77,27 +146,114 @@ export default function CheapToolsCatalogPanel({
 
   const items = catalog?.products || [];
 
+  const categories = useMemo(() => {
+    const counts = new Map();
+    for (const item of items) {
+      const cat = normalizeCategoryLabel(item.category);
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    return [
+      { key: "All", label: "All Categories", count: items.length },
+      ...[...counts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([key, count]) => ({ key, label: key, count }))
+    ];
+  }, [items]);
+
+  const stats = useMemo(() => {
+    let inStock = 0;
+    let outOfStock = 0;
+    let imported = 0;
+    let notImported = 0;
+    for (const item of items) {
+      const isIn = item.in_stock === true && Number(item.available_count || 0) > 0;
+      if (isIn) inStock++;
+      else outOfStock++;
+      if (linkedByVariantId.has(item.variant_id)) imported++;
+      else notImported++;
+    }
+    return {
+      total: items.length,
+      inStock,
+      outOfStock,
+      imported,
+      notImported
+    };
+  }, [items, linkedByVariantId]);
+
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     return items.filter((item) => {
-      if (onlyInStock && (!item.in_stock || item.available_count <= 0)) return false;
+      const isIn = item.in_stock === true && Number(item.available_count || 0) > 0;
+      const isImported = linkedByVariantId.has(item.variant_id);
+
+      if (stockFilter === "in_stock" && !isIn) return false;
+      if (stockFilter === "out_of_stock" && isIn) return false;
+      if (stockFilter === "imported" && !isImported) return false;
+      if (stockFilter === "not_imported" && isImported) return false;
+
+      if (activeCategory !== "All" && normalizeCategoryLabel(item.category) !== activeCategory) {
+        return false;
+      }
+
       if (!q) return true;
+      const vidStr = String(item.variant_id);
       return (
-        String(item.variant_id).includes(q) ||
-        String(item.productId).includes(q) ||
+        vidStr.includes(q) ||
+        `v#${vidStr}`.includes(q) ||
+        String(item.productId || "").includes(q) ||
+        String(item.slug || "").toLowerCase().includes(q) ||
         String(item.title || "").toLowerCase().includes(q) ||
-        String(item.category || "").toLowerCase().includes(q)
+        String(item.productName || "").toLowerCase().includes(q) ||
+        String(item.variantName || "").toLowerCase().includes(q) ||
+        normalizeCategoryLabel(item.category).toLowerCase().includes(q)
       );
     });
-  }, [items, query, onlyInStock]);
+  }, [items, query, stockFilter, activeCategory, linkedByVariantId]);
 
-  const stats = useMemo(() => {
-    const inStock = items.filter((i) => i.in_stock && i.available_count > 0).length;
-    const outOfStock = items.length - inStock;
-    const linked = items.filter((i) => linkedByVariantId.has(i.variant_id)).length;
-    const unlinkedTotal = items.filter((i) => !linkedByVariantId.has(i.variant_id)).length;
-    return { total: items.length, inStock, outOfStock, linked, unlinkedTotal };
-  }, [items, linkedByVariantId]);
+  const numericRate = Number(exchangeRateEtb) > 0 ? Number(exchangeRateEtb) : 200;
+  const numericMarkup = Number(markupValue) >= 0 && Number.isFinite(Number(markupValue)) ? Number(markupValue) : 0;
+
+  const getRowPricing = useCallback(
+    (item) => {
+      const usd = Number(item.price_usd || 0);
+      const baseCostEtb = Math.round(usd * numericRate);
+      const calcEtb = computeRetailEtb(usd, numericRate, markupMode, numericMarkup);
+      const rawOverride = priceOverrides[String(item.variant_id)];
+      const hasOverride = rawOverride !== undefined && String(rawOverride).trim() !== "";
+      const overrideNum = Number(rawOverride);
+      const retailEtb = hasOverride && Number.isFinite(overrideNum) && overrideNum > 0
+        ? Math.round(overrideNum)
+        : calcEtb;
+      const netProfitEtb = retailEtb - baseCostEtb;
+      return { usd, baseCostEtb, calcEtb, retailEtb, netProfitEtb, hasOverride };
+    },
+    [numericRate, markupMode, numericMarkup, priceOverrides]
+  );
+
+  // Bulk selection helpers
+  const inStockFiltered = useMemo(
+    () => filteredItems.filter((i) => i.in_stock && Number(i.available_count || 0) > 0),
+    [filteredItems]
+  );
+
+  const allInStockSelected =
+    inStockFiltered.length > 0 &&
+    inStockFiltered.every((i) => selectedVariantIds.has(i.variant_id));
+
+  const allIncludingOosSelected =
+    filteredItems.length > 0 &&
+    filteredItems.every((i) => selectedVariantIds.has(i.variant_id));
+
+  const selectedStats = useMemo(() => {
+    let importedCount = 0;
+    let unlinkedCount = 0;
+    for (const vid of selectedVariantIds) {
+      if (linkedByVariantId.has(vid)) importedCount++;
+      else unlinkedCount++;
+    }
+    return { total: selectedVariantIds.size, importedCount, unlinkedCount };
+  }, [selectedVariantIds, linkedByVariantId]);
 
   const toggleVariantSelection = (variantId) => {
     setSelectedVariantIds((prev) => {
@@ -108,13 +264,22 @@ export default function CheapToolsCatalogPanel({
     });
   };
 
-  const allFilteredSelected =
-    filteredItems.length > 0 && filteredItems.every((item) => selectedVariantIds.has(item.variant_id));
-
-  const toggleSelectAllFiltered = () => {
+  const handleToggleSelectAllInStock = () => {
     setSelectedVariantIds((prev) => {
       const next = new Set(prev);
-      if (allFilteredSelected) {
+      if (allInStockSelected) {
+        for (const item of inStockFiltered) next.delete(item.variant_id);
+      } else {
+        for (const item of inStockFiltered) next.add(item.variant_id);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSelectAllIncludingOos = () => {
+    setSelectedVariantIds((prev) => {
+      const next = new Set(prev);
+      if (allIncludingOosSelected) {
         for (const item of filteredItems) next.delete(item.variant_id);
       } else {
         for (const item of filteredItems) next.add(item.variant_id);
@@ -123,48 +288,152 @@ export default function CheapToolsCatalogPanel({
     });
   };
 
-  const handleImportSelected = async () => {
+  const buildOverridesPayload = (variantIdList = null) => {
+    const out = {};
+    const allow = variantIdList ? new Set(variantIdList.map(Number)) : null;
+    for (const [k, v] of Object.entries(priceOverrides)) {
+      const vid = Number(k);
+      const num = Math.round(Number(v));
+      if (!Number.isFinite(vid) || !Number.isFinite(num) || num <= 0) continue;
+      if (allow && !allow.has(vid)) continue;
+      out[String(vid)] = num;
+    }
+    return out;
+  };
+
+  const handleSavePricingDefaults = async () => {
+    setSavingConfig(true);
+    try {
+      const res = await adminApi.cheaptoolsSaveConfig({
+        exchangeRateEtb: numericRate,
+        markupMode,
+        markupValue: numericMarkup
+      });
+      if (res.pricingConfig) {
+        setExchangeRateEtb(String(res.pricingConfig.exchangeRateEtb));
+        setMarkupMode(res.pricingConfig.markupMode);
+        setMarkupValue(String(res.pricingConfig.markupValue));
+      }
+      onFlash?.(
+        `Saved CheapTools pricing defaults (${numericRate} ETB/USD · ${
+          markupMode === "flat" ? `+${numericMarkup} ETB` : `+${numericMarkup}%`
+        }).`
+      );
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Could not save pricing defaults.", true);
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleSyncStockAndWholesale = async () => {
+    setSyncingStock(true);
+    try {
+      const res = await adminApi.cheaptoolsSync({ recalculatePrices: false });
+      onFlash?.(
+        `Synced ${res.syncedCount}/${res.totalImported} imported items (` +
+          `${res.backInStockCount} back in stock, ${res.newlyOutOfStockCount} out of stock, ` +
+          `${res.wholesaleUpdatedCount} wholesale costs updated). Custom art & descriptions preserved.`
+      );
+      await onBulkImported?.();
+      await loadCatalog();
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Stock & wholesale price sync failed.", true);
+    } finally {
+      setSyncingStock(false);
+    }
+  };
+
+  const handleBulkImportSelected = async () => {
     const ids = [...selectedVariantIds];
     if (ids.length === 0) return;
     if (
       !window.confirm(
-        `Import & sync ${ids.length} selected CheapTools ${
+        `Bulk import & sync ${ids.length} selected CheapTools ${
           ids.length === 1 ? "item" : "items"
-        } into BirrDrop with automatic ETB retail pricing?`
+        } using ${numericRate} ETB/USD (${
+          markupMode === "flat" ? `+${numericMarkup} ETB` : `+${numericMarkup}%`
+        }) and any custom row overrides?`
       )
     ) {
       return;
     }
-    setImportingAll(true);
+    setImportingBusy(true);
     try {
-      const res = await adminApi.cheaptoolsImportAvailable({ variantIds: ids });
+      const res = await adminApi.cheaptoolsImportAvailable({
+        variantIds: ids,
+        rate: numericRate,
+        markupMode,
+        markupValue: numericMarkup,
+        priceOverrides: buildOverridesPayload(ids),
+        includeOutOfStock: true
+      });
       onFlash?.(
-        `Imported ${res.importedCount} selected items (${res.updatedExisting} updated, ${res.skippedCount} already linked).`
+        `Bulk imported ${res.importedCount} items (${res.importedOutOfStockCount || 0} Out of Stock), ${res.updatedExisting} updated.`
       );
       setSelectedVariantIds(new Set());
       await onBulkImported?.();
       await loadCatalog();
     } catch (err) {
       if (err.status === 401) onUnauthorized?.();
-      else onFlash?.(err.message || "Selected import failed.", true);
+      else onFlash?.(err.message || "Bulk import failed.", true);
     } finally {
-      setImportingAll(false);
+      setImportingBusy(false);
     }
   };
 
-  const handleImportAllAvailable = async () => {
+  const handleRemoveSelectedFromStorefront = async () => {
+    const importedIds = [...selectedVariantIds].filter((vid) => linkedByVariantId.has(vid));
+    if (importedIds.length === 0) {
+      onFlash?.("None of the selected items are currently imported in the storefront.", true);
+      return;
+    }
     if (
       !window.confirm(
-        `Import & sync all ${stats.total} Ethiopia-compatible CheapTools subscriptions (${stats.inStock} in stock + ${stats.outOfStock} labeled Out of Stock) into BirrDrop?\nPrices use your saved ETB/USD rate & profit margin and can be edited anytime.`
+        `Remove ${importedIds.length} selected CheapTools ${
+          importedIds.length === 1 ? "item" : "items"
+        } from your BirrDrop storefront? (You can re-import anytime.)`
       )
     ) {
       return;
     }
-    setImportingAll(true);
+    setRemovingBusy(true);
     try {
-      const res = await adminApi.cheaptoolsImportAvailable({ includeOutOfStock: true });
+      const res = await adminApi.cheaptoolsRemoveSelected(importedIds);
+      onFlash?.(`Removed ${res.removedCount} CheapTools items from storefront.`);
+      setSelectedVariantIds(new Set());
+      await onBulkImported?.();
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Could not remove selected items.", true);
+    } finally {
+      setRemovingBusy(false);
+    }
+  };
+
+  const handleImportAll = async () => {
+    if (
+      !window.confirm(
+        `Import & sync all ${stats.total} Ethiopia-compatible CheapTools items (${stats.inStock} in stock + ${stats.outOfStock} labeled Out of Stock) at ${numericRate} ETB/USD (${
+          markupMode === "flat" ? `+${numericMarkup} ETB` : `+${numericMarkup}%`
+        })?`
+      )
+    ) {
+      return;
+    }
+    setImportingBusy(true);
+    try {
+      const res = await adminApi.cheaptoolsImportAvailable({
+        rate: numericRate,
+        markupMode,
+        markupValue: numericMarkup,
+        priceOverrides: buildOverridesPayload(),
+        includeOutOfStock: true
+      });
       onFlash?.(
-        `CheapTools synced: ${res.importedCount} imported (${res.importedOutOfStockCount || 0} Out of Stock), ${res.updatedExisting} updated (${res.skippedCount} already linked).`
+        `CheapTools synced: ${res.importedCount} imported (${res.importedOutOfStockCount || 0} Out of Stock), ${res.updatedExisting} updated.`
       );
       await onBulkImported?.();
       await loadCatalog();
@@ -172,12 +441,13 @@ export default function CheapToolsCatalogPanel({
       if (err.status === 401) onUnauthorized?.();
       else onFlash?.(err.message || "Bulk import failed.", true);
     } finally {
-      setImportingAll(false);
+      setImportingBusy(false);
     }
   };
 
-  const handleImportClick = (item) => {
-    const suggestedEtb = suggestEtbPrice(item.price_usd);
+  const handleImportSingleClick = (item) => {
+    const pricing = getRowPricing(item);
+    const isInStock = item.in_stock === true && Number(item.available_count || 0) > 0;
     const warrantyLine =
       item.has_warranty && item.warranty_duration_days > 0
         ? `\n• Warranty: ${item.warranty_duration_days} days included`
@@ -192,7 +462,13 @@ export default function CheapToolsCatalogPanel({
       cheaptoolsProductId: item.productId,
       hasWarranty: Boolean(item.has_warranty),
       warrantyDurationDays: item.warranty_duration_days || 0,
-      stock: item.available_count,
+      stock: isInStock ? item.available_count : 0,
+      supplierInStock: isInStock,
+      badge: isInStock
+        ? item.has_warranty && item.warranty_duration_days > 0
+          ? `${item.warranty_duration_days}d Warranty`
+          : "Instant"
+        : "Out of Stock",
       requiresId: false,
       inputType: "none",
       description:
@@ -203,15 +479,15 @@ export default function CheapToolsCatalogPanel({
         {
           id: "",
           label: item.title,
-          priceEtb: suggestedEtb,
+          priceEtb: pricing.retailEtb,
           wholesaleUsd: item.price_usd,
-          tag: "Instant"
+          tag: isInStock ? "Instant" : "Out of Stock"
         }
       ],
       _cheaptoolsMeta: {
         wholesaleUsd: item.price_usd,
         variantId: item.variant_id,
-        suggestedEtb
+        suggestedEtb: pricing.retailEtb
       }
     });
   };
@@ -226,81 +502,96 @@ export default function CheapToolsCatalogPanel({
     }
   };
 
+  const isConfigured = Boolean(catalog?.configured || balanceInfo?.ok);
+  const isSandbox = Boolean(
+    balanceInfo?.ok ? balanceInfo.sandbox : catalog?.sandbox
+  );
+  const liveBalanceUsd = balanceInfo?.ok
+    ? Number(balanceInfo.wallet_balance_usd || 0)
+    : Number(catalog?.wallet_balance_usd || 0);
+  const balanceCurrency = balanceInfo?.currency || catalog?.currency || "USD";
+  const keyName = balanceInfo?.keyName || catalog?.keyName || null;
+  const overrideCount = Object.values(priceOverrides).filter((v) => String(v || "").trim() !== "").length;
+  const anyBusy = loading || syncingStock || importingBusy || removingBusy;
+
   return (
-    <section className="adm-gemini" data-testid="admin-cheaptools-panel">
-      <div className="adm-gemini-head">
-        <div>
-          <h2>
-            <Package size={17} aria-hidden="true" />
-            <span>CheapTools Catalog &amp; Importer</span>
-            {catalog && !catalog.configured ? (
-              <span
-                className="tag wait"
-                style={{ marginLeft: 8, fontSize: 11 }}
-                data-testid="cheaptools-sandbox-fallback-badge"
-              >
+    <section className="adm-gemini ct-panel" data-testid="admin-cheaptools-panel">
+      {/* 1. Connection Status Header & Primary Actions */}
+      <div className="adm-gemini-head ct-head">
+        <div className="ct-head-title">
+          <div className="ct-title-row">
+            <h2>
+              <Package size={18} aria-hidden="true" />
+              <span>CheapTools Reseller Hub</span>
+            </h2>
+            {isConfigured && !isSandbox ? (
+              <span className="ct-conn-pill live" data-testid="cheaptools-conn-status">
+                <span className="ct-dot" aria-hidden="true" />
+                Live API Connected
+              </span>
+            ) : isConfigured && isSandbox ? (
+              <span className="ct-conn-pill sandbox" data-testid="cheaptools-conn-status">
+                <span className="ct-dot" aria-hidden="true" />
+                Sandbox API Connected
+              </span>
+            ) : (
+              <span className="ct-conn-pill sandbox" data-testid="cheaptools-sandbox-fallback-badge">
+                <span className="ct-dot" aria-hidden="true" />
                 Sandbox Catalog Mode (No API Key)
               </span>
-            ) : catalog?.sandbox ? (
-              <span className="tag wait" style={{ marginLeft: 8, fontSize: 11 }}>
-                SANDBOX MODE
-              </span>
-            ) : null}
-          </h2>
+            )}
+          </div>
           <p className="adm-sub">
-            AI &amp; digital subscriptions via{" "}
-            <code>
-              {catalog && !catalog.configured
-                ? "/api/v1/sandbox/products"
-                : "CHEAPTOOLS_API_KEY"}
-            </code>{" "}
-            (server-side only).
+            {keyName ? (
+              <>
+                Key: <strong>{keyName}</strong> ·{" "}
+              </>
+            ) : null}
+            Ethiopia-compatible AI &amp; digital subscriptions (server-side <code>CHEAPTOOLS_API_KEY</code>).
             {Number(catalog?.filteredOutCount || 0) > 0 && (
-              <> · <strong>{catalog.filteredOutCount}</strong> region-locked non-Ethiopia SKUs auto-filtered.</>
+              <>
+                {" "}
+                · <strong>{catalog.filteredOutCount}</strong> region-locked SKU
+                {catalog.filteredOutCount === 1 ? "" : "s"} auto-filtered.
+              </>
             )}
           </p>
         </div>
 
-        <div className="adm-gemini-actions">
+        <div className="adm-gemini-actions ct-head-actions">
+          <button
+            type="button"
+            className="btn-small solid"
+            disabled={anyBusy || stats.imported <= 0}
+            onClick={handleSyncStockAndWholesale}
+            data-testid="cheaptools-sync-stock-btn"
+          >
+            <RefreshCw size={13} className={syncingStock ? "spin" : ""} />
+            <span>{syncingStock ? "Syncing…" : "Sync Stock & Wholesale Prices"}</span>
+          </button>
           <button
             type="button"
             className="btn-small"
-            disabled={loading || importingAll}
+            disabled={anyBusy}
             onClick={loadCatalog}
             data-testid="cheaptools-refresh-btn"
           >
             <RefreshCw size={13} className={loading ? "spin" : ""} />
-            <span>{loading ? "Syncing…" : "Refresh Catalog"}</span>
+            <span>{loading ? "Loading…" : "Refresh Catalog"}</span>
           </button>
-          {selectedVariantIds.size > 0 && (
-            <button
-              type="button"
-              className="btn-small solid"
-              disabled={loading || importingAll}
-              onClick={handleImportSelected}
-              data-testid="cheaptools-import-selected-btn"
-            >
-              <Download size={13} />
-              <span>
-                {importingAll
-                  ? "Importing…"
-                  : `Import Selected (${selectedVariantIds.size})`}
-              </span>
-            </button>
-          )}
           <button
             type="button"
-            className={selectedVariantIds.size > 0 ? "btn-small" : "btn-small solid"}
-            disabled={loading || importingAll || stats.total <= 0}
-            onClick={handleImportAllAvailable}
+            className="btn-small"
+            disabled={anyBusy || stats.total <= 0}
+            onClick={handleImportAll}
             data-testid="cheaptools-import-all-btn"
           >
             <Download size={13} />
             <span>
-              {importingAll
+              {importingBusy
                 ? "Importing…"
-                : stats.unlinkedTotal > 0
-                ? `Import All (${stats.unlinkedTotal})`
+                : stats.notImported > 0
+                ? `Import All (${stats.notImported})`
                 : `Sync All (${stats.total})`}
             </span>
           </button>
@@ -316,51 +607,167 @@ export default function CheapToolsCatalogPanel({
         </div>
       )}
 
-      {catalog?.ok && !catalog?.configured && (
+      {catalog?.ok && !isConfigured && (
         <div className="adm-gemini-alert warn" role="status">
           <AlertTriangle size={16} aria-hidden="true" />
           <div>
-            <strong>Sandbox Catalog Mode (No API Key):</strong> Automatically fetching Ethiopia-compatible
-            products from <code>/api/v1/sandbox/products</code> so you can browse and bulk-import items now.
-            Set <code>CHEAPTOOLS_API_KEY</code> in Vercel when ready for live wallet balance &amp; automated purchases.
+            <strong>Sandbox Catalog Mode (No API Key):</strong> Reading public Ethiopia-compatible catalog from{" "}
+            <code>/api/v1/sandbox/products</code>. Set <code>CHEAPTOOLS_API_KEY</code> in Vercel for live balance &amp;
+            automated purchases.
           </div>
         </div>
       )}
 
-      <div className="adm-gemini-kpis">
+      {/* Top KPI Summary Bar */}
+      <div className="ct-kpi-grid">
         <div
-          className={`adm-kpi ${catalog?.configured ? "good" : ""}`}
+          className={`adm-kpi ct-kpi-balance ${isConfigured ? "good" : ""}`}
           data-testid="cheaptools-balance-kpi"
         >
-          <span>
-            <Wallet size={11} style={{ display: "inline", marginRight: 4 }} aria-hidden="true" />
-            CheapTools Wallet {catalog?.sandbox ? "(Sandbox)" : "(USD)"}
-          </span>
+          <div className="ct-kpi-head">
+            <span>
+              <Wallet size={12} aria-hidden="true" />
+              USD Balance {isSandbox ? "(Sandbox)" : "(Live)"}
+            </span>
+            <button
+              type="button"
+              className="ct-icon-btn"
+              title="Refresh USD reseller balance"
+              aria-label="Refresh USD reseller balance"
+              disabled={refreshingBalance}
+              onClick={() => refreshBalance({ silent: false })}
+              data-testid="cheaptools-refresh-balance-btn"
+            >
+              <RefreshCw size={12} className={refreshingBalance ? "spin" : ""} />
+            </button>
+          </div>
           <b>
-            {catalog?.configured
-              ? `$${Number(catalog.wallet_balance_usd ?? catalog.balance ?? 0).toLocaleString("en-US", {
+            {isConfigured
+              ? `$${liveBalanceUsd.toLocaleString("en-US", {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2
-                })} ${catalog.currency || "USD"}`
+                })} ${balanceCurrency}`
               : "Key needed"}
           </b>
         </div>
-        <div className="adm-kpi">
-          <span>Catalog Variants</span>
+
+        <div className="adm-kpi" data-testid="ct-kpi-total">
+          <span>Total Ethiopia-Compatible</span>
           <b>{stats.total}</b>
         </div>
-        <div className="adm-kpi good">
+        <div className="adm-kpi good" data-testid="ct-kpi-instock">
           <span>In Stock</span>
           <b>{stats.inStock}</b>
         </div>
-        <div className="adm-kpi">
-          <span>Linked in BirrDrop</span>
-          <b>{stats.linked}</b>
+        <div className={`adm-kpi ${stats.outOfStock > 0 ? "warn" : ""}`} data-testid="ct-kpi-oos">
+          <span>Out of Stock</span>
+          <b>{stats.outOfStock}</b>
+        </div>
+        <div className="adm-kpi ct-kpi-accent" data-testid="ct-kpi-imported">
+          <span>Imported to Storefront</span>
+          <b>{stats.imported}</b>
         </div>
       </div>
 
-      <div className="adm-gemini-card">
-        <div className="adm-fc-copy-row">
+      {/* 3. ETB Markup & Profit Preview Controls */}
+      <div className="adm-gemini-card ct-markup-card" data-testid="cheaptools-markup-bar">
+        <div className="ct-markup-head">
+          <div className="ct-markup-title">
+            <Sliders size={14} aria-hidden="true" />
+            <strong>ETB Pricing &amp; Profit Calculator</strong>
+          </div>
+          <span className="adm-sub">
+            Preview:{" "}
+            <code>
+              {markupMode === "flat"
+                ? `ceil(USD × ${numericRate} + ${numericMarkup} ETB)`
+                : `ceil(USD × ${numericRate} × ${(1 + numericMarkup / 100).toFixed(2)})`}
+            </code>
+          </span>
+        </div>
+
+        <div className="ct-markup-controls">
+          <label className="ct-field">
+            <span className="label">USD → ETB Rate</span>
+            <input
+              type="number"
+              min="1"
+              step="1"
+              className="input"
+              value={exchangeRateEtb}
+              onChange={(e) => setExchangeRateEtb(e.target.value)}
+              data-testid="ct-rate-input"
+            />
+          </label>
+
+          <div className="ct-field">
+            <span className="label">Markup Type</span>
+            <div className="adm-split-mode ct-mode-toggle" role="group" aria-label="Markup type">
+              <button
+                type="button"
+                className={markupMode === "percent" ? "on" : ""}
+                onClick={() => {
+                  setMarkupMode("percent");
+                  if (Number(markupValue) > 300) setMarkupValue("25");
+                }}
+              >
+                % Percent
+              </button>
+              <button
+                type="button"
+                className={markupMode === "flat" ? "on" : ""}
+                onClick={() => {
+                  setMarkupMode("flat");
+                  if (Number(markupValue) <= 50) setMarkupValue("200");
+                }}
+              >
+                + Flat ETB
+              </button>
+            </div>
+          </div>
+
+          <label className="ct-field">
+            <span className="label">
+              Default Markup ({markupMode === "flat" ? "ETB" : "%"})
+            </span>
+            <input
+              type="number"
+              min="0"
+              step={markupMode === "flat" ? "10" : "1"}
+              className="input"
+              value={markupValue}
+              onChange={(e) => setMarkupValue(e.target.value)}
+              data-testid="ct-markup-input"
+            />
+          </label>
+
+          <div className="ct-markup-btns">
+            <button
+              type="button"
+              className="btn-small"
+              disabled={savingConfig}
+              onClick={handleSavePricingDefaults}
+            >
+              <Save size={12} />
+              <span>{savingConfig ? "Saving…" : "Save Defaults"}</span>
+            </button>
+            {overrideCount > 0 && (
+              <button
+                type="button"
+                className="btn-small"
+                onClick={() => setPriceOverrides({})}
+              >
+                <RotateCcw size={12} />
+                <span>Reset Overrides ({overrideCount})</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Webhook Copy Bar */}
+      <div className="adm-gemini-card ct-webhook-card">
+        <div className="adm-fc-copy-row ct-copy-row">
           <span className="adm-sub" style={{ whiteSpace: "nowrap" }}>
             Webhook (<code>order.fulfilled</code>):
           </span>
@@ -374,143 +781,307 @@ export default function CheapToolsCatalogPanel({
         </div>
       </div>
 
-      <div className="adm-gemini-card">
-        <div className="adm-vendor-toolbar">
-          <div className="adm-vendor-search">
+      {/* 2 & 4. Search, Category Tabs, Stock Filter Chips & Catalog List */}
+      <div className="adm-gemini-card ct-catalog-card">
+        <div className="ct-filter-stack">
+          <div className="adm-vendor-search ct-search-box">
             <Search size={14} className="adm-search-icon" aria-hidden="true" />
             <input
               type="search"
               className="input"
-              placeholder="Filter by Variant ID, title, or category…"
+              placeholder="Search by product name, variant, category, or SKU (e.g. v#157)…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              data-testid="ct-search-input"
             />
           </div>
 
-          <label className="adm-check" style={{ paddingBottom: 0 }}>
-            <input
-              type="checkbox"
-              checked={onlyInStock}
-              onChange={(e) => setOnlyInStock(e.target.checked)}
-            />
-            <span>In stock only</span>
-          </label>
+          {/* Stock & Import Filter Chips */}
+          <div className="ct-chip-row" role="group" aria-label="Stock and import filters">
+            {[
+              ["all", "All", stats.total],
+              ["in_stock", "In Stock Only", stats.inStock],
+              ["out_of_stock", "Out of Stock", stats.outOfStock],
+              ["not_imported", "Not Imported", stats.notImported],
+              ["imported", "Already Imported", stats.imported]
+            ].map(([key, label, count]) => (
+              <button
+                key={key}
+                type="button"
+                className={`ct-chip ${stockFilter === key ? "on" : ""}`}
+                onClick={() => setStockFilter(key)}
+                data-testid={`ct-filter-${key}`}
+              >
+                <span>{label}</span>
+                <span className="ct-chip-count">{count}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Category Filter Tabs */}
+          {categories.length > 2 && (
+            <div className="ct-cat-tabs" role="tablist" aria-label="CheapTools categories">
+              {categories.map((cat) => (
+                <button
+                  key={cat.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeCategory === cat.key}
+                  className={`ct-cat-tab ${activeCategory === cat.key ? "on" : ""}`}
+                  onClick={() => setActiveCategory(cat.key)}
+                >
+                  <span>{cat.label}</span>
+                  <span className="ct-cat-count">{cat.count}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Select All Controls */}
+          <div className="ct-select-bar">
+            <label className="ct-select-check">
+              <input
+                type="checkbox"
+                checked={allInStockSelected}
+                disabled={inStockFiltered.length === 0}
+                onChange={handleToggleSelectAllInStock}
+                data-testid="ct-select-all-instock"
+              />
+              <span>Select All (In Stock · {inStockFiltered.length})</span>
+            </label>
+
+            <label className="ct-select-check">
+              <input
+                type="checkbox"
+                checked={allIncludingOosSelected}
+                disabled={filteredItems.length === 0}
+                onChange={handleToggleSelectAllIncludingOos}
+                data-testid="ct-select-all-including-oos"
+              />
+              <span>Select All (Including Out of Stock · {filteredItems.length})</span>
+            </label>
+
+            {selectedVariantIds.size > 0 && (
+              <button
+                type="button"
+                className="ct-clear-link"
+                onClick={() => setSelectedVariantIds(new Set())}
+              >
+                Clear ({selectedVariantIds.size})
+              </button>
+            )}
+          </div>
         </div>
 
+        {/* Sticky Bulk Action Bar when items selected */}
+        {selectedStats.total > 0 && (
+          <div className="ct-bulk-bar" role="region" aria-label="Bulk actions" data-testid="ct-bulk-bar">
+            <div className="ct-bulk-summary">
+              <strong>{selectedStats.total} selected</strong>
+              <span className="adm-sub">
+                {selectedStats.unlinkedCount} new · {selectedStats.importedCount} imported
+              </span>
+            </div>
+            <div className="ct-bulk-actions">
+              <button
+                type="button"
+                className="btn-small solid"
+                disabled={anyBusy}
+                onClick={handleBulkImportSelected}
+                data-testid="cheaptools-import-selected-btn"
+              >
+                <Download size={13} />
+                <span>
+                  {importingBusy ? "Importing…" : `Bulk Import Selected (${selectedStats.total})`}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="btn-small danger"
+                disabled={anyBusy || selectedStats.importedCount === 0}
+                onClick={handleRemoveSelectedFromStorefront}
+                data-testid="cheaptools-remove-selected-btn"
+              >
+                <Trash2 size={13} />
+                <span>
+                  {removingBusy
+                    ? "Removing…"
+                    : `Remove Selected from Storefront (${selectedStats.importedCount})`}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Responsive Catalog Rows (Desktop Grid -> Mobile Stacked Cards) */}
         {loading && !catalog ? (
           <p className="adm-empty">Loading CheapTools catalog…</p>
         ) : filteredItems.length === 0 ? (
           <p className="adm-empty">
             {items.length === 0
               ? "No CheapTools products available right now."
-              : "No CheapTools variants match your current filter."}
+              : "No CheapTools variants match your current search or filter."}
           </p>
         ) : (
-          <div className="adm-table-wrap">
-            <table className="adm-table" data-testid="cheaptools-catalog-table">
-              <thead>
-                <tr>
-                  <th style={{ width: 32 }}>
+          <div className="ct-list" data-testid="cheaptools-catalog-table">
+            <div className="ct-list-header" aria-hidden="true">
+              <span />
+              <span>Product &amp; Status</span>
+              <span>Wholesale</span>
+              <span>Retail ETB (Editable)</span>
+              <span>Net Profit</span>
+              <span>Actions</span>
+            </div>
+
+            {filteredItems.map((item) => {
+              const linked = linkedByVariantId.get(item.variant_id);
+              const isInStock = item.in_stock === true && Number(item.available_count || 0) > 0;
+              const checked = selectedVariantIds.has(item.variant_id);
+              const pricing = getRowPricing(item);
+              const currentStoreEtb = linked?.packages?.[0]?.priceEtb ?? null;
+
+              return (
+                <div
+                  key={item.variant_id}
+                  className={`ct-row ${linked ? "linked" : ""} ${checked ? "selected" : ""}`}
+                >
+                  <div className="ct-col-check">
                     <input
                       type="checkbox"
-                      aria-label="Select all visible CheapTools items"
-                      checked={allFilteredSelected}
-                      onChange={toggleSelectAllFiltered}
+                      aria-label={`Select ${item.title}`}
+                      checked={checked}
+                      onChange={() => toggleVariantSelection(item.variant_id)}
                     />
-                  </th>
-                  <th>Variant</th>
-                  <th>Product Title</th>
-                  <th>Warranty</th>
-                  <th className="num">Wholesale</th>
-                  <th className="num">Suggested ETB</th>
-                  <th>Live Stock</th>
-                  <th>Store Link</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {filteredItems.map((item) => {
-                  const linked = linkedByVariantId.get(item.variant_id);
-                  const isOos = !item.in_stock || item.available_count <= 0;
-                  const suggested = suggestEtbPrice(item.price_usd);
-                  const checked = selectedVariantIds.has(item.variant_id);
+                  </div>
 
-                  return (
-                    <tr key={item.variant_id} className={linked ? "adm-row-linked" : ""}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${item.title}`}
-                          checked={checked}
-                          onChange={() => toggleVariantSelection(item.variant_id)}
-                        />
-                      </td>
-                      <td style={{ whiteSpace: "nowrap" }}>
-                        <code style={{ wordBreak: "normal" }}>v#{item.variant_id}</code>
-                      </td>
-                      <td>
-                        <span className="strong">{item.title}</span>
-                        {item.category && (
-                          <>
-                            <br />
-                            <span className="adm-sub">
-                              {item.category} · {item.region || "Global"}
-                            </span>
-                          </>
-                        )}
-                      </td>
-                      <td>
-                        {item.has_warranty && item.warranty_duration_days > 0 ? (
-                          <span className="adm-linked-badge">
-                            <ShieldCheck size={12} aria-hidden="true" />
-                            <span>{item.warranty_duration_days}d</span>
-                          </span>
-                        ) : (
-                          <span className="adm-sub">None</span>
-                        )}
-                      </td>
-                      <td className="num strong">${Number(item.price_usd || 0).toFixed(2)}</td>
-                      <td className="num">{suggested.toLocaleString("en-US")} ETB</td>
-                      <td>
-                        <span className={`tag ${isOos ? "bad" : item.available_count <= 5 ? "wait" : "good"}`}>
-                          {isOos ? "Out of Stock" : `${item.available_count} left`}
+                  <div className="ct-col-info">
+                    <div className="ct-row-title-line">
+                      <code className="ct-sku">v#{item.variant_id}</code>
+                      <span className="ct-row-title">{item.title}</span>
+                    </div>
+                    <div className="ct-row-badges">
+                      {linked ? (
+                        <span className="tag good ct-badge-inline">
+                          <CheckCircle2 size={11} aria-hidden="true" />
+                          Imported
                         </span>
-                      </td>
-                      <td>
-                        {linked ? (
-                          <span className="adm-linked-badge">
-                            <CheckCircle2 size={13} aria-hidden="true" />
-                            <span>Linked: {linked.name}</span>
-                          </span>
-                        ) : (
-                          <span className="adm-sub">Not linked</span>
-                        )}
-                      </td>
-                      <td className="adm-actions">
-                        {linked ? (
-                          <button
-                            type="button"
-                            className="btn-small"
-                            onClick={() => onEditLinkedProduct?.(linked)}
-                          >
-                            <Edit3 size={12} />
-                            <span>Edit Linked</span>
-                          </button>
-                        ) : null}
+                      ) : (
+                        <span className="tag ct-badge-muted">Not Imported</span>
+                      )}
+
+                      {isInStock ? (
+                        <span className={`tag ${item.available_count <= 5 ? "wait" : "good"}`}>
+                          In Stock · {item.available_count}
+                        </span>
+                      ) : (
+                        <span className="tag bad">Out of Stock</span>
+                      )}
+
+                      {item.has_warranty && item.warranty_duration_days > 0 && (
+                        <span className="tag info ct-badge-inline">
+                          <ShieldCheck size={11} aria-hidden="true" />
+                          {item.warranty_duration_days}d Warranty
+                        </span>
+                      )}
+
+                      <span className="ct-cat-pill">
+                        {normalizeCategoryLabel(item.category)} · {item.region || "Global"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="ct-col-wholesale">
+                    <span className="ct-mobile-label">Wholesale</span>
+                    <div className="ct-price-stack">
+                      <strong>${pricing.usd.toFixed(2)}</strong>
+                      <span className="adm-sub">≈ {pricing.baseCostEtb.toLocaleString("en-US")} ETB</span>
+                    </div>
+                  </div>
+
+                  <div className="ct-col-retail">
+                    <span className="ct-mobile-label">Retail ETB</span>
+                    <div className="ct-retail-input-wrap">
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        className={`input ct-etb-input ${pricing.hasOverride ? "overridden" : ""}`}
+                        aria-label={`Retail ETB price for ${item.title}`}
+                        placeholder={String(pricing.calcEtb)}
+                        value={
+                          pricing.hasOverride
+                            ? priceOverrides[String(item.variant_id)]
+                            : String(pricing.calcEtb)
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPriceOverrides((prev) => ({
+                            ...prev,
+                            [String(item.variant_id)]: val
+                          }));
+                        }}
+                      />
+                      <span className="ct-etb-unit">ETB</span>
+                      {pricing.hasOverride && (
                         <button
                           type="button"
-                          className="btn-small solid"
-                          onClick={() => handleImportClick(item)}
+                          className="ct-icon-btn"
+                          title="Reset to calculated price"
+                          aria-label="Reset custom price"
+                          onClick={() =>
+                            setPriceOverrides((prev) => {
+                              const next = { ...prev };
+                              delete next[String(item.variant_id)];
+                              return next;
+                            })
+                          }
                         >
-                          <Download size={12} />
-                          <span>Import</span>
+                          <RotateCcw size={11} />
                         </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      )}
+                    </div>
+                    {currentStoreEtb !== null && currentStoreEtb !== pricing.retailEtb && (
+                      <span className="adm-sub">
+                        Live store: {currentStoreEtb.toLocaleString("en-US")} ETB
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="ct-col-profit">
+                    <span className="ct-mobile-label">Net Profit</span>
+                    <span
+                      className={`ct-profit-pill ${
+                        pricing.netProfitEtb > 0 ? "pos" : "neg"
+                      }`}
+                    >
+                      {pricing.netProfitEtb >= 0 ? "+" : ""}
+                      {pricing.netProfitEtb.toLocaleString("en-US")} ETB
+                    </span>
+                  </div>
+
+                  <div className="ct-col-actions">
+                    {linked ? (
+                      <button
+                        type="button"
+                        className="btn-small"
+                        onClick={() => onEditLinkedProduct?.(linked)}
+                      >
+                        <Edit3 size={12} />
+                        <span>Edit</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn-small solid"
+                      onClick={() => handleImportSingleClick(item)}
+                    >
+                      <Download size={12} />
+                      <span>{linked ? "Re-import" : "Import"}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

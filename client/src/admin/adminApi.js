@@ -91,7 +91,11 @@ export const adminApi = {
     callRoot("/gemini/sync", { method: "POST", body: JSON.stringify({ all: true }) }),
   cheaptoolsCatalog: () => callRoot("/cheaptools/catalog"),
   cheaptoolsBalance: () => callRoot("/cheaptools/balance"),
+  cheaptoolsSync: (payload = {}) =>
+    callRoot("/cheaptools/sync", { method: "POST", body: JSON.stringify(payload) }),
+  cheaptoolsSaveConfig: (payload = {}) => post("/cheaptools/config", payload),
   cheaptoolsImportAvailable: (payload = {}) => post("/cheaptools/import-available", payload),
+  cheaptoolsRemoveSelected: (variantIds = []) => post("/cheaptools/remove-selected", { variantIds }),
   cheaptoolsOrderStatus: (publicId, orderId = "") =>
     callRoot(
       `/cheaptools/order-status?publicId=${encodeURIComponent(publicId)}${

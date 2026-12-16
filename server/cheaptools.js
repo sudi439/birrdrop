@@ -819,15 +819,160 @@ function slugifyProduct(value) {
   );
 }
 
-function suggestEtbPrice(usdPrice, rate = 200, marginPct = 25) {
+function normalizePricingConfig(raw = {}, fallback = {}) {
+  const rateNum = Number(raw.exchangeRateEtb ?? raw.rate ?? fallback.exchangeRateEtb ?? 200);
+  const exchangeRateEtb = Number.isFinite(rateNum) && rateNum > 0 && rateNum <= 10000 ? Number(rateNum.toFixed(2)) : 200;
+  const markupMode = raw.markupMode === "flat" ? "flat" : fallback.markupMode === "flat" && raw.markupMode === undefined ? "flat" : "percent";
+  const rawVal = raw.markupValue ?? raw.marginPct ?? fallback.markupValue ?? fallback.profitMarginPct ?? 25;
+  const valNum = Number(rawVal);
+  const markupValue = Number.isFinite(valNum) && valNum >= 0 && valNum <= 100000 ? Number(valNum.toFixed(2)) : 25;
+  return { exchangeRateEtb, markupMode, markupValue };
+}
+
+function suggestEtbPrice(usdPrice, rate = 200, marginPct = 25, markupMode = "percent") {
   const n = Number(usdPrice);
   if (!Number.isFinite(n) || n <= 0) return 250;
-  return Math.max(1, Math.ceil(n * rate * (1 + marginPct / 100)));
+  const baseEtb = n * rate;
+  if (markupMode === "flat") {
+    return Math.max(1, Math.ceil(baseEtb + marginPct));
+  }
+  return Math.max(1, Math.ceil(baseEtb * (1 + marginPct / 100)));
+}
+
+export async function syncImportedCheapToolsStockAndPrices({ recalculatePrices = false } = {}) {
+  const startedAt = performance.now();
+  const catalogRes = await fetchCheapToolsCatalog();
+  if (catalogRes.status !== 200 || !catalogRes.body?.ok) {
+    metric("cheaptools.stock_synced", 1, { outcome: "error" });
+    return {
+      status: catalogRes.status || 502,
+      body: {
+        ok: false,
+        error: catalogRes.body?.error || "Failed to fetch live CheapTools catalog for sync."
+      }
+    };
+  }
+
+  const byVariant = new Map();
+  for (const item of catalogRes.body.products || []) {
+    byVariant.set(Number(item.variant_id), item);
+  }
+
+  const result = await mutateDb((db) => {
+    const pricing = normalizePricingConfig(db.cheaptoolsConfig || {}, db.fazercardsConfig || {});
+    let totalImported = 0;
+    let syncedCount = 0;
+    let backInStockCount = 0;
+    let newlyOutOfStockCount = 0;
+    let wholesaleUpdatedCount = 0;
+    let missingFromSupplierCount = 0;
+
+    for (const prod of db.products) {
+      if (prod.fulfillmentType !== "auto_cheaptools" && !prod.cheaptoolsVariantId) continue;
+      const vid = Number(prod.cheaptoolsVariantId);
+      if (!Number.isFinite(vid) || vid <= 0) continue;
+      totalImported++;
+
+      const live = byVariant.get(vid);
+      const wasInStock = (prod.stock ?? 0) > 0 && prod.supplierInStock !== false;
+      let changed = false;
+
+      if (!live) {
+        missingFromSupplierCount++;
+        if (wasInStock || prod.stock !== 0 || prod.supplierInStock !== false) {
+          prod.stock = 0;
+          prod.supplierInStock = false;
+          prod.badge = "Out of Stock";
+          if (prod.packages?.[0]) prod.packages[0].tag = "Out of Stock";
+          newlyOutOfStockCount++;
+          changed = true;
+        }
+        if (changed) syncedCount++;
+        continue;
+      }
+
+      const isInStock = live.in_stock === true && Number(live.available_count || 0) > 0;
+      const nextStock = isInStock ? Number(live.available_count) : 0;
+      const nextBadge = isInStock
+        ? live.has_warranty && live.warranty_duration_days > 0
+          ? `${live.warranty_duration_days}d Warranty`
+          : "Instant"
+        : "Out of Stock";
+      const nextTag = isInStock ? "Instant" : "Out of Stock";
+
+      if (prod.stock !== nextStock) {
+        prod.stock = nextStock;
+        changed = true;
+      }
+      if (prod.supplierInStock !== isInStock) {
+        prod.supplierInStock = isInStock;
+        changed = true;
+      }
+      if (prod.badge !== nextBadge) {
+        prod.badge = nextBadge;
+        changed = true;
+      }
+      if (wasInStock && !isInStock) newlyOutOfStockCount++;
+      if (!wasInStock && isInStock) backInStockCount++;
+
+      // Never overwrite prod.imageUrl, prod.description, or prod.name!
+      if (prod.packages?.[0]) {
+        const pkg = prod.packages[0];
+        if (Number(pkg.wholesaleUsd) !== Number(live.price_usd)) {
+          pkg.wholesaleUsd = live.price_usd;
+          wholesaleUpdatedCount++;
+          changed = true;
+        }
+        if (pkg.tag !== nextTag) {
+          pkg.tag = nextTag;
+          changed = true;
+        }
+        if (recalculatePrices) {
+          const nextEtb = suggestEtbPrice(
+            live.price_usd,
+            pricing.exchangeRateEtb,
+            pricing.markupValue,
+            pricing.markupMode
+          );
+          if (pkg.priceEtb !== nextEtb) {
+            pkg.priceEtb = nextEtb;
+            changed = true;
+          }
+        }
+      }
+
+      if (changed) syncedCount++;
+    }
+
+    return {
+      save: syncedCount > 0,
+      totalImported,
+      syncedCount,
+      backInStockCount,
+      newlyOutOfStockCount,
+      wholesaleUpdatedCount,
+      missingFromSupplierCount
+    };
+  });
+
+  metric("cheaptools.duration_ms", performance.now() - startedAt);
+  metric("cheaptools.stock_synced", result.syncedCount, { outcome: "success" });
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      ...result
+    }
+  };
 }
 
 export async function bulkImportAvailableCheapToolsProducts({
   rate = null,
   marginPct = null,
+  markupMode = null,
+  markupValue = null,
+  priceOverrides = null,
   variantIds = null,
   includeOutOfStock = true
 } = {}) {
@@ -847,6 +992,9 @@ export async function bulkImportAvailableCheapToolsProducts({
       ? new Set(variantIds.map((id) => Number(id)).filter((n) => Number.isFinite(n) && n > 0))
       : null;
 
+  const overridesMap =
+    priceOverrides && typeof priceOverrides === "object" ? priceOverrides : {};
+
   const targetItems = (catalogRes.body.products || []).filter((item) => {
     if (!item || item.ethiopiaCompatible === false || !evaluateRegionCompatibility(item).allowed) {
       return false;
@@ -861,12 +1009,17 @@ export async function bulkImportAvailableCheapToolsProducts({
   });
 
   const result = await mutateDb((db) => {
-    const cfg = db.fazercardsConfig || { exchangeRateEtb: 200, profitMarginPct: 25 };
-    const useRate = Number(rate) > 0 ? Number(rate) : Number(cfg.exchangeRateEtb) || 200;
-    const useMargin =
-      marginPct !== null && Number.isFinite(Number(marginPct)) && Number(marginPct) >= 0
-        ? Number(marginPct)
-        : Number(cfg.profitMarginPct ?? 25);
+    const pricing = normalizePricingConfig(
+      {
+        exchangeRateEtb: rate ?? undefined,
+        markupMode: markupMode ?? undefined,
+        markupValue: markupValue ?? marginPct ?? undefined
+      },
+      { ...(db.fazercardsConfig || {}), ...(db.cheaptoolsConfig || {}) }
+    );
+    const useRate = pricing.exchangeRateEtb;
+    const useMode = pricing.markupMode;
+    const useMarkupVal = pricing.markupValue;
 
     const existingByVariant = new Map();
     const usedIds = new Set(db.products.map((p) => p.id));
@@ -884,7 +1037,12 @@ export async function bulkImportAvailableCheapToolsProducts({
     for (const item of targetItems) {
       const vid = Number(item.variant_id);
       const existing = existingByVariant.get(vid);
-      const priceEtb = suggestEtbPrice(item.price_usd, useRate, useMargin);
+      const overrideRaw = overridesMap[String(vid)] ?? overridesMap[vid];
+      const overrideNum = Number(overrideRaw);
+      const priceEtb =
+        Number.isFinite(overrideNum) && overrideNum > 0
+          ? Math.round(overrideNum)
+          : suggestEtbPrice(item.price_usd, useRate, useMarkupVal, useMode);
       const isInStock = item.in_stock === true && Number(item.available_count || 0) > 0;
       const stockCount = isInStock ? Number(item.available_count) : 0;
       const nextBadge = isInStock
@@ -1061,8 +1219,23 @@ export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
     "/api/cheaptools/balance",
     requireAdmin,
     wrap(async (_req, res) => {
-      const bal = await fetchCheapToolsBalance();
-      return res.status(bal.status || 200).json(bal);
+      const [bal, db] = await Promise.all([fetchCheapToolsBalance(), loadDb()]);
+      const pricingConfig = normalizePricingConfig(
+        db.cheaptoolsConfig || {},
+        db.fazercardsConfig || {}
+      );
+      return res.status(bal.status || 200).json({ ...bal, pricingConfig });
+    })
+  );
+
+  app.post(
+    "/api/cheaptools/sync",
+    requireAdmin,
+    wrap(async (req, res) => {
+      const out = await syncImportedCheapToolsStockAndPrices({
+        recalculatePrices: Boolean(req.body?.recalculatePrices)
+      });
+      return res.status(out.status).json(out.body);
     })
   );
 
@@ -1077,6 +1250,20 @@ export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
   );
 
   app.post(
+    "/api/admin/cheaptools/config",
+    requireAdmin,
+    wrap(async (req, res) => {
+      const body = req.body || {};
+      const next = normalizePricingConfig(body);
+      await mutateDb((db) => {
+        db.cheaptoolsConfig = next;
+        return { save: true };
+      });
+      return res.json({ ok: true, pricingConfig: next });
+    })
+  );
+
+  app.post(
     "/api/admin/cheaptools/import-available",
     requireAdmin,
     wrap(async (req, res) => {
@@ -1084,10 +1271,34 @@ export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
       const out = await bulkImportAvailableCheapToolsProducts({
         rate: body.rate ?? null,
         marginPct: body.marginPct ?? null,
+        markupMode: body.markupMode ?? null,
+        markupValue: body.markupValue ?? null,
+        priceOverrides: body.priceOverrides ?? null,
         variantIds: Array.isArray(body.variantIds) ? body.variantIds : null,
         includeOutOfStock: body.includeOutOfStock !== false
       });
       return res.status(out.status).json(out.body);
+    })
+  );
+
+  app.post(
+    "/api/admin/cheaptools/remove-selected",
+    requireAdmin,
+    wrap(async (req, res) => {
+      const rawIds = Array.isArray(req.body?.variantIds) ? req.body.variantIds : [];
+      const idSet = new Set(
+        rawIds.map((id) => Number(id)).filter((n) => Number.isFinite(n) && n > 0)
+      );
+      if (idSet.size === 0) {
+        return res.status(400).json({ ok: false, error: "variantIds array is required." });
+      }
+      const result = await mutateDb((db) => {
+        const before = db.products.length;
+        db.products = db.products.filter((p) => !idSet.has(Number(p.cheaptoolsVariantId)));
+        const removedCount = before - db.products.length;
+        return { save: removedCount > 0, removedCount, remainingCount: db.products.length };
+      });
+      return res.json({ ok: true, ...result });
     })
   );
 }
