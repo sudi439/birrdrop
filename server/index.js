@@ -5,7 +5,12 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import { metric } from "@vercel/functions";
-import { getStorageStatus, loadDb, mutateDb } from "./db.js";
+import {
+  getStorageStatus,
+  loadDb,
+  migrateLegacyBlobToCurrentStore,
+  mutateDb
+} from "./db.js";
 import { lookupAccount } from "./lookup.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
 import { registerGeminiRoutes, sanitizeOrder } from "./gemini.js";
@@ -786,7 +791,27 @@ app.get(
   requireAdmin,
   wrap(async (_req, res) => {
     const db = await loadDb();
-    res.json(buildSummary(db));
+    res.json({ ...buildSummary(db), storageStatus: getStorageStatus() });
+  })
+);
+
+app.get(
+  "/api/admin/storage-status",
+  requireAdmin,
+  wrap(async (_req, res) => {
+    await loadDb();
+    res.json({ ok: true, storageStatus: getStorageStatus() });
+  })
+);
+
+app.post(
+  "/api/admin/migrate-from-blob",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const out = await migrateLegacyBlobToCurrentStore({
+      forceLocal: Boolean(req.body?.forceLocal)
+    });
+    return res.status(out.status).json(out.body);
   })
 );
 

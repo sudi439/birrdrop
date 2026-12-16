@@ -4,6 +4,8 @@ import path from "path";
 import { createRequire } from "module";
 import { fileURLToPath } from "url";
 import { get, put } from "@vercel/blob";
+import { metric } from "@vercel/functions";
+import { evaluateRegionCompatibility } from "./regionFilter.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -25,15 +27,17 @@ const BLOB_KEY = "db/birrdrop-db.json";
 const REDIS_KEY = "birrdrop:db:v1";
 
 const getUpstashConfig = () => {
-  const url = String(
-    process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || ""
-  )
-    .trim()
-    .replace(/\/+$/, "");
-  const token = String(
-    process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || ""
-  ).trim();
-  return url && token ? { url, token } : null;
+  const directUrl = String(process.env.UPSTASH_REDIS_REST_URL || "").trim().replace(/\/+$/, "");
+  const directToken = String(process.env.UPSTASH_REDIS_REST_TOKEN || "").trim();
+  if (directUrl && directToken) {
+    return { url: directUrl, token: directToken, envSource: "UPSTASH_REDIS_REST_URL" };
+  }
+  const kvUrl = String(process.env.KV_REST_API_URL || "").trim().replace(/\/+$/, "");
+  const kvToken = String(process.env.KV_REST_API_TOKEN || "").trim();
+  if (kvUrl && kvToken) {
+    return { url: kvUrl, token: kvToken, envSource: "KV_REST_API_URL" };
+  }
+  return null;
 };
 
 const hasBlobToken = () => Boolean((process.env.BLOB_READ_WRITE_TOKEN || "").trim());
@@ -68,6 +72,8 @@ export function getStorageStatus() {
     return {
       mode: "upstash-redis",
       persistent: true,
+      envSource: upstash.envSource,
+      legacyBlobConfigured: hasBlobToken(),
       blobSuspended: false,
       warning: null
     };
@@ -77,6 +83,8 @@ export function getStorageStatus() {
     return {
       mode: suspended ? "tmp-fallback" : "vercel-blob",
       persistent: !suspended,
+      envSource: "BLOB_READ_WRITE_TOKEN",
+      legacyBlobConfigured: true,
       blobSuspended: suspended,
       warning: suspended
         ? `Vercel Blob storage is currently suspended (${blobSuspendedReason || "403 Forbidden / Hobby quota exceeded"}). Running on temporary instance storage — connect free Upstash Redis in Vercel Marketplace or upgrade Blob for permanent cross-device persistence.`
@@ -86,6 +94,8 @@ export function getStorageStatus() {
   return {
     mode: process.env.VERCEL ? "tmp-fallback" : "local-json",
     persistent: !process.env.VERCEL,
+    envSource: null,
+    legacyBlobConfigured: false,
     blobSuspended: false,
     warning: process.env.VERCEL
       ? "No remote database configured. Connect Upstash Redis in Vercel Marketplace for permanent storage."
@@ -437,30 +447,35 @@ function writeLocalDb(db) {
 }
 
 async function readUpstashDb(upstash) {
-  const res = await fetch(`${upstash.url}/get/${encodeURIComponent(REDIS_KEY)}`, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${upstash.token}` }
+  const res = await fetch(upstash.url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${upstash.token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(["GET", REDIS_KEY])
   });
-  if (!res.ok) {
-    throw new Error(`Upstash Redis GET failed: HTTP ${res.status}`);
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json?.error) {
+    throw new Error(`Upstash Redis GET failed: ${json?.error || `HTTP ${res.status}`}`);
   }
-  const json = await res.json();
-  if (!json || json.result == null) return null;
+  if (json.result == null) return null;
   return typeof json.result === "string" ? JSON.parse(json.result) : json.result;
 }
 
 async function writeUpstashDb(upstash, db) {
   const payload = JSON.stringify(db);
-  const res = await fetch(`${upstash.url}/set/${encodeURIComponent(REDIS_KEY)}`, {
+  const res = await fetch(upstash.url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${upstash.token}`,
-      "Content-Type": "text/plain"
+      "Content-Type": "application/json"
     },
-    body: payload
+    body: JSON.stringify(["SET", REDIS_KEY, payload])
   });
-  if (!res.ok) {
-    throw new Error(`Upstash Redis SET failed: HTTP ${res.status}`);
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json?.error) {
+    throw new Error(`Upstash Redis SET failed: ${json?.error || `HTTP ${res.status}`}`);
   }
 }
 
@@ -597,4 +612,240 @@ export function mutateDb(mutator) {
   const next = writeChain.then(run, run);
   writeChain = next.catch(() => {});
   return next;
+}
+
+/**
+ * Non-destructively read legacy `db/birrdrop-db.json` from Vercel Blob (when accessible)
+ * and merge existing users, ETB balances, orders, deposits, and non-ProStore Ethiopia-compatible
+ * products into the active store (Upstash Redis). Does NOT delete or mutate the Blob store.
+ */
+export async function migrateLegacyBlobToCurrentStore({ forceLocal = false } = {}) {
+  const startedAt = performance.now();
+  if (!hasBlobToken()) {
+    return {
+      status: 400,
+      body: { ok: false, error: "BLOB_READ_WRITE_TOKEN is not configured on this server." }
+    };
+  }
+
+  const upstash = getUpstashConfig();
+  if (!upstash && !forceLocal) {
+    return {
+      status: 400,
+      body: {
+        ok: false,
+        error:
+          "Upstash Redis (UPSTASH_REDIS_REST_URL / KV_REST_API_URL) is not configured yet. Connect Upstash Redis before migrating from Blob."
+      }
+    };
+  }
+
+  let legacyDb = null;
+  try {
+    const result = await get(BLOB_KEY, { access: "private", useCache: false });
+    if (!result || result.statusCode !== 200 || !result.stream) {
+      return {
+        status: 404,
+        body: { ok: false, error: `Legacy blob '${BLOB_KEY}' was not found.` }
+      };
+    }
+    const raw = await new Response(result.stream).text();
+    legacyDb = JSON.parse(raw);
+  } catch (err) {
+    if (err?.name === "BlobNotFoundError" || err?.statusCode === 404) {
+      return {
+        status: 404,
+        body: { ok: false, error: `Legacy blob '${BLOB_KEY}' was not found.` }
+      };
+    }
+    if (isBlobQuotaOrAuthError(err)) {
+      metric("storage.blob_migrated", 1, { outcome: "blob_suspended" });
+      metric("storage.migration_duration_ms", performance.now() - startedAt);
+      return {
+        status: 503,
+        body: {
+          ok: false,
+          blobSuspended: true,
+          targetMode: upstash ? "upstash-redis" : "local",
+          error: `Legacy Vercel Blob store is still suspended (${err?.message || "403 Forbidden"}). Retry POST /api/admin/migrate-from-blob once Vercel lifts the suspension.`
+        }
+      };
+    }
+    return {
+      status: 502,
+      body: { ok: false, error: err?.message || "Failed to read legacy Vercel Blob." }
+    };
+  }
+
+  if (!legacyDb || typeof legacyDb !== "object") {
+    return {
+      status: 422,
+      body: { ok: false, error: "Legacy Vercel Blob did not contain a valid JSON object." }
+    };
+  }
+
+  const migratedAt = new Date().toISOString();
+  const merged = await mutateDb((db) => {
+    const summary = {
+      usersAdded: 0,
+      usersUpdated: 0,
+      ordersAdded: 0,
+      depositsAdded: 0,
+      productsAdded: 0,
+      prostoreSkipped: 0,
+      regionSkipped: 0,
+      cdksAdded: 0,
+      reviewsAdded: 0
+    };
+
+    // 1. Merge users & preserve highest ETB walletBalance non-destructively
+    const userById = new Map(db.users.map((u) => [String(u.telegramId), u]));
+    for (const lu of Array.isArray(legacyDb.users) ? legacyDb.users : []) {
+      if (!lu || lu.telegramId == null) continue;
+      const key = String(lu.telegramId);
+      const existing = userById.get(key);
+      const legacyBal = Number(lu.walletBalance || 0);
+      if (!existing) {
+        const copy = { ...lu, telegramId: key, walletBalance: Number.isFinite(legacyBal) ? legacyBal : 0 };
+        db.users.push(copy);
+        userById.set(key, copy);
+        summary.usersAdded++;
+      } else {
+        let changed = false;
+        const currBal = Number(existing.walletBalance || 0);
+        if (Number.isFinite(legacyBal) && legacyBal > currBal) {
+          existing.walletBalance = legacyBal;
+          changed = true;
+        }
+        if (!existing.username && lu.username) {
+          existing.username = lu.username;
+          changed = true;
+        }
+        if (!existing.firstName && lu.firstName) {
+          existing.firstName = lu.firstName;
+          changed = true;
+        }
+        if (!existing.lastName && lu.lastName) {
+          existing.lastName = lu.lastName;
+          changed = true;
+        }
+        if (changed) summary.usersUpdated++;
+      }
+    }
+
+    // 2. Merge orders (deduped by order.id)
+    const orderIds = new Set(db.orders.map((o) => String(o.id)));
+    for (const lo of Array.isArray(legacyDb.orders) ? legacyDb.orders : []) {
+      if (!lo || !lo.id || orderIds.has(String(lo.id))) continue;
+      db.orders.push(structuredClone(lo));
+      orderIds.add(String(lo.id));
+      summary.ordersAdded++;
+    }
+    if (summary.ordersAdded > 0) {
+      db.orders.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    }
+
+    // 3. Merge deposits (deduped by deposit.id)
+    const depositIds = new Set(db.deposits.map((d) => String(d.id)));
+    for (const ld of Array.isArray(legacyDb.deposits) ? legacyDb.deposits : []) {
+      if (!ld || !ld.id || depositIds.has(String(ld.id))) continue;
+      db.deposits.push(structuredClone(ld));
+      depositIds.add(String(ld.id));
+      summary.depositsAdded++;
+    }
+    if (summary.depositsAdded > 0) {
+      db.deposits.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    }
+
+    // 4. Merge non-ProStore, Ethiopia-compatible products (preserving existing Redis products)
+    const prodIds = new Set(db.products.map((p) => String(p.id)));
+    const ctVariantIds = new Set(
+      db.products
+        .map((p) => Number(p.cheaptoolsVariantId))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    );
+    for (const lp of Array.isArray(legacyDb.products) ? legacyDb.products : []) {
+      if (!lp || !lp.id) continue;
+      if (lp.fulfillmentType === "auto_prostore" || lp.prostoreProductId) {
+        summary.prostoreSkipped++;
+        continue;
+      }
+      const regionCheck = evaluateRegionCompatibility(lp);
+      if (!regionCheck.allowed) {
+        summary.regionSkipped++;
+        continue;
+      }
+      const vid = Number(lp.cheaptoolsVariantId);
+      if (prodIds.has(String(lp.id)) || (Number.isFinite(vid) && vid > 0 && ctVariantIds.has(vid))) {
+        continue;
+      }
+      const cleanProd = structuredClone(lp);
+      delete cleanProd.prostoreProductId;
+      cleanProd.region = cleanProd.region || regionCheck.region || "Global";
+      db.products.push(cleanProd);
+      prodIds.add(String(cleanProd.id));
+      if (Number.isFinite(vid) && vid > 0) ctVariantIds.add(vid);
+      summary.productsAdded++;
+    }
+
+    // 5. Merge reseller_cdks, reviews, productViews, and vendor config
+    const cdkKeys = new Set(db.reseller_cdks.map((c) => String(c.cdk || c.id || "")));
+    for (const lc of Array.isArray(legacyDb.reseller_cdks) ? legacyDb.reseller_cdks : []) {
+      const k = String(lc?.cdk || lc?.id || "");
+      if (!k || cdkKeys.has(k)) continue;
+      db.reseller_cdks.push(structuredClone(lc));
+      cdkKeys.add(k);
+      summary.cdksAdded++;
+    }
+
+    const reviewIds = new Set(db.reviews.map((r) => String(r.id || "")));
+    for (const lr of Array.isArray(legacyDb.reviews) ? legacyDb.reviews : []) {
+      if (!lr?.id || reviewIds.has(String(lr.id))) continue;
+      db.reviews.push(structuredClone(lr));
+      reviewIds.add(String(lr.id));
+      summary.reviewsAdded++;
+    }
+
+    if (legacyDb.productViews && typeof legacyDb.productViews === "object") {
+      for (const [pid, count] of Object.entries(legacyDb.productViews)) {
+        const n = Number(count || 0);
+        if (Number.isFinite(n) && n > Number(db.productViews[pid] || 0)) {
+          db.productViews[pid] = n;
+        }
+      }
+    }
+
+    if (legacyDb.fazercardsConfig && typeof legacyDb.fazercardsConfig === "object") {
+      if (!db.fazercardsConfig.webhookSecret && legacyDb.fazercardsConfig.webhookSecret) {
+        db.fazercardsConfig.webhookSecret = legacyDb.fazercardsConfig.webhookSecret;
+      }
+    }
+
+    db.migrations.blobMigratedAt = migratedAt;
+
+    return {
+      save: true,
+      summary,
+      totals: {
+        users: db.users.length,
+        orders: db.orders.length,
+        deposits: db.deposits.length,
+        products: db.products.length
+      }
+    };
+  });
+
+  metric("storage.blob_migrated", 1, { outcome: "success" });
+  metric("storage.migration_duration_ms", performance.now() - startedAt);
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      targetMode: upstash ? "upstash-redis" : "local",
+      migratedAt,
+      summary: merged.summary,
+      totals: merged.totals
+    }
+  };
 }
