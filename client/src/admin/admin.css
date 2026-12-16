@@ -1826,3 +1826,65 @@
     justify-content: center;
   }
 }
+
+
+/* FazerCards Reseller Hub Extensions */
+
+.fc-cat-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.fc-cat-wrap.linked {
+  background: rgba(36, 180, 86, 0.05);
+  border-color: rgba(36, 180, 86, 0.22);
+}
+
+.fc-cat-wrap.selected {
+  border-color: rgba(255, 69, 0, 0.65);
+  background: rgba(255, 69, 0, 0.08);
+}
+
+.fc-cat-row {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.fc-offer-mini {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #121216;
+  border: 1px solid var(--line);
+}
+
+.fc-offer-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+@media (max-width: 680px) {
+  .fc-cat-row {
+    grid-template-columns: 24px minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .fc-cat-row .ct-col-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}

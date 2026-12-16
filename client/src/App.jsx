@@ -246,9 +246,20 @@ export default function App() {
               supplierItem.in_stock === false ||
               Number(supplierItem.available_count || 0) <= 0
             ) {
-              return { ...p, stock: 0, supplierInStock: false };
+              return { ...p, stock: 0, supplierInStock: false, badge: "Out of Stock" };
             }
-            return { ...p, stock: Number(supplierItem.available_count), supplierInStock: true };
+            const nextBadge =
+              String(p.badge || "").toLowerCase() === "out of stock"
+                ? supplierItem.has_warranty && supplierItem.warranty_duration_days > 0
+                  ? `${supplierItem.warranty_duration_days}d Warranty`
+                  : "Instant"
+                : p.badge;
+            return {
+              ...p,
+              stock: Number(supplierItem.available_count),
+              supplierInStock: true,
+              badge: nextBadge
+            };
           }
           return p;
         });

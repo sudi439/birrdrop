@@ -18,12 +18,17 @@ export const getFazerCardsApiKey = () => String(process.env.FAZERCARDS_API_KEY |
 export function computeEtbPrice(usdPrice, config = {}) {
   const usd = Number(usdPrice);
   const rate = Number(config?.exchangeRateEtb) > 0 ? Number(config.exchangeRateEtb) : 200;
-  const marginPct =
-    Number.isFinite(Number(config?.profitMarginPct)) && Number(config.profitMarginPct) >= 0
-      ? Number(config.profitMarginPct)
-      : 25;
+  const markupMode = config?.markupMode === "flat" ? "flat" : "percent";
+  const rawMarkup =
+    config?.markupValue !== undefined && config?.markupValue !== null
+      ? Number(config.markupValue)
+      : Number(config?.profitMarginPct);
+  const markupVal = Number.isFinite(rawMarkup) && rawMarkup >= 0 ? rawMarkup : 25;
   if (!Number.isFinite(usd) || usd <= 0) return 0;
-  return Math.max(1, Math.ceil(usd * rate * (1 + marginPct / 100)));
+  if (markupMode === "flat") {
+    return Math.max(1, Math.ceil(usd * rate + markupVal));
+  }
+  return Math.max(1, Math.ceil(usd * rate * (1 + markupVal / 100)));
 }
 
 function getCache(key) {
@@ -1580,7 +1585,7 @@ export async function handleOrderFulfill(
       Number.isFinite(Number(product.cheaptoolsVariantId)) &&
       Number(product.cheaptoolsVariantId) > 0;
 
-    if (!isAutoCheapTools && (product.stock ?? 0) <= 0) {
+    if ((product.stock ?? 0) <= 0 || product.supplierInStock === false) {
       return { save: false, status: 400, error: "This item is currently out of stock." };
     }
 
@@ -1906,6 +1911,623 @@ function slugify(value) {
   );
 }
 
+function pickBalancedFazerCardsOffers(offers, maxCount = 6) {
+  const list = Array.isArray(offers) ? offers : [];
+  const inStock = list.filter((o) => o.inStock !== false && (o.stock === null || o.stock > 0));
+  const pool = inStock.length > 0 ? inStock : list;
+  const sorted = [...pool].sort((a, b) => (a.price_usd || 0) - (b.price_usd || 0));
+  if (sorted.length <= maxCount) return sorted;
+  const picked = [];
+  const step = (sorted.length - 1) / (maxCount - 1);
+  const seen = new Set();
+  for (let i = 0; i < maxCount; i++) {
+    const idx = Math.round(i * step);
+    const item = sorted[idx];
+    if (item && !seen.has(item.card_id)) {
+      seen.add(item.card_id);
+      picked.push(item);
+    }
+  }
+  return picked;
+}
+
+async function runWithConcurrency(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await worker(items[idx], idx);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+/**
+ * Dynamic stock & wholesale price sync for all imported FazerCards products.
+ * Automatically clears `Out of Stock` when restocked and marks `Out of Stock` when unavailable,
+ * WITHOUT overwriting custom product artwork, descriptions, or edited titles.
+ */
+export async function syncImportedFazerCardsStockAndPrices({
+  recalculatePrices = false,
+  offset = 0,
+  limit = null
+} = {}) {
+  const startedAt = performance.now();
+  if (!getFazerCardsApiKey()) {
+    return {
+      status: 503,
+      body: { ok: false, error: "FAZERCARDS_API_KEY is not configured on the server." }
+    };
+  }
+
+  const dbSnapshot = await loadDb({ bypassCache: true });
+  const config = dbSnapshot.fazercardsConfig || {
+    exchangeRateEtb: 200,
+    profitMarginPct: 25,
+    markupMode: "percent",
+    markupValue: 25
+  };
+
+  const allImported = (dbSnapshot.products || []).filter(
+    (p) => p && (p.fulfillmentType === "auto_fazercards" || p.fazercardsCategoryId)
+  );
+  const startIdx = Math.max(0, Math.floor(Number(offset) || 0));
+  const slice =
+    limit && Number(limit) > 0
+      ? allImported.slice(startIdx, startIdx + Math.floor(Number(limit)))
+      : allImported.slice(startIdx);
+
+  const fetchedOffers = await runWithConcurrency(slice, 10, async (prod) => {
+    const kind = prod.fazercardsKind === "gift_card" ? "gift_card" : "topup";
+    const catId = String(prod.fazercardsCategoryId || "").trim();
+    if (!catId) return { productId: prod.id, offersRes: null };
+    const offersRes = await fetchCategoryOffers(kind, catId, config, { forceRefresh: true }).catch(
+      () => ({ ok: false })
+    );
+    return { productId: prod.id, kind, offersRes };
+  });
+
+  const offerByProdId = new Map(fetchedOffers.map((r) => [r.productId, r]));
+
+  const result = await mutateDb((db) => {
+    const cfg = db.fazercardsConfig || config;
+    let syncedCount = 0;
+    let backInStockCount = 0;
+    let newlyOutOfStockCount = 0;
+    let wholesaleUpdatedCount = 0;
+    let unavailableCount = 0;
+
+    for (const prod of db.products) {
+      const entry = offerByProdId.get(prod.id);
+      if (!entry) continue;
+
+      const kind = entry.kind || (prod.fazercardsKind === "gift_card" ? "gift_card" : "topup");
+      const wasInStock =
+        (prod.stock ?? 0) > 0 &&
+        prod.supplierInStock !== false &&
+        String(prod.badge || "").toLowerCase() !== "out of stock";
+      const offersRes = entry.offersRes;
+      let changed = false;
+
+      if (!offersRes || !offersRes.ok || !Array.isArray(offersRes.offers) || offersRes.offers.length === 0) {
+        unavailableCount++;
+        if (wasInStock || prod.stock !== 0 || prod.supplierInStock !== false || prod.badge !== "Out of Stock") {
+          prod.stock = 0;
+          prod.supplierInStock = false;
+          prod.badge = "Out of Stock";
+          for (const pkg of prod.packages || []) {
+            pkg.tag = "Out of Stock";
+          }
+          if (wasInStock) newlyOutOfStockCount++;
+          changed = true;
+        }
+        if (changed) syncedCount++;
+        continue;
+      }
+
+      const offersById = new Map(offersRes.offers.map((o) => [String(o.card_id), o]));
+      const availableOffers = offersRes.offers.filter(
+        (o) => o.inStock !== false && (o.stock === null || o.stock > 0)
+      );
+      const isInStock = availableOffers.length > 0;
+
+      // Update each package's wholesale USD & tag without overwriting custom names/art/descriptions
+      let matchedActiveCount = 0;
+      let computedStock = 0;
+      for (const pkg of prod.packages || []) {
+        const liveOffer = pkg.fazercardsCardId ? offersById.get(String(pkg.fazercardsCardId)) : null;
+        if (liveOffer) {
+          const offerInStock = liveOffer.inStock !== false && (liveOffer.stock === null || liveOffer.stock > 0);
+          if (offerInStock) {
+            matchedActiveCount++;
+            computedStock += liveOffer.stock !== null ? liveOffer.stock : 25;
+          }
+          if (liveOffer.price_usd > 0 && Number(pkg.wholesaleUsd) !== Number(liveOffer.price_usd)) {
+            pkg.wholesaleUsd = liveOffer.price_usd;
+            wholesaleUpdatedCount++;
+            changed = true;
+          }
+          const nextPkgTag = offerInStock
+            ? pkg.tag === "Out of Stock"
+              ? "Auto"
+              : pkg.tag || "Auto"
+            : "Out of Stock";
+          if (pkg.tag !== nextPkgTag) {
+            pkg.tag = nextPkgTag;
+            changed = true;
+          }
+          if (recalculatePrices && liveOffer.price_usd > 0) {
+            const nextEtb = computeEtbPrice(liveOffer.price_usd, cfg);
+            if (nextEtb > 0 && pkg.priceEtb !== nextEtb) {
+              pkg.priceEtb = nextEtb;
+              changed = true;
+            }
+          }
+        }
+      }
+
+      // If an OOS product had only a placeholder package and is now back in stock, hydrate real offers!
+      const hasRealMappedPkg = (prod.packages || []).some((p) => p.fazercardsCardId && offersById.has(String(p.fazercardsCardId)));
+      if (!hasRealMappedPkg && isInStock) {
+        const selected = pickBalancedFazerCardsOffers(availableOffers, 6);
+        const primaryFieldKey = offersRes.fields?.[0]?.key || prod.fazercardsFieldKey || "player_id";
+        prod.packages = selected.map((o, idx) => ({
+          id: `${slugify(prod.fazercardsCategoryId)}-${slugify(o.card_id)}-${idx + 1}`,
+          label: o.name,
+          priceEtb: computeEtbPrice(o.price_usd, cfg) || 250,
+          tag: idx === 0 ? "Popular" : "Auto",
+          fazercardsCategoryId: prod.fazercardsCategoryId,
+          fazercardsCardId: o.card_id,
+          fazercardsKind: kind,
+          fazercardsFieldKey: primaryFieldKey,
+          wholesaleUsd: o.price_usd
+        }));
+        matchedActiveCount = selected.length;
+        computedStock = selected.reduce((s, o) => s + (o.stock !== null ? o.stock : 25), 0);
+        changed = true;
+      }
+
+      const finalInStock = isInStock && (matchedActiveCount > 0 || !hasRealMappedPkg);
+      const nextStock = finalInStock
+        ? Math.max(1, computedStock || (kind === "gift_card" ? availableOffers.reduce((s, o) => s + (o.stock ?? 15), 0) : 50))
+        : 0;
+      const defaultActiveBadge = kind === "gift_card" ? "Instant" : "Auto Top-Up";
+      const nextBadge = finalInStock
+        ? String(prod.badge || "").toLowerCase() === "out of stock" || !prod.badge
+          ? defaultActiveBadge
+          : prod.badge
+        : "Out of Stock";
+
+      if (prod.stock !== nextStock) {
+        prod.stock = nextStock;
+        changed = true;
+      }
+      if (prod.supplierInStock !== finalInStock) {
+        prod.supplierInStock = finalInStock;
+        changed = true;
+      }
+      if (prod.badge !== nextBadge) {
+        prod.badge = nextBadge;
+        changed = true;
+      }
+      if (!finalInStock) {
+        for (const pkg of prod.packages || []) {
+          if (pkg.tag !== "Out of Stock") {
+            pkg.tag = "Out of Stock";
+            changed = true;
+          }
+        }
+      }
+
+      if (wasInStock && !finalInStock) newlyOutOfStockCount++;
+      if (!wasInStock && finalInStock) backInStockCount++;
+      if (changed) syncedCount++;
+    }
+
+    return {
+      save: syncedCount > 0,
+      totalImported: allImported.length,
+      checkedCount: slice.length,
+      syncedCount,
+      backInStockCount,
+      newlyOutOfStockCount,
+      wholesaleUpdatedCount,
+      unavailableCount,
+      nextOffset: startIdx + slice.length,
+      hasMore: startIdx + slice.length < allImported.length
+    };
+  });
+
+  metric("fazercards.duration_ms", performance.now() - startedAt);
+  metric("fazercards.stock_synced", result.syncedCount, { outcome: "success" });
+
+  return { status: 200, body: { ok: true, ...result } };
+}
+
+/**
+ * Bulk import Ethiopia-compatible FazerCards categories (including Out of Stock items labeled clearly)
+ * with chunking support (`offset` + `limit`) so full-catalog imports never time out on Vercel.
+ */
+export async function bulkImportFazerCardsCatalog({
+  rate = null,
+  marginPct = null,
+  markupMode = null,
+  markupValue = null,
+  categoryIds = null,
+  kind = "all",
+  includeOutOfStock = true,
+  offset = 0,
+  limit = 40
+} = {}) {
+  const startedAt = performance.now();
+  if (!getFazerCardsApiKey()) {
+    return {
+      status: 503,
+      body: { ok: false, error: "FAZERCARDS_API_KEY is not configured on the server." }
+    };
+  }
+
+  const kindsToLoad =
+    kind === "topup" ? ["topup"] : kind === "gift_card" ? ["gift_card"] : ["topup", "gift_card"];
+  const catResults = await Promise.all(kindsToLoad.map((k) => fetchPaginatedCategories(k)));
+  const rawAll = catResults.flatMap((r) => (r.ok ? r.items : []));
+  const compatible = [];
+  for (const c of rawAll) {
+    const check = evaluateRegionCompatibility(c);
+    if (!check.allowed) continue;
+    compatible.push({ ...c, region: check.region });
+  }
+
+  const requestedSet =
+    Array.isArray(categoryIds) && categoryIds.length > 0
+      ? new Set(categoryIds.map((id) => String(id).trim()).filter(Boolean))
+      : null;
+
+  const filteredPool = requestedSet
+    ? compatible.filter((c) => requestedSet.has(c.category_id))
+    : compatible;
+
+  const startIdx = Math.max(0, Math.floor(Number(offset) || 0));
+  const batchLimit = requestedSet
+    ? Math.min(filteredPool.length, 60)
+    : Math.max(1, Math.min(60, Math.floor(Number(limit) || 40)));
+  const batch = filteredPool.slice(startIdx, startIdx + batchLimit);
+
+  const dbSnap = await loadDb();
+  const baseCfg = dbSnap.fazercardsConfig || { exchangeRateEtb: 200, profitMarginPct: 25, markupMode: "percent", markupValue: 25 };
+  const effectiveCfg = {
+    exchangeRateEtb: Number(rate) > 0 ? Number(rate) : Number(baseCfg.exchangeRateEtb) || 200,
+    markupMode: markupMode === "flat" ? "flat" : markupMode === "percent" ? "percent" : baseCfg.markupMode || "percent",
+    markupValue:
+      markupValue !== null && Number.isFinite(Number(markupValue)) && Number(markupValue) >= 0
+        ? Number(markupValue)
+        : marginPct !== null && Number.isFinite(Number(marginPct)) && Number(marginPct) >= 0
+        ? Number(marginPct)
+        : Number(baseCfg.markupValue ?? baseCfg.profitMarginPct ?? 25),
+    profitMarginPct:
+      marginPct !== null && Number.isFinite(Number(marginPct)) && Number(marginPct) >= 0
+        ? Number(marginPct)
+        : Number(baseCfg.profitMarginPct ?? 25)
+  };
+
+  const offerBatch = await runWithConcurrency(batch, 10, async (cat) => {
+    const offersRes = await fetchCategoryOffers(cat.kind, cat.category_id, effectiveCfg).catch(() => ({
+      ok: false,
+      offers: [],
+      fields: []
+    }));
+    return { cat, offersRes };
+  });
+
+  const result = await mutateDb((db) => {
+    const existingByCat = new Map();
+    const usedIds = new Set(db.products.map((p) => p.id));
+    for (const p of db.products) {
+      if (p.fazercardsCategoryId) {
+        existingByCat.set(String(p.fazercardsCategoryId), p);
+      }
+    }
+
+    const imported = [];
+    let updatedExisting = 0;
+    let importedOutOfStockCount = 0;
+    let backInStockCount = 0;
+    let skippedOutOfStock = 0;
+
+    for (const { cat, offersRes } of offerBatch) {
+      const offers = offersRes?.ok && Array.isArray(offersRes.offers) ? offersRes.offers : [];
+      const availableOffers = offers.filter(
+        (o) => o.inStock !== false && (o.stock === null || o.stock > 0)
+      );
+      const isInStock = availableOffers.length > 0;
+      if (!isInStock && !includeOutOfStock) {
+        skippedOutOfStock++;
+        continue;
+      }
+
+      const selected = pickBalancedFazerCardsOffers(isInStock ? availableOffers : offers, 6);
+      const fields = Array.isArray(offersRes?.fields) ? offersRes.fields : [];
+      const primaryFieldKey = fields[0]?.key || "player_id";
+      const extraFieldKey = fields.length > 1 ? fields[1].key : null;
+
+      const packages =
+        selected.length > 0
+          ? selected.map((o, idx) => ({
+              id: `${slugify(cat.category_id)}-${slugify(o.card_id)}-${idx + 1}`,
+              label: o.name,
+              priceEtb: computeEtbPrice(o.price_usd, effectiveCfg) || 250,
+              tag: isInStock ? (idx === 0 ? "Popular" : "Auto") : "Out of Stock",
+              fazercardsCategoryId: cat.category_id,
+              fazercardsCardId: o.card_id,
+              fazercardsKind: cat.kind,
+              fazercardsFieldKey: primaryFieldKey,
+              ...(extraFieldKey ? { fazercardsExtraFieldKey: extraFieldKey } : {}),
+              wholesaleUsd: o.price_usd > 0 ? o.price_usd : null
+            }))
+          : [
+              {
+                id: `${slugify(cat.category_id)}-oos`,
+                label: `${cat.name} (Restocking)`,
+                priceEtb: 250,
+                tag: "Out of Stock",
+                fazercardsCategoryId: cat.category_id,
+                fazercardsCardId: null,
+                fazercardsKind: cat.kind,
+                fazercardsFieldKey: primaryFieldKey,
+                wholesaleUsd: null
+              }
+            ];
+
+      const computedStock = isInStock
+        ? cat.kind === "gift_card"
+          ? Math.max(1, selected.reduce((s, o) => s + (o.stock !== null ? o.stock : 15), 0))
+          : 50
+        : 0;
+      const badge = isInStock
+        ? cat.kind === "gift_card"
+          ? "Instant"
+          : "Auto Top-Up"
+        : "Out of Stock";
+
+      const existing = existingByCat.get(cat.category_id);
+      if (existing) {
+        const wasOos = (existing.stock ?? 0) <= 0 || existing.supplierInStock === false;
+        existing.stock = computedStock;
+        existing.supplierInStock = isInStock;
+        existing.badge = badge;
+        if (selected.length > 0) {
+          existing.packages = packages;
+        }
+        if (wasOos && isInStock) backInStockCount++;
+        updatedExisting++;
+        continue;
+      }
+
+      let id = slugify(cat.name);
+      if (usedIds.has(id)) id = `${id}-fc-${slugify(cat.category_id).slice(0, 12)}`;
+      if (usedIds.has(id)) id = `${id}-${crypto.randomInt(10, 99)}`;
+      usedIds.add(id);
+
+      const created = {
+        id,
+        name: cat.name,
+        category: guessBirrDropCategory(cat.name, cat.kind),
+        region: cat.region || "Global",
+        productType: null,
+        fulfillmentType: "auto_fazercards",
+        fazercardsKind: cat.kind,
+        fazercardsCategoryId: cat.category_id,
+        fazercardsFieldKey: primaryFieldKey,
+        ...(extraFieldKey ? { fazercardsExtraFieldKey: extraFieldKey } : {}),
+        badge,
+        deliveryType: cat.kind === "gift_card" ? "Instant Code" : "UID Top-Up",
+        requiresId: cat.kind === "topup",
+        inputType: cat.kind === "topup" ? "uid" : "none",
+        inputLabel: cat.kind === "topup" ? fields[0]?.label || "Player ID (UID)" : null,
+        inputPlaceholder: cat.kind === "topup" ? "e.g. 5123456789" : null,
+        stock: computedStock,
+        supplierInStock: isInStock,
+        accent: "#ff4500",
+        voucherPrefix: null,
+        imageUrl: null,
+        description:
+          cat.note ||
+          `${cat.name} — automated FazerCards delivery directly to your ${
+            cat.kind === "topup" ? "Player ID" : "BirrDrop Orders tab"
+          }.`,
+        packages
+      };
+
+      db.products.push(created);
+      existingByCat.set(cat.category_id, created);
+      if (!isInStock) importedOutOfStockCount++;
+      imported.push({
+        id: created.id,
+        name: created.name,
+        category_id: cat.category_id,
+        kind: cat.kind,
+        stock: created.stock,
+        outOfStock: !isInStock
+      });
+    }
+
+    return {
+      save: imported.length > 0 || updatedExisting > 0,
+      imported,
+      importedCount: imported.length,
+      importedInStockCount: imported.length - importedOutOfStockCount,
+      importedOutOfStockCount,
+      updatedExisting,
+      backInStockCount,
+      skippedOutOfStock,
+      totalCategories: filteredPool.length,
+      processedCount: Math.min(filteredPool.length, startIdx + batch.length),
+      nextOffset: startIdx + batch.length,
+      hasMore: startIdx + batch.length < filteredPool.length,
+      totalStoreProducts: db.products.length
+    };
+  });
+
+  metric("fazercards.duration_ms", performance.now() - startedAt);
+  metric("fazercards.bulk_imported", result.importedCount, { outcome: "success" });
+
+  return { status: 200, body: { ok: true, ...result } };
+}
+
+function buildSentFazerCardsOrdersReport(db) {
+  const cfg = db.fazercardsConfig || { exchangeRateEtb: 200, profitMarginPct: 25 };
+  const rate = Number(cfg.exchangeRateEtb) > 0 ? Number(cfg.exchangeRateEtb) : 200;
+  const userById = new Map((db.users || []).map((u) => [String(u.telegramId), u]));
+  const productById = new Map((db.products || []).map((p) => [p.id, p]));
+
+  const orders = (db.orders || [])
+    .filter((o) => {
+      if (!o) return false;
+      const hasFcObj = Boolean(o.fazercards?.orderId || o.fazercards?.categoryId);
+      const isFcFulfilled =
+        o.fulfillmentType === "auto_fazercards" && o.status !== "pending_approval";
+      return hasFcObj || isFcFulfilled;
+    })
+    .map((o) => {
+      const u = userById.get(String(o.telegramId));
+      const prod = productById.get(o.productId);
+      const pkg = prod?.packages?.find((p) => p.id === o.packageId) || prod?.packages?.[0] || null;
+      const buyerName =
+        (u && [u.firstName, u.lastName].filter(Boolean).join(" ")) || o.buyerName || "Buyer";
+      const buyerUsername = String(u?.username ?? o.buyerUsername ?? "").replace(/^@/, "");
+      const customerLabel = buyerUsername
+        ? `${buyerName} (@${buyerUsername})`
+        : `${buyerName} (#${o.telegramId})`;
+
+      const rawCost = o.fazercards?.costUsd ?? o.wholesaleUsd ?? pkg?.wholesaleUsd ?? null;
+      const costUsd = Number.isFinite(Number(rawCost)) && Number(rawCost) > 0 ? Number(rawCost) : null;
+      const priceEtb = Number(o.priceEtb || 0);
+      const costEtb = costUsd !== null ? Math.round(costUsd * rate) : null;
+      const netProfitEtb = o.status === "Refunded" ? 0 : costEtb !== null ? priceEtb - costEtb : null;
+
+      let fazercardsStatus = "pending";
+      if (o.status === "Refunded") {
+        fazercardsStatus = "refunded";
+      } else if (o.status === "Delivered" || o.fazercards?.status === "completed") {
+        fazercardsStatus = "completed";
+      } else if (
+        o.status === "approved_failed" ||
+        o.status === "Manual Review" ||
+        o.fazercards?.status === "failed"
+      ) {
+        fazercardsStatus = "failed";
+      } else if (o.status === "Processing" || o.fazercards?.status === "processing" || o.fazercards?.status === "submitting") {
+        fazercardsStatus = "processing";
+      }
+
+      return {
+        id: o.id,
+        fazercardsOrderId: o.fazercards?.orderId || null,
+        productId: o.productId,
+        productName: o.productName,
+        packageLabel: o.packageLabel,
+        categoryId: o.fazercards?.categoryId || prod?.fazercardsCategoryId || null,
+        cardId: o.fazercards?.cardId || pkg?.fazercardsCardId || null,
+        kind: o.fazercards?.kind || prod?.fazercardsKind || "topup",
+        targetAccount: o.targetAccount || "",
+        verifiedNickname: o.verifiedNickname || null,
+        telegramId: String(o.telegramId || ""),
+        buyerName,
+        buyerUsername,
+        customerLabel,
+        costUsd,
+        priceEtb,
+        netProfitEtb,
+        fazercardsStatus,
+        birrDropStatus: o.status,
+        deliveredCode: o.voucherCode || null,
+        error: o.fazercards?.error || null,
+        note: o.note || null,
+        createdAt: o.createdAt,
+        dispatchedAt: o.approvedAt || o.processingAt || o.createdAt,
+        fulfilledAt: o.fulfilledAt || null,
+        updatedAt: o.fazercards?.updatedAt || o.fulfilledAt || o.createdAt
+      };
+    })
+    .sort((a, b) => new Date(b.dispatchedAt || b.createdAt || 0) - new Date(a.dispatchedAt || a.createdAt || 0));
+
+  let salesVolumeEtb = 0;
+  let consumedUsd = 0;
+  let netProfitEtb = 0;
+  const counts = { totalSent: orders.length, completed: 0, processing: 0, pending: 0, failed: 0, refunded: 0 };
+
+  for (const ord of orders) {
+    if (counts[ord.fazercardsStatus] !== undefined) counts[ord.fazercardsStatus]++;
+    if (ord.fazercardsStatus !== "refunded" && ord.fazercardsStatus !== "failed") {
+      salesVolumeEtb += ord.priceEtb;
+      if (ord.costUsd !== null) consumedUsd += ord.costUsd;
+      if (ord.netProfitEtb !== null) netProfitEtb += ord.netProfitEtb;
+    }
+  }
+
+  return {
+    orders,
+    analytics: {
+      salesVolumeEtb: Math.round(salesVolumeEtb),
+      consumedUsd: Number(consumedUsd.toFixed(4)),
+      netProfitEtb: Math.round(netProfitEtb),
+      exchangeRateEtb: rate,
+      counts
+    }
+  };
+}
+
+export async function syncAllFazerCardsOrderStatuses() {
+  const startedAt = performance.now();
+  const db = await loadDb({ bypassCache: true });
+  const dispatched = (db.orders || []).filter((o) => Boolean(o.fazercards?.orderId));
+
+  let checkedCount = 0;
+  let updatedCount = 0;
+  let deliveredCount = 0;
+
+  for (const ord of dispatched) {
+    const supplierOrderId = ord.fazercards?.orderId;
+    if (!supplierOrderId) continue;
+    checkedCount++;
+    try {
+      const apiRes = await getFazerCardsOrder(supplierOrderId);
+      if (!apiRes.ok) continue;
+      const interpreted = interpretFazerCardsOrderResponse(apiRes);
+      const beforeStatus = ord.status;
+      const res = await mutateDb((draft) => {
+        const target = draft.orders.find((x) => x.id === ord.id);
+        if (!target) return { save: false };
+        applyFazerCardsOutcome(draft, target, interpreted, { source: "sync" });
+        return { save: true, status: target.status };
+      });
+      if (res.status && res.status !== beforeStatus) updatedCount++;
+      if (res.status === "Delivered") deliveredCount++;
+    } catch {
+      // continue syncing remaining orders
+    }
+  }
+
+  const freshDb = await loadDb({ bypassCache: true });
+  const report = buildSentFazerCardsOrdersReport(freshDb);
+
+  metric("fazercards.duration_ms", performance.now() - startedAt);
+  metric("fazercards.orders_synced", checkedCount, { outcome: "success" });
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      checkedCount,
+      updatedCount,
+      deliveredCount,
+      ...report
+    }
+  };
+}
+
 /**
  * Register all FazerCards routes on Express app.
  */
@@ -1916,6 +2538,86 @@ export function registerFazerCardsRoutes(
   app.get(
     "/api/fazercards/catalog",
     wrap(async (req, res) => handleFazerCardsCatalog(req, res, { isAdminRequest }))
+  );
+
+  app.post(
+    "/api/fazercards/sync",
+    requireAdmin,
+    wrap(async (req, res) => {
+      const body = req.body || {};
+      const out = await syncImportedFazerCardsStockAndPrices({
+        recalculatePrices: Boolean(body.recalculatePrices),
+        offset: body.offset ?? 0,
+        limit: body.limit ?? null
+      });
+      return res.status(out.status).json(out.body);
+    })
+  );
+
+  app.get(
+    "/api/fazercards/orders",
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const [db, accountRes] = await Promise.all([
+        loadDb(),
+        fetchFazerCardsAccount().catch(() => ({ ok: false, balance: 0 }))
+      ]);
+      const report = buildSentFazerCardsOrdersReport(db);
+      return res.json({
+        ok: true,
+        remainingBalanceUsd: accountRes?.ok ? accountRes.balance : null,
+        accountSummary: accountRes?.account?.summary || null,
+        ...report
+      });
+    })
+  );
+
+  app.post(
+    "/api/fazercards/orders/sync-all",
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const out = await syncAllFazerCardsOrderStatuses();
+      return res.status(out.status).json(out.body);
+    })
+  );
+
+  app.post(
+    "/api/admin/fazercards/import-all",
+    requireAdmin,
+    wrap(async (req, res) => {
+      const body = req.body || {};
+      const out = await bulkImportFazerCardsCatalog({
+        rate: body.rate ?? null,
+        marginPct: body.marginPct ?? null,
+        markupMode: body.markupMode ?? null,
+        markupValue: body.markupValue ?? null,
+        categoryIds: Array.isArray(body.categoryIds) ? body.categoryIds : null,
+        kind: body.kind || "all",
+        includeOutOfStock: body.includeOutOfStock !== false,
+        offset: body.offset ?? 0,
+        limit: body.limit ?? 40
+      });
+      return res.status(out.status).json(out.body);
+    })
+  );
+
+  app.post(
+    "/api/admin/fazercards/remove-selected",
+    requireAdmin,
+    wrap(async (req, res) => {
+      const rawIds = Array.isArray(req.body?.categoryIds) ? req.body.categoryIds : [];
+      const idSet = new Set(rawIds.map((id) => String(id).trim()).filter(Boolean));
+      if (idSet.size === 0) {
+        return res.status(400).json({ ok: false, error: "categoryIds array is required." });
+      }
+      const result = await mutateDb((db) => {
+        const before = db.products.length;
+        db.products = db.products.filter((p) => !idSet.has(String(p.fazercardsCategoryId || "")));
+        const removedCount = before - db.products.length;
+        return { save: removedCount > 0, removedCount, remainingCount: db.products.length };
+      });
+      return res.json({ ok: true, ...result });
+    })
   );
 
   app.post(
@@ -1945,6 +2647,8 @@ export function registerFazerCardsRoutes(
         ...accountRes,
         config: {
           exchangeRateEtb: db.fazercardsConfig?.exchangeRateEtb ?? 200,
+          markupMode: db.fazercardsConfig?.markupMode === "flat" ? "flat" : "percent",
+          markupValue: db.fazercardsConfig?.markupValue ?? db.fazercardsConfig?.profitMarginPct ?? 25,
           profitMarginPct: db.fazercardsConfig?.profitMarginPct ?? 25,
           hasWebhookSecret: Boolean(
             (process.env.FAZERCARDS_WEBHOOK_SECRET || db.fazercardsConfig?.webhookSecret || "").trim()
@@ -1960,22 +2664,29 @@ export function registerFazerCardsRoutes(
     wrap(async (req, res) => {
       const body = req.body || {};
       const rate = Number(body.exchangeRateEtb);
-      const marginPct = Number(body.profitMarginPct);
+      const markupMode = body.markupMode === "flat" ? "flat" : "percent";
+      const markupValRaw =
+        body.markupValue !== undefined ? Number(body.markupValue) : Number(body.profitMarginPct);
+      const marginPct = Number.isFinite(Number(body.profitMarginPct))
+        ? Number(body.profitMarginPct)
+        : markupValRaw;
       const recalculatePrices = Boolean(body.recalculatePrices);
       const webhookSecret = body.webhookSecret;
 
       if (!Number.isFinite(rate) || rate <= 0 || rate > 10000) {
         return res.status(400).json({ error: "ETB/USD exchange rate must be a positive number." });
       }
-      if (!Number.isFinite(marginPct) || marginPct < 0 || marginPct > 500) {
-        return res.status(400).json({ error: "Profit margin must be between 0% and 500%." });
+      if (!Number.isFinite(markupValRaw) || markupValRaw < 0 || markupValRaw > 100000) {
+        return res.status(400).json({ error: "Markup value must be a non-negative number." });
       }
 
       const result = await mutateDb((db) => {
         db.fazercardsConfig = {
           ...(db.fazercardsConfig || {}),
           exchangeRateEtb: Number(rate.toFixed(2)),
-          profitMarginPct: Number(marginPct.toFixed(2)),
+          markupMode,
+          markupValue: Number(markupValRaw.toFixed(2)),
+          profitMarginPct: Number((markupMode === "percent" ? markupValRaw : marginPct || 25).toFixed(2)),
           webhookSecret:
             webhookSecret !== undefined
               ? String(webhookSecret || "").trim()

@@ -107,7 +107,7 @@ export const adminApi = {
       }`
     ),
   fazercardsMe: () => call("/fazercards/me"),
-  fazercardsCatalog: ({ kind = "topup", category_id = "", q = "", refresh = false } = {}) => {
+  fazercardsCatalog: ({ kind = "all", category_id = "", q = "", refresh = false } = {}) => {
     const params = new URLSearchParams();
     if (kind) params.set("kind", kind);
     if (category_id) params.set("category_id", category_id);
@@ -115,9 +115,17 @@ export const adminApi = {
     if (refresh) params.set("refresh", "true");
     return callRoot(`/fazercards/catalog?${params.toString()}`);
   },
+  fazercardsSync: (payload = {}) =>
+    callRoot("/fazercards/sync", { method: "POST", body: JSON.stringify(payload) }),
+  fazercardsOrders: () => callRoot("/fazercards/orders"),
+  fazercardsSyncAllOrders: () =>
+    callRoot("/fazercards/orders/sync-all", { method: "POST", body: "{}" }),
   fazercardsSaveConfig: (payload) => post("/fazercards/config", payload),
   fazercardsMapProduct: (payload) => post("/fazercards/map-product", payload),
   fazercardsImportPopular: () => post("/fazercards/import-popular", {}),
+  fazercardsImportAll: (payload = {}) => post("/fazercards/import-all", payload),
+  fazercardsRemoveSelected: (categoryIds = []) =>
+    post("/fazercards/remove-selected", { categoryIds }),
   fazercardsSyncOrder: (orderId) => post("/fazercards/sync-order", { orderId }),
   fazercardsFulfillOrder: (payload) =>
     callRoot("/orders/fulfill", { method: "POST", body: JSON.stringify(payload || {}) }),
