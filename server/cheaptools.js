@@ -35,6 +35,7 @@ function extractDeliveriesCode(deliveries) {
         if (typeof item === "object") {
           const direct =
             item.delivered_code ??
+            item.delivery_payload ??
             item.code ??
             item.credential ??
             item.key ??
@@ -51,6 +52,7 @@ function extractDeliveriesCode(deliveries) {
   if (typeof deliveries === "object") {
     const direct =
       deliveries.delivered_code ??
+      deliveries.delivery_payload ??
       deliveries.code ??
       deliveries.credential ??
       deliveries.key ??
@@ -253,10 +255,15 @@ export async function fetchCheapToolsBalance({ sandboxOverride = null } = {}) {
 
   const root = res.data?.data && typeof res.data.data === "object" ? res.data.data : res.data || {};
   const balNum = Number(root.wallet_balance_usd ?? root.balance_usd ?? root.balance ?? 0);
+  const remoteSandbox = Boolean(
+    sandbox || root.sandbox === true || String(root.mode || "").toLowerCase() === "sandbox"
+  );
   return {
     ok: true,
     status: 200,
-    sandbox,
+    sandbox: remoteSandbox,
+    mode: remoteSandbox ? "sandbox" : "live",
+    keyName: root.name ? String(root.name) : null,
     wallet_balance_usd: Number.isFinite(balNum) ? balNum : 0,
     currency: String(root.currency || "USD"),
     raw: root
@@ -331,12 +338,16 @@ export async function fetchCheapToolsCatalog({ sandboxOverride = null } = {}) {
 
   metric("cheaptools.catalog_fetched", 1, { outcome: "success" });
 
+  const effectiveSandbox = Boolean(useSandbox || balanceRes.sandbox);
+
   return {
     status: 200,
     body: {
       ok: true,
       configured: hasKey,
-      sandbox: useSandbox,
+      sandbox: effectiveSandbox,
+      mode: effectiveSandbox ? "sandbox" : "live",
+      keyName: balanceRes.keyName || null,
       sandboxFallback,
       webhookSecretConfigured: Boolean(String(process.env.CHEAPTOOLS_WEBHOOK_SECRET || "").trim()),
       wallet_balance_usd: balanceRes.ok ? balanceRes.wallet_balance_usd : 0,
@@ -391,7 +402,7 @@ export async function placeCheapToolsPurchase({
     customer_email: email,
     payment_method: "balance",
     reference: cleanRef,
-    ...(sandbox && sandboxScenario ? { sandbox_scenario: String(sandboxScenario).trim() } : {})
+    ...(sandboxScenario ? { sandbox_scenario: String(sandboxScenario).trim() } : {})
   };
 
   const res = await callCheapToolsApi("/purchase", {
@@ -454,13 +465,26 @@ export function interpretCheapToolsResponse(apiRes) {
     ? payload.deliveries
     : Array.isArray(raw.deliveries)
     ? raw.deliveries
+    : Array.isArray(payload.items)
+    ? payload.items
     : [];
   const deliveredCode =
     extractDeliveriesCode(
       deliveries.length
         ? deliveries
-        : payload.delivered_credentials ?? payload.delivered_code ?? payload.credentials ?? null
+        : payload.delivered_credentials ??
+            payload.delivered_code ??
+            payload.delivery_payload ??
+            payload.credentials ??
+            null
     ) || null;
+  const isSandboxOrder = Boolean(
+    apiRes.sandbox ||
+      payload.sandbox === true ||
+      raw.sandbox === true ||
+      String(payload.mode || "").toLowerCase() === "sandbox" ||
+      (orderId && orderId.startsWith("SBX-"))
+  );
 
   const succeeded = Boolean(apiRes.ok && raw.success !== false);
   const isFulfilled =
@@ -475,7 +499,7 @@ export function interpretCheapToolsResponse(apiRes) {
       supplierStatus: rawStatus || "fulfilled",
       deliveredCode,
       deliveries,
-      sandbox: Boolean(apiRes.sandbox || (orderId && orderId.startsWith("SBX-"))),
+      sandbox: isSandboxOrder,
       error: null,
       message: null,
       httpStatus: apiRes.status || 200
@@ -489,7 +513,7 @@ export function interpretCheapToolsResponse(apiRes) {
       supplierStatus: rawStatus || "processing",
       deliveredCode: null,
       deliveries: [],
-      sandbox: Boolean(apiRes.sandbox || (orderId && orderId.startsWith("SBX-"))),
+      sandbox: isSandboxOrder,
       error: null,
       message: null,
       httpStatus: apiRes.status || 200
