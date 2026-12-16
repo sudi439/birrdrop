@@ -1572,3 +1572,257 @@
     margin-left: 0;
   }
 }
+
+
+/* Mandatory Admin Approval Gate & Sent CheapTools Orders Tracker */
+
+.adm-row-pending-approval {
+  background: rgba(255, 69, 0, 0.1) !important;
+  box-shadow: inset 3px 0 0 #ff4500;
+}
+
+.adm-row-approved-failed {
+  background: rgba(255, 59, 48, 0.12) !important;
+  box-shadow: inset 3px 0 0 #ff3b30;
+}
+
+.ct-approve-btn {
+  background: linear-gradient(135deg, #ff4500, #ff5722) !important;
+  border-color: #ff4500 !important;
+  color: #ffffff !important;
+}
+
+.ct-kpi-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.ct-kpi-sent {
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.ct-kpi-sent:hover {
+  border-color: #ff5722;
+}
+
+.ct-subtabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ct-subtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ct-subtab:hover {
+  color: var(--ink);
+  border-color: rgba(255, 87, 34, 0.5);
+}
+
+.ct-subtab.on {
+  background: linear-gradient(135deg, #ff4500, #ff5722);
+  border-color: #ff4500;
+  color: #ffffff;
+}
+
+.ct-subtab-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ct-sent-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ct-sent-head h3 {
+  margin: 0 0 2px;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.ct-sent-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ct-sent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ct-sent-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.ct-sent-row.status-failed {
+  border-color: rgba(255, 59, 48, 0.45);
+  background: rgba(255, 59, 48, 0.06);
+}
+
+.ct-sent-row.status-completed {
+  border-color: rgba(36, 180, 86, 0.3);
+}
+
+.ct-sent-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ct-sent-ids {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ct-ctid {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(255, 87, 34, 0.14);
+  color: #ff7043;
+  font-weight: 700;
+}
+
+.ct-sent-main {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) minmax(140px, 1fr) minmax(200px, 1.2fr);
+  gap: 12px;
+}
+
+.ct-sent-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ct-sent-col strong {
+  font-size: 13px;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.ct-sent-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.ct-sent-money {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ct-cred-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #121216;
+  border: 1px solid var(--line-strong);
+}
+
+.ct-cred-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.ct-cred-text code {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #34d399;
+  word-break: break-all;
+}
+
+.ct-sent-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 1120px) {
+  .ct-kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .ct-sent-main {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .ct-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ct-subtabs {
+    width: 100%;
+  }
+
+  .ct-subtab {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .ct-cred-box {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ct-sent-actions {
+    width: 100%;
+  }
+
+  .ct-sent-actions .btn-small {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

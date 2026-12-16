@@ -11,12 +11,35 @@ import {
   RotateCcw,
   Save,
   Search,
+  Send,
   ShieldCheck,
   Sliders,
   Trash2,
   Wallet
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
+
+const CT_ORDER_STATUS_TONE = {
+  completed: "good",
+  processing: "info",
+  pending: "wait",
+  failed: "bad",
+  refunded: "bad"
+};
+
+function formatShortWhen(iso) {
+  if (!iso) return "–";
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  } catch {
+    return String(iso);
+  }
+}
 
 function computeRetailEtb(usdPrice, rate, markupMode, markupValue) {
   const usd = Number(usdPrice);
@@ -53,6 +76,16 @@ export default function CheapToolsCatalogPanel({
   const [removingBusy, setRemovingBusy] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [error, setError] = useState("");
+
+  // Sub-tab: Catalog & Import vs. Sent CheapTools Orders
+  const [subTab, setSubTab] = useState("catalog"); // catalog | orders
+  const [sentOrders, setSentOrders] = useState([]);
+  const [loadingOrders, setLoadingOrders] = useState(false);
+  const [syncingAllOrders, setSyncingAllOrders] = useState(false);
+  const [refreshingOrderId, setRefreshingOrderId] = useState(null);
+  const [sentOrderQuery, setSentOrderQuery] = useState("");
+  const [sentOrderFilter, setSentOrderFilter] = useState("all");
+  const [copiedCredId, setCopiedCredId] = useState(null);
 
   // Search, stock filter chips & category tabs
   const [query, setQuery] = useState("");
@@ -108,13 +141,35 @@ export default function CheapToolsCatalogPanel({
     [onFlash, onUnauthorized]
   );
 
+  const loadSentOrders = useCallback(
+    async ({ silent = false } = {}) => {
+      setLoadingOrders(true);
+      try {
+        const res = await adminApi.cheaptoolsOrders();
+        setSentOrders(Array.isArray(res?.orders) ? res.orders : []);
+      } catch (err) {
+        if (err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        if (!silent) {
+          onFlash?.(err.message || "Could not load sent CheapTools orders.", true);
+        }
+      } finally {
+        setLoadingOrders(false);
+      }
+    },
+    [onFlash, onUnauthorized]
+  );
+
   const loadCatalog = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
       const [catRes] = await Promise.all([
         adminApi.cheaptoolsCatalog(),
-        refreshBalance({ silent: true })
+        refreshBalance({ silent: true }),
+        loadSentOrders({ silent: true })
       ]);
       setCatalog(catRes);
     } catch (err) {
@@ -127,7 +182,7 @@ export default function CheapToolsCatalogPanel({
     } finally {
       setLoading(false);
     }
-  }, [onFlash, onUnauthorized, refreshBalance]);
+  }, [onFlash, onUnauthorized, refreshBalance, loadSentOrders]);
 
   useEffect(() => {
     loadCatalog();
@@ -502,6 +557,67 @@ export default function CheapToolsCatalogPanel({
     }
   };
 
+  const handleCopyCredential = async (orderId, text) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedCredId(orderId);
+      window.setTimeout(() => setCopiedCredId((prev) => (prev === orderId ? null : prev)), 1800);
+    } catch {
+      onFlash?.("Copy failed — select and copy manually.", true);
+    }
+  };
+
+  const handleRefreshSingleOrder = async (ord) => {
+    if (!ord?.cheaptoolsOrderId) return;
+    setRefreshingOrderId(ord.id);
+    try {
+      await adminApi.cheaptoolsOrderStatus(ord.cheaptoolsOrderId, ord.id);
+      onFlash?.(`Refreshed status for ${ord.cheaptoolsOrderId}.`);
+      await Promise.all([loadSentOrders({ silent: true }), onBulkImported?.()]);
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Could not refresh CheapTools order status.", true);
+    } finally {
+      setRefreshingOrderId(null);
+    }
+  };
+
+  const handleSyncAllOrderStatuses = async () => {
+    setSyncingAllOrders(true);
+    try {
+      const res = await adminApi.cheaptoolsSyncAllOrders();
+      if (Array.isArray(res?.orders)) setSentOrders(res.orders);
+      onFlash?.(
+        `Synced ${res.checkedCount} CheapTools orders (${res.updatedCount} updated, ${res.deliveredCount} delivered).`
+      );
+      await onBulkImported?.();
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Could not sync CheapTools order statuses.", true);
+    } finally {
+      setSyncingAllOrders(false);
+    }
+  };
+
+  const filteredSentOrders = useMemo(() => {
+    const q = sentOrderQuery.trim().toLowerCase();
+    return sentOrders.filter((o) => {
+      if (sentOrderFilter !== "all" && o.cheaptoolsStatus !== sentOrderFilter) return false;
+      if (!q) return true;
+      return (
+        String(o.id || "").toLowerCase().includes(q) ||
+        String(o.cheaptoolsOrderId || "").toLowerCase().includes(q) ||
+        String(o.productName || "").toLowerCase().includes(q) ||
+        String(o.packageLabel || "").toLowerCase().includes(q) ||
+        String(o.customerLabel || "").toLowerCase().includes(q) ||
+        String(o.deliveredCode || "").toLowerCase().includes(q)
+      );
+    });
+  }, [sentOrders, sentOrderQuery, sentOrderFilter]);
+
+  const totalSentCount = sentOrders.length || Number(balanceInfo?.sentOrdersCount || 0);
+
   const isConfigured = Boolean(catalog?.configured || balanceInfo?.ok);
   const isSandbox = Boolean(
     balanceInfo?.ok ? balanceInfo.sandbox : catalog?.sandbox
@@ -667,8 +783,237 @@ export default function CheapToolsCatalogPanel({
           <span>Imported to Storefront</span>
           <b>{stats.imported}</b>
         </div>
+        <div
+          className="adm-kpi ct-kpi-sent"
+          data-testid="ct-kpi-sent-orders"
+          onClick={() => setSubTab("orders")}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") setSubTab("orders");
+          }}
+        >
+          <span>Total Sent Orders</span>
+          <b>{totalSentCount}</b>
+        </div>
       </div>
 
+      {/* Sub-Tabs: Catalog & Import vs. Sent CheapTools Orders */}
+      <div className="ct-subtabs" role="tablist" aria-label="CheapTools workspace views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "catalog"}
+          className={`ct-subtab ${subTab === "catalog" ? "on" : ""}`}
+          onClick={() => setSubTab("catalog")}
+          data-testid="ct-subtab-catalog"
+        >
+          <Package size={14} aria-hidden="true" />
+          <span>Catalog &amp; Import</span>
+          <span className="ct-subtab-badge">{stats.total}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "orders"}
+          className={`ct-subtab ${subTab === "orders" ? "on" : ""}`}
+          onClick={() => {
+            setSubTab("orders");
+            loadSentOrders({ silent: true });
+          }}
+          data-testid="ct-subtab-orders"
+        >
+          <Send size={14} aria-hidden="true" />
+          <span>Sent CheapTools Orders</span>
+          <span className="ct-subtab-badge">{totalSentCount}</span>
+        </button>
+      </div>
+
+      {subTab === "orders" ? (
+        <div className="adm-gemini-card ct-sent-card" data-testid="cheaptools-sent-orders-panel">
+          <div className="ct-sent-head">
+            <div>
+              <h3>Sent CheapTools Orders</h3>
+              <p className="adm-sub">
+                Orders dispatched to CheapTools after admin approval, with live status sync &amp; net ETB profit.
+              </p>
+            </div>
+            <div className="ct-sent-actions">
+              <button
+                type="button"
+                className="btn-small solid"
+                disabled={syncingAllOrders || loadingOrders || sentOrders.length === 0}
+                onClick={handleSyncAllOrderStatuses}
+                data-testid="ct-sync-all-orders-btn"
+              >
+                <RefreshCw size={13} className={syncingAllOrders ? "spin" : ""} />
+                <span>{syncingAllOrders ? "Syncing…" : "Sync All Order Statuses"}</span>
+              </button>
+              <button
+                type="button"
+                className="btn-small"
+                disabled={loadingOrders || syncingAllOrders}
+                onClick={() => loadSentOrders({ silent: false })}
+              >
+                <RefreshCw size={13} className={loadingOrders ? "spin" : ""} />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="ct-filter-stack">
+            <div className="adm-vendor-search ct-search-box">
+              <Search size={14} className="adm-search-icon" aria-hidden="true" />
+              <input
+                type="search"
+                className="input"
+                placeholder="Search by BirrDrop ID, CheapTools ID (SBX-/CT-), customer, product, or key…"
+                value={sentOrderQuery}
+                onChange={(e) => setSentOrderQuery(e.target.value)}
+              />
+            </div>
+
+            <div className="ct-chip-row" role="group" aria-label="Sent order status filter">
+              {[
+                ["all", "All", sentOrders.length],
+                ["completed", "Completed", sentOrders.filter((o) => o.cheaptoolsStatus === "completed").length],
+                ["processing", "Processing", sentOrders.filter((o) => o.cheaptoolsStatus === "processing").length],
+                ["pending", "Pending", sentOrders.filter((o) => o.cheaptoolsStatus === "pending").length],
+                ["failed", "Failed", sentOrders.filter((o) => o.cheaptoolsStatus === "failed").length],
+                ["refunded", "Refunded", sentOrders.filter((o) => o.cheaptoolsStatus === "refunded").length]
+              ].map(([key, label, count]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`ct-chip ${sentOrderFilter === key ? "on" : ""}`}
+                  onClick={() => setSentOrderFilter(key)}
+                >
+                  <span>{label}</span>
+                  <span className="ct-chip-count">{count}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {loadingOrders && sentOrders.length === 0 ? (
+            <p className="adm-empty">Loading dispatched CheapTools orders…</p>
+          ) : filteredSentOrders.length === 0 ? (
+            <p className="adm-empty">
+              {sentOrders.length === 0
+                ? "No orders have been dispatched to CheapTools yet. Approve a CheapTools order in the Orders tab to dispatch it."
+                : "No sent CheapTools orders match your filter."}
+            </p>
+          ) : (
+            <div className="ct-sent-list" data-testid="cheaptools-sent-orders-table">
+              {filteredSentOrders.map((ord) => (
+                <div key={ord.id} className={`ct-sent-row status-${ord.cheaptoolsStatus}`}>
+                  <div className="ct-sent-top">
+                    <div className="ct-sent-ids">
+                      <code className="ct-sku">{ord.id}</code>
+                      {ord.cheaptoolsOrderId ? (
+                        <code className="ct-ctid">
+                          {ord.cheaptoolsOrderId}
+                          {ord.sandbox ? " · SBX" : ""}
+                        </code>
+                      ) : (
+                        <span className="adm-sub">No CheapTools ID</span>
+                      )}
+                      <span className={`tag ${CT_ORDER_STATUS_TONE[ord.cheaptoolsStatus] || "wait"}`}>
+                        {ord.cheaptoolsStatus}
+                      </span>
+                    </div>
+                    <span className="adm-sub ct-sent-time">{formatShortWhen(ord.dispatchedAt)}</span>
+                  </div>
+
+                  <div className="ct-sent-main">
+                    <div className="ct-sent-col">
+                      <span className="ct-sent-label">Product / Variant</span>
+                      <strong>{ord.productName}</strong>
+                      <span className="adm-sub">
+                        {ord.packageLabel}
+                        {ord.variantId ? ` · v#${ord.variantId}` : ""}
+                      </span>
+                    </div>
+
+                    <div className="ct-sent-col">
+                      <span className="ct-sent-label">Customer</span>
+                      <strong>{ord.buyerName}</strong>
+                      <span className="adm-sub">
+                        {ord.buyerUsername ? `@${ord.buyerUsername}` : `#${ord.telegramId}`}
+                      </span>
+                    </div>
+
+                    <div className="ct-sent-col ct-sent-money">
+                      <div>
+                        <span className="ct-sent-label">Wholesale</span>
+                        <strong>{ord.costUsd !== null ? `$${Number(ord.costUsd).toFixed(2)}` : "–"}</strong>
+                      </div>
+                      <div>
+                        <span className="ct-sent-label">Paid</span>
+                        <strong>{Number(ord.priceEtb || 0).toLocaleString("en-US")} ETB</strong>
+                      </div>
+                      <div>
+                        <span className="ct-sent-label">Net Profit</span>
+                        {ord.netProfitEtb !== null ? (
+                          <span className={`ct-profit-pill ${ord.netProfitEtb >= 0 ? "pos" : "neg"}`}>
+                            {ord.netProfitEtb >= 0 ? "+" : ""}
+                            {ord.netProfitEtb.toLocaleString("en-US")} ETB
+                          </span>
+                        ) : (
+                          <span className="adm-sub">–</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {ord.deliveredCode && (
+                    <div className="ct-cred-box">
+                      <div className="ct-cred-text">
+                        <span className="ct-sent-label">Delivered Key / Credentials</span>
+                        <code>{ord.deliveredCode}</code>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-small"
+                        onClick={() => handleCopyCredential(ord.id, ord.deliveredCode)}
+                      >
+                        {copiedCredId === ord.id ? <Check size={12} /> : <Copy size={12} />}
+                        <span>{copiedCredId === ord.id ? "Copied" : "Copy"}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {(ord.error || ord.message) && (
+                    <div className="adm-vendor-err">
+                      Supplier error: <code>{ord.error || "failed"}</code>
+                      {ord.message ? ` — ${ord.message}` : ""}
+                    </div>
+                  )}
+
+                  <div className="ct-sent-foot">
+                    <span className="adm-sub">BirrDrop status: {ord.birrDropStatus}</span>
+                    {ord.cheaptoolsOrderId && (
+                      <button
+                        type="button"
+                        className="btn-small"
+                        disabled={refreshingOrderId === ord.id || syncingAllOrders}
+                        onClick={() => handleRefreshSingleOrder(ord)}
+                        data-testid={`ct-refresh-order-${ord.id}`}
+                      >
+                        <RefreshCw size={12} className={refreshingOrderId === ord.id ? "spin" : ""} />
+                        <span>
+                          {refreshingOrderId === ord.id ? "Checking…" : "Refresh Status"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
       {/* 3. ETB Markup & Profit Preview Controls */}
       <div className="adm-gemini-card ct-markup-card" data-testid="cheaptools-markup-bar">
         <div className="ct-markup-head">
@@ -1085,6 +1430,8 @@ export default function CheapToolsCatalogPanel({
           </div>
         )}
       </div>
+        </>
+      )}
     </section>
   );
 }

@@ -3,9 +3,15 @@ import { AlertTriangle, Check, Clock, Copy, Loader2, RefreshCw, Search, Sparkles
 import { formatEtb, copyText } from "../utils/telegram.js";
 
 const isOpenStatus = (status) =>
-  status === "Pending Fulfillment" || status === "Processing" || status === "Manual Review";
+  status === "pending_approval" ||
+  status === "approved_failed" ||
+  status === "Pending Fulfillment" ||
+  status === "Processing" ||
+  status === "Manual Review";
 
 const STATUS_META = {
+  pending_approval: { label: "Pending Approval", tone: "wait" },
+  approved_failed: { label: "Admin Review", tone: "wait" },
   "Pending Fulfillment": { label: "Queued", tone: "wait" },
   Processing: { label: "Processing", tone: "info" },
   "Manual Review": { label: "In Review", tone: "wait" },
@@ -39,7 +45,14 @@ function getTrackingSteps(order) {
       }
     ];
   }
-  if (status === "Manual Review") {
+  if (status === "pending_approval") {
+    return [
+      { key: "placed", label: "Paid", state: "done", time: shortTime(order.createdAt) },
+      { key: "processing", label: "Approval", state: "active", time: "" },
+      { key: "delivered", label: "Delivered", state: "pending", time: "" }
+    ];
+  }
+  if (status === "Manual Review" || status === "approved_failed") {
     return [
       { key: "placed", label: "Paid", state: "done", time: shortTime(order.createdAt) },
       { key: "processing", label: "Reviewing", state: "active", time: shortTime(order.processingAt) },
@@ -107,8 +120,11 @@ function getTrackingCaption(order) {
       return `Activation cancelled — ${formatEtb(order.priceEtb)} was refunded to your wallet.`;
     }
   }
-  if (order.status === "Manual Review") {
-    return "Payment received — our team is reviewing and fulfilling your order manually shortly.";
+  if (order.status === "pending_approval") {
+    return "Payment held safely — awaiting admin approval before dispatch.";
+  }
+  if (order.status === "Manual Review" || order.status === "approved_failed") {
+    return "Payment received — our team is reviewing and fulfilling your order shortly.";
   }
   if (order.fazercards) {
     if (order.status === "Processing") {

@@ -80,6 +80,8 @@ export const adminApi = {
   deleteProduct: (id) => del(`/products/${encodeURIComponent(id)}`),
   approveDeposit: (id) => post(`/deposits/${encodeURIComponent(id)}/approve`),
   rejectDeposit: (id) => post(`/deposits/${encodeURIComponent(id)}/reject`),
+  approveOrder: (id, payload = {}) => post(`/orders/${encodeURIComponent(id)}/approve`, payload),
+  rejectOrder: (id, note = "") => post(`/orders/${encodeURIComponent(id)}/reject`, { note }),
   processOrder: (id, note) => post(`/orders/${encodeURIComponent(id)}/process`, { note }),
   fulfillOrder: (id, note, voucherCode = "") =>
     post(`/orders/${encodeURIComponent(id)}/fulfill`, { note, voucherCode }),
@@ -91,6 +93,8 @@ export const adminApi = {
     callRoot("/gemini/sync", { method: "POST", body: JSON.stringify({ all: true }) }),
   cheaptoolsCatalog: () => callRoot("/cheaptools/catalog"),
   cheaptoolsBalance: () => callRoot("/cheaptools/balance"),
+  cheaptoolsOrders: () => callRoot("/cheaptools/orders"),
+  cheaptoolsSyncAllOrders: () => callRoot("/cheaptools/orders/sync-all", { method: "POST", body: "{}" }),
   cheaptoolsSync: (payload = {}) =>
     callRoot("/cheaptools/sync", { method: "POST", body: JSON.stringify(payload) }),
   cheaptoolsSaveConfig: (payload = {}) => post("/cheaptools/config", payload),

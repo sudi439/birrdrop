@@ -116,6 +116,8 @@ export default function App() {
 
   const hasActiveOrders = orders.some(
     (o) =>
+      o.status === "pending_approval" ||
+      o.status === "approved_failed" ||
       o.status === "Pending Fulfillment" ||
       o.status === "Processing" ||
       o.status === "Manual Review"
@@ -309,9 +311,11 @@ export default function App() {
       showToast(
         res.refunded || res.order.status === "Refunded"
           ? `Automated delivery failed — ${res.order.priceEtb.toLocaleString()} ETB refunded to your wallet.`
+          : res.order.status === "pending_approval"
+          ? "Order received! Awaiting admin approval — track live progress in Orders."
           : res.order.voucherCode
           ? `Delivered! Code: ${res.order.voucherCode}`
-          : res.order.status === "Manual Review"
+          : res.order.status === "Manual Review" || res.order.status === "approved_failed"
           ? "Payment confirmed! Our team is completing your delivery shortly."
           : res.order.fazercards?.orderId && res.order.status === "Processing"
           ? "Top-up sent! Your Orders tab will update automatically once delivered."

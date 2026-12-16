@@ -487,6 +487,11 @@ export function interpretCheapToolsResponse(apiRes) {
   );
 
   const succeeded = Boolean(apiRes.ok && raw.success !== false);
+  const rawCostUsd = Number(
+    payload.total ?? payload.cost_usd ?? payload.price_usd ?? raw.total ?? 0
+  );
+  const costUsd = Number.isFinite(rawCostUsd) && rawCostUsd > 0 ? rawCostUsd : null;
+
   const isFulfilled =
     succeeded &&
     (Boolean(deliveredCode) ||
@@ -496,9 +501,10 @@ export function interpretCheapToolsResponse(apiRes) {
     return {
       outcome: "delivered",
       orderId,
-      supplierStatus: rawStatus || "fulfilled",
+      supplierStatus: rawStatus || "completed",
       deliveredCode,
       deliveries,
+      costUsd,
       sandbox: isSandboxOrder,
       error: null,
       message: null,
@@ -513,6 +519,7 @@ export function interpretCheapToolsResponse(apiRes) {
       supplierStatus: rawStatus || "processing",
       deliveredCode: null,
       deliveries: [],
+      costUsd,
       sandbox: isSandboxOrder,
       error: null,
       message: null,
@@ -520,7 +527,7 @@ export function interpretCheapToolsResponse(apiRes) {
     };
   }
 
-  // Normalize 400 (out_of_stock), 401 (auth_failed), 402 (insufficient_balance), 422 (validation_error), 5xx -> manual_review
+  // Normalize 400 (out_of_stock), 401 (auth_failed), 402 (insufficient_balance), 422 (validation_error), 5xx -> manual_review / approved_failed
   const rawErr = String(raw.error || payload.error || "").trim();
   const rawMsg = String(raw.message || payload.message || rawErr || "").trim();
   const normalizedCode = normalizeCheapToolsErrorCode(apiRes.status, rawErr, rawMsg);
@@ -528,28 +535,57 @@ export function interpretCheapToolsResponse(apiRes) {
   return {
     outcome: "manual_review",
     orderId,
-    supplierStatus: "manual_review",
+    supplierStatus: "failed",
     deliveredCode: null,
     deliveries: [],
-    sandbox: Boolean(apiRes.sandbox),
+    costUsd,
+    sandbox: isSandboxOrder,
     error: normalizedCode,
     message: rawMsg || `CheapTools returned ${normalizedCode} (HTTP ${apiRes.status || 502}).`,
     httpStatus: apiRes.status || 502
   };
 }
 
-export function applyCheapToolsResultToOrder(order, interpreted) {
+export function applyCheapToolsResultToOrder(
+  order,
+  interpreted,
+  { failureStatus = "Manual Review" } = {}
+) {
   const nowIso = new Date().toISOString();
   order.fulfillmentType = "auto_cheaptools";
+  const resolvedOrderId =
+    interpreted.orderId || order.cheaptoolsOrderId || order.cheaptools?.orderId || null;
+  if (resolvedOrderId) {
+    order.cheaptoolsOrderId = resolvedOrderId;
+  }
+  const resolvedCostUsd =
+    interpreted.costUsd ??
+    order.cheaptools?.costUsd ??
+    (Number.isFinite(Number(order.wholesaleUsd)) && Number(order.wholesaleUsd) > 0
+      ? Number(order.wholesaleUsd)
+      : null);
+  if (resolvedCostUsd !== null) {
+    order.wholesaleUsd = resolvedCostUsd;
+  }
+
   order.cheaptools = {
     ...(order.cheaptools || {}),
-    orderId: interpreted.orderId || order.cheaptools?.orderId || null,
-    status: interpreted.outcome === "delivered" ? "fulfilled" : interpreted.outcome,
+    orderId: resolvedOrderId,
+    costUsd: resolvedCostUsd,
+    status:
+      interpreted.outcome === "delivered"
+        ? "completed"
+        : interpreted.outcome === "pending"
+        ? interpreted.supplierStatus === "pending"
+          ? "pending"
+          : "processing"
+        : "failed",
     sandbox: Boolean(interpreted.sandbox || order.cheaptools?.sandbox),
     deliveredCode: interpreted.deliveredCode || order.cheaptools?.deliveredCode || null,
     error: interpreted.error || null,
     message: interpreted.message || null,
     httpStatus: interpreted.httpStatus || null,
+    dispatchedAt: order.cheaptools?.dispatchedAt || nowIso,
     updatedAt: nowIso
   };
 
@@ -568,20 +604,30 @@ export function applyCheapToolsResultToOrder(order, interpreted) {
   if (interpreted.outcome === "pending") {
     order.status = "Processing";
     order.processingAt = order.processingAt || nowIso;
-    order.note = "CheapTools is preparing your digital credential — status will update automatically.";
+    order.note = "Dispatched to CheapTools — awaiting credential delivery.";
     return;
   }
 
-  // Failed supplier call -> Manual Review (paid order is NEVER dropped!)
-  order.status = "Manual Review";
+  // Failed supplier call -> approved_failed / Manual Review (paid order is NEVER dropped!)
+  order.status = failureStatus;
   order.note =
-    "Payment confirmed. Automated delivery hit a supplier issue and has been queued for fast admin review or refund.";
+    failureStatus === "approved_failed"
+      ? `Approved, but CheapTools dispatch failed (${interpreted.error || "error"}): ${
+          interpreted.message || "Retry or fulfill manually."
+        }`
+      : "Payment confirmed. Automated delivery hit a supplier issue and has been queued for fast admin review or refund.";
 }
 
 export async function executeCheapToolsFulfillmentForOrder(
   birrDropOrderId,
   variantId,
-  { quantity = 1, customerEmail = "", sandboxScenario = null, sandboxOverride = null } = {}
+  {
+    quantity = 1,
+    customerEmail = "",
+    sandboxScenario = null,
+    sandboxOverride = null,
+    failureStatus = "Manual Review"
+  } = {}
 ) {
   const apiRes = await placeCheapToolsPurchase({
     birrDropOrderId,
@@ -596,7 +642,7 @@ export async function executeCheapToolsFulfillmentForOrder(
   const finalized = await mutateDb((db) => {
     const target = db.orders.find((o) => o.id === birrDropOrderId);
     if (!target) return { save: false, order: null, walletBalance: null };
-    applyCheapToolsResultToOrder(target, interpreted);
+    applyCheapToolsResultToOrder(target, interpreted, { failureStatus });
     const user = db.users.find((u) => String(u.telegramId) === String(target.telegramId));
     return {
       save: true,
@@ -1209,6 +1255,146 @@ export async function handleCheapToolsOrderStatus(req, res) {
   });
 }
 
+function buildSentCheapToolsOrdersList(db) {
+  const pricing = normalizePricingConfig(db.cheaptoolsConfig || {}, db.fazercardsConfig || {});
+  const rate = pricing.exchangeRateEtb || 200;
+  const userById = new Map((db.users || []).map((u) => [String(u.telegramId), u]));
+  const productById = new Map((db.products || []).map((p) => [p.id, p]));
+
+  return (db.orders || [])
+    .filter((o) => {
+      if (!o) return false;
+      const hasSupplierId = Boolean(o.cheaptoolsOrderId || o.cheaptools?.orderId);
+      const wasDispatched = Boolean(o.cheaptools?.dispatchedAt);
+      const isApprovedCt =
+        o.fulfillmentType === "auto_cheaptools" &&
+        o.status !== "pending_approval" &&
+        (hasSupplierId || wasDispatched || o.status === "approved_failed" || o.status === "Delivered");
+      return hasSupplierId || wasDispatched || isApprovedCt;
+    })
+    .map((o) => {
+      const u = userById.get(String(o.telegramId));
+      const prod = productById.get(o.productId);
+      const buyerName =
+        (u && [u.firstName, u.lastName].filter(Boolean).join(" ")) || o.buyerName || "Buyer";
+      const buyerUsername = String(u?.username ?? o.buyerUsername ?? "").replace(/^@/, "");
+      const customerLabel = buyerUsername
+        ? `${buyerName} (@${buyerUsername})`
+        : `${buyerName} (#${o.telegramId})`;
+
+      const rawCost =
+        o.cheaptools?.costUsd ??
+        o.wholesaleUsd ??
+        prod?.packages?.find((p) => p.id === o.packageId)?.wholesaleUsd ??
+        prod?.packages?.[0]?.wholesaleUsd ??
+        null;
+      const costUsd = Number.isFinite(Number(rawCost)) && Number(rawCost) > 0 ? Number(rawCost) : null;
+      const priceEtb = Number(o.priceEtb || 0);
+      const costEtb = costUsd !== null ? Math.round(costUsd * rate) : null;
+      const netProfitEtb =
+        o.status === "Refunded" ? 0 : costEtb !== null ? priceEtb - costEtb : null;
+
+      let cheaptoolsStatus = "pending";
+      if (o.status === "Refunded") {
+        cheaptoolsStatus = "refunded";
+      } else if (o.status === "Delivered" || o.cheaptools?.status === "completed" || o.cheaptools?.status === "fulfilled") {
+        cheaptoolsStatus = "completed";
+      } else if (
+        o.status === "approved_failed" ||
+        o.status === "Manual Review" ||
+        o.cheaptools?.status === "failed" ||
+        o.cheaptools?.status === "manual_review"
+      ) {
+        cheaptoolsStatus = "failed";
+      } else if (o.status === "Processing" || o.cheaptools?.status === "processing") {
+        cheaptoolsStatus = "processing";
+      }
+
+      return {
+        id: o.id,
+        cheaptoolsOrderId: o.cheaptoolsOrderId || o.cheaptools?.orderId || null,
+        productId: o.productId,
+        productName: o.productName,
+        packageLabel: o.packageLabel,
+        variantId: o.cheaptools?.variantId ?? prod?.cheaptoolsVariantId ?? null,
+        telegramId: String(o.telegramId || ""),
+        buyerName,
+        buyerUsername,
+        customerLabel,
+        costUsd,
+        priceEtb,
+        netProfitEtb,
+        cheaptoolsStatus,
+        birrDropStatus: o.status,
+        deliveredCode: o.voucherCode || o.cheaptools?.deliveredCode || null,
+        error: o.cheaptools?.error || null,
+        message: o.cheaptools?.message || null,
+        sandbox: Boolean(o.cheaptools?.sandbox || String(o.cheaptoolsOrderId || o.cheaptools?.orderId || "").startsWith("SBX-")),
+        dispatchedAt: o.cheaptools?.dispatchedAt || o.approvedAt || o.createdAt,
+        createdAt: o.createdAt,
+        fulfilledAt: o.fulfilledAt || null,
+        updatedAt: o.cheaptools?.updatedAt || o.fulfilledAt || o.createdAt
+      };
+    })
+    .sort((a, b) => new Date(b.dispatchedAt || b.createdAt || 0) - new Date(a.dispatchedAt || a.createdAt || 0));
+}
+
+export async function syncAllCheapToolsOrderStatuses() {
+  const startedAt = performance.now();
+  const db = await loadDb({ bypassCache: true });
+  const dispatched = (db.orders || []).filter((o) =>
+    Boolean(o.cheaptoolsOrderId || o.cheaptools?.orderId)
+  );
+
+  let checkedCount = 0;
+  let updatedCount = 0;
+  let deliveredCount = 0;
+  const errors = [];
+
+  for (const ord of dispatched) {
+    const publicId = ord.cheaptoolsOrderId || ord.cheaptools?.orderId;
+    if (!publicId) continue;
+    checkedCount++;
+    try {
+      const beforeStatus = ord.status;
+      const beforeCode = ord.voucherCode || null;
+      const synced = await syncBirrDropOrderWithCheapTools(publicId, ord.id);
+      if (synced.birrDropOrder) {
+        if (
+          synced.birrDropOrder.status !== beforeStatus ||
+          (synced.birrDropOrder.voucherCode || null) !== beforeCode
+        ) {
+          updatedCount++;
+        }
+        if (synced.birrDropOrder.status === "Delivered") {
+          deliveredCount++;
+        }
+      }
+    } catch (err) {
+      errors.push({ orderId: ord.id, publicId, error: err?.message || "Sync failed" });
+    }
+  }
+
+  const freshDb = await loadDb({ bypassCache: true });
+  const orders = buildSentCheapToolsOrdersList(freshDb);
+
+  metric("cheaptools.duration_ms", performance.now() - startedAt);
+  metric("cheaptools.orders_synced", checkedCount, { outcome: "success" });
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      checkedCount,
+      updatedCount,
+      deliveredCount,
+      errorCount: errors.length,
+      errors: errors.slice(0, 10),
+      orders
+    }
+  };
+}
+
 export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
   app.get(
     "/api/cheaptools/catalog",
@@ -1224,7 +1410,27 @@ export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
         db.cheaptoolsConfig || {},
         db.fazercardsConfig || {}
       );
-      return res.status(bal.status || 200).json({ ...bal, pricingConfig });
+      const sentOrdersCount = buildSentCheapToolsOrdersList(db).length;
+      return res.status(bal.status || 200).json({ ...bal, pricingConfig, sentOrdersCount });
+    })
+  );
+
+  app.get(
+    "/api/cheaptools/orders",
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const db = await loadDb();
+      const orders = buildSentCheapToolsOrdersList(db);
+      return res.json({ ok: true, count: orders.length, orders });
+    })
+  );
+
+  app.post(
+    "/api/cheaptools/orders/sync-all",
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const out = await syncAllCheapToolsOrderStatuses();
+      return res.status(out.status).json(out.body);
     })
   );
 

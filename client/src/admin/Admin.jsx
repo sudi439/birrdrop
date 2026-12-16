@@ -86,14 +86,24 @@ function BuyerCell({ name, username, telegramId, fallback }) {
 
 const TAG = { pending: "wait", approved: "good", rejected: "bad" };
 const ORDER_TAG = {
+  pending_approval: "wait",
+  approved_failed: "bad",
   "Pending Fulfillment": "wait",
   Processing: "info",
   "Manual Review": "bad",
   Delivered: "good",
   Refunded: "bad"
 };
+const ORDER_LABEL = {
+  pending_approval: "Pending Approval",
+  approved_failed: "Approved · Failed"
+};
 const isOpenOrder = (status) =>
-  status === "Pending Fulfillment" || status === "Processing" || status === "Manual Review";
+  status === "pending_approval" ||
+  status === "approved_failed" ||
+  status === "Pending Fulfillment" ||
+  status === "Processing" ||
+  status === "Manual Review";
 
 export default function Admin() {
   const [authed, setAuthed] = useState(Boolean(getToken()));
@@ -211,6 +221,35 @@ export default function Admin() {
   const reject = (d) => {
     if (!window.confirm(`Reject ${etb(d.amount)} from ${d.userLabel} (ID: ${d.telegramId})?`)) return;
     act(d.id, () => adminApi.rejectDeposit(d.id), "Deposit rejected.");
+  };
+
+  const approveAndDispatch = (o) => {
+    const isCt = o.fulfillmentType === "auto_cheaptools" || Boolean(o.cheaptools?.variantId);
+    const msg = isCt
+      ? `Approve & dispatch "${o.productName} – ${o.packageLabel}" to CheapTools API for ${o.userLabel} (${etb(o.priceEtb)})?`
+      : `Approve "${o.productName} – ${o.packageLabel}" for ${o.userLabel} (${etb(o.priceEtb)})?`;
+    if (!window.confirm(msg)) return;
+    act(
+      o.id,
+      async () => {
+        const res = await adminApi.approveOrder(o.id);
+        if (res.ok === false && res.error) {
+          throw new Error(`Dispatched but failed: ${res.error}`);
+        }
+      },
+      isCt
+        ? "Approved & dispatched to CheapTools!"
+        : "Order approved."
+    );
+  };
+
+  const rejectAndRefund = (o) => {
+    const reason = window.prompt(
+      `Reject "${o.productName} – ${o.packageLabel}" and refund ${etb(o.priceEtb)} back to ${o.userLabel}'s wallet?\nOptional reason shown to buyer:`,
+      ""
+    );
+    if (reason === null) return;
+    act(o.id, () => adminApi.rejectOrder(o.id, reason), "Order rejected and full ETB refunded.");
   };
 
   const startProcessing = (o) => {
@@ -556,8 +595,21 @@ export default function Admin() {
               <tbody>
                 {shownOrders.map((o) => {
                   const open = isOpenOrder(o.status);
+                  const isPendingApproval = o.status === "pending_approval";
+                  const isApprovedFailed = o.status === "approved_failed";
                   return (
-                    <tr key={o.id} className={open ? "adm-row-hot" : ""}>
+                    <tr
+                      key={o.id}
+                      className={
+                        isPendingApproval
+                          ? "adm-row-pending-approval"
+                          : isApprovedFailed
+                          ? "adm-row-approved-failed"
+                          : open
+                          ? "adm-row-hot"
+                          : ""
+                      }
+                    >
                       <td>
                         <div>{when(o.createdAt)}</div>
                         <code className="adm-sub">{o.id}</code>
@@ -647,11 +699,35 @@ export default function Admin() {
                       </td>
                       <td className="num">{etb(o.priceEtb)}</td>
                       <td>
-                        <span className={`tag ${ORDER_TAG[o.status] || "wait"}`}>{o.status}</span>
+                        <span className={`tag ${ORDER_TAG[o.status] || "wait"}`}>
+                          {ORDER_LABEL[o.status] || o.status}
+                        </span>
                       </td>
                       <td className="adm-actions">
                         {open ? (
                           <>
+                            {(isPendingApproval || isApprovedFailed) && (
+                              <button
+                                type="button"
+                                className="btn-small solid ct-approve-btn"
+                                disabled={busyId === o.id}
+                                onClick={() => approveAndDispatch(o)}
+                                data-testid={`approve-order-${o.id}`}
+                              >
+                                {isApprovedFailed ? "Retry Dispatch" : "Approve & Dispatch"}
+                              </button>
+                            )}
+                            {(isPendingApproval || isApprovedFailed) && (
+                              <button
+                                type="button"
+                                className="btn-small danger"
+                                disabled={busyId === o.id}
+                                onClick={() => rejectAndRefund(o)}
+                                data-testid={`reject-order-${o.id}`}
+                              >
+                                Reject &amp; Refund ETB
+                              </button>
+                            )}
                             {o.fazercards?.orderId && o.status === "Processing" && (
                               <button
                                 type="button"
@@ -679,7 +755,7 @@ export default function Admin() {
                                   Send to FazerCards
                                 </button>
                               )}
-                            {o.cheaptools?.orderId && o.status === "Processing" && (
+                            {(o.cheaptoolsOrderId || o.cheaptools?.orderId) && o.status === "Processing" && (
                               <button
                                 type="button"
                                 className="btn-small"
@@ -695,15 +771,9 @@ export default function Admin() {
                                   type="button"
                                   className="btn-small solid"
                                   disabled={busyId === o.id}
-                                  onClick={() =>
-                                    act(
-                                      o.id,
-                                      () => adminApi.retryFulfillment({ orderId: o.id }),
-                                      "Retried automated supplier fulfillment."
-                                    )
-                                  }
+                                  onClick={() => approveAndDispatch(o)}
                                 >
-                                  Retry Fulfillment
+                                  Retry Dispatch
                                 </button>
                               )}
                             {o.status === "Pending Fulfillment" && (
@@ -716,22 +786,26 @@ export default function Admin() {
                                 Start processing
                               </button>
                             )}
-                            <button
-                              type="button"
-                              className="btn-small solid"
-                              disabled={busyId === o.id}
-                              onClick={() => fulfill(o)}
-                            >
-                              Mark delivered
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-small danger"
-                              disabled={busyId === o.id}
-                              onClick={() => refund(o)}
-                            >
-                              Refund
-                            </button>
+                            {!isPendingApproval && (
+                              <button
+                                type="button"
+                                className="btn-small"
+                                disabled={busyId === o.id}
+                                onClick={() => fulfill(o)}
+                              >
+                                Mark delivered
+                              </button>
+                            )}
+                            {!isPendingApproval && !isApprovedFailed && (
+                              <button
+                                type="button"
+                                className="btn-small danger"
+                                disabled={busyId === o.id}
+                                onClick={() => refund(o)}
+                              >
+                                Refund
+                              </button>
+                            )}
                           </>
                         ) : (
                           <>

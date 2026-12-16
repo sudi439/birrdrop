@@ -41,7 +41,11 @@ const ADMIN_TOKEN = ADMIN_TOKEN_GENERATED
 
 const CATEGORIES = ["All", "Game Currencies", "Game Passes", "Subscriptions"];
 const isOpenOrderStatus = (status) =>
-  status === "Pending Fulfillment" || status === "Processing" || status === "Manual Review";
+  status === "pending_approval" ||
+  status === "approved_failed" ||
+  status === "Pending Fulfillment" ||
+  status === "Processing" ||
+  status === "Manual Review";
 const newestFirst = (a, b) => new Date(b.createdAt) - new Date(a.createdAt);
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -423,7 +427,9 @@ app.post(
         };
       }
 
-      // Atomic balance deduction + stock decrement + order insertion before saving
+      // Atomic balance deduction + stock decrement + order insertion before saving.
+      // Mandatory Admin Approval Gate: EVERY new order enters `pending_approval` and NEVER
+      // auto-dispatches to CheapTools or external suppliers until approved by an admin.
       user.walletBalance = Number((user.walletBalance - pkg.priceEtb).toFixed(2));
       product.stock = Math.max(0, (product.stock ?? 0) - 1);
       const isAutoCheapTools =
@@ -432,9 +438,12 @@ app.post(
         Number(product.cheaptoolsVariantId) > 0;
       const fazercardsMap = resolveFazerCardsMapping(product, pkg);
       const isAutoFazerCards = !isAutoCheapTools && fazercardsMap.enabled;
-      const isInstant =
-        !isAutoCheapTools && !isAutoFazerCards && product.deliveryType === "Instant Code";
       const cleanNick = String(verifiedNickname || "").trim().slice(0, 80);
+      const requestedEmail = String(req.body?.customerEmail || req.body?.customer_email || "").trim() || null;
+      const wholesaleUsd =
+        Number.isFinite(Number(pkg.wholesaleUsd)) && Number(pkg.wholesaleUsd) > 0
+          ? Number(pkg.wholesaleUsd)
+          : null;
       const nowIso = new Date().toISOString();
       const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
       const order = {
@@ -448,6 +457,7 @@ app.post(
         packageId: pkg.id,
         packageLabel: pkg.label,
         priceEtb: pkg.priceEtb,
+        wholesaleUsd,
         deliveryType: product.deliveryType,
         fulfillmentType: isAutoCheapTools
           ? "auto_cheaptools"
@@ -455,28 +465,30 @@ app.post(
           ? "auto_fazercards"
           : product.fulfillmentType || "manual",
         targetAccount: !needsId ? "Instant Digital Delivery" : trimmedTarget,
+        customerEmail: requestedEmail,
         verifiedNickname: needsId && cleanNick ? cleanNick : null,
-        status: isAutoCheapTools || isAutoFazerCards
-          ? "Processing"
-          : isInstant
-          ? "Delivered"
-          : "Pending Fulfillment",
-        voucherCode: isInstant ? generateVoucherCode(product.voucherPrefix || "DROP") : null,
+        status: "pending_approval",
+        voucherCode: null,
+        cheaptoolsOrderId: null,
         walletRefunded: false,
         createdAt: nowIso,
-        processingAt: isAutoCheapTools || isAutoFazerCards ? nowIso : null,
-        fulfilledAt: isInstant ? nowIso : null,
+        approvedAt: null,
+        processingAt: null,
+        fulfilledAt: null,
+        note: "Payment held safely — awaiting admin approval before dispatch.",
         ...(isAutoCheapTools
           ? {
               cheaptools: {
                 variantId: Number(product.cheaptoolsVariantId),
                 productId: product.cheaptoolsProductId ? Number(product.cheaptoolsProductId) : null,
                 quantity: 1,
-                status: "processing",
+                costUsd: wholesaleUsd,
+                status: "pending",
                 orderId: null,
                 deliveredCode: null,
                 error: null,
                 message: null,
+                dispatchedAt: null,
                 updatedAt: nowIso
               }
             }
@@ -490,7 +502,7 @@ app.post(
                 fieldKey: fazercardsMap.fieldKey,
                 idempotencyKey: null,
                 orderId: null,
-                status: "submitting",
+                status: "pending_approval",
                 error: null,
                 updatedAt: nowIso
               }
@@ -505,12 +517,7 @@ app.post(
       return {
         save: true,
         status: 201,
-        isInstant,
-        isAutoCheapTools,
-        cheaptoolsVariantId: isAutoCheapTools ? Number(product.cheaptoolsVariantId) : null,
-        isAutoFazerCards,
-        fazercardsMap: isAutoFazerCards ? fazercardsMap : null,
-        targetAccount: trimmedTarget,
+        fulfillmentType: order.fulfillmentType,
         body: { order, walletBalance: user.walletBalance, productStock: product.stock }
       };
     });
@@ -521,66 +528,9 @@ app.post(
       return res.status(result.status).json({ error: result.error });
     }
 
-    // Automated CheapTools fulfillment right after atomic ETB deduction
-    if (result.isAutoCheapTools) {
-      const birrDropOrderId = result.body.order.id;
-      const sandboxScenario = req.body?.sandbox_scenario || req.body?.sandboxScenario || null;
-      const requestedEmail = req.body?.customerEmail || req.body?.customer_email || result.targetAccount || "";
-      const fulfilledCt = await executeCheapToolsFulfillmentForOrder(
-        birrDropOrderId,
-        result.cheaptoolsVariantId,
-        {
-          quantity: 1,
-          customerEmail: requestedEmail,
-          sandboxScenario
-        }
-      );
-
-      metric("orders.created", 1, {
-        outcome: fulfilledCt.interpreted.outcome,
-        delivery_type: "auto_cheaptools"
-      });
-      metric("orders.duration_ms", performance.now() - startedAt);
-      return res.status(201).json({
-        order: sanitizeOrder(fulfilledCt.order || result.body.order),
-        walletBalance:
-          typeof fulfilledCt.walletBalance === "number"
-            ? fulfilledCt.walletBalance
-            : result.body.walletBalance,
-        productStock: result.body.productStock,
-        cheaptoolsOutcome: fulfilledCt.interpreted.outcome
-      });
-    }
-
-    // Automated FazerCards fulfillment right after atomic ETB deduction
-    if (result.isAutoFazerCards && result.fazercardsMap) {
-      const birrDropOrderId = result.body.order.id;
-      const fulfilled = await executeFazerCardsFulfillmentForOrder(
-        birrDropOrderId,
-        result.fazercardsMap,
-        result.targetAccount
-      );
-
-      metric("orders.created", 1, {
-        outcome: fulfilled.interpreted.outcome,
-        delivery_type: "auto_fazercards"
-      });
-      metric("orders.duration_ms", performance.now() - startedAt);
-      return res.status(201).json({
-        order: sanitizeOrder(fulfilled.order || result.body.order),
-        walletBalance:
-          typeof fulfilled.walletBalance === "number"
-            ? fulfilled.walletBalance
-            : result.body.walletBalance,
-        productStock: result.body.productStock,
-        fazercardsOutcome: fulfilled.interpreted.outcome,
-        refunded: Boolean(fulfilled.refunded)
-      });
-    }
-
     metric("orders.created", 1, {
-      outcome: "success",
-      delivery_type: result.isInstant ? "instant" : "manual"
+      outcome: "pending_approval",
+      delivery_type: result.fulfillmentType || "manual"
     });
     metric("orders.duration_ms", performance.now() - startedAt);
     return res.status(201).json(result.body);
@@ -718,6 +668,7 @@ function buyerMeta(db, record) {
 function buildSummary(db) {
   return {
     pendingDeposits: db.deposits.filter((d) => d.status === "pending").length,
+    pendingApprovalOrders: db.orders.filter((o) => o.status === "pending_approval").length,
     pendingOrders: db.orders.filter((o) => isOpenOrderStatus(o.status)).length,
     processingOrders: db.orders.filter((o) => o.status === "Processing").length,
     products: db.products.length,
@@ -1208,6 +1159,193 @@ app.get(
 );
 
 app.post(
+  "/api/admin/orders/:id/approve",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const startedAt = performance.now();
+    const prep = await mutateDb((db) => {
+      const order = db.orders.find((o) => o.id === req.params.id);
+      if (!order) return { save: false, status: 404, error: "Order not found." };
+      if (order.status === "Delivered" || order.status === "Refunded") {
+        return { save: false, status: 400, error: `Order is already ${order.status}.` };
+      }
+      if (order.status === "Processing" && (order.cheaptoolsOrderId || order.cheaptools?.orderId)) {
+        return {
+          save: false,
+          status: 409,
+          error: `Order was already dispatched to CheapTools (${order.cheaptoolsOrderId || order.cheaptools.orderId}).`
+        };
+      }
+
+      const product = db.products.find((p) => p.id === order.productId);
+      const pkg = product?.packages?.find((item) => item.id === order.packageId) || null;
+      const nowIso = new Date().toISOString();
+      order.approvedAt = order.approvedAt || nowIso;
+
+      // 1. CheapTools-linked product -> dispatch after saving approval timestamp
+      const ctVariantId = Number(order.cheaptools?.variantId ?? product?.cheaptoolsVariantId ?? 0);
+      if (
+        (order.fulfillmentType === "auto_cheaptools" || product?.fulfillmentType === "auto_cheaptools") &&
+        Number.isFinite(ctVariantId) &&
+        ctVariantId > 0
+      ) {
+        order.fulfillmentType = "auto_cheaptools";
+        order.status = "Processing";
+        order.processingAt = order.processingAt || nowIso;
+        order.cheaptools = {
+          ...(order.cheaptools || {}),
+          variantId: ctVariantId,
+          productId: order.cheaptools?.productId ?? product?.cheaptoolsProductId ?? null,
+          costUsd: order.cheaptools?.costUsd ?? order.wholesaleUsd ?? pkg?.wholesaleUsd ?? null,
+          quantity: 1,
+          status: "processing",
+          dispatchedAt: order.cheaptools?.dispatchedAt || nowIso,
+          updatedAt: nowIso
+        };
+        return {
+          save: true,
+          mode: "cheaptools",
+          orderId: order.id,
+          variantId: ctVariantId,
+          customerEmail: order.customerEmail || order.targetAccount || ""
+        };
+      }
+
+      // 2. FazerCards-linked product -> dispatch via existing FazerCards fulfillment helper
+      const fcMap = product && pkg ? resolveFazerCardsMapping(product, pkg) : { enabled: false };
+      if (order.fulfillmentType === "auto_fazercards" || fcMap.enabled) {
+        order.fulfillmentType = "auto_fazercards";
+        order.status = "Processing";
+        order.processingAt = order.processingAt || nowIso;
+        return {
+          save: true,
+          mode: "fazercards",
+          orderId: order.id,
+          fazercardsMap: fcMap,
+          targetAccount: order.targetAccount || ""
+        };
+      }
+
+      // 3. Instant local code product -> generate code & deliver upon approval
+      if (order.deliveryType === "Instant Code") {
+        order.status = "Delivered";
+        order.fulfilledAt = nowIso;
+        order.voucherCode = order.voucherCode || generateVoucherCode(product?.voucherPrefix || "DROP");
+        order.note = "Approved by admin — instant code delivered.";
+        return { save: true, mode: "instant", order };
+      }
+
+      // 4. Manual fulfillment product -> move to Processing for admin completion
+      order.status = "Processing";
+      order.processingAt = nowIso;
+      order.note = String((req.body || {}).note || "").trim().slice(0, 300) || "Approved by admin — fulfillment in progress.";
+      return { save: true, mode: "manual", order };
+    });
+
+    if (prep.error) {
+      return res.status(prep.status || 400).json({ ok: false, error: prep.error });
+    }
+
+    if (prep.mode === "cheaptools") {
+      const sandboxScenario = req.body?.sandbox_scenario || req.body?.sandboxScenario || null;
+      const fulfilledCt = await executeCheapToolsFulfillmentForOrder(
+        prep.orderId,
+        prep.variantId,
+        {
+          quantity: 1,
+          customerEmail: prep.customerEmail,
+          sandboxScenario,
+          failureStatus: "approved_failed"
+        }
+      );
+      metric("orders.status_changed", 1, {
+        status: fulfilledCt.order?.status || "approved_failed",
+        vendor: "cheaptools"
+      });
+      metric("orders.duration_ms", performance.now() - startedAt);
+      return res.json({
+        ok: fulfilledCt.interpreted.outcome !== "manual_review",
+        vendor: "cheaptools",
+        outcome: fulfilledCt.interpreted.outcome,
+        order: sanitizeOrder(fulfilledCt.order),
+        walletBalance: fulfilledCt.walletBalance,
+        error: fulfilledCt.interpreted.message || undefined
+      });
+    }
+
+    if (prep.mode === "fazercards" && prep.fazercardsMap?.enabled) {
+      const fulfilledFc = await executeFazerCardsFulfillmentForOrder(
+        prep.orderId,
+        prep.fazercardsMap,
+        prep.targetAccount
+      );
+      metric("orders.status_changed", 1, {
+        status: fulfilledFc.order?.status || "Processing",
+        vendor: "fazercards"
+      });
+      metric("orders.duration_ms", performance.now() - startedAt);
+      return res.json({
+        ok: fulfilledFc.interpreted.outcome !== "failed",
+        vendor: "fazercards",
+        outcome: fulfilledFc.interpreted.outcome,
+        order: sanitizeOrder(fulfilledFc.order),
+        walletBalance: fulfilledFc.walletBalance,
+        refunded: Boolean(fulfilledFc.refunded)
+      });
+    }
+
+    metric("orders.status_changed", 1, { status: prep.order?.status || "Processing" });
+    metric("orders.duration_ms", performance.now() - startedAt);
+    return res.json({ ok: true, mode: prep.mode, order: sanitizeOrder(prep.order) });
+  })
+);
+
+app.post(
+  "/api/admin/orders/:id/reject",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const result = await mutateDb((db) => {
+      const order = db.orders.find((o) => o.id === req.params.id);
+      if (!order) return { save: false, status: 404, error: "Order not found." };
+      if (order.status === "Refunded" || order.walletRefunded) {
+        return { save: false, status: 400, error: "Order has already been rejected/refunded." };
+      }
+      if (order.status === "Delivered") {
+        return { save: false, status: 400, error: "Delivered orders cannot be rejected." };
+      }
+
+      const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
+      if (!user) return { save: false, status: 404, error: "Associated user not found." };
+
+      user.walletBalance = Number((user.walletBalance + order.priceEtb).toFixed(2));
+      const product = db.products.find((p) => p.id === order.productId);
+      if (product) {
+        product.stock = (product.stock ?? 0) + 1;
+      }
+
+      const nowIso = new Date().toISOString();
+      order.status = "Refunded";
+      order.walletRefunded = true;
+      order.rejectedAt = nowIso;
+      order.refundedAt = nowIso;
+      if (order.cheaptools) {
+        order.cheaptools.status = "refunded";
+        order.cheaptools.updatedAt = nowIso;
+      }
+      const reason = String((req.body || {}).note || (req.body || {}).reason || "").trim();
+      order.note = reason ? `Rejected & refunded: ${reason.slice(0, 260)}` : "Order rejected by admin — full ETB balance refunded.";
+      return { save: true, order, walletBalance: user.walletBalance };
+    });
+
+    if (result.error) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    metric("orders.status_changed", 1, { status: "rejected_refunded" });
+    return res.json({ ok: true, order: sanitizeOrder(result.order), walletBalance: result.walletBalance });
+  })
+);
+
+app.post(
   "/api/admin/orders/:id/process",
   requireAdmin,
   wrap(async (req, res) => {
@@ -1216,7 +1354,7 @@ app.post(
       if (!order) {
         return { save: false, status: 404, error: "Order not found." };
       }
-      if (order.status !== "Pending Fulfillment") {
+      if (order.status !== "Pending Fulfillment" && order.status !== "pending_approval") {
         return { save: false, status: 400, error: `Order is already ${order.status}.` };
       }
 
