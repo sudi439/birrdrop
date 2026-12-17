@@ -100,6 +100,7 @@ export const adminApi = {
   cheaptoolsSaveConfig: (payload = {}) => post("/cheaptools/config", payload),
   cheaptoolsImportAvailable: (payload = {}) => post("/cheaptools/import-available", payload),
   cheaptoolsRemoveSelected: (variantIds = []) => post("/cheaptools/remove-selected", { variantIds }),
+  cheaptoolsRemoveAll: () => post("/cheaptools/remove-all", {}),
   cheaptoolsOrderStatus: (publicId, orderId = "") =>
     callRoot(
       `/cheaptools/order-status?publicId=${encodeURIComponent(publicId)}${
@@ -126,6 +127,7 @@ export const adminApi = {
   fazercardsImportAll: (payload = {}) => post("/fazercards/import-all", payload),
   fazercardsRemoveSelected: (categoryIds = []) =>
     post("/fazercards/remove-selected", { categoryIds }),
+  fazercardsRemoveAll: () => post("/fazercards/remove-all", {}),
   fazercardsSyncOrder: (orderId) => post("/fazercards/sync-order", { orderId }),
   fazercardsFulfillOrder: (payload) =>
     callRoot("/orders/fulfill", { method: "POST", body: JSON.stringify(payload || {}) }),

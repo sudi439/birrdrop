@@ -470,6 +470,34 @@ export default function CheapToolsCatalogPanel({
     }
   };
 
+  const cheaptoolsStoreCount = useMemo(
+    () =>
+      products.filter(
+        (p) => p && (p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0)
+      ).length,
+    [products]
+  );
+
+  const handleRemoveAll = async () => {
+    if (cheaptoolsStoreCount === 0) return;
+    if (!window.confirm("Are you sure you want to delete all items in CheapTools?")) {
+      return;
+    }
+    setRemovingBusy(true);
+    try {
+      const res = await adminApi.cheaptoolsRemoveAll();
+      setSelectedVariantIds(new Set());
+      setStockFilter("imported");
+      onFlash?.(`Removed all ${res.removedCount} CheapTools items from storefront.`);
+      await onBulkImported?.();
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Could not remove all CheapTools items.", true);
+    } finally {
+      setRemovingBusy(false);
+    }
+  };
+
   const handleImportAll = async () => {
     if (
       !window.confirm(
@@ -713,8 +741,32 @@ export default function CheapToolsCatalogPanel({
                 : `Sync All (${stats.total})`}
             </span>
           </button>
+          <button
+            type="button"
+            className="btn-small danger-solid"
+            disabled={anyBusy || cheaptoolsStoreCount === 0}
+            onClick={handleRemoveAll}
+            data-testid="cheaptools-remove-all-btn"
+            title={
+              cheaptoolsStoreCount === 0
+                ? "No CheapTools items in storefront"
+                : `Delete all ${cheaptoolsStoreCount} CheapTools items from storefront`
+            }
+          >
+            <Trash2 size={13} />
+            <span>{removingBusy ? "Removing…" : "Remove All"}</span>
+          </button>
         </div>
       </div>
+
+      {!loading && cheaptoolsStoreCount === 0 && (
+        <div className="adm-empty-banner" role="status" data-testid="cheaptools-empty-banner">
+          <strong>No items yet</strong>
+          <span>
+            No CheapTools items are currently in your storefront. Use <strong>Import All</strong> or import individual items below.
+          </span>
+        </div>
+      )}
 
       {error && (
         <div className="adm-gemini-alert warn" role="alert">
@@ -1301,9 +1353,11 @@ export default function CheapToolsCatalogPanel({
         {loading && !catalog ? (
           <p className="adm-empty">Loading CheapTools catalog…</p>
         ) : filteredItems.length === 0 ? (
-          <p className="adm-empty">
-            {items.length === 0
-              ? "No CheapTools products available right now."
+          <p className="adm-empty" data-testid="cheaptools-empty-state">
+            {stockFilter === "imported" && cheaptoolsStoreCount === 0
+              ? "No items yet. Import CheapTools products to display them on your storefront."
+              : items.length === 0
+              ? "No items yet."
               : "No CheapTools variants match your current search or filter."}
           </p>
         ) : (

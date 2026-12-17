@@ -1531,4 +1531,25 @@ export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
       return res.json({ ok: true, ...result });
     })
   );
+
+  app.post(
+    "/api/admin/cheaptools/remove-all",
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const startedAt = performance.now();
+      const result = await mutateDb((db) => {
+        const before = db.products.length;
+        db.products = db.products.filter(
+          (p) => !(p && (p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0))
+        );
+        const removedCount = before - db.products.length;
+        if (!db.migrations || typeof db.migrations !== "object") db.migrations = {};
+        db.migrations.cheaptoolsSeededV1 = true;
+        return { save: removedCount > 0, removedCount, remainingCount: db.products.length };
+      });
+      metric("cheaptools.removed_all", 1, { outcome: result.removedCount > 0 ? "success" : "noop" });
+      metric("cheaptools.remove_all_duration_ms", performance.now() - startedAt);
+      return res.json({ ok: true, ...result });
+    })
+  );
 }

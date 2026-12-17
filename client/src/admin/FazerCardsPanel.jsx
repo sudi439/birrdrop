@@ -529,6 +529,34 @@ export default function FazerCardsPanel({
     }
   };
 
+  const fazercardsStoreCount = useMemo(
+    () =>
+      products.filter(
+        (p) => p && (p.fulfillmentType === "auto_fazercards" || Boolean(p.fazercardsCategoryId))
+      ).length,
+    [products]
+  );
+
+  const handleRemoveAll = async () => {
+    if (fazercardsStoreCount === 0) return;
+    if (!window.confirm("Are you sure you want to delete all items in FazerCards?")) {
+      return;
+    }
+    setRemovingBusy(true);
+    try {
+      const res = await adminApi.fazercardsRemoveAll();
+      setSelectedCategoryIds(new Set());
+      setStockFilter("imported");
+      onFlash?.(`Removed all ${res.removedCount} FazerCards items from storefront.`);
+      await onProductsChanged?.();
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Could not remove all FazerCards items.", true);
+    } finally {
+      setRemovingBusy(false);
+    }
+  };
+
   const handleInspectOffers = async (cat) => {
     if (expandedCat?.category_id === cat.category_id) {
       setExpandedCat(null);
@@ -755,8 +783,32 @@ export default function FazerCardsPanel({
             <Sparkles size={13} />
             <span>{importingPopular ? "Importing…" : "Import Popular 25"}</span>
           </button>
+          <button
+            type="button"
+            className="btn-small danger-solid"
+            disabled={anyBusy || fazercardsStoreCount === 0}
+            onClick={handleRemoveAll}
+            data-testid="fazercards-remove-all-btn"
+            title={
+              fazercardsStoreCount === 0
+                ? "No FazerCards items in storefront"
+                : `Delete all ${fazercardsStoreCount} FazerCards items from storefront`
+            }
+          >
+            <Trash2 size={13} />
+            <span>{removingBusy ? "Removing…" : "Remove All"}</span>
+          </button>
         </div>
       </div>
+
+      {!loadingCatalog && fazercardsStoreCount === 0 && (
+        <div className="adm-empty-banner" role="status" data-testid="fazercards-empty-banner">
+          <strong>No items yet</strong>
+          <span>
+            No FazerCards items are currently in your storefront. Use <strong>Import Full Catalog</strong> or <strong>Import Popular 25</strong> to add items.
+          </span>
+        </div>
+      )}
 
       {account && !account.ok && (
         <div className="adm-gemini-alert warn" role="alert">
@@ -1317,7 +1369,13 @@ export default function FazerCardsPanel({
             {loadingCatalog && categories.length === 0 ? (
               <p className="adm-empty">Loading Ethiopia-compatible FazerCards catalog…</p>
             ) : filteredCategories.length === 0 ? (
-              <p className="adm-empty">No FazerCards categories match your current search or filter.</p>
+              <p className="adm-empty" data-testid="fazercards-empty-state">
+                {stockFilter === "imported" && fazercardsStoreCount === 0
+                  ? "No items yet. Import FazerCards games or gift cards to display them on your storefront."
+                  : categories.length === 0
+                  ? "No items yet."
+                  : "No FazerCards categories match your current search or filter."}
+              </p>
             ) : (
               <div className="ct-list" data-testid="fazercards-catalog-table">
                 {filteredCategories.map((cat) => {

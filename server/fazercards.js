@@ -2621,6 +2621,25 @@ export function registerFazerCardsRoutes(
   );
 
   app.post(
+    "/api/admin/fazercards/remove-all",
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const startedAt = performance.now();
+      const result = await mutateDb((db) => {
+        const before = db.products.length;
+        db.products = db.products.filter(
+          (p) => !(p && (p.fulfillmentType === "auto_fazercards" || Boolean(p.fazercardsCategoryId)))
+        );
+        const removedCount = before - db.products.length;
+        return { save: removedCount > 0, removedCount, remainingCount: db.products.length };
+      });
+      metric("fazercards.removed_all", 1, { outcome: result.removedCount > 0 ? "success" : "noop" });
+      metric("fazercards.remove_all_duration_ms", performance.now() - startedAt);
+      return res.json({ ok: true, ...result });
+    })
+  );
+
+  app.post(
     "/api/orders/fulfill",
     wrap(async (req, res) =>
       handleOrderFulfill(req, res, {
