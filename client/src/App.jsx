@@ -558,12 +558,25 @@ export default function App() {
   ).length;
   const pendingDepositsCount = deposits.filter((d) => d.status === "pending").length;
 
+  const openTopUpFlow = () => {
+    goToTab("wallet");
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        const el = document.getElementById("wallet-topup-section");
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }, 60);
+    });
+  };
+
   return (
     <div className={`app-shell ${activeProduct ? "pdp-open" : ""}`}>
       {!activeProduct && (
         <Header
           walletBalance={walletBalance}
           onOpenWallet={() => goToTab("wallet")}
+          onTopUp={openTopUpFlow}
           searchOpen={searchOpen}
           onToggleSearch={handleToggleSearch}
           searchQuery={searchQuery}

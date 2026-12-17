@@ -79,7 +79,7 @@ export default function WalletTab({ walletBalance, deposits, orders, submitting,
         </span>
       </section>
 
-      <section className="panel" aria-label="Add money">
+      <section className="panel" id="wallet-topup-section" aria-label="Add money">
         <h2 className="panel-title">Add money</h2>
         <DepositForm submitting={submitting} onSubmitDeposit={onSubmitDeposit} />
       </section>

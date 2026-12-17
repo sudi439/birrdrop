@@ -1,11 +1,17 @@
 import { useEffect, useRef } from "react";
-import { Moon, Plus, Search, Sun, X } from "lucide-react";
+import { Moon, Plus, Search, Sun, Wallet, X } from "lucide-react";
 import { formatEtb } from "../utils/telegram.js";
 import BrandWordmark from "./BrandWordmark.jsx";
+
+// A/B layout toggle:
+// true  -> Compact inline wallet pill inside the top navbar row
+// false -> Original full-width "ETB WALLET" card row below the header
+const USE_COMPACT_HEADER_WALLET = true;
 
 export default function Header({
   walletBalance,
   onOpenWallet,
+  onTopUp,
   searchOpen,
   onToggleSearch,
   searchQuery,
@@ -24,12 +30,49 @@ export default function Header({
   const isDark = theme === "dark";
   const hasSearch = Boolean(searchQuery?.trim());
 
+  const handleWalletKeyDown = (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      onOpenWallet?.();
+    }
+  };
+
+  const handleTopUpClick = (e) => {
+    e.stopPropagation();
+    if (onTopUp) onTopUp();
+    else onOpenWallet?.();
+  };
+
   return (
-    <header className="topbar">
+    <header className={`topbar ${USE_COMPACT_HEADER_WALLET ? "topbar--compact" : ""}`}>
       <div className="topbar-row">
         <BrandWordmark />
 
         <div className="topbar-actions">
+          {USE_COMPACT_HEADER_WALLET && (
+            <div
+              role="button"
+              tabIndex={0}
+              className="wallet-pill"
+              onClick={onOpenWallet}
+              onKeyDown={handleWalletKeyDown}
+              data-testid="wallet-balance"
+              aria-label={`Wallet balance ${formatEtb(walletBalance)}. Open wallet`}
+            >
+              <Wallet size={15} strokeWidth={2.1} className="wallet-pill-icon" aria-hidden="true" />
+              <span className="wallet-pill-balance">{formatEtb(walletBalance)}</span>
+              <button
+                type="button"
+                className="wallet-pill-plus"
+                onClick={handleTopUpClick}
+                aria-label="Top up ETB wallet"
+                data-testid="wallet-pill-topup"
+              >
+                <Plus size={13} strokeWidth={3} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             className={`icon-btn ${searchOpen || hasSearch ? "on" : ""}`}
@@ -84,22 +127,24 @@ export default function Header({
         </div>
       )}
 
-      <button
-        type="button"
-        className="wallet-bar"
-        onClick={onOpenWallet}
-        data-testid="wallet-balance"
-        aria-label="Open wallet and add funds"
-      >
-        <span className="wallet-meta">
-          <span className="balance-label">ETB Wallet</span>
-          <span className="balance-amount">{formatEtb(walletBalance)}</span>
-        </span>
-        <span className="wallet-cta">
-          <Plus size={14} strokeWidth={2.8} aria-hidden="true" />
-          <span>Top up</span>
-        </span>
-      </button>
+      {!USE_COMPACT_HEADER_WALLET && (
+        <button
+          type="button"
+          className="wallet-bar"
+          onClick={onOpenWallet}
+          data-testid="wallet-balance"
+          aria-label="Open wallet and add funds"
+        >
+          <span className="wallet-meta">
+            <span className="balance-label">ETB Wallet</span>
+            <span className="balance-amount">{formatEtb(walletBalance)}</span>
+          </span>
+          <span className="wallet-cta">
+            <Plus size={14} strokeWidth={2.8} aria-hidden="true" />
+            <span>Top up</span>
+          </span>
+        </button>
+      )}
     </header>
   );
 }
