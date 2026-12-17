@@ -1062,6 +1062,24 @@ app.put(
   })
 );
 
+const removeAllProductsHandler = wrap(async (_req, res) => {
+  const startedAt = performance.now();
+  const result = await mutateDb((db) => {
+    const before = db.products.length;
+    db.products = [];
+    if (!db.migrations || typeof db.migrations !== "object") db.migrations = {};
+    db.migrations.geminiSeededV1 = true;
+    db.migrations.cheaptoolsSeededV1 = true;
+    return { save: before > 0, removedCount: before, remainingCount: 0 };
+  });
+  metric("products.removed_all", 1, { outcome: result.removedCount > 0 ? "success" : "noop" });
+  metric("products.remove_all_duration_ms", performance.now() - startedAt);
+  return res.json({ ok: true, ...result });
+});
+
+app.delete("/api/admin/products", requireAdmin, removeAllProductsHandler);
+app.post("/api/admin/products/remove-all", requireAdmin, removeAllProductsHandler);
+
 app.delete(
   "/api/admin/products/:id",
   requireAdmin,

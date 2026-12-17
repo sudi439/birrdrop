@@ -153,7 +153,7 @@ const SEED_DATA = {
   },
   productViews: {},
   reviews: [],
-  migrations: { geminiPrice850: true, prostoreRemoved: true, cheaptoolsSeededV1: true },
+  migrations: { geminiPrice850: true, geminiSeededV1: true, prostoreRemoved: true, cheaptoolsSeededV1: true },
   products: BUNDLED_CATALOG_SEED || [
     {
       id: "pubg-uc",
@@ -378,8 +378,11 @@ function normalizeDb(db) {
     migrated = true;
   }
 
-  if (!db.products.some((p) => p.id === "gemini-pro-3m")) {
-    db.products.push(structuredClone(GEMINI_PRO_PRODUCT));
+  if (!db.migrations.geminiSeededV1) {
+    if (!db.products.some((p) => p.id === "gemini-pro-3m")) {
+      db.products.push(structuredClone(GEMINI_PRO_PRODUCT));
+    }
+    db.migrations.geminiSeededV1 = true;
     migrated = true;
   }
   if (!db.migrations.geminiPrice850) {

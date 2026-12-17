@@ -78,6 +78,7 @@ export const adminApi = {
   createProduct: (payload) => post("/products", payload),
   updateProduct: (id, payload) => put(`/products/${encodeURIComponent(id)}`, payload),
   deleteProduct: (id) => del(`/products/${encodeURIComponent(id)}`),
+  removeAllProducts: () => del("/products"),
   approveDeposit: (id) => post(`/deposits/${encodeURIComponent(id)}/approve`),
   rejectDeposit: (id) => post(`/deposits/${encodeURIComponent(id)}/reject`),
   approveOrder: (id, payload = {}) => post(`/orders/${encodeURIComponent(id)}/approve`, payload),

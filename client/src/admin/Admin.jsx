@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Trash2 } from "lucide-react";
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import GeminiCdkPanel from "./GeminiCdkPanel.jsx";
@@ -122,6 +123,7 @@ export default function Admin() {
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [editingProduct, setEditingProduct] = useState(undefined); // undefined = closed, null = new, object = edit
   const [savingProduct, setSavingProduct] = useState(false);
+  const [removingAllProducts, setRemovingAllProducts] = useState(false);
   const loadSeqRef = useRef(0);
 
   const flash = (text, isError = false) => {
@@ -350,6 +352,27 @@ export default function Admin() {
     act(product.id, () => adminApi.deleteProduct(product.id), `Deleted "${product.name}".`);
   };
 
+  const handleRemoveAllProducts = async () => {
+    if (products.length === 0) return;
+    if (!window.confirm("Are you sure you want to delete all items in the products page?")) {
+      return;
+    }
+    setRemovingAllProducts(true);
+    try {
+      const res = await adminApi.removeAllProducts();
+      setProducts([]);
+      setSummary((prev) => (prev ? { ...prev, products: 0, outOfStock: 0 } : prev));
+      flash(`Removed all ${res.removedCount ?? 0} products.`);
+      loadSeqRef.current++;
+      await load();
+    } catch (err) {
+      if (err.status === 401) signOut();
+      else flash(err.message || "Could not remove all products.", true);
+    } finally {
+      setRemovingAllProducts(false);
+    }
+  };
+
   const depositCounts = useMemo(
     () => ({
       all: deposits.length,
@@ -468,6 +491,21 @@ export default function Admin() {
           <div className="adm-bar-right">
             <button type="button" className="btn-small solid" onClick={() => setEditingProduct(null)}>
               + New product
+            </button>
+            <button
+              type="button"
+              className="btn-small danger-solid"
+              disabled={removingAllProducts || products.length === 0}
+              onClick={handleRemoveAllProducts}
+              data-testid="products-remove-all-btn"
+              title={
+                products.length === 0
+                  ? "No items yet"
+                  : `Delete all ${products.length} products`
+              }
+            >
+              <Trash2 size={13} />
+              <span>{removingAllProducts ? "Removing…" : "Remove All"}</span>
             </button>
           </div>
         ) : tab === "deposits" ? (
@@ -840,7 +878,9 @@ export default function Admin() {
       {tab === "products" && (
         <div className="adm-table-wrap">
           {products.length === 0 ? (
-            <p className="adm-empty">No products yet. Click &ldquo;+ New product&rdquo; to add one.</p>
+            <p className="adm-empty" data-testid="products-empty-state">
+              No items yet. Click &ldquo;+ New product&rdquo; to add one.
+            </p>
           ) : (
             <table className="adm-table">
               <thead>

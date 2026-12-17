@@ -269,7 +269,19 @@
 }
 
 .adm-bar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
   padding-bottom: 8px;
+}
+
+.adm-bar-right .btn-small {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .adm-filters {
