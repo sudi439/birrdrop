@@ -7,8 +7,13 @@ import {
   normalizeStorefrontFilter
 } from "./db.js";
 
-const GEMINI_MODEL = "gemini-2.5-flash";
-const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+function getGeminiModel() {
+  return String(process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+}
+function getGeminiEndpoint() {
+  return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(getGeminiModel())}:generateContent`;
+}
 const ALLOWED_CONFIRM_TOOLS = new Set(["propose_product_update", "propose_filter_pill"]);
 const ALLOWED_FILTER_TYPES = new Set(["max_price", "flag", "manual", "category"]);
 const ALLOWED_FILTER_FLAGS = new Set(["popular", "in_stock", "auto_delivery", "new"]);
@@ -835,7 +840,7 @@ export async function runAdminAgent({ messages, signingSecret, fetchImpl = fetch
   const pendingActions = [];
 
   for (let turn = 0; turn < MAX_TOOL_TURNS; turn++) {
-    const res = await fetchImpl(GEMINI_ENDPOINT, {
+    const res = await fetchImpl(getGeminiEndpoint(), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

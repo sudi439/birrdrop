@@ -268,7 +268,7 @@ export default function AdminAgentDrawer({
             <Bot size={16} strokeWidth={2} aria-hidden="true" />
             <div>
               <h2>AI Assistant</h2>
-              <span>Ops copilot · Gemini 2.5 Flash</span>
+              <span>Ops copilot · Gemini</span>
             </div>
           </div>
           <div className="adm-ag-head-actions">
