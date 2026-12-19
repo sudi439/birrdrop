@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
   ArrowUpRight,
-  Banknote,
   Boxes,
-  Clock,
   CreditCard,
   Eye,
   Image as ImageIcon,
@@ -14,7 +11,6 @@ import {
   Menu,
   Package,
   RefreshCw,
-  ShoppingBag,
   ShoppingCart,
   Sparkles,
   Trash2,
@@ -224,7 +220,7 @@ function ReceiptLightboxModal({ deposit, busy, onClose, onApprove, onReject }) {
               <>
                 <button
                   type="button"
-                  className="btn-small solid"
+                  className="btn-small adm-btn-approve"
                   disabled={busy}
                   onClick={async () => {
                     await onApprove(deposit);
@@ -235,7 +231,7 @@ function ReceiptLightboxModal({ deposit, busy, onClose, onApprove, onReject }) {
                 </button>
                 <button
                   type="button"
-                  className="btn-small"
+                  className="btn-small adm-btn-reject"
                   disabled={busy}
                   onClick={async () => {
                     await onReject(deposit);
@@ -305,15 +301,10 @@ function Login({ onDone }) {
   );
 }
 
-function KpiTile({ icon: Icon, label, value, hot, wide }) {
+function KpiStat({ label, value, hot, wide }) {
   return (
-    <div className={`adm-kpi-tile ${hot ? "hot" : ""} ${wide ? "wide" : ""}`}>
-      <div className="adm-kpi-tile-top">
-        <span className="adm-kpi-icon" aria-hidden="true">
-          <Icon size={15} strokeWidth={2} />
-        </span>
-        <span className="adm-kpi-label">{label}</span>
-      </div>
+    <div className={`adm-kpi-cell ${hot ? "hot" : ""} ${wide ? "wide" : ""}`}>
+      <span className="adm-kpi-label">{label}</span>
       <b className="adm-kpi-value">{value}</b>
     </div>
   );
@@ -343,15 +334,15 @@ const NAV_GROUPS = [
   }
 ];
 
-const PAGE_META = {
-  deposits: ["Deposits", "Review Telebirr & CBE top-ups. links.et checks Phase 1 — you approve Phase 2."],
-  orders: ["Orders", "Approve, fulfil, and refund customer orders."],
-  users: ["Buyers", "Everyone who has opened BirrDrop, with wallet balances and spend."],
-  products: ["Products", "Create, edit, and restock storefront items."],
-  cheaptools: ["CheapTools Catalog", "Import and sync supplier products from CheapTools."],
-  fazercards: ["FazerCards", "Gift card and top-up supplier catalog."],
-  gemini: ["Gemini CDKs", "Manage Gemini activation keys and the reseller queue."],
-  settings: ["Payment Accounts", "Receiving accounts shown on the Wallet page and enforced during links.et checks."]
+const PAGE_TITLES = {
+  deposits: "Deposits",
+  orders: "Orders",
+  users: "Buyers",
+  products: "Products",
+  cheaptools: "CheapTools Catalog",
+  fazercards: "FazerCards",
+  gemini: "Gemini CDKs",
+  settings: "Payment Accounts"
 };
 
 function BuyerCell({ name, username, telegramId, fallback }) {
@@ -783,7 +774,7 @@ export default function Admin() {
     orders: summary?.pendingOrders || 0,
     products: summary?.outOfStock || 0
   };
-  const [pageTitle, pageSub] = PAGE_META[tab] || PAGE_META.deposits;
+  const pageTitle = PAGE_TITLES[tab] || "Deposits";
   const activeProducts = summary ? Math.max(0, (summary.products || 0) - (summary.outOfStock || 0)) : null;
 
   const goTab = (key) => {
@@ -864,20 +855,17 @@ export default function Admin() {
             >
               <Menu size={18} />
             </button>
-            <div>
-              <h1>{pageTitle}</h1>
-              <p>{pageSub}</p>
-            </div>
+            <h1>{pageTitle}</h1>
           </div>
           <div className="adm-page-actions">
             {tab === "products" && (
               <>
-                <button type="button" className="btn-small solid" onClick={() => setEditingProduct(null)}>
+                <button type="button" className="btn-small adm-btn-primary" onClick={() => setEditingProduct(null)}>
                   + New product
                 </button>
                 <button
                   type="button"
-                  className="btn-small danger-solid"
+                  className="btn-small adm-btn-reject"
                   disabled={removingAllProducts || products.length === 0}
                   onClick={handleRemoveAllProducts}
                   data-testid="products-remove-all-btn"
@@ -912,33 +900,30 @@ export default function Admin() {
           </div>
         )}
 
-        <section className="adm-kpi-banner" aria-label="Overview">
-          <div className="adm-kpi-head">
-            <h2>Overview</h2>
-            <span>Live store metrics</span>
-          </div>
-          <div className="adm-kpi-grid">
-            <KpiTile
-              icon={Clock}
-              label="Pending Deposits"
-              value={summary?.pendingDeposits ?? "–"}
-              hot={summary?.pendingDeposits > 0}
-            />
-            <KpiTile
-              icon={Activity}
-              label="Processing Orders"
-              value={summary?.pendingOrders ?? "–"}
-              hot={summary?.pendingOrders > 0}
-            />
-            <KpiTile icon={ShoppingBag} label="Total Orders" value={summary ? orders.length.toLocaleString("en-US") : "–"} />
-            <KpiTile icon={Package} label="Active Products" value={activeProducts ?? "–"} />
-            <KpiTile
-              icon={Banknote}
-              label="Total Revenue ETB"
-              value={summary ? Number(summary.totalSales || 0).toLocaleString("en-US") : "–"}
-              wide
-            />
-          </div>
+        <section className="adm-kpi-strip" aria-label="Overview metrics">
+          <KpiStat
+            label="Pending Deposits"
+            value={summary?.pendingDeposits ?? "–"}
+            hot={summary?.pendingDeposits > 0}
+          />
+          <KpiStat
+            label="Processing Orders"
+            value={summary?.pendingOrders ?? "–"}
+            hot={summary?.pendingOrders > 0}
+          />
+          <KpiStat
+            label="Total Orders"
+            value={summary ? orders.length.toLocaleString("en-US") : "–"}
+          />
+          <KpiStat
+            label="Active Products"
+            value={activeProducts ?? "–"}
+          />
+          <KpiStat
+            label="Total Revenue ETB"
+            value={summary ? Number(summary.totalSales || 0).toLocaleString("en-US") : "–"}
+            wide
+          />
         </section>
 
       {(tab === "deposits" || tab === "settings") && !linksEtConfigured && (
@@ -1179,10 +1164,10 @@ export default function Admin() {
                       <td className="adm-actions">
                         {awaitingReview ? (
                           <>
-                            <button type="button" className="btn-small solid" disabled={busyId === d.id} onClick={() => approve(d)}>
+                            <button type="button" className="btn-small adm-btn-approve" disabled={busyId === d.id} onClick={() => approve(d)}>
                               Approve
                             </button>
-                            <button type="button" className="btn-small" disabled={busyId === d.id} onClick={() => reject(d)}>
+                            <button type="button" className="btn-small adm-btn-reject" disabled={busyId === d.id} onClick={() => reject(d)}>
                               Reject
                             </button>
                           </>
@@ -1362,7 +1347,7 @@ export default function Admin() {
                             {(isPendingApproval || isApprovedFailed) && (
                               <button
                                 type="button"
-                                className="btn-small solid ct-approve-btn"
+                                className="btn-small adm-btn-approve ct-approve-btn"
                                 disabled={busyId === o.id}
                                 onClick={() => approveAndDispatch(o)}
                                 data-testid={`approve-order-${o.id}`}
@@ -1373,7 +1358,7 @@ export default function Admin() {
                             {(isPendingApproval || isApprovedFailed) && (
                               <button
                                 type="button"
-                                className="btn-small danger"
+                                className="btn-small adm-btn-reject"
                                 disabled={busyId === o.id}
                                 onClick={() => rejectAndRefund(o)}
                                 data-testid={`reject-order-${o.id}`}
