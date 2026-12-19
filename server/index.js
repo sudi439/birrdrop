@@ -28,7 +28,7 @@ import {
   registerFazerCardsRoutes,
   resolveFazerCardsMapping
 } from "./fazercards.js";
-import { normalizeReference, verifyDepositWithLinksEt } from "./linksEt.js";
+import { isLinksEtConfigured, normalizeReference, verifyDepositWithLinksEt } from "./linksEt.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../.env.local") });
@@ -769,6 +769,9 @@ app.post(
       const nowIso = new Date().toISOString();
       const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
       const phase1Passed = verification.state === "phase1_passed";
+      const effectiveVerificationStatus = verification.timedOut
+        ? "bank_timeout"
+        : verification.state;
       const displayReference =
         verification.canonicalReference ||
         (cleanRef && !/^https?:\/\//i.test(cleanRef) ? cleanRef : "") ||
@@ -787,7 +790,7 @@ app.post(
         verifiedReference: verification.canonicalReference || null,
         status: "pending_review",
         phase1Passed,
-        verificationStatus: verification.state,
+        verificationStatus: effectiveVerificationStatus,
         verificationMessage: verification.reason,
         linksEtAudit: verification.audit || null,
         receiptProof: storedProof,
@@ -815,9 +818,13 @@ app.post(
     return res.status(201).json({
       deposit: sanitizeDepositForUser(result.deposit),
       walletBalance: result.walletBalance,
+      ...(verification.missingApiKey
+        ? { warning: "LINKS_ET_API_KEY is not set on the server. Automated Phase 1 check was skipped." }
+        : {}),
       verification: {
-        state: verification.state,
-        message: verification.reason
+        state: verification.timedOut ? "bank_timeout" : verification.state,
+        message: verification.reason,
+        ...(verification.missingApiKey ? { missingApiKey: true } : {})
       }
     });
   })
@@ -952,6 +959,7 @@ function buildAdminSnapshot(db) {
   return {
     summary: buildSummary(db),
     storageStatus: getStorageStatus(),
+    linksEtConfigured: isLinksEtConfigured(),
     paymentAccounts: getPaymentAccountsFromDb(db),
     deposits: buildAdminDeposits(db),
     orders: buildAdminOrders(db),

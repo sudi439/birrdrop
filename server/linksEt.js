@@ -34,6 +34,10 @@ export const BIRRDROP_PAYMENT_ACCOUNTS = {
   }
 };
 
+export function isLinksEtConfigured() {
+  return Boolean((process.env.LINKS_ET_API_KEY || "").trim());
+}
+
 export function normalizeReference(ref) {
   return String(ref || "")
     .trim()
@@ -521,6 +525,7 @@ async function callLinksEt(endpointPath, { method = "POST", body = null, apiKey,
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
+    console.log(`[links.et] -> ${method} ${endpointPath} (idempotency=${Boolean(idempotencyKey)})`);
     const headers = {
       "x-api-key": apiKey,
       ...(body ? { "Content-Type": "application/json" } : {}),
@@ -534,13 +539,28 @@ async function callLinksEt(endpointPath, { method = "POST", body = null, apiKey,
     });
     const data = await response.json().catch(() => null);
     const retryAfterSec = Number(response.headers.get("retry-after") || 0);
+    const errCode =
+      data?.error && typeof data.error === "object"
+        ? data.error.code
+        : typeof data?.error === "string"
+        ? "verification_error"
+        : "none";
+    const source =
+      data?.receipt?.source || data?.upstream?.result?.receipt?.source || "none";
+    console.log(
+      `[links.et] <- ${method} ${endpointPath} HTTP ${response.status} ok=${Boolean(
+        data?.ok
+      )} source=${source} errorCode=${errCode}`
+    );
     return { response, data, retryAfterSec, networkError: null };
   } catch (err) {
+    const netErr = err?.name === "AbortError" ? "timeout" : err?.message || "network_error";
+    console.error(`[links.et] !! ${method} ${endpointPath} failed: ${netErr}`);
     return {
       response: null,
       data: null,
       retryAfterSec: 0,
-      networkError: err?.name === "AbortError" ? "timeout" : err?.message || "network_error"
+      networkError: netErr
     };
   } finally {
     clearTimeout(timer);
@@ -644,9 +664,10 @@ function classifyLinksEtError({ status, data, method, referenceId, via = "verify
     }
     return {
       state: "pending_review",
+      timedOut: true,
       reason: "Bank verification timed out — your deposit has been saved for manual review.",
       canonicalReference: normalizeReference(referenceId),
-      audit: auditBase
+      audit: { ...auditBase, timedOut: true }
     };
   }
 
@@ -715,11 +736,23 @@ export async function verifyDepositWithLinksEt({
   const cleanRef = String(referenceId || "").trim();
 
   if (!apiKey) {
+    console.error(
+      "[links.et] ERROR: LINKS_ET_API_KEY is not set in server environment — skipping Phase 1 automated verification."
+    );
     return {
-      state: "pending_review",
-      reason: "Automated verification is currently offline — your deposit is queued for manual review.",
+      state: "config_missing",
+      missingApiKey: true,
+      reason:
+        "LINKS_ET_API_KEY is not set on the server — automated check was skipped and deposit was queued for manual review.",
       canonicalReference: normalizeReference(cleanRef),
-      audit: null
+      audit: {
+        via: cleanRef ? "verify" : "verify-image",
+        providerKey: method.toLowerCase(),
+        httpStatus: null,
+        fetchedAt: new Date().toISOString(),
+        errorCode: "missing_api_key",
+        error: "LINKS_ET_API_KEY is not set"
+      }
     };
   }
 
@@ -771,18 +804,20 @@ export async function verifyDepositWithLinksEt({
     }
 
     if (call.networkError || !call.response) {
+      const isTimeout = call.networkError === "timeout";
       return {
         state: "pending_review",
-        reason:
-          call.networkError === "timeout"
-            ? "Bank verification timed out — your deposit has been saved for manual review."
-            : "Bank verification service is temporarily unreachable — your deposit is saved for manual review.",
+        timedOut: isTimeout,
+        reason: isTimeout
+          ? "Bank verification timed out — your deposit has been saved for manual review."
+          : "Bank verification service is temporarily unreachable — your deposit is saved for manual review.",
         canonicalReference: normalizeReference(cleanRef),
         audit: {
           via: "verify",
           providerKey: method.toLowerCase(),
           httpStatus: null,
           fetchedAt: new Date().toISOString(),
+          timedOut: isTimeout,
           error: call.networkError || "network_error"
         }
       };
@@ -794,6 +829,7 @@ export async function verifyDepositWithLinksEt({
       if (!polled || !polled.response || polled.response.status === 202) {
         return {
           state: "pending_review",
+          timedOut: true,
           reason: "The bank is still processing this check — your deposit is saved for manual review.",
           canonicalReference: normalizeReference(cleanRef),
           audit: {
@@ -801,6 +837,7 @@ export async function verifyDepositWithLinksEt({
             providerKey: method.toLowerCase(),
             httpStatus: 202,
             fetchedAt: new Date().toISOString(),
+            timedOut: true,
             requestId: call.data.requestId || null,
             statusUrl: call.data.statusUrl || null,
             processingStatus: "queued"
@@ -813,7 +850,7 @@ export async function verifyDepositWithLinksEt({
     // Rule #8: Even on 502 or ok:false, check typo.verification for mistyped Telebirr numbers!
     const effective = call.data?.ok ? call.data : call.data?.typo?.verification;
     if (effective?.ok && effective?.receipt) {
-      return evaluateConfirmedReceipt({
+      const evaluated = evaluateConfirmedReceipt({
         method,
         expectedAmount,
         expectedAccount,
@@ -821,6 +858,12 @@ export async function verifyDepositWithLinksEt({
         envelope: effective,
         via: call.data?.ok ? "verify" : "verify-typo-corrected"
       });
+      console.log(
+        `[links.et] Phase 1 /api/verify outcome -> state=${evaluated.state} receiverMatch=${
+          evaluated.audit?.receiverCheck?.match ?? "n/a"
+        } amountResult=${evaluated.audit?.amountCheck?.result ?? "n/a"}`
+      );
+      return evaluated;
     }
 
     if (!call.response.ok || call.data?.ok === false) {
@@ -877,18 +920,23 @@ export async function verifyDepositWithLinksEt({
 
   const imgCall = await callLinksEt("/api/verify-image", {
     method: "POST",
-    body: { imageBase64: rawBase64, expect },
+    body: { images: [{ imageBase64: rawBase64 }], expect },
     apiKey
   });
 
   if (imgCall.networkError || !imgCall.response) {
+    const isTimeout = imgCall.networkError === "timeout";
     return {
       state: "pending_review",
-      reason: "Screenshot uploaded — automated check timed out, queued for manual review.",
+      timedOut: isTimeout,
+      reason: isTimeout
+        ? "Screenshot uploaded — bank verification timed out, queued for manual review."
+        : "Screenshot uploaded — automated verification unreachable, queued for manual review.",
       canonicalReference: "",
       audit: {
         via: "verify-image",
         fetchedAt: new Date().toISOString(),
+        timedOut: isTimeout,
         error: imgCall.networkError || "network_error"
       }
     };
@@ -923,7 +971,7 @@ export async function verifyDepositWithLinksEt({
   const upstream = imgCall.data?.upstream;
   const upstreamResult = upstream?.result;
   if (upstream?.attempted && upstreamResult?.ok && upstreamResult?.receipt) {
-    return evaluateConfirmedReceipt({
+    const evaluated = evaluateConfirmedReceipt({
       method,
       expectedAmount,
       expectedAccount,
@@ -933,7 +981,19 @@ export async function verifyDepositWithLinksEt({
       topAmountCheck: imgCall.data?.amountCheck || null,
       via: "verify-image"
     });
+    console.log(
+      `[links.et] Phase 1 /api/verify-image outcome -> state=${evaluated.state} receiverMatch=${
+        evaluated.audit?.receiverCheck?.match ?? "n/a"
+      } amountResult=${evaluated.audit?.amountCheck?.result ?? "n/a"}`
+    );
+    return evaluated;
   }
+
+  console.log(
+    `[links.et] Phase 1 /api/verify-image fallback -> pending_review upstreamAttempted=${Boolean(
+      upstream?.attempted
+    )} reason=${upstream?.reason || "none"}`
+  );
 
   // Screenshot couldn't be auto-resolved against the bank (e.g., CBE masked suffix: provider_needs_full_url)
   // NEVER auto-reject a screenshot — keep it saved for manual review!

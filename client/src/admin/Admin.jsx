@@ -26,6 +26,19 @@ function getPhase1Meta(d) {
   if (d.phase1Passed || d.verificationStatus === "phase1_passed") {
     badge = "Phase 1: Passed";
     tone = "passed";
+  } else if (
+    d.verificationStatus === "config_missing" ||
+    audit?.errorCode === "missing_api_key"
+  ) {
+    badge = "Phase 1: API Key Missing";
+    tone = "failed";
+  } else if (
+    d.verificationStatus === "bank_timeout" ||
+    audit?.timedOut ||
+    audit?.error === "timeout"
+  ) {
+    badge = "Phase 1: Bank Timeout";
+    tone = "review";
   } else if (d.verificationStatus === "failed") {
     badge = "Phase 1: Failed";
     tone = "failed";
@@ -332,6 +345,7 @@ export default function Admin() {
   const [savingAccounts, setSavingAccounts] = useState(false);
   const [accountsFeedback, setAccountsFeedback] = useState(null);
   const [storageStatus, setStorageStatus] = useState(null);
+  const [linksEtConfigured, setLinksEtConfigured] = useState(true);
   const [busyId, setBusyId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState(null);
@@ -374,6 +388,9 @@ export default function Admin() {
       if (seq !== loadSeqRef.current) return;
       setSummary(snap.summary);
       setStorageStatus(snap.storageStatus || null);
+      if (typeof snap.linksEtConfigured === "boolean") {
+        setLinksEtConfigured(snap.linksEtConfigured);
+      }
       if (snap.paymentAccounts) {
         setPaymentAccounts({
           telebirr: {
@@ -809,6 +826,17 @@ export default function Admin() {
 
       {tab === "deposits" && (
         <>
+          {!linksEtConfigured && (
+            <div className="adm-links-warn" role="alert" data-testid="admin-links-et-missing-warn">
+              <strong>LINKS_ET_API_KEY is not set on this server.</strong>{" "}
+              <span>
+                Add <code>LINKS_ET_API_KEY</code> in Vercel → Project Settings → Environment Variables
+                (Production &amp; Preview) and redeploy so Phase 1 receipt &amp; screenshot checks call{" "}
+                <code>links.et</code> automatically.
+              </span>
+            </div>
+          )}
+
           <section className="adm-pay-card" aria-label="Payment Accounts Settings" data-testid="admin-payment-accounts">
             <div className="adm-pay-head">
               <div>

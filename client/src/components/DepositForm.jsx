@@ -66,8 +66,14 @@ function prepareReceiptImage(file) {
           thumbDataUrl = null;
         }
 
-        // Small files that don't need resizing can be kept as-is
-        if (file.size <= 350 * 1024 && width === img.width && height === img.height) {
+        // Keep small JPEG/PNG files as-is; convert WebP or oversized images to crisp JPEG
+        // (links.et /api/verify-image specifically accepts JPEG or PNG base64).
+        if (
+          file.size <= 350 * 1024 &&
+          (file.type === "image/jpeg" || file.type === "image/png") &&
+          width === img.width &&
+          height === img.height
+        ) {
           resolve({
             dataUrl: originalDataUrl,
             thumbDataUrl,
@@ -83,8 +89,7 @@ function prepareReceiptImage(file) {
           canvas.height = height;
           const ctx = canvas.getContext("2d");
           ctx.drawImage(img, 0, 0, width, height);
-          const outMime = file.type === "image/webp" ? "image/webp" : "image/jpeg";
-          const compressed = canvas.toDataURL(outMime, 0.82);
+          const compressed = canvas.toDataURL("image/jpeg", 0.84);
           resolve({
             dataUrl: compressed,
             thumbDataUrl,
@@ -271,6 +276,27 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
           state: "passed",
           title: "Passed Phase 1 · Awaiting manual review",
           text: vMessage || "Receipt verified (Phase 1 passed) — awaiting manual approval."
+        });
+        setReferenceId("");
+        setCbeSuffix("");
+        clearScreenshot();
+      } else if (vState === "config_missing") {
+        setStatusBanner({
+          state: "pending",
+          title: "Saved for manual review · Automated check not configured",
+          text:
+            res?.warning ||
+            vMessage ||
+            "Automated verification is not configured on the server. Your deposit is queued for manual review."
+        });
+        setReferenceId("");
+        setCbeSuffix("");
+        clearScreenshot();
+      } else if (vState === "bank_timeout") {
+        setStatusBanner({
+          state: "pending",
+          title: "Bank timed out · Saved for manual review",
+          text: vMessage || "Bank verification timed out — your deposit has been saved for manual review."
         });
         setReferenceId("");
         setCbeSuffix("");
