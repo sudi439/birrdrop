@@ -1,7 +1,13 @@
-import { CheckCircle2, Flame, LayoutGrid, Sparkles, Tag, Zap } from "lucide-react";
+import { CheckCircle2, Flame, Gamepad2, LayoutGrid, Sparkles, Tag, Zap } from "lucide-react";
 
 function iconForFilter(filter) {
   if (!filter) return Tag;
+  if (filter.type === "category") {
+    const slug = String(filter.config?.categorySlug || filter.slug || "").toLowerCase();
+    if (slug.includes("game")) return Gamepad2;
+    if (slug.includes("sub")) return Sparkles;
+    return Tag;
+  }
   if (filter.type === "max_price") return Tag;
   if (filter.type === "flag") {
     const f = String(filter.config?.flag || "").toLowerCase();
