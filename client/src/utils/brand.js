@@ -437,3 +437,211 @@ export function buildGroupedRows(products, activeCategory) {
 
   return ordered;
 }
+
+export const DEFAULT_STOREFRONT_FILTERS = [
+  {
+    id: "filter-popular",
+    label: "Popular",
+    slug: "popular",
+    type: "flag",
+    config: { flag: "popular" },
+    sortOrder: 0,
+    visible: true
+  },
+  {
+    id: "filter-under-600",
+    label: "Under 600 ETB",
+    slug: "under-600-etb",
+    type: "max_price",
+    config: { maxPrice: 600 },
+    sortOrder: 1,
+    visible: true
+  }
+];
+
+function slugifyStr(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
+}
+
+export function getProductStartingPrice(product) {
+  const prices = (product?.packages || [])
+    .filter((pkg) => pkg?.active !== false)
+    .map((pkg) => Number(pkg.priceEtb))
+    .filter((n) => Number.isFinite(n) && n >= 0);
+  return prices.length > 0 ? Math.min(...prices) : Infinity;
+}
+
+function matchesPopularProduct(product) {
+  if (!product) return false;
+  if (product.featured === true) return true;
+  if (/\bpopular\b/i.test(String(product.badge || ""))) return true;
+  if ((product.packages || []).some((pkg) => pkg?.popular === true)) return true;
+  return POPULAR_PICKS.some(
+    (spec) =>
+      (spec.slug && String(product.fazercardsCategoryId || "").toLowerCase() === spec.slug) ||
+      (spec.productId && product.id === spec.productId)
+  );
+}
+
+export function matchStorefrontFilterProducts(products, filter, categoriesList = []) {
+  if (!filter || !Array.isArray(products)) return [];
+  const cfg = filter.config || {};
+
+  if (filter.type === "max_price") {
+    const cap = Number(cfg.maxPrice || 0);
+    if (!Number.isFinite(cap) || cap <= 0) return [];
+    return products.filter((p) => getProductStartingPrice(p) <= cap);
+  }
+
+  if (filter.type === "flag") {
+    const flag = String(cfg.flag || "popular").toLowerCase();
+    if (flag === "popular") {
+      return products.filter((p) => matchesPopularProduct(p));
+    }
+    if (flag === "in_stock") {
+      return products.filter((p) => (p.stock ?? 0) > 0 && p.supplierInStock !== false);
+    }
+    if (flag === "auto_delivery") {
+      return products.filter(
+        (p) =>
+          p.fulfillmentType === "auto_cheaptools" ||
+          p.fulfillmentType === "auto_fazercards" ||
+          p.deliveryType === "Instant Code" ||
+          p.deliveryType === "Automated Activation" ||
+          /\b(auto|instant)\b/i.test(String(p.badge || ""))
+      );
+    }
+    if (flag === "new") {
+      return products.filter(
+        (p) => /\bnew\b/i.test(String(p.badge || "")) || p.isNew === true
+      );
+    }
+    return [];
+  }
+
+  if (filter.type === "manual") {
+    const ids = Array.isArray(cfg.productIds) ? cfg.productIds : [];
+    const byId = new Map(products.map((p) => [p.id, p]));
+    return ids.map((id) => byId.get(id)).filter(Boolean);
+  }
+
+  if (filter.type === "category") {
+    const targetSlug = slugifyStr(cfg.categorySlug || cfg.categoryName || "");
+    const matchedCat = categoriesList.find(
+      (c) => slugifyStr(c.slug) === targetSlug || slugifyStr(c.name) === targetSlug
+    );
+    const targetName = matchedCat?.name || cfg.categoryName || "";
+    const isGamesTarget =
+      targetSlug === "games-passes" || targetName.toLowerCase() === "games & passes";
+
+    return products.filter((p) => {
+      if (isGamesTarget) return isGameCategory(p.category) || p.category === "Games & Passes";
+      if (targetName && String(p.category || "").toLowerCase() === targetName.toLowerCase()) {
+        return true;
+      }
+      return slugifyStr(p.category) === targetSlug;
+    });
+  }
+
+  return [];
+}
+
+/**
+ * Builds package cards ({ product, pkg }) for either a homepage shelf (compact=true,
+ * up to 12 diverse items) or the active filter view (compact=false, all matching items).
+ */
+export function buildFilterShelfItems(products, filter, categoriesList = [], { compact = false } = {}) {
+  if (!filter || !Array.isArray(products)) return [];
+  const cfg = filter.config || {};
+
+  if (filter.type === "max_price") {
+    const cap = Number(cfg.maxPrice || 0);
+    if (!Number.isFinite(cap) || cap <= 0) return [];
+    const flat = flattenProducts(products)
+      .filter((item) => Number(item.pkg.priceEtb) <= cap && (!compact || (item.product.stock ?? 0) > 0))
+      .sort((a, b) => {
+        const aIn = (a.product.stock ?? 0) > 0 && a.product.supplierInStock !== false ? 0 : 1;
+        const bIn = (b.product.stock ?? 0) > 0 && b.product.supplierInStock !== false ? 0 : 1;
+        if (aIn !== bIn) return aIn - bIn;
+        return (a.pkg.priceEtb || 0) - (b.pkg.priceEtb || 0);
+      });
+    if (!compact) return flat;
+    const seen = new Set();
+    const out = [];
+    for (const item of flat) {
+      if (seen.has(item.product.id)) continue;
+      seen.add(item.product.id);
+      out.push(item);
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+
+  if (filter.type === "flag" && String(cfg.flag || "").toLowerCase() === "popular") {
+    const items = [];
+    const seenPkg = new Set();
+    // 1. Admin-featured products first
+    for (const prod of products) {
+      if (!prod?.featured || !prod.packages?.length) continue;
+      const pkg = prod.packages.find((k) => k.popular) || prod.packages[0];
+      if (pkg && !seenPkg.has(pkg.id)) {
+        seenPkg.add(pkg.id);
+        items.push({ product: prod, pkg });
+      }
+    }
+    // 2. Curated flagship picks
+    for (const spec of POPULAR_PICKS) {
+      const prod = products.find(
+        (p) =>
+          (spec.slug && String(p.fazercardsCategoryId || "").toLowerCase() === spec.slug) ||
+          (spec.productId && p.id === spec.productId)
+      );
+      if (!prod || !prod.packages?.length) continue;
+      const pkg =
+        prod.packages.find((k) => spec.labelMatch && spec.labelMatch.test(k.label || "")) ||
+        prod.packages[Math.min(1, prod.packages.length - 1)] ||
+        prod.packages[0];
+      if (pkg && !seenPkg.has(pkg.id)) {
+        seenPkg.add(pkg.id);
+        items.push({ product: prod, pkg });
+      }
+    }
+    // 3. Any other products with a popular package or Popular badge
+    for (const prod of products) {
+      if (!prod.packages?.length) continue;
+      const isPop =
+        /\bpopular\b/i.test(String(prod.badge || "")) ||
+        prod.packages.some((k) => k.popular);
+      if (!isPop) continue;
+      const pkg = prod.packages.find((k) => k.popular) || prod.packages[0];
+      if (pkg && !seenPkg.has(pkg.id)) {
+        seenPkg.add(pkg.id);
+        items.push({ product: prod, pkg });
+      }
+    }
+    return compact ? items.slice(0, 12) : items;
+  }
+
+  const matched = matchStorefrontFilterProducts(products, filter, categoriesList);
+  if (compact) {
+    const out = [];
+    for (const prod of matched) {
+      if (!prod.packages?.length) continue;
+      const pkg = prod.packages.find((k) => k.popular) || prod.packages[0];
+      if (pkg) out.push({ product: prod, pkg });
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+
+  const entries = [];
+  for (const prod of matched) {
+    for (const pkg of prod.packages || []) {
+      entries.push({ product: prod, pkg });
+    }
+  }
+  return filter.type === "manual" ? entries : sortRowItems(entries);
+}

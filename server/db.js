@@ -233,6 +233,75 @@ export function getCategoriesFromDb(db) {
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
+const ALLOWED_FILTER_TYPES = new Set(["max_price", "flag", "manual", "category"]);
+const ALLOWED_FILTER_FLAGS = new Set(["popular", "in_stock", "auto_delivery", "new"]);
+
+export function getDefaultStorefrontFilters() {
+  return [
+    {
+      id: "filter-popular",
+      label: "Popular",
+      slug: "popular",
+      type: "flag",
+      config: { flag: "popular" },
+      sortOrder: 0,
+      visible: true
+    },
+    {
+      id: "filter-under-600",
+      label: "Under 600 ETB",
+      slug: "under-600-etb",
+      type: "max_price",
+      config: { maxPrice: 600 },
+      sortOrder: 1,
+      visible: true
+    }
+  ];
+}
+
+export function normalizeStorefrontFilter(raw, idx = 0) {
+  const label = String(raw?.label || "").trim().slice(0, 60) || "Collection";
+  const slug = slugifyCategory(String(raw?.slug || "").trim() || label);
+  const type = ALLOWED_FILTER_TYPES.has(raw?.type) ? raw.type : "flag";
+  const rawCfg = raw?.config && typeof raw.config === "object" ? raw.config : {};
+  let config = {};
+  if (type === "max_price") {
+    const parsedMax = Math.round(Number(rawCfg.maxPrice ?? raw?.maxPrice ?? 600));
+    config = { maxPrice: Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : 600 };
+  } else if (type === "flag") {
+    const f = String(rawCfg.flag || raw?.flag || "popular").trim().toLowerCase();
+    config = { flag: ALLOWED_FILTER_FLAGS.has(f) ? f : "popular" };
+  } else if (type === "manual") {
+    const ids = Array.isArray(rawCfg.productIds)
+      ? [...new Set(rawCfg.productIds.map((x) => String(x || "").trim()).filter(Boolean))]
+      : [];
+    config = { productIds: ids };
+  } else if (type === "category") {
+    const categorySlug = slugifyCategory(
+      String(rawCfg.categorySlug || rawCfg.categoryName || "").trim()
+    );
+    const categoryName = String(rawCfg.categoryName || "").trim();
+    config = { categorySlug, ...(categoryName ? { categoryName } : {}) };
+  }
+  return {
+    id: String(raw?.id || `filter-${slug}`),
+    label,
+    slug,
+    type,
+    config,
+    sortOrder: Number.isFinite(Number(raw?.sortOrder)) ? Math.floor(Number(raw.sortOrder)) : idx,
+    visible: raw?.visible !== false
+  };
+}
+
+export function getStorefrontFiltersFromDb(db) {
+  const saved = db?.settings?.storefrontFilters;
+  const list = Array.isArray(saved) ? saved : getDefaultStorefrontFilters();
+  return [...list]
+    .map((f, idx) => normalizeStorefrontFilter(f, idx))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
 const SEED_DATA = {
   users: [],
   orders: [],
@@ -240,7 +309,8 @@ const SEED_DATA = {
   reseller_cdks: [],
   categories: getDefaultCategories(),
   settings: {
-    paymentAccounts: getDefaultPaymentAccounts()
+    paymentAccounts: getDefaultPaymentAccounts(),
+    storefrontFilters: getDefaultStorefrontFilters()
   },
   geminiConfig: {
     simulationMode: false,
@@ -437,11 +507,20 @@ function normalizeDb(db) {
     migrated = true;
   }
   if (!db.settings || typeof db.settings !== "object" || Array.isArray(db.settings)) {
-    db.settings = { paymentAccounts: getDefaultPaymentAccounts() };
+    db.settings = {
+      paymentAccounts: getDefaultPaymentAccounts(),
+      storefrontFilters: getDefaultStorefrontFilters()
+    };
     migrated = true;
-  } else if (!db.settings.paymentAccounts || typeof db.settings.paymentAccounts !== "object") {
-    db.settings.paymentAccounts = getDefaultPaymentAccounts();
-    migrated = true;
+  } else {
+    if (!db.settings.paymentAccounts || typeof db.settings.paymentAccounts !== "object") {
+      db.settings.paymentAccounts = getDefaultPaymentAccounts();
+      migrated = true;
+    }
+    if (!Array.isArray(db.settings.storefrontFilters)) {
+      db.settings.storefrontFilters = getDefaultStorefrontFilters();
+      migrated = true;
+    }
   }
   if (!db.geminiConfig || typeof db.geminiConfig !== "object") {
     db.geminiConfig = {

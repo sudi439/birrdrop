@@ -704,6 +704,14 @@ ul {
   font-weight: 700;
 }
 
+.cats-sep {
+  flex: 0 0 1px;
+  align-self: center;
+  height: 18px;
+  background: var(--line-strong);
+  margin: 0 2px;
+}
+
 .search-banner {
   display: flex;
   align-items: center;

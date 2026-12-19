@@ -5,9 +5,9 @@ import {
   Copy,
   CreditCard,
   Eye,
-  FolderKanban,
   Image as ImageIcon,
   Landmark,
+  LayoutDashboard,
   Loader2,
   LogOut,
   Menu,
@@ -24,6 +24,7 @@ import {
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import CategoriesPanel from "./CategoriesPanel.jsx";
+import StorefrontFiltersPanel from "./StorefrontFiltersPanel.jsx";
 import GeminiCdkPanel from "./GeminiCdkPanel.jsx";
 import CheapToolsCatalogPanel from "./CheapToolsCatalogPanel.jsx";
 import FazerCardsPanel from "./FazerCardsPanel.jsx";
@@ -326,8 +327,8 @@ const NAV_GROUPS = [
   {
     title: "Catalog & Suppliers",
     items: [
+      { key: "dashboard", label: "Dashboard", icon: LayoutDashboard },
       { key: "products", label: "Products", icon: Package },
-      { key: "categories", label: "Categories", icon: FolderKanban },
       { key: "cheaptools", label: "CheapTools Catalog", icon: Boxes },
       { key: "fazercards", label: "FazerCards", icon: CreditCard },
       { key: "gemini", label: "Gemini CDKs", icon: Sparkles }
@@ -343,8 +344,8 @@ const PAGE_TITLES = {
   deposits: "Deposits",
   orders: "Orders",
   users: "Buyers",
+  dashboard: "Dashboard",
   products: "Products",
-  categories: "Categories",
   cheaptools: "CheapTools Catalog",
   fazercards: "FazerCards",
   gemini: "Gemini CDKs",
@@ -396,6 +397,7 @@ export default function Admin() {
   const [orders, setOrders] = useState([]);
   const [products, setProducts] = useState([]);
   const [categoriesList, setCategoriesList] = useState([]);
+  const [storefrontFilters, setStorefrontFilters] = useState([]);
   const [productSearch, setProductSearch] = useState("");
   const [productCategoryFilter, setProductCategoryFilter] = useState("all");
   const [users, setUsers] = useState([]);
@@ -482,6 +484,7 @@ export default function Admin() {
       setOrders(snap.orders || []);
       setProducts(snap.products || []);
       setCategoriesList(snap.categoriesList || []);
+      setStorefrontFilters(snap.storefrontFilters || []);
       setUsers(snap.users || []);
       setLastSyncedAt(new Date());
     } catch (err) {
@@ -1704,14 +1707,23 @@ export default function Admin() {
         </section>
       )}
 
-      {tab === "categories" && (
-        <CategoriesPanel
-          categories={categoriesList}
-          products={products}
-          onCategoriesChanged={load}
-          onFlash={flash}
-          onUnauthorized={signOut}
-        />
+      {tab === "dashboard" && (
+        <div className="adm-dashboard-stack" data-testid="admin-dashboard-view">
+          <StorefrontFiltersPanel
+            filters={storefrontFilters}
+            categories={categoriesList}
+            products={products}
+            onChanged={load}
+            onNotify={flash}
+          />
+          <CategoriesPanel
+            categories={categoriesList}
+            products={products}
+            onCategoriesChanged={load}
+            onFlash={flash}
+            onUnauthorized={signOut}
+          />
+        </div>
       )}
 
       {tab === "cheaptools" && (

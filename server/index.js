@@ -9,10 +9,12 @@ import {
   getCategoriesFromDb,
   getPaymentAccountsFromDb,
   getStorageStatus,
+  getStorefrontFiltersFromDb,
   loadDb,
   loadReceiptProofRecord,
   migrateLegacyBlobToCurrentStore,
   mutateDb,
+  normalizeStorefrontFilter,
   saveReceiptProofRecord
 } from "./db.js";
 import { lookupAccount } from "./lookup.js";
@@ -390,11 +392,13 @@ app.get(
         ? visibleCategories.map((c) => c.name)
         : CATEGORIES.filter((c) => c !== "All"))
     ];
+    const storefrontFilters = getStorefrontFiltersFromDb(db).filter((f) => f.visible !== false);
 
     res.json({
       products: products.map((p) => attachProductStats(db, p)),
       categories: storefrontCategories,
       categoryRecords: visibleCategories,
+      storefrontFilters,
       filteredOutCount: hiddenRegionalCount
     });
   })
@@ -1025,12 +1029,14 @@ function buildAdminUsers(db) {
 
 function buildAdminSnapshot(db) {
   const categoriesList = getCategoriesFromDb(db);
+  const storefrontFilters = getStorefrontFiltersFromDb(db);
   return {
     summary: buildSummary(db),
     storageStatus: getStorageStatus(),
     linksEtConfigured: isLinksEtConfigured(),
     paymentAccounts: getPaymentAccountsFromDb(db),
     categoriesList,
+    storefrontFilters,
     deposits: buildAdminDeposits(db),
     orders: buildAdminOrders(db),
     products: db.products,
@@ -1578,6 +1584,233 @@ app.delete(
       deletedId: result.deletedId,
       reassignedCount: result.reassignedCount,
       categories: result.categories
+    });
+  })
+);
+
+/* ------------------------------------------------------------------ */
+/* Admin Storefront Filter Pills / Collections CRUD                    */
+/* ------------------------------------------------------------------ */
+const STOREFRONT_FILTER_TYPES = new Set(["max_price", "flag", "manual", "category"]);
+const STOREFRONT_FILTER_FLAGS = new Set(["popular", "in_stock", "auto_delivery", "new"]);
+
+function validateStorefrontFilterBody(body, existing = null) {
+  const label =
+    body.label !== undefined ? String(body.label || "").trim() : existing?.label || "";
+  if (!label || label.length > 60) {
+    return { error: "Enter a filter label (1–60 characters)." };
+  }
+  const type = body.type !== undefined ? String(body.type || "").trim() : existing?.type || "flag";
+  if (!STOREFRONT_FILTER_TYPES.has(type)) {
+    return { error: "Filter type must be max_price, flag, manual, or category." };
+  }
+  const rawSlug =
+    body.slug !== undefined
+      ? String(body.slug || "").trim()
+      : existing?.slug || "";
+  const slug = slugify(rawSlug || label);
+
+  const rawCfg =
+    body.config && typeof body.config === "object"
+      ? body.config
+      : existing?.type === type && existing?.config
+      ? existing.config
+      : {};
+  let config = {};
+  if (type === "max_price") {
+    const maxPrice = Math.round(Number(rawCfg.maxPrice ?? body.maxPrice));
+    if (!Number.isFinite(maxPrice) || maxPrice <= 0 || maxPrice > 10_000_000) {
+      return { error: "Price cap must be a positive ETB amount." };
+    }
+    config = { maxPrice };
+  } else if (type === "flag") {
+    const flag = String(rawCfg.flag ?? body.flag ?? "").trim().toLowerCase();
+    if (!STOREFRONT_FILTER_FLAGS.has(flag)) {
+      return { error: "Flag must be popular, in_stock, auto_delivery, or new." };
+    }
+    config = { flag };
+  } else if (type === "manual") {
+    const ids = Array.isArray(rawCfg.productIds ?? body.productIds)
+      ? [
+          ...new Set(
+            (rawCfg.productIds ?? body.productIds)
+              .map((x) => String(x || "").trim())
+              .filter(Boolean)
+          )
+        ]
+      : [];
+    config = { productIds: ids };
+  } else if (type === "category") {
+    const rawCatSlug = String(
+      rawCfg.categorySlug ?? body.categorySlug ?? rawCfg.categoryName ?? ""
+    ).trim();
+    if (!rawCatSlug) {
+      return { error: "Select a target category for this filter pill." };
+    }
+    const categorySlug = slugify(rawCatSlug);
+    const categoryName = String(rawCfg.categoryName ?? body.categoryName ?? "").trim();
+    config = { categorySlug, ...(categoryName ? { categoryName } : {}) };
+  }
+
+  return {
+    data: {
+      label,
+      slug,
+      type,
+      config,
+      visible: body.visible !== undefined ? Boolean(body.visible) : existing ? existing.visible !== false : true,
+      sortOrder:
+        body.sortOrder !== undefined && Number.isFinite(Number(body.sortOrder))
+          ? Math.floor(Number(body.sortOrder))
+          : existing?.sortOrder
+    }
+  };
+}
+
+app.get(
+  "/api/admin/storefront-filters",
+  requireAdmin,
+  wrap(async (_req, res) => {
+    const db = await loadDb();
+    res.json({ storefrontFilters: getStorefrontFiltersFromDb(db) });
+  })
+);
+
+app.post(
+  "/api/admin/storefront-filters",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const parsed = validateStorefrontFilterBody(req.body || {});
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+
+    const result = await mutateDb((db) => {
+      if (!db.settings || typeof db.settings !== "object") db.settings = {};
+      const list = getStorefrontFiltersFromDb(db);
+      let slug = parsed.data.slug;
+      if (list.some((f) => f.slug.toLowerCase() === slug.toLowerCase())) {
+        slug = `${slug}-${crypto.randomInt(10, 99)}`;
+      }
+      const nextOrder =
+        list.length > 0 ? Math.max(...list.map((f) => Number(f.sortOrder || 0))) + 1 : 0;
+      const created = normalizeStorefrontFilter(
+        {
+          id: `filter-${slug}-${crypto.randomInt(100, 999)}`,
+          ...parsed.data,
+          slug,
+          sortOrder: parsed.data.sortOrder ?? nextOrder
+        },
+        nextOrder
+      );
+      db.settings.storefrontFilters = [...list, created];
+      return { save: true, filter: created, storefrontFilters: getStorefrontFiltersFromDb(db) };
+    });
+
+    metric("admin.storefront_filters_created", 1);
+    return res.status(201).json({
+      filter: result.filter,
+      storefrontFilters: result.storefrontFilters
+    });
+  })
+);
+
+app.put(
+  "/api/admin/storefront-filters/reorder",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const orderedIds = Array.isArray(req.body?.orderedIds)
+      ? req.body.orderedIds.map((id) => String(id))
+      : null;
+    if (!orderedIds || orderedIds.length === 0) {
+      return res.status(400).json({ error: "orderedIds array is required." });
+    }
+
+    const result = await mutateDb((db) => {
+      if (!db.settings || typeof db.settings !== "object") db.settings = {};
+      const list = getStorefrontFiltersFromDb(db);
+      const rank = new Map(orderedIds.map((id, i) => [id, i]));
+      const reordered = list
+        .map((f, idx) => ({
+          ...f,
+          sortOrder: rank.has(f.id) ? rank.get(f.id) : orderedIds.length + idx
+        }))
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .map((f, idx) => ({ ...f, sortOrder: idx }));
+      db.settings.storefrontFilters = reordered;
+      return { save: true, storefrontFilters: reordered };
+    });
+
+    return res.json({ ok: true, storefrontFilters: result.storefrontFilters });
+  })
+);
+
+app.put(
+  "/api/admin/storefront-filters/:id",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const filterId = String(req.params.id || "").trim();
+    const result = await mutateDb((db) => {
+      if (!db.settings || typeof db.settings !== "object") db.settings = {};
+      const list = getStorefrontFiltersFromDb(db);
+      const idx = list.findIndex((f) => f.id === filterId);
+      if (idx === -1) return { save: false, status: 404, error: "Filter pill not found." };
+
+      const existing = list[idx];
+      const parsed = validateStorefrontFilterBody(req.body || {}, existing);
+      if (parsed.error) return { save: false, status: 400, error: parsed.error };
+
+      if (
+        list.some(
+          (f, i) => i !== idx && f.slug.toLowerCase() === parsed.data.slug.toLowerCase()
+        )
+      ) {
+        return { save: false, status: 409, error: `Slug "${parsed.data.slug}" is already in use.` };
+      }
+
+      const updated = normalizeStorefrontFilter(
+        {
+          ...existing,
+          ...parsed.data,
+          id: existing.id,
+          sortOrder: parsed.data.sortOrder ?? existing.sortOrder
+        },
+        idx
+      );
+      list[idx] = updated;
+      db.settings.storefrontFilters = list.sort((a, b) => a.sortOrder - b.sortOrder);
+      return { save: true, filter: updated, storefrontFilters: getStorefrontFiltersFromDb(db) };
+    });
+
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    return res.json({ filter: result.filter, storefrontFilters: result.storefrontFilters });
+  })
+);
+
+app.delete(
+  "/api/admin/storefront-filters/:id",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const filterId = String(req.params.id || "").trim();
+    const result = await mutateDb((db) => {
+      if (!db.settings || typeof db.settings !== "object") db.settings = {};
+      const list = getStorefrontFiltersFromDb(db);
+      const idx = list.findIndex((f) => f.id === filterId);
+      if (idx === -1) return { save: false, status: 404, error: "Filter pill not found." };
+
+      const [removed] = list.splice(idx, 1);
+      db.settings.storefrontFilters = list.map((f, i) => ({ ...f, sortOrder: i }));
+      return {
+        save: true,
+        deletedId: removed.id,
+        storefrontFilters: getStorefrontFiltersFromDb(db)
+      };
+    });
+
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    metric("admin.storefront_filters_deleted", 1);
+    return res.json({
+      ok: true,
+      deletedId: result.deletedId,
+      storefrontFilters: result.storefrontFilters
     });
   })
 );

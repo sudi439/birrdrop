@@ -24,7 +24,13 @@ import {
   syncGeminiOrders
 } from "./utils/api.js";
 import { useTelegram } from "./context/TelegramContext.jsx";
-import { buildGroupedRows, buildShelves, STORE_CATEGORIES } from "./utils/brand.js";
+import {
+  buildFilterShelfItems,
+  buildGroupedRows,
+  buildShelves,
+  DEFAULT_STOREFRONT_FILTERS,
+  STORE_CATEGORIES
+} from "./utils/brand.js";
 import { applyAppTheme } from "./utils/telegram.js";
 
 const DEFAULT_CATEGORIES = STORE_CATEGORIES;
@@ -37,6 +43,9 @@ export default function App() {
 
   const [activeCategory, setActiveCategory] = useState("All");
   const [storeCategories, setStoreCategories] = useState(DEFAULT_CATEGORIES);
+  const [categoryRecords, setCategoryRecords] = useState([]);
+  const [storefrontFilters, setStorefrontFilters] = useState(DEFAULT_STOREFRONT_FILTERS);
+  const [activeFilterId, setActiveFilterId] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
@@ -271,6 +280,18 @@ export default function App() {
           setStoreCategories(data.categories);
           setActiveCategory((prev) => (data.categories.includes(prev) ? prev : "All"));
         }
+        if (Array.isArray(data.categoryRecords)) {
+          setCategoryRecords(data.categoryRecords);
+        }
+        if (Array.isArray(data.storefrontFilters)) {
+          const visibleLive = data.storefrontFilters.filter((f) => f && f.visible !== false);
+          setStorefrontFilters(visibleLive);
+          setActiveFilterId((prev) =>
+            prev && visibleLive.some((f) => f.id === prev) ? prev : null
+          );
+        } else {
+          setStorefrontFilters(DEFAULT_STOREFRONT_FILTERS);
+        }
         setAllProducts(hydrated);
       } catch (err) {
         if (!cancelled) showToast(err.message, true);
@@ -479,10 +500,25 @@ export default function App() {
 
   const handleHeroPick = (category) => {
     setSearchQuery("");
+    setActiveFilterId(null);
     setActiveCategory(category);
     window.requestAnimationFrame(() => {
       catalogRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
+  };
+
+  const handleSelectCategory = (category) => {
+    setActiveFilterId(null);
+    setActiveCategory(category);
+  };
+
+  const handleSelectFilter = (filter) => {
+    if (!filter) {
+      setActiveFilterId(null);
+      return;
+    }
+    setActiveCategory("All");
+    setActiveFilterId((prev) => (prev === filter.id ? null : filter.id));
   };
 
   const filteredBySearch = useMemo(() => {
@@ -496,13 +532,39 @@ export default function App() {
     );
   }, [allProducts, searchQuery]);
 
+  const activeFilter = useMemo(
+    () => storefrontFilters.find((f) => f.id === activeFilterId) || null,
+    [storefrontFilters, activeFilterId]
+  );
+
+  const activeFilterItems = useMemo(
+    () =>
+      activeFilter
+        ? buildFilterShelfItems(filteredBySearch, activeFilter, categoryRecords, { compact: false })
+        : [],
+    [filteredBySearch, activeFilter, categoryRecords]
+  );
+
+  const filterShelves = useMemo(
+    () =>
+      storefrontFilters
+        .filter((f) => f && f.visible !== false)
+        .map((filter) => ({
+          filter,
+          items: buildFilterShelfItems(allProducts, filter, categoryRecords, { compact: true })
+        }))
+        .filter((entry) => entry.items.length > 0),
+    [allProducts, storefrontFilters, categoryRecords]
+  );
+
   const shelves = useMemo(() => buildShelves(allProducts), [allProducts]);
   const groupedRows = useMemo(
     () => buildGroupedRows(filteredBySearch, searchQuery.trim() ? "All" : activeCategory),
     [filteredBySearch, activeCategory, searchQuery]
   );
   const isSearching = Boolean(searchQuery.trim());
-  const showAllHighlights = activeCategory === "All" && !isSearching && !loadingProducts;
+  const showAllHighlights =
+    activeCategory === "All" && !activeFilter && !isSearching && !loadingProducts;
 
   useEffect(() => {
     try {
@@ -640,7 +702,10 @@ export default function App() {
                 <CategoryTabs
                   categories={storeCategories}
                   activeCategory={activeCategory}
-                  onSelectCategory={setActiveCategory}
+                  onSelectCategory={handleSelectCategory}
+                  storefrontFilters={storefrontFilters}
+                  activeFilterId={activeFilterId}
+                  onSelectFilter={handleSelectFilter}
                 />
               </div>
 
@@ -664,20 +729,40 @@ export default function App() {
 
               {loadingProducts ? (
                 <p className="empty">Loading catalog…</p>
+              ) : activeFilter && !isSearching ? (
+                activeFilterItems.length === 0 ? (
+                  <div className="empty">
+                    <strong>No items in &ldquo;{activeFilter.label}&rdquo;</strong>
+                    Try another filter or browse all products.
+                  </div>
+                ) : (
+                  <PackageShelf
+                    title={activeFilter.label}
+                    hint={`${activeFilterItems.length} ${activeFilterItems.length === 1 ? "item" : "items"}`}
+                    actionLabel="All items"
+                    onAction={() => setActiveFilterId(null)}
+                    items={activeFilterItems}
+                    onSelect={openProduct}
+                  />
+                )
               ) : showAllHighlights ? (
                 <>
-                  <PackageShelf
-                    title="Popular packages"
-                    hint="Tap to buy"
-                    items={shelves.popular}
-                    onSelect={openProduct}
-                  />
-                  <PackageShelf
-                    title={`Under ${shelves.budgetLimit} ETB`}
-                    hint="Quick top-ups"
-                    items={shelves.budget}
-                    onSelect={openProduct}
-                  />
+                  {filterShelves.map(({ filter, items }) => (
+                    <PackageShelf
+                      key={filter.id}
+                      title={filter.label}
+                      actionLabel="See all"
+                      onAction={() => {
+                        setActiveCategory("All");
+                        setActiveFilterId(filter.id);
+                        window.requestAnimationFrame(() => {
+                          catalogRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        });
+                      }}
+                      items={items}
+                      onSelect={openProduct}
+                    />
+                  ))}
                   {storeCategories
                     .filter((cat) => cat !== "All")
                     .map((cat) => {
