@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
+  Bot,
   Boxes,
   Copy,
   CreditCard,
@@ -25,6 +26,7 @@ import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import CategoriesPanel from "./CategoriesPanel.jsx";
 import StorefrontFiltersPanel from "./StorefrontFiltersPanel.jsx";
+import AdminAgentDrawer from "./AdminAgentDrawer.jsx";
 import GeminiCdkPanel from "./GeminiCdkPanel.jsx";
 import CheapToolsCatalogPanel from "./CheapToolsCatalogPanel.jsx";
 import FazerCardsPanel from "./FazerCardsPanel.jsx";
@@ -410,6 +412,8 @@ export default function Admin() {
   const [accountsFeedback, setAccountsFeedback] = useState(null);
   const [storageStatus, setStorageStatus] = useState(null);
   const [linksEtConfigured, setLinksEtConfigured] = useState(true);
+  const [geminiAgentConfigured, setGeminiAgentConfigured] = useState(true);
+  const [agentOpen, setAgentOpen] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState(null);
@@ -467,6 +471,9 @@ export default function Admin() {
       if (typeof snap.linksEtConfigured === "boolean") {
         setLinksEtConfigured(snap.linksEtConfigured);
       }
+      if (typeof snap.geminiAgentConfigured === "boolean") {
+        setGeminiAgentConfigured(snap.geminiAgentConfigured);
+      }
       if (snap.paymentAccounts) {
         setPaymentAccounts({
           telebirr: {
@@ -506,6 +513,18 @@ export default function Admin() {
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, [signOut]);
+
+  useEffect(() => {
+    if (!authed) return undefined;
+    const onShortcut = (e) => {
+      if ((e.ctrlKey || e.metaKey) && String(e.key || "").toLowerCase() === "k") {
+        e.preventDefault();
+        setAgentOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [authed]);
 
   useEffect(() => {
     if (!authed) return undefined;
@@ -947,6 +966,17 @@ export default function Admin() {
             {lastSyncedAt && (
               <span className="adm-synced">Synced {lastSyncedAt.toLocaleTimeString()}</span>
             )}
+            <button
+              type="button"
+              className={`btn-small adm-agent-trigger ${agentOpen ? "on" : ""}`}
+              onClick={() => setAgentOpen((prev) => !prev)}
+              title="Open AI Ops Assistant (Ctrl+K)"
+              data-testid="admin-agent-trigger"
+            >
+              <Bot size={13} aria-hidden="true" />
+              <span>AI Assistant</span>
+              <kbd className="adm-kbd">Ctrl+K</kbd>
+            </button>
             <button type="button" className="btn-small adm-icon-btn" disabled={loading} onClick={load}>
               <RefreshCw size={13} className={loading ? "spin" : ""} aria-hidden="true" />
               <span>{loading ? "Syncing…" : "Refresh"}</span>
@@ -1820,6 +1850,14 @@ export default function Admin() {
           onReject={reject}
         />
       )}
+
+      <AdminAgentDrawer
+        open={agentOpen}
+        configured={geminiAgentConfigured}
+        onClose={() => setAgentOpen(false)}
+        onActionApplied={load}
+        onNotify={flash}
+      />
       </main>
     </div>
   );

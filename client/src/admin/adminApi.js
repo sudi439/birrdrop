@@ -92,6 +92,8 @@ export const adminApi = {
   updateStorefrontFilter: (id, payload) => put(`/storefront-filters/${encodeURIComponent(id)}`, payload),
   reorderStorefrontFilters: (orderedIds) => put("/storefront-filters/reorder", { orderedIds }),
   deleteStorefrontFilter: (id) => del(`/storefront-filters/${encodeURIComponent(id)}`),
+  agentChat: (messages) => post("/agent", { messages }),
+  agentConfirm: (pendingAction) => post("/agent/confirm", { pendingAction }),
   approveDeposit: (id) => post(`/deposits/${encodeURIComponent(id)}/approve`),
   rejectDeposit: (id) => post(`/deposits/${encodeURIComponent(id)}/reject`),
   approveOrder: (id, payload = {}) => post(`/orders/${encodeURIComponent(id)}/approve`, payload),

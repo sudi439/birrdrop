@@ -32,6 +32,7 @@ import {
   resolveFazerCardsMapping
 } from "./fazercards.js";
 import { isLinksEtConfigured, normalizeReference, verifyDepositWithLinksEt } from "./linksEt.js";
+import { isGeminiAgentConfigured, registerAdminAgentRoutes } from "./adminAgent.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../.env.local") });
@@ -1034,6 +1035,7 @@ function buildAdminSnapshot(db) {
     summary: buildSummary(db),
     storageStatus: getStorageStatus(),
     linksEtConfigured: isLinksEtConfigured(),
+    geminiAgentConfigured: isGeminiAgentConfigured(),
     paymentAccounts: getPaymentAccountsFromDb(db),
     categoriesList,
     storefrontFilters,
@@ -2508,6 +2510,12 @@ registerFazerCardsRoutes(app, {
   resolveRequestTelegramUser,
   upsertUser,
   hasBotToken: () => Boolean(BOT_TOKEN)
+});
+
+registerAdminAgentRoutes(app, {
+  wrap,
+  requireAdmin,
+  signingSecret: ADMIN_TOKEN
 });
 
 app.use((err, _req, res, _next) => {
