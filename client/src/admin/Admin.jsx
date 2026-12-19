@@ -1,5 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Eye, Image as ImageIcon, Loader2, Trash2, X } from "lucide-react";
+import {
+  Activity,
+  ArrowUpRight,
+  Banknote,
+  Boxes,
+  Clock,
+  CreditCard,
+  Eye,
+  Image as ImageIcon,
+  Landmark,
+  Loader2,
+  LogOut,
+  Menu,
+  Package,
+  RefreshCw,
+  ShoppingBag,
+  ShoppingCart,
+  Sparkles,
+  Trash2,
+  Users,
+  Wallet,
+  X
+} from "lucide-react";
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import GeminiCdkPanel from "./GeminiCdkPanel.jsx";
@@ -283,14 +305,54 @@ function Login({ onDone }) {
   );
 }
 
-function Stat({ label, value, hot }) {
+function KpiTile({ icon: Icon, label, value, hot, wide }) {
   return (
-    <div className={`adm-stat ${hot ? "hot" : ""}`}>
-      <span>{label}</span>
-      <b>{value}</b>
+    <div className={`adm-kpi-tile ${hot ? "hot" : ""} ${wide ? "wide" : ""}`}>
+      <div className="adm-kpi-tile-top">
+        <span className="adm-kpi-icon" aria-hidden="true">
+          <Icon size={15} strokeWidth={2} />
+        </span>
+        <span className="adm-kpi-label">{label}</span>
+      </div>
+      <b className="adm-kpi-value">{value}</b>
     </div>
   );
 }
+
+const NAV_GROUPS = [
+  {
+    title: "Operations",
+    items: [
+      { key: "deposits", label: "Deposits", icon: Wallet },
+      { key: "orders", label: "Orders", icon: ShoppingCart },
+      { key: "users", label: "Buyers", icon: Users }
+    ]
+  },
+  {
+    title: "Catalog & Suppliers",
+    items: [
+      { key: "products", label: "Products", icon: Package },
+      { key: "cheaptools", label: "CheapTools Catalog", icon: Boxes },
+      { key: "fazercards", label: "FazerCards", icon: CreditCard },
+      { key: "gemini", label: "Gemini CDKs", icon: Sparkles }
+    ]
+  },
+  {
+    title: "Settings",
+    items: [{ key: "settings", label: "Payment Accounts", icon: Landmark }]
+  }
+];
+
+const PAGE_META = {
+  deposits: ["Deposits", "Review Telebirr & CBE top-ups. links.et checks Phase 1 — you approve Phase 2."],
+  orders: ["Orders", "Approve, fulfil, and refund customer orders."],
+  users: ["Buyers", "Everyone who has opened BirrDrop, with wallet balances and spend."],
+  products: ["Products", "Create, edit, and restock storefront items."],
+  cheaptools: ["CheapTools Catalog", "Import and sync supplier products from CheapTools."],
+  fazercards: ["FazerCards", "Gift card and top-up supplier catalog."],
+  gemini: ["Gemini CDKs", "Manage Gemini activation keys and the reseller queue."],
+  settings: ["Payment Accounts", "Receiving accounts shown on the Wallet page and enforced during links.et checks."]
+};
 
 function BuyerCell({ name, username, telegramId, fallback }) {
   return (
@@ -354,6 +416,18 @@ export default function Admin() {
   const [savingProduct, setSavingProduct] = useState(false);
   const [removingAllProducts, setRemovingAllProducts] = useState(false);
   const [viewingProofDeposit, setViewingProofDeposit] = useState(null);
+  const [navOpen, setNavOpen] = useState(false);
+
+  // The admin dashboard is always dark; restore the storefront theme when leaving.
+  useEffect(() => {
+    const root = document.documentElement;
+    const prev = root.getAttribute("data-theme");
+    root.setAttribute("data-theme", "dark");
+    return () => {
+      if (prev) root.setAttribute("data-theme", prev);
+      else root.removeAttribute("data-theme");
+    };
+  }, []);
   const loadSeqRef = useRef(0);
 
   const flash = (text, isError = false) => {
@@ -704,139 +778,181 @@ export default function Admin() {
 
   if (!authed) return <Login onDone={() => setAuthed(true)} />;
 
+  const navBadges = {
+    deposits: summary?.pendingDeposits || 0,
+    orders: summary?.pendingOrders || 0,
+    products: summary?.outOfStock || 0
+  };
+  const [pageTitle, pageSub] = PAGE_META[tab] || PAGE_META.deposits;
+  const activeProducts = summary ? Math.max(0, (summary.products || 0) - (summary.outOfStock || 0)) : null;
+
+  const goTab = (key) => {
+    setTab(key);
+    setNavOpen(false);
+  };
+
   return (
-    <div className="adm">
-      <header className="adm-top">
-        <BrandWordmark suffix="admin" />
-        <div className="adm-top-actions">
-          {lastSyncedAt && (
-            <span className="adm-synced">Synced {lastSyncedAt.toLocaleTimeString()}</span>
-          )}
-          <button type="button" className="btn-small" disabled={loading} onClick={load}>
-            {loading ? "Syncing…" : "Refresh"}
-          </button>
-          <button type="button" className="btn-small" onClick={signOut} data-testid="admin-signout">
-            Sign out
+    <div className="adm adm-shell">
+      <aside className={`adm-side ${navOpen ? "open" : ""}`} aria-label="Admin navigation">
+        <div className="adm-side-brand">
+          <BrandWordmark suffix="admin" />
+          <span
+            className={`adm-live-dot ${loading ? "syncing" : ""}`}
+            title={lastSyncedAt ? `Synced ${lastSyncedAt.toLocaleTimeString()}` : "Connecting"}
+            aria-label="Live"
+          />
+          <button
+            type="button"
+            className="adm-side-close"
+            onClick={() => setNavOpen(false)}
+            aria-label="Close menu"
+          >
+            <X size={16} />
           </button>
         </div>
-      </header>
 
-      {message && <div className={`toast ${message.isError ? "error" : ""}`}>{message.text}</div>}
+        <nav className="adm-nav">
+          {NAV_GROUPS.map((group) => (
+            <div className="adm-nav-group" key={group.title}>
+              <span className="adm-nav-title">{group.title}</span>
+              {group.items.map(({ key, label, icon: Icon }) => {
+                const n = navBadges[key] || 0;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`adm-nav-item ${tab === key ? "on" : ""}`}
+                    aria-current={tab === key ? "page" : undefined}
+                    onClick={() => goTab(key)}
+                    data-testid={`admin-nav-${key}`}
+                  >
+                    <Icon size={16} strokeWidth={1.9} aria-hidden="true" />
+                    <span className="adm-nav-label">{label}</span>
+                    {n > 0 && <span className="adm-nav-badge">{n}</span>}
+                    {key === "settings" && !linksEtConfigured && (
+                      <span className="adm-nav-badge">!</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
 
-      {storageStatus?.warning && (
-        <div className="adm-gemini-alert warn" role="status" style={{ marginBottom: 14 }}>
-          <div>
-            <strong>Storage Notice:</strong> {storageStatus.warning}
+        <div className="adm-side-foot">
+          <a href="/" className="adm-side-link">
+            <ArrowUpRight size={15} aria-hidden="true" />
+            <span>Back to store</span>
+          </a>
+          <button type="button" className="adm-side-link" onClick={signOut} data-testid="admin-signout">
+            <LogOut size={15} aria-hidden="true" />
+            <span>Sign out</span>
+          </button>
+        </div>
+      </aside>
+
+      {navOpen && <div className="adm-side-scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />}
+
+      <main className="adm-main">
+        <header className="adm-page-head">
+          <div className="adm-page-title">
+            <button
+              type="button"
+              className="adm-menu-btn"
+              onClick={() => setNavOpen(true)}
+              aria-label="Open menu"
+            >
+              <Menu size={18} />
+            </button>
+            <div>
+              <h1>{pageTitle}</h1>
+              <p>{pageSub}</p>
+            </div>
           </div>
+          <div className="adm-page-actions">
+            {tab === "products" && (
+              <>
+                <button type="button" className="btn-small solid" onClick={() => setEditingProduct(null)}>
+                  + New product
+                </button>
+                <button
+                  type="button"
+                  className="btn-small danger-solid"
+                  disabled={removingAllProducts || products.length === 0}
+                  onClick={handleRemoveAllProducts}
+                  data-testid="products-remove-all-btn"
+                  title={
+                    products.length === 0
+                      ? "No items yet"
+                      : `Delete all ${products.length} products`
+                  }
+                >
+                  <Trash2 size={13} />
+                  <span>{removingAllProducts ? "Removing…" : "Remove All"}</span>
+                </button>
+              </>
+            )}
+            {lastSyncedAt && (
+              <span className="adm-synced">Synced {lastSyncedAt.toLocaleTimeString()}</span>
+            )}
+            <button type="button" className="btn-small adm-icon-btn" disabled={loading} onClick={load}>
+              <RefreshCw size={13} className={loading ? "spin" : ""} aria-hidden="true" />
+              <span>{loading ? "Syncing…" : "Refresh"}</span>
+            </button>
+          </div>
+        </header>
+
+        {message && <div className={`toast ${message.isError ? "error" : ""}`}>{message.text}</div>}
+
+        {storageStatus?.warning && (
+          <div className="adm-gemini-alert warn" role="status" style={{ marginBottom: 14 }}>
+            <div>
+              <strong>Storage Notice:</strong> {storageStatus.warning}
+            </div>
+          </div>
+        )}
+
+        <section className="adm-kpi-banner" aria-label="Overview">
+          <div className="adm-kpi-head">
+            <h2>Overview</h2>
+            <span>Live store metrics</span>
+          </div>
+          <div className="adm-kpi-grid">
+            <KpiTile
+              icon={Clock}
+              label="Pending Deposits"
+              value={summary?.pendingDeposits ?? "–"}
+              hot={summary?.pendingDeposits > 0}
+            />
+            <KpiTile
+              icon={Activity}
+              label="Processing Orders"
+              value={summary?.pendingOrders ?? "–"}
+              hot={summary?.pendingOrders > 0}
+            />
+            <KpiTile icon={ShoppingBag} label="Total Orders" value={summary ? orders.length.toLocaleString("en-US") : "–"} />
+            <KpiTile icon={Package} label="Active Products" value={activeProducts ?? "–"} />
+            <KpiTile
+              icon={Banknote}
+              label="Total Revenue ETB"
+              value={summary ? Number(summary.totalSales || 0).toLocaleString("en-US") : "–"}
+              wide
+            />
+          </div>
+        </section>
+
+      {(tab === "deposits" || tab === "settings") && !linksEtConfigured && (
+        <div className="adm-links-warn" role="alert" data-testid="admin-links-et-missing-warn">
+          <strong>LINKS_ET_API_KEY is not set on this server.</strong>{" "}
+          <span>
+            Add <code>LINKS_ET_API_KEY</code> in Vercel → Project Settings → Environment Variables
+            (Production &amp; Preview) and redeploy so Phase 1 receipt &amp; screenshot checks call{" "}
+            <code>links.et</code> automatically.
+          </span>
         </div>
       )}
 
-      <section className="adm-stats">
-        <Stat label="Deposits to check" value={summary?.pendingDeposits ?? "–"} hot={summary?.pendingDeposits > 0} />
-        <Stat label="Orders to fulfil" value={summary?.pendingOrders ?? "–"} hot={summary?.pendingOrders > 0} />
-        <Stat label="Products" value={summary?.products ?? "–"} />
-        <Stat label="Out of stock" value={summary?.outOfStock ?? "–"} hot={summary?.outOfStock > 0} />
-        <Stat label="Sales" value={summary ? etb(summary.totalSales) : "–"} />
-      </section>
-
-      <div className="adm-bar">
-        <div className="adm-tabs" role="tablist">
-          {[
-            ["deposits", "Deposits", summary?.pendingDeposits],
-            ["orders", "Orders", summary?.pendingOrders],
-            ["products", "Products", summary?.outOfStock],
-            ["cheaptools", "CheapTools Catalog", 0],
-            ["fazercards", "FazerCards", 0],
-            ["gemini", "Gemini CDKs", 0],
-            ["users", "Buyers", 0]
-          ].map(([key, label, n]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={tab === key}
-              className={tab === key ? "on" : ""}
-              onClick={() => setTab(key)}
-            >
-              {label}
-              {n > 0 && <span className="tab-count">{n}</span>}
-            </button>
-          ))}
-        </div>
-
-        {tab === "products" ? (
-          <div className="adm-bar-right">
-            <button type="button" className="btn-small solid" onClick={() => setEditingProduct(null)}>
-              + New product
-            </button>
-            <button
-              type="button"
-              className="btn-small danger-solid"
-              disabled={removingAllProducts || products.length === 0}
-              onClick={handleRemoveAllProducts}
-              data-testid="products-remove-all-btn"
-              title={
-                products.length === 0
-                  ? "No items yet"
-                  : `Delete all ${products.length} products`
-              }
-            >
-              <Trash2 size={13} />
-              <span>{removingAllProducts ? "Removing…" : "Remove All"}</span>
-            </button>
-          </div>
-        ) : tab === "deposits" ? (
-          <div className="adm-filters" role="group" aria-label="Deposit status filter">
-            {[
-              ["all", "All", depositCounts.all],
-              ["pending", "Pending", depositCounts.pending],
-              ["approved", "Approved", depositCounts.approved],
-              ["rejected", "Rejected", depositCounts.rejected]
-            ].map(([key, label, count]) => (
-              <button
-                key={key}
-                type="button"
-                className={`adm-pill ${depositFilter === key ? "on" : ""}`}
-                onClick={() => setDepositFilter(key)}
-              >
-                {label} <span>{count}</span>
-              </button>
-            ))}
-          </div>
-        ) : tab === "orders" ? (
-          <div className="adm-filters" role="group" aria-label="Order status filter">
-            {[
-              ["all", "All", orderCounts.all],
-              ["active", "Active", orderCounts.active],
-              ["delivered", "Delivered", orderCounts.delivered],
-              ["refunded", "Refunded", orderCounts.refunded]
-            ].map(([key, label, count]) => (
-              <button
-                key={key}
-                type="button"
-                className={`adm-pill ${orderFilter === key ? "on" : ""}`}
-                onClick={() => setOrderFilter(key)}
-              >
-                {label} <span>{count}</span>
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </div>
-
-      {tab === "deposits" && (
-        <>
-          {!linksEtConfigured && (
-            <div className="adm-links-warn" role="alert" data-testid="admin-links-et-missing-warn">
-              <strong>LINKS_ET_API_KEY is not set on this server.</strong>{" "}
-              <span>
-                Add <code>LINKS_ET_API_KEY</code> in Vercel → Project Settings → Environment Variables
-                (Production &amp; Preview) and redeploy so Phase 1 receipt &amp; screenshot checks call{" "}
-                <code>links.et</code> automatically.
-              </span>
-            </div>
-          )}
-
+      {tab === "settings" && (
           <section className="adm-pay-card" aria-label="Payment Accounts Settings" data-testid="admin-payment-accounts">
             <div className="adm-pay-head">
               <div>
@@ -946,7 +1062,33 @@ export default function Admin() {
               </div>
             </form>
           </section>
+      )}
 
+      {tab === "deposits" && (
+        <section className="adm-card">
+          <div className="adm-card-head">
+            <div className="adm-card-title">
+              <h2>Deposit requests</h2>
+              <span>{shownDeposits.length} shown</span>
+            </div>
+            <div className="adm-filters" role="group" aria-label="Deposit status filter">
+              {[
+                ["all", "All", depositCounts.all],
+                ["pending", "Pending", depositCounts.pending],
+                ["approved", "Approved", depositCounts.approved],
+                ["rejected", "Rejected", depositCounts.rejected]
+              ].map(([key, label, count]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`adm-pill ${depositFilter === key ? "on" : ""}`}
+                  onClick={() => setDepositFilter(key)}
+                >
+                  {label} <span>{count}</span>
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="adm-table-wrap">
           {shownDeposits.length === 0 ? (
             <p className="adm-empty">
@@ -1057,10 +1199,34 @@ export default function Admin() {
             </table>
           )}
           </div>
-        </>
+        </section>
       )}
 
       {tab === "orders" && (
+        <section className="adm-card">
+          <div className="adm-card-head">
+            <div className="adm-card-title">
+              <h2>All orders</h2>
+              <span>{shownOrders.length} shown</span>
+            </div>
+            <div className="adm-filters" role="group" aria-label="Order status filter">
+              {[
+                ["all", "All", orderCounts.all],
+                ["active", "Active", orderCounts.active],
+                ["delivered", "Delivered", orderCounts.delivered],
+                ["refunded", "Refunded", orderCounts.refunded]
+              ].map(([key, label, count]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`adm-pill ${orderFilter === key ? "on" : ""}`}
+                  onClick={() => setOrderFilter(key)}
+                >
+                  {label} <span>{count}</span>
+                </button>
+              ))}
+            </div>
+          </div>
         <div className="adm-table-wrap">
           {shownOrders.length === 0 ? (
             <p className="adm-empty">
@@ -1322,9 +1488,17 @@ export default function Admin() {
             </table>
           )}
         </div>
+        </section>
       )}
 
       {tab === "products" && (
+        <section className="adm-card">
+          <div className="adm-card-head">
+            <div className="adm-card-title">
+              <h2>Catalog</h2>
+              <span>{products.length} products</span>
+            </div>
+          </div>
         <div className="adm-table-wrap">
           {products.length === 0 ? (
             <p className="adm-empty" data-testid="products-empty-state">
@@ -1431,6 +1605,7 @@ export default function Admin() {
             </table>
           )}
         </div>
+        </section>
       )}
 
       {tab === "cheaptools" && (
@@ -1463,6 +1638,13 @@ export default function Admin() {
       )}
 
       {tab === "users" && (
+        <section className="adm-card">
+          <div className="adm-card-head">
+            <div className="adm-card-title">
+              <h2>Buyers</h2>
+              <span>{users.length} total</span>
+            </div>
+          </div>
         <div className="adm-table-wrap">
           {users.length === 0 ? (
             <p className="adm-empty">No buyers yet.</p>
@@ -1498,6 +1680,7 @@ export default function Admin() {
             </table>
           )}
         </div>
+        </section>
       )}
 
       {editingProduct !== undefined && (
@@ -1518,6 +1701,7 @@ export default function Admin() {
           onReject={reject}
         />
       )}
+      </main>
     </div>
   );
 }
