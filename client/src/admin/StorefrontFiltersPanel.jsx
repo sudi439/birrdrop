@@ -613,11 +613,18 @@ export default function StorefrontFiltersPanel({
   categories,
   products,
   onChanged,
-  onNotify
+  onNotify,
+  onUnauthorized
 }) {
   const [busyId, setBusyId] = useState(null);
   const [modalFilter, setModalFilter] = useState(undefined); // undefined=closed, null=new, object=edit
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [inlineStatus, setInlineStatus] = useState(null); // { ok: boolean, text: string }
+
+  const showStatus = (text, ok = true) => {
+    setInlineStatus({ ok, text });
+    onNotify?.(text, !ok);
+  };
 
   const visibleProducts = useMemo(
     () => (products || []).filter((p) => p.visible !== false),
@@ -639,13 +646,16 @@ export default function StorefrontFiltersPanel({
       let res;
       if (isNew) {
         res = await adminApi.createStorefrontFilter(payload);
-        onNotify?.(`Added filter pill "${payload.label}".`, false);
+        showStatus(`Added filter pill "${res?.filter?.label || payload.label}".`, true);
       } else {
         res = await adminApi.updateStorefrontFilter(modalFilter.id, payload);
-        onNotify?.(`Saved "${payload.label}".`, false);
+        showStatus(`Saved "${res?.filter?.label || payload.label}".`, true);
       }
       setModalFilter(undefined);
       await onChanged?.(res?.storefrontFilters);
+    } catch (err) {
+      if (err?.status === 401) onUnauthorized?.();
+      throw err;
     } finally {
       setBusyId(null);
     }
@@ -655,13 +665,16 @@ export default function StorefrontFiltersPanel({
     setBusyId(f.id);
     try {
       const res = await adminApi.updateStorefrontFilter(f.id, { visible: !f.visible });
-      onNotify?.(
-        !f.visible ? `"${f.label}" is now visible on the storefront.` : `"${f.label}" hidden from storefront.`,
-        false
+      showStatus(
+        !f.visible
+          ? `"${f.label}" is now visible in the storefront pill bar.`
+          : `"${f.label}" hidden from the storefront pill bar.`,
+        true
       );
       await onChanged?.(res?.storefrontFilters);
     } catch (err) {
-      onNotify?.(err.message || "Could not update filter visibility.", true);
+      if (err?.status === 401) onUnauthorized?.();
+      else showStatus(err.message || "Could not update filter visibility.", false);
     } finally {
       setBusyId(null);
     }
@@ -676,10 +689,11 @@ export default function StorefrontFiltersPanel({
     setBusyId(moved.id);
     try {
       const res = await adminApi.reorderStorefrontFilters(next.map((f) => f.id));
-      onNotify?.("Filter pill order updated.", false);
+      showStatus(`Moved "${moved.label}" ${dir < 0 ? "up" : "down"}.`, true);
       await onChanged?.(res?.storefrontFilters);
     } catch (err) {
-      onNotify?.(err.message || "Could not reorder filter pills.", true);
+      if (err?.status === 401) onUnauthorized?.();
+      else showStatus(err.message || "Could not reorder filter pills.", false);
     } finally {
       setBusyId(null);
     }
@@ -690,10 +704,11 @@ export default function StorefrontFiltersPanel({
     try {
       const res = await adminApi.deleteStorefrontFilter(f.id);
       setConfirmDeleteId(null);
-      onNotify?.(`Deleted "${f.label}".`, false);
+      showStatus(`Deleted filter pill "${f.label}".`, true);
       await onChanged?.(res?.storefrontFilters);
     } catch (err) {
-      onNotify?.(err.message || "Could not delete filter pill.", true);
+      if (err?.status === 401) onUnauthorized?.();
+      else showStatus(err.message || "Could not delete filter pill.", false);
     } finally {
       setBusyId(null);
     }
@@ -705,12 +720,17 @@ export default function StorefrontFiltersPanel({
     <div className="adm-filters-mgr" data-testid="admin-storefront-filters-panel">
       <section className="adm-card">
         <div className="adm-card-head">
-          <div className="adm-card-title">
-            <SlidersHorizontal size={15} className="adm-head-ic" aria-hidden="true" />
-            <h2>Storefront Filter Pills &amp; Collections</h2>
-            <span>
-              {visibleCount} visible · {(filters || []).length} total
-            </span>
+          <div className="adm-panel-head-col">
+            <div className="adm-card-title">
+              <SlidersHorizontal size={15} className="adm-head-ic" aria-hidden="true" />
+              <h2>Storefront Filter Pills</h2>
+              <span>
+                {visibleCount} visible · {(filters || []).length} total
+              </span>
+            </div>
+            <p className="adm-panel-sub">
+              Top pill bar under the hero banner — e.g., Popular, Under 600 ETB, UID Top-Ups.
+            </p>
           </div>
           <button
             type="button"
@@ -722,6 +742,24 @@ export default function StorefrontFiltersPanel({
             <span>Add Filter Pill</span>
           </button>
         </div>
+
+        {inlineStatus && (
+          <div
+            className={`adm-inline-status ${inlineStatus.ok ? "ok" : "err"}`}
+            role={inlineStatus.ok ? "status" : "alert"}
+            data-testid="filters-inline-status"
+          >
+            <span>{inlineStatus.text}</span>
+            <button
+              type="button"
+              className="adm-inline-dismiss"
+              onClick={() => setInlineStatus(null)}
+              aria-label="Dismiss status"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
 
         {(filters || []).length === 0 ? (
           <p className="adm-empty">

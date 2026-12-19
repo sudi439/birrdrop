@@ -1,5 +1,16 @@
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Plus, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Eye,
+  EyeOff,
+  FolderKanban,
+  Pencil,
+  Plus,
+  Trash2,
+  X
+} from "lucide-react";
 import { adminApi } from "./adminApi.js";
 
 function toSlug(val) {
@@ -16,6 +27,7 @@ export default function CategoriesPanel({
   onFlash,
   onUnauthorized
 }) {
+  const [showAddForm, setShowAddForm] = useState(false);
   const [newName, setNewName] = useState("");
   const [newSlug, setNewSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
@@ -23,6 +35,8 @@ export default function CategoriesPanel({
   const [newVisible, setNewVisible] = useState(true);
   const [creating, setCreating] = useState(false);
   const [busyId, setBusyId] = useState(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [inlineStatus, setInlineStatus] = useState(null); // { ok: boolean, text: string }
 
   const [editingId, setEditingId] = useState(null);
   const [editDraft, setEditDraft] = useState({
@@ -32,6 +46,11 @@ export default function CategoriesPanel({
     visible: true,
     featured: false
   });
+
+  const showStatus = (text, ok = true) => {
+    setInlineStatus({ ok, text });
+    onFlash?.(text, !ok);
+  };
 
   // Count how many products belong to each category name (case-insensitive)
   const productCounts = useMemo(() => {
@@ -59,7 +78,7 @@ export default function CategoriesPanel({
     e.preventDefault();
     const name = newName.trim();
     if (!name) {
-      onFlash("Enter a category name.", true);
+      showStatus("Enter a category name.", false);
       return;
     }
     setCreating(true);
@@ -75,17 +94,19 @@ export default function CategoriesPanel({
       setSlugTouched(false);
       setNewDesc("");
       setNewVisible(true);
-      onFlash(`Category "${res.category?.name || name}" created.`);
+      setShowAddForm(false);
+      showStatus(`Category "${res.category?.name || name}" created.`, true);
       await onCategoriesChanged?.(res?.categories, false);
     } catch (err) {
       if (err.status === 401) onUnauthorized?.();
-      else onFlash(err.message || "Could not create category.", true);
+      else showStatus(err.message || "Could not create category.", false);
     } finally {
       setCreating(false);
     }
   };
 
   const startEdit = (cat) => {
+    setConfirmDeleteId(null);
     setEditingId(cat.id);
     setEditDraft({
       name: cat.name || "",
@@ -98,7 +119,7 @@ export default function CategoriesPanel({
 
   const handleSaveEdit = async (catId) => {
     if (!editDraft.name.trim()) {
-      onFlash("Category name cannot be empty.", true);
+      showStatus("Category name cannot be empty.", false);
       return;
     }
     setBusyId(catId);
@@ -112,12 +133,14 @@ export default function CategoriesPanel({
       });
       setEditingId(null);
       const extra =
-        res.renamedProducts > 0 ? ` (${res.renamedProducts} product${res.renamedProducts === 1 ? "" : "s"} updated)` : "";
-      onFlash(`Saved "${res.category?.name || editDraft.name}"${extra}.`);
+        res.renamedProducts > 0
+          ? ` (${res.renamedProducts} product${res.renamedProducts === 1 ? "" : "s"} updated)`
+          : "";
+      showStatus(`Saved "${res.category?.name || editDraft.name}"${extra}.`, true);
       await onCategoriesChanged?.(res?.categories, Boolean(res?.renamedProducts > 0));
     } catch (err) {
       if (err.status === 401) onUnauthorized?.();
-      else onFlash(err.message || "Could not update category.", true);
+      else showStatus(err.message || "Could not update category.", false);
     } finally {
       setBusyId(null);
     }
@@ -128,11 +151,14 @@ export default function CategoriesPanel({
     try {
       const next = cat.visible === false;
       const res = await adminApi.updateCategory(cat.id, { visible: next });
-      onFlash(`"${cat.name}" is now ${next ? "visible" : "hidden"} in store.`);
+      showStatus(
+        `"${cat.name}" is now ${next ? "visible" : "hidden"} on the homepage.`,
+        true
+      );
       await onCategoriesChanged?.(res?.categories, false);
     } catch (err) {
       if (err.status === 401) onUnauthorized?.();
-      else onFlash(err.message || "Could not update visibility.", true);
+      else showStatus(err.message || "Could not update visibility.", false);
     } finally {
       setBusyId(null);
     }
@@ -147,128 +173,148 @@ export default function CategoriesPanel({
     setBusyId(moved.id);
     try {
       const res = await adminApi.reorderCategories(next.map((c) => c.id));
-      onFlash(`Moved "${moved.name}" ${delta < 0 ? "up" : "down"}.`);
+      showStatus(`Moved "${moved.name}" ${delta < 0 ? "up" : "down"}.`, true);
       await onCategoriesChanged?.(res?.categories, false);
     } catch (err) {
       if (err.status === 401) onUnauthorized?.();
-      else onFlash(err.message || "Could not reorder categories.", true);
+      else showStatus(err.message || "Could not reorder categories.", false);
     } finally {
       setBusyId(null);
     }
   };
 
   const handleDelete = async (cat) => {
-    const directCount = productCounts.get(String(cat.name || "").trim().toLowerCase()) || 0;
-    const msg =
-      directCount > 0
-        ? `Delete category "${cat.name}"?\n\n${directCount} product${
-            directCount === 1 ? "" : "s"
-          } will be reassigned to "Uncategorized" (no products will be deleted).`
-        : `Delete category "${cat.name}"?`;
-    if (!window.confirm(msg)) return;
-
     setBusyId(cat.id);
     try {
       const res = await adminApi.deleteCategory(cat.id);
       if (editingId === cat.id) setEditingId(null);
+      setConfirmDeleteId(null);
       const reassignedNote =
         res.reassignedCount > 0
-          ? ` (${res.reassignedCount} product${res.reassignedCount === 1 ? "" : "s"} moved to Uncategorized)`
+          ? ` (${res.reassignedCount} product${res.reassignedCount === 1 ? "" : "s"} safely moved to Uncategorized)`
           : "";
-      onFlash(`Deleted "${cat.name}"${reassignedNote}.`);
+      showStatus(`Deleted category "${cat.name}"${reassignedNote}.`, true);
       await onCategoriesChanged?.(res?.categories, Boolean(res?.reassignedCount > 0));
     } catch (err) {
       if (err.status === 401) onUnauthorized?.();
-      else onFlash(err.message || "Could not delete category.", true);
+      else showStatus(err.message || "Could not delete category.", false);
     } finally {
       setBusyId(null);
     }
   };
 
+  const visibleCount = categories.filter((c) => c.visible !== false).length;
+
   return (
     <div className="adm-cats-wrap" data-testid="admin-categories-panel">
-      {/* Add Category Card */}
-      <section className="adm-card adm-cat-create-card">
-        <div className="adm-card-head">
-          <div className="adm-card-title">
-            <h2>Add category</h2>
-            <span>Appears in storefront tabs when visible</span>
-          </div>
-        </div>
-        <form className="adm-cat-create-form" onSubmit={handleCreate}>
-          <div className="adm-cat-create-grid">
-            <label className="adm-pay-field">
-              <span>Name</span>
-              <input
-                type="text"
-                value={newName}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setNewName(val);
-                  if (!slugTouched) setNewSlug(toSlug(val));
-                }}
-                placeholder="e.g. Gift Cards"
-                data-testid="cat-new-name"
-              />
-            </label>
-            <label className="adm-pay-field">
-              <span>Slug</span>
-              <input
-                type="text"
-                className="mono"
-                value={newSlug}
-                onChange={(e) => {
-                  setSlugTouched(true);
-                  setNewSlug(toSlug(e.target.value));
-                }}
-                placeholder="gift-cards"
-                data-testid="cat-new-slug"
-              />
-            </label>
-            <label className="adm-pay-field">
-              <span>Description (optional)</span>
-              <input
-                type="text"
-                value={newDesc}
-                onChange={(e) => setNewDesc(e.target.value)}
-                placeholder="Short category subtitle"
-                data-testid="cat-new-desc"
-              />
-            </label>
-          </div>
-          <div className="adm-cat-create-foot">
-            <label className="adm-check-inline">
-              <input
-                type="checkbox"
-                checked={newVisible}
-                onChange={(e) => setNewVisible(e.target.checked)}
-                data-testid="cat-new-visible"
-              />
-              <span>Visible in store</span>
-            </label>
-            <button
-              type="submit"
-              className="btn-small adm-btn-primary"
-              disabled={creating}
-              data-testid="cat-create-submit"
-            >
-              <Plus size={13} aria-hidden="true" />
-              <span>{creating ? "Adding…" : "Add Category"}</span>
-            </button>
-          </div>
-        </form>
-      </section>
-
-      {/* Categories Table Card */}
       <section className="adm-card">
         <div className="adm-card-head">
-          <div className="adm-card-title">
-            <h2>Storefront categories</h2>
-            <span>
-              {categories.length} total · {categories.filter((c) => c.visible !== false).length} visible
-            </span>
+          <div className="adm-panel-head-col">
+            <div className="adm-card-title">
+              <FolderKanban size={15} className="adm-head-ic" aria-hidden="true" />
+              <h2>Homepage Categories</h2>
+              <span>
+                {visibleCount} visible · {categories.length} total
+              </span>
+            </div>
+            <p className="adm-panel-sub">
+              Homepage product sections — e.g., Games &amp; Passes, AI &amp; Subscriptions — and the Product Editor category dropdown.
+            </p>
           </div>
+          <button
+            type="button"
+            className={`btn-small ${showAddForm ? "" : "adm-btn-primary"}`}
+            onClick={() => setShowAddForm((prev) => !prev)}
+            data-testid="cat-toggle-add-btn"
+          >
+            {showAddForm ? <X size={13} aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
+            <span>{showAddForm ? "Close" : "Add Category"}</span>
+          </button>
         </div>
+
+        {inlineStatus && (
+          <div
+            className={`adm-inline-status ${inlineStatus.ok ? "ok" : "err"}`}
+            role={inlineStatus.ok ? "status" : "alert"}
+            data-testid="categories-inline-status"
+          >
+            <span>{inlineStatus.text}</span>
+            <button
+              type="button"
+              className="adm-inline-dismiss"
+              onClick={() => setInlineStatus(null)}
+              aria-label="Dismiss status"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+
+        {showAddForm && (
+          <form className="adm-cat-inline-add" onSubmit={handleCreate} data-testid="cat-create-form">
+            <div className="adm-cat-create-grid">
+              <label className="adm-pay-field">
+                <span>Category Name</span>
+                <input
+                  type="text"
+                  value={newName}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNewName(val);
+                    if (!slugTouched) setNewSlug(toSlug(val));
+                  }}
+                  placeholder="e.g. Gift Cards"
+                  required
+                  data-testid="cat-new-name"
+                />
+              </label>
+              <label className="adm-pay-field">
+                <span>Slug</span>
+                <input
+                  type="text"
+                  className="mono"
+                  value={newSlug}
+                  onChange={(e) => {
+                    setSlugTouched(true);
+                    setNewSlug(toSlug(e.target.value));
+                  }}
+                  placeholder="gift-cards"
+                  data-testid="cat-new-slug"
+                />
+              </label>
+              <label className="adm-pay-field">
+                <span>Description (optional)</span>
+                <input
+                  type="text"
+                  value={newDesc}
+                  onChange={(e) => setNewDesc(e.target.value)}
+                  placeholder="Short section subtitle"
+                  data-testid="cat-new-desc"
+                />
+              </label>
+            </div>
+            <div className="adm-cat-create-foot">
+              <label className="adm-check-inline">
+                <input
+                  type="checkbox"
+                  checked={newVisible}
+                  onChange={(e) => setNewVisible(e.target.checked)}
+                  data-testid="cat-new-visible"
+                />
+                <span>Visible on homepage</span>
+              </label>
+              <button
+                type="submit"
+                className="btn-small adm-btn-primary"
+                disabled={creating}
+                data-testid="cat-create-submit"
+              >
+                <Check size={13} aria-hidden="true" />
+                <span>{creating ? "Saving…" : "Save Category"}</span>
+              </button>
+            </div>
+          </form>
+        )}
 
         <div className="adm-table-wrap">
           {categories.length === 0 ? (
@@ -277,19 +323,22 @@ export default function CategoriesPanel({
             <table className="adm-table">
               <thead>
                 <tr>
-                  <th>Order</th>
+                  <th style={{ width: 88 }}>Order</th>
                   <th>Category</th>
                   <th>Slug</th>
                   <th className="num">Products</th>
-                  <th>Status</th>
-                  <th />
+                  <th>Visibility</th>
+                  <th className="r">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {categories.map((cat, idx) => {
                   const isEditing = editingId === cat.id;
                   const busy = busyId === cat.id;
+                  const confirming = confirmDeleteId === cat.id;
                   const count = countFor(cat);
+                  const directCount =
+                    productCounts.get(String(cat.name || "").trim().toLowerCase()) || 0;
 
                   if (isEditing) {
                     return (
@@ -351,32 +400,38 @@ export default function CategoriesPanel({
                             </div>
                           </div>
                         </td>
-                        <td className="adm-actions">
-                          <button
-                            type="button"
-                            className="btn-small adm-btn-approve"
-                            disabled={busy}
-                            onClick={() => handleSaveEdit(cat.id)}
-                          >
-                            <Check size={13} aria-hidden="true" />
-                            <span>Save</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-small"
-                            disabled={busy}
-                            onClick={() => setEditingId(null)}
-                          >
-                            <X size={13} aria-hidden="true" />
-                            <span>Cancel</span>
-                          </button>
+                        <td className="r">
+                          <div className="adm-actions">
+                            <button
+                              type="button"
+                              className="btn-small adm-btn-approve"
+                              disabled={busy}
+                              onClick={() => handleSaveEdit(cat.id)}
+                            >
+                              <Check size={12} aria-hidden="true" />
+                              <span>Save</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-small"
+                              disabled={busy}
+                              onClick={() => setEditingId(null)}
+                            >
+                              <X size={12} aria-hidden="true" />
+                              <span>Cancel</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
                   }
 
                   return (
-                    <tr key={cat.id} data-testid={`admin-cat-row-${cat.slug}`}>
+                    <tr
+                      key={cat.id}
+                      className={cat.visible === false ? "adm-row-muted" : ""}
+                      data-testid={`admin-cat-row-${cat.slug}`}
+                    >
                       <td>
                         <div className="adm-order-btns">
                           <button
@@ -399,7 +454,6 @@ export default function CategoriesPanel({
                           >
                             <ArrowDown size={12} />
                           </button>
-                          <span className="adm-order-num">#{idx + 1}</span>
                         </div>
                       </td>
                       <td>
@@ -409,7 +463,7 @@ export default function CategoriesPanel({
                         </div>
                       </td>
                       <td>
-                        <code>{cat.slug}</code>
+                        <code className="mono">{cat.slug}</code>
                       </td>
                       <td className="num strong">{count}</td>
                       <td>
@@ -418,29 +472,66 @@ export default function CategoriesPanel({
                           className={`adm-vis-toggle ${cat.visible !== false ? "on" : "off"}`}
                           disabled={busy}
                           onClick={() => handleToggleVisible(cat)}
-                          title="Click to toggle storefront visibility"
+                          title="Click to toggle homepage section visibility"
                           data-testid={`cat-toggle-${cat.slug}`}
                         >
-                          {cat.visible !== false ? "Visible" : "Hidden"}
+                          {cat.visible !== false ? <Eye size={12} /> : <EyeOff size={12} />}
+                          <span>{cat.visible !== false ? "Visible" : "Hidden"}</span>
                         </button>
                       </td>
-                      <td className="adm-actions">
-                        <button
-                          type="button"
-                          className="btn-small"
-                          disabled={busy}
-                          onClick={() => startEdit(cat)}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-small adm-btn-reject"
-                          disabled={busy}
-                          onClick={() => handleDelete(cat)}
-                        >
-                          Delete
-                        </button>
+                      <td className="r">
+                        {confirming ? (
+                          <div className="adm-actions adm-confirm-inline">
+                            <span className="adm-confirm-note">
+                              {directCount > 0
+                                ? `Move ${directCount} to Uncategorized?`
+                                : "Delete category?"}
+                            </span>
+                            <button
+                              type="button"
+                              className="btn-small adm-btn-danger"
+                              disabled={busy}
+                              onClick={() => handleDelete(cat)}
+                              data-testid={`cat-confirm-del-${cat.slug}`}
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-small"
+                              disabled={busy}
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="adm-actions">
+                            <button
+                              type="button"
+                              className="btn-small"
+                              disabled={busy}
+                              onClick={() => startEdit(cat)}
+                              data-testid={`cat-edit-${cat.slug}`}
+                            >
+                              <Pencil size={12} aria-hidden="true" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-small adm-btn-reject"
+                              disabled={busy}
+                              onClick={() => {
+                                setEditingId(null);
+                                setConfirmDeleteId(cat.id);
+                              }}
+                              data-testid={`cat-del-${cat.slug}`}
+                            >
+                              <Trash2 size={12} aria-hidden="true" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );

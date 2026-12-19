@@ -305,11 +305,23 @@ function attachProductStats(db, product) {
   };
 }
 
+function setNoStoreHeaders(res) {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.set("Pragma", "no-cache");
+  res.set("Expires", "0");
+}
+
+app.use("/api/admin", (_req, res, next) => {
+  setNoStoreHeaders(res);
+  next();
+});
+
 app.get(
   "/api/products",
   wrap(async (req, res) => {
+    setNoStoreHeaders(res);
     const { category, q } = req.query;
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
     const allCategories = getCategoriesFromDb(db);
     const visibleCategories = allCategories.filter((c) => c.visible);
     const catByLower = new Map(allCategories.map((c) => [c.name.toLowerCase(), c]));
@@ -907,7 +919,8 @@ app.post(
 app.get(
   "/api/settings/payment-accounts",
   wrap(async (_req, res) => {
-    const db = await loadDb();
+    setNoStoreHeaders(res);
+    const db = await loadDb({ bypassCache: true });
     res.json({ paymentAccounts: getPaymentAccountsFromDb(db) });
   })
 );
@@ -1105,7 +1118,7 @@ app.get(
   "/api/admin/snapshot",
   requireAdmin,
   wrap(async (_req, res) => {
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
     res.json(buildAdminSnapshot(db));
   })
 );
@@ -1406,7 +1419,7 @@ app.get(
   "/api/admin/categories",
   requireAdmin,
   wrap(async (_req, res) => {
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
     res.json({ categories: getCategoriesFromDb(db) });
   })
 );
@@ -1692,7 +1705,7 @@ app.get(
   "/api/admin/storefront-filters",
   requireAdmin,
   wrap(async (_req, res) => {
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
     res.json({ storefrontFilters: getStorefrontFiltersFromDb(db) });
   })
 );

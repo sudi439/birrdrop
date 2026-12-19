@@ -1781,6 +1781,7 @@ export default function Admin() {
             products={products}
             onChanged={handleFiltersUpdated}
             onNotify={flash}
+            onUnauthorized={signOut}
           />
           <CategoriesPanel
             categories={categoriesList}
