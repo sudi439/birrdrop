@@ -4,6 +4,7 @@ import { fileURLToPath } from "url";
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
+import { put as putBlob } from "@vercel/blob";
 import { metric } from "@vercel/functions";
 import {
   getStorageStatus,
@@ -25,6 +26,7 @@ import {
   registerFazerCardsRoutes,
   resolveFazerCardsMapping
 } from "./fazercards.js";
+import { normalizeReference, verifyDepositWithLinksEt } from "./linksEt.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../.env.local") });
@@ -54,7 +56,7 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
 app.use(cors());
 app.use(
   express.json({
-    limit: "2mb",
+    limit: "8mb",
     verify: (req, _res, buf) => {
       req.rawBody = buf.toString("utf8");
     }
@@ -156,8 +158,22 @@ const getUserOrders = (db, telegramId) =>
     .map(sanitizeOrder)
     .sort(newestFirst);
 
+const sanitizeDepositForUser = (deposit) => {
+  if (!deposit || typeof deposit !== "object") return deposit;
+  const { receiptProof, linksEtAudit, ...rest } = deposit;
+  return {
+    ...rest,
+    hasReceiptProof: Boolean(receiptProof),
+    receiptProofName: receiptProof?.fileName || null,
+    verifiedReference: linksEtAudit?.reference || rest.verifiedReference || null
+  };
+};
+
 const getUserDeposits = (db, telegramId) =>
-  db.deposits.filter((d) => String(d.telegramId) === String(telegramId)).sort(newestFirst);
+  db.deposits
+    .filter((d) => String(d.telegramId) === String(telegramId))
+    .sort(newestFirst)
+    .map(sanitizeDepositForUser);
 
 function parseUnverifiedInitDataUser(initData) {
   if (!initData) return null;
@@ -564,11 +580,104 @@ app.get(
   })
 );
 
+const ALLOWED_RECEIPT_MIMES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
+const MAX_RECEIPT_BYTES = 5 * 1024 * 1024; // 5 MB
+
+async function storeReceiptScreenshot(depositId, receiptImage) {
+  if (!receiptImage || typeof receiptImage !== "object") return null;
+  const dataUrl = String(receiptImage.dataUrl || "").trim();
+  if (!dataUrl) return null;
+
+  const match = dataUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!match) {
+    throw new Error("Receipt screenshot must be a valid JPG, PNG, or WebP image.");
+  }
+
+  const mimeType = match[1].toLowerCase() === "image/jpg" ? "image/jpeg" : match[1].toLowerCase();
+  if (!ALLOWED_RECEIPT_MIMES.has(mimeType)) {
+    throw new Error("Only JPG, PNG, and WebP screenshots are supported.");
+  }
+
+  const base64Body = match[2].replace(/\s+/g, "");
+  const buf = Buffer.from(base64Body, "base64");
+  if (!buf.length || buf.length > MAX_RECEIPT_BYTES) {
+    throw new Error("Receipt screenshot must be 5 MB or smaller.");
+  }
+
+  const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
+  const fileName = String(receiptImage.fileName || `receipt-${depositId}.${ext}`).slice(0, 120);
+  const uploadedAt = new Date().toISOString();
+
+  // Prefer Vercel Blob when configured and healthy; fall back to inline proof storage so
+  // manual review proof is never lost if Blob is unavailable or suspended.
+  if ((process.env.BLOB_READ_WRITE_TOKEN || "").trim()) {
+    try {
+      const blobKey = `receipts/${depositId}.${ext}`;
+      const uploaded = await putBlob(blobKey, buf, {
+        access: "private",
+        contentType: mimeType,
+        addRandomSuffix: false,
+        allowOverwrite: true
+      });
+      return {
+        storage: "vercel-blob",
+        blobUrl: uploaded.url,
+        pathname: uploaded.pathname || blobKey,
+        mimeType,
+        fileName,
+        sizeBytes: buf.length,
+        uploadedAt
+      };
+    } catch {
+      // Fall back safely to inline proof storage below
+    }
+  }
+
+  return {
+    storage: "inline",
+    dataUrl: `data:${mimeType};base64,${base64Body}`,
+    mimeType,
+    fileName,
+    sizeBytes: buf.length,
+    uploadedAt
+  };
+}
+
+function findDuplicateDepositByReference(deposits, refs = []) {
+  const normalizedSet = new Set(refs.map(normalizeReference).filter(Boolean));
+  if (normalizedSet.size === 0) return null;
+
+  return (
+    deposits.find((d) => {
+      // Allow retrying a previously rejected deposit only if it was never credited;
+      // block any duplicate against approved or pending deposits.
+      if (d.status !== "approved" && d.status !== "pending") return false;
+      const existingRefs = [
+        d.referenceId,
+        d.verifiedReference,
+        d.linksEtAudit?.reference
+      ]
+        .map(normalizeReference)
+        .filter(Boolean);
+      return existingRefs.some((r) => normalizedSet.has(r));
+    }) || null
+  );
+}
+
 app.post(
   "/api/deposits",
   wrap(async (req, res) => {
     const startedAt = performance.now();
-    const { telegramId: bodyTelegramId, user: bodyUser, amount, method, referenceId } = req.body || {};
+    const {
+      telegramId: bodyTelegramId,
+      user: bodyUser,
+      amount,
+      method,
+      referenceId,
+      cbeAccountSuffix,
+      receiptImage
+    } = req.body || {};
+
     const auth = resolveRequestTelegramUser(req, bodyUser, bodyTelegramId);
     if (auth.error) {
       return res.status(auth.status).json({ error: auth.error });
@@ -577,6 +686,8 @@ app.post(
     const numericAmount = Number(amount);
     const roundedAmount = Math.round(numericAmount);
     const cleanRef = String(referenceId || "").trim();
+    const cleanSuffix = String(cbeAccountSuffix || "").replace(/\D+/g, "").slice(-8);
+    const hasScreenshot = Boolean(receiptImage && typeof receiptImage === "object" && receiptImage.dataUrl);
 
     if (!resolvedTelegramId) {
       return res.status(400).json({ error: "telegramId is required." });
@@ -587,10 +698,58 @@ app.post(
     if (!["Telebirr", "CBE"].includes(method)) {
       return res.status(400).json({ error: "Payment method must be Telebirr or CBE." });
     }
-    if (!cleanRef) {
-      return res.status(400).json({ error: "Transaction Reference ID is required." });
+    if (!cleanRef && !hasScreenshot) {
+      return res.status(400).json({
+        error: "Paste a receipt link/reference or upload a receipt screenshot."
+      });
     }
 
+    const depositId = `DEP-${Date.now()}-${crypto.randomInt(100, 999)}`;
+
+    // 1. Validate & store uploaded screenshot proof (if attached)
+    let storedProof = null;
+    if (hasScreenshot) {
+      try {
+        storedProof = await storeReceiptScreenshot(depositId, receiptImage);
+      } catch (err) {
+        return res.status(400).json({ error: err.message });
+      }
+    }
+
+    // 2. Fast pre-check for duplicate submitted reference before calling external bank API
+    if (cleanRef) {
+      const snapshot = await loadDb();
+      const existing = findDuplicateDepositByReference(snapshot.deposits || [], [cleanRef]);
+      if (existing) {
+        metric("deposits.created", 1, { outcome: "duplicate", method });
+        metric("deposits.duration_ms", performance.now() - startedAt);
+        return res.status(409).json({
+          error:
+            existing.status === "approved"
+              ? "This payment receipt has already been credited to a wallet."
+              : "A deposit with this receipt reference is already pending review."
+        });
+      }
+    }
+
+    // 3. Server-side payment verification via links.et (when a reference or receipt link is provided)
+    let verification = {
+      state: "pending",
+      reason: "Receipt screenshot uploaded — queued for manual verification.",
+      canonicalReference: "",
+      audit: null
+    };
+
+    if (cleanRef) {
+      verification = await verifyDepositWithLinksEt({
+        method,
+        referenceId: cleanRef,
+        cbeAccountSuffix: cleanSuffix,
+        expectedAmount: roundedAmount
+      });
+    }
+
+    // 4. Atomic database mutation with strict idempotency & server-side balance credit
     const result = await mutateDb((db) => {
       let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
       if (!user && (bodyUser || auth.verified)) {
@@ -600,21 +759,61 @@ app.post(
         return { save: false, status: 404, error: "User not found." };
       }
 
+      const candidateRefs = [cleanRef, verification.canonicalReference].filter(Boolean);
+      const duplicate = findDuplicateDepositByReference(db.deposits || [], candidateRefs);
+      if (duplicate) {
+        return {
+          save: false,
+          status: 409,
+          error:
+            duplicate.status === "approved"
+              ? "This payment receipt has already been credited to a wallet."
+              : "A deposit with this receipt reference is already pending review."
+        };
+      }
+
+      const nowIso = new Date().toISOString();
       const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
+      const displayReference =
+        verification.canonicalReference ||
+        cleanRef ||
+        `SCREENSHOT-${depositId.slice(-6)}`;
+
+      const isVerified = verification.state === "verified";
+      const isFailed = verification.state === "failed";
+      const finalStatus = isVerified ? "approved" : isFailed ? "rejected" : "pending";
+
       const deposit = {
-        id: `DEP-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        id: depositId,
         telegramId: String(user.telegramId),
         buyerName,
         buyerUsername: user.username || "",
         amount: roundedAmount,
+        settledAmount: isVerified ? verification.settledAmount || roundedAmount : null,
         method,
-        referenceId: cleanRef,
-        status: "pending",
-        createdAt: new Date().toISOString()
+        referenceId: displayReference,
+        submittedReference: cleanRef || null,
+        verifiedReference: verification.canonicalReference || null,
+        status: finalStatus,
+        verificationStatus: verification.state,
+        verificationMessage: verification.reason,
+        linksEtAudit: verification.audit || null,
+        receiptProof: storedProof,
+        createdAt: nowIso,
+        ...(isVerified ? { verifiedAt: nowIso, approvedAt: nowIso } : {}),
+        ...(isFailed ? { rejectedAt: nowIso, rejectionReason: verification.reason } : {})
       };
 
+      if (isVerified) {
+        user.walletBalance = Number(user.walletBalance || 0) + roundedAmount;
+      }
+
       db.deposits.unshift(deposit);
-      return { save: true, deposit };
+      return {
+        save: true,
+        deposit,
+        walletBalance: user.walletBalance
+      };
     });
 
     if (result.error) {
@@ -623,9 +822,16 @@ app.post(
       return res.status(result.status).json({ error: result.error });
     }
 
-    metric("deposits.created", 1, { outcome: "success", method });
+    metric("deposits.created", 1, { outcome: result.deposit.status, method });
     metric("deposits.duration_ms", performance.now() - startedAt);
-    return res.status(201).json({ deposit: result.deposit });
+    return res.status(201).json({
+      deposit: sanitizeDepositForUser(result.deposit),
+      walletBalance: result.walletBalance,
+      verification: {
+        state: verification.state,
+        message: verification.reason
+      }
+    });
   })
 );
 

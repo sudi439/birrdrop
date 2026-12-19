@@ -278,7 +278,7 @@ export default function App() {
     };
   }, []);
 
-  const handleSubmitDeposit = async ({ amount, method, referenceId }) => {
+  const handleSubmitDeposit = async ({ amount, method, referenceId, cbeAccountSuffix, receiptImage }) => {
     setSubmittingDeposit(true);
     try {
       const res = await createDeposit({
@@ -286,12 +286,25 @@ export default function App() {
         user: tgUser,
         amount,
         method,
-        referenceId
+        referenceId,
+        cbeAccountSuffix,
+        receiptImage
       });
       syncSeqRef.current++;
       setDeposits((prev) => [res.deposit, ...prev]);
+      if (typeof res.walletBalance === "number") {
+        setWalletBalance(res.walletBalance);
+      }
       setLastSyncedAt(new Date());
-      showToast("Deposit sent. Your wallet is credited once we confirm the payment.");
+      const vState = res.verification?.state;
+      if (vState === "verified") {
+        showToast("Deposit verified & credited to your wallet.");
+      } else if (vState === "failed") {
+        showToast(res.verification?.message || "Deposit verification failed.");
+      } else {
+        showToast("Deposit submitted — queued for review.");
+      }
+      return res;
     } finally {
       setSubmittingDeposit(false);
     }

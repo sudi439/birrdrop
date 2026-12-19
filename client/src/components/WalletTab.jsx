@@ -1,120 +1,94 @@
-import { useMemo } from "react";
 import DepositForm from "./DepositForm.jsx";
 import { formatEtb } from "../utils/telegram.js";
 
-const DEPOSIT_TAG = {
-  pending: { text: "Checking", cls: "wait" },
-  approved: { text: "Approved", cls: "good" },
-  rejected: { text: "Rejected", cls: "bad" }
+const DEPOSIT_STATUS_META = {
+  approved: { label: "Credited", cls: "credited" },
+  pending: { label: "Pending", cls: "pending" },
+  rejected: { label: "Rejected", cls: "rejected" }
 };
 
-// One chronological list: deposits (money in), purchases (money out) and refunds.
-function buildTransactions(deposits, orders) {
-  const rows = [];
-
-  for (const d of deposits) {
-    rows.push({
-      id: d.id,
-      at: d.createdAt,
-      title: `Deposit via ${d.method}`,
-      sub: `Ref ${d.referenceId}`,
-      amount: d.amount,
-      direction: "in",
-      settled: d.status === "approved",
-      tag: DEPOSIT_TAG[d.status] || DEPOSIT_TAG.pending
-    });
-  }
-
-  for (const o of orders) {
-    rows.push({
-      id: o.id,
-      at: o.createdAt,
-      title: o.productName,
-      sub: o.packageLabel,
-      amount: o.priceEtb,
-      direction: "out",
-      settled: true,
-      tag: null
-    });
-    if (o.status === "Refunded" && o.refundedAt) {
-      rows.push({
-        id: `${o.id}-refund`,
-        at: o.refundedAt,
-        title: `Refund · ${o.productName}`,
-        sub: o.packageLabel,
-        amount: o.priceEtb,
-        direction: "in",
-        settled: true,
-        tag: null
-      });
-    }
-  }
-
-  return rows.sort((a, b) => new Date(b.at) - new Date(a.at));
+function shortRef(ref) {
+  const s = String(ref || "").trim();
+  if (!s) return "—";
+  // Strip protocol/host if a full URL was stored
+  const cleaned = s.replace(/^https?:\/\/[^/]+\//i, "");
+  if (cleaned.length <= 14) return cleaned;
+  return `${cleaned.slice(0, 6)}…${cleaned.slice(-5)}`;
 }
 
-const fmtWhen = (iso) =>
-  new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+function fmtShortDate(iso) {
+  if (!iso) return "—";
+  try {
+    return new Date(iso).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric"
+    });
+  } catch {
+    return "—";
+  }
+}
 
-export default function WalletTab({ walletBalance, deposits, orders, submitting, onSubmitDeposit }) {
-  const rows = useMemo(() => buildTransactions(deposits, orders), [deposits, orders]);
+export default function WalletTab({ walletBalance, deposits = [], submitting, onSubmitDeposit }) {
   const pendingCount = deposits.filter((d) => d.status === "pending").length;
 
   return (
-    <>
-      <div className="page-head">
-        <h1>Wallet</h1>
-        <p>Top up in birr, then spend it on anything in the store.</p>
-      </div>
-
-      <section className="wallet-card" aria-label="Wallet balance">
-        <span className="wallet-card-label">ETB wallet balance</span>
-        <strong className="wallet-card-amount" data-testid="wallet-tab-balance">
+    <div className="wlt-page" data-testid="wallet-page">
+      {/* 1. Balance Card */}
+      <section className="wlt-card wlt-balance-card" aria-label="Wallet balance">
+        <span className="wlt-balance-label">Available balance</span>
+        <strong className="wlt-balance-amount" data-testid="wallet-tab-balance">
           {formatEtb(walletBalance)}
         </strong>
-        <span className="wallet-card-note">
-          {pendingCount > 0
-            ? `${pendingCount} deposit${pendingCount === 1 ? "" : "s"} being checked`
-            : "Ready to spend"}
-        </span>
+        {pendingCount > 0 && (
+          <span className="wlt-balance-pending">
+            {pendingCount} deposit{pendingCount === 1 ? "" : "s"} pending review
+          </span>
+        )}
       </section>
 
-      <section className="panel" id="wallet-topup-section" aria-label="Add money">
-        <h2 className="panel-title">Add money</h2>
+      {/* 2–6. Deposit Form Card */}
+      <section className="wlt-card" id="wallet-topup-section" aria-label="Add funds">
+        <div className="wlt-card-head">
+          <h2>Top up wallet</h2>
+          <span>Instant verification</span>
+        </div>
         <DepositForm submitting={submitting} onSubmitDeposit={onSubmitDeposit} />
       </section>
 
-      <div className="section-head">
-        <h2>Transactions</h2>
-        <span>{rows.length}</span>
-      </div>
-
-      {rows.length === 0 ? (
-        <div className="empty tight">
-          <strong>No activity yet</strong>
-          Your deposits and purchases will show up here.
+      {/* 7. Recent Deposits List */}
+      <section className="wlt-section" aria-label="Recent deposits">
+        <div className="wlt-section-head">
+          <h2>Recent deposits</h2>
+          <span>{deposits.length}</span>
         </div>
-      ) : (
-        <ul className="tx-list" aria-label="Transaction history">
-          {rows.map((row) => (
-            <li key={row.id} className="tx">
-              <div className="tx-main">
-                <span className="tx-title">{row.title}</span>
-                <span className="tx-sub">
-                  {row.sub} · {fmtWhen(row.at)}
-                </span>
-              </div>
-              <div className="tx-side">
-                <span className={`tx-amt ${row.direction} ${row.settled ? "" : "dim"}`}>
-                  {row.direction === "in" ? "+" : "−"}
-                  {Number(row.amount).toLocaleString("en-US")} ETB
-                </span>
-                {row.tag && <span className={`tag ${row.tag.cls}`}>{row.tag.text}</span>}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
+
+        {deposits.length === 0 ? (
+          <div className="wlt-empty" data-testid="wallet-empty-deposits">
+            <strong>No deposits yet</strong>
+            <p>Your Telebirr and CBE top-ups will appear here.</p>
+          </div>
+        ) : (
+          <ul className="wlt-deposit-list" data-testid="wallet-deposits-list">
+            {deposits.map((dep) => {
+              const meta = DEPOSIT_STATUS_META[dep.status] || DEPOSIT_STATUS_META.pending;
+              const displayRef = dep.verifiedReference || dep.referenceId;
+              return (
+                <li key={dep.id} className="wlt-deposit-row">
+                  <span className="wlt-dep-amt">
+                    +{Number(dep.amount || 0).toLocaleString("en-US")} ETB
+                  </span>
+                  <span className="wlt-dep-method">{dep.method}</span>
+                  <span className="wlt-dep-ref" title={displayRef}>
+                    {shortRef(displayRef)}
+                  </span>
+                  <span className="wlt-dep-date">{fmtShortDate(dep.createdAt)}</span>
+                  <span className={`wlt-dep-pill ${meta.cls}`}>{meta.label}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
   );
 }

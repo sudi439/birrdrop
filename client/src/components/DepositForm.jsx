@@ -1,4 +1,16 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Image as ImageIcon,
+  Loader2,
+  Replace,
+  Upload,
+  X
+} from "lucide-react";
 import { copyText } from "../utils/telegram.js";
 
 const PAYMENT_ACCOUNTS = {
@@ -14,141 +26,454 @@ const PAYMENT_ACCOUNTS = {
   }
 };
 
-const QUICK_AMOUNTS = [500, 1000, 2000, 5000];
+const QUICK_AMOUNTS = [200, 500, 1000, 2000];
+const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 
-// Telebirr / CBE deposit form. Used by the Wallet tab; the header "+ Top up"
-// button simply switches to that tab, so there is one deposit flow only.
+/**
+ * Compress large mobile screenshots into a crisp, legible JPEG/WebP data URL
+ * so uploads stay fast and well under serverless body limits while preserving text clarity.
+ */
+function prepareReceiptImage(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read image file."));
+    reader.onload = () => {
+      const originalDataUrl = String(reader.result || "");
+      const img = new window.Image();
+      img.onerror = () => reject(new Error("Invalid image file. Use JPG, PNG, or WebP."));
+      img.onload = () => {
+        const maxDim = 1400;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const scale = maxDim / Math.max(width, height);
+          width = Math.round(width * scale);
+          height = Math.round(height * scale);
+        }
+
+        // Small files that don't need resizing can be kept as-is
+        if (file.size <= 350 * 1024 && width === img.width && height === img.height) {
+          resolve({
+            dataUrl: originalDataUrl,
+            fileName: file.name || "receipt.jpg",
+            sizeBytes: file.size
+          });
+          return;
+        }
+
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+          const outMime = file.type === "image/webp" ? "image/webp" : "image/jpeg";
+          const compressed = canvas.toDataURL(outMime, 0.82);
+          resolve({
+            dataUrl: compressed,
+            fileName: file.name || "receipt.jpg",
+            sizeBytes: file.size
+          });
+        } catch {
+          resolve({
+            dataUrl: originalDataUrl,
+            fileName: file.name || "receipt.jpg",
+            sizeBytes: file.size
+          });
+        }
+      };
+      img.src = originalDataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatFileSize(bytes) {
+  if (!bytes) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export default function DepositForm({ submitting, onSubmitDeposit }) {
   const [method, setMethod] = useState("Telebirr");
-  const [amount, setAmount] = useState("2000");
+  const [amount, setAmount] = useState("500");
   const [referenceId, setReferenceId] = useState("");
+  const [cbeSuffix, setCbeSuffix] = useState("");
+  const [receiptFile, setReceiptFile] = useState(null); // { dataUrl, fileName, sizeBytes }
+  const [dragOver, setDragOver] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
-  const [error, setError] = useState("");
+  const [statusBanner, setStatusBanner] = useState(null); // { state: 'checking'|'verified'|'pending'|'failed', text }
+  const fileInputRef = useRef(null);
 
   const account = PAYMENT_ACCOUNTS[method];
+
+  const handleFileSelected = async (file) => {
+    if (!file) return;
+    if (!ALLOWED_MIME_TYPES.has(file.type)) {
+      setStatusBanner({
+        state: "failed",
+        text: "Unsupported file type. Please upload a JPG, PNG, or WebP screenshot."
+      });
+      return;
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      setStatusBanner({
+        state: "failed",
+        text: "Screenshot is too large. Maximum file size is 5 MB."
+      });
+      return;
+    }
+
+    try {
+      const prepared = await prepareReceiptImage(file);
+      setReceiptFile(prepared);
+      setStatusBanner(null);
+    } catch (err) {
+      setStatusBanner({ state: "failed", text: err.message });
+    }
+  };
+
+  // Allow pasting a receipt screenshot directly from clipboard (desktop / mobile)
+  useEffect(() => {
+    const onPaste = (e) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            handleFileSelected(file);
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
 
   const handleCopyAccount = async () => {
     const clean = account.accountNumber.replace(/\s+/g, "");
     const ok = await copyText(clean);
     if (ok) {
       setCopiedAccount(true);
-      setTimeout(() => setCopiedAccount(false), 1800);
+      window.setTimeout(() => setCopiedAccount(false), 1800);
     }
+  };
+
+  const clearScreenshot = () => {
+    setReceiptFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError("");
-
     const num = Number(amount);
     if (!Number.isFinite(num) || num <= 0) {
-      setError("Enter a valid deposit amount in ETB.");
-      return;
-    }
-    if (!referenceId.trim()) {
-      setError("Enter your Telebirr or CBE Transaction Reference.");
+      setStatusBanner({ state: "failed", text: "Enter a valid deposit amount in ETB." });
       return;
     }
 
+    const cleanRef = referenceId.trim();
+    if (!cleanRef && !receiptFile) {
+      setStatusBanner({
+        state: "failed",
+        text: "Paste a receipt reference/link or attach a receipt screenshot."
+      });
+      return;
+    }
+
+    setStatusBanner({
+      state: "checking",
+      text: cleanRef ? "Checking with bank…" : "Uploading receipt proof…"
+    });
+
     try {
-      await onSubmitDeposit({
+      const res = await onSubmitDeposit({
         amount: num,
         method,
-        referenceId: referenceId.trim()
+        referenceId: cleanRef,
+        cbeAccountSuffix: method === "CBE" ? cbeSuffix.replace(/\D+/g, "").slice(-8) : "",
+        receiptImage: receiptFile
+          ? {
+              dataUrl: receiptFile.dataUrl,
+              fileName: receiptFile.fileName
+            }
+          : null
       });
-      setReferenceId("");
+
+      const vState = res?.verification?.state || "pending";
+      const vMessage = res?.verification?.message;
+
+      if (vState === "verified") {
+        setStatusBanner({
+          state: "verified",
+          text: vMessage || "Verified & credited to your wallet."
+        });
+        setReferenceId("");
+        setCbeSuffix("");
+        clearScreenshot();
+      } else if (vState === "failed") {
+        setStatusBanner({
+          state: "failed",
+          text: vMessage || "Verification failed. Please double-check your receipt."
+        });
+      } else {
+        setStatusBanner({
+          state: "pending",
+          text: vMessage || "Pending review — your deposit is queued for confirmation."
+        });
+        setReferenceId("");
+        setCbeSuffix("");
+        clearScreenshot();
+      }
     } catch (err) {
-      setError(err.message);
+      setStatusBanner({
+        state: "failed",
+        text: err.message || "Could not submit deposit. Please try again."
+      });
     }
   };
 
   return (
-    <>
-      <div className="segmented" role="tablist" aria-label="Payment method">
+    <div className="wlt-deposit-stack">
+      {/* 2. Payment Method Selector */}
+      <div className="wlt-segment" role="tablist" aria-label="Payment method">
         {["Telebirr", "CBE"].map((m) => (
           <button
             key={m}
             type="button"
             role="tab"
             aria-selected={method === m}
-            className={method === m ? "on" : ""}
-            onClick={() => setMethod(m)}
+            className={`wlt-segment-btn ${method === m ? "on" : ""}`}
+            onClick={() => {
+              setMethod(m);
+              setStatusBanner(null);
+            }}
+            data-testid={`wallet-method-${m.toLowerCase()}`}
           >
             {m}
           </button>
         ))}
       </div>
 
-      <div className="account">
-        <div className="account-info">
-          <span className="account-label">1. Send money to {account.label}</span>
-          <span className="account-number">{account.accountNumber}</span>
-          <span className="account-name">{account.accountName}</span>
+      {/* 3. Transfer Instructions */}
+      <div className="wlt-account-row">
+        <div className="wlt-account-meta">
+          <span className="wlt-account-kicker">Send to {account.label}</span>
+          <span className="wlt-account-num" data-testid="wallet-account-number">
+            {account.accountNumber}
+          </span>
+          <span className="wlt-account-name">{account.accountName}</span>
         </div>
-        <button type="button" className="btn-small" onClick={handleCopyAccount}>
-          {copiedAccount ? "Copied" : "Copy"}
+        <button
+          type="button"
+          className="wlt-copy-btn"
+          onClick={handleCopyAccount}
+          data-testid="wallet-copy-account"
+        >
+          {copiedAccount ? <Check size={13} strokeWidth={2.5} /> : <Copy size={13} strokeWidth={2.2} />}
+          <span>{copiedAccount ? "Copied" : "Copy"}</span>
         </button>
       </div>
 
-      <form onSubmit={handleSubmit}>
-        <div className="field">
-          <label className="label" htmlFor="deposit-amount">
-            2. Amount sent (ETB)
+      <form className="wlt-form" onSubmit={handleSubmit} noValidate>
+        {/* 4. Amount Input */}
+        <div className="wlt-field">
+          <label className="wlt-label" htmlFor="deposit-amount">
+            Amount (ETB)
           </label>
-          <div className="chips" role="group" aria-label="Quick amounts">
+          <div className="wlt-quick-amounts" role="group" aria-label="Quick deposit amounts">
             {QUICK_AMOUNTS.map((a) => (
               <button
                 key={a}
                 type="button"
-                className={`chip ${Number(amount) === a ? "on" : ""}`}
+                className={`wlt-amt-pill ${Number(amount) === a ? "on" : ""}`}
                 onClick={() => {
                   setAmount(String(a));
-                  setError("");
+                  setStatusBanner(null);
                 }}
               >
-                {a.toLocaleString("en-US")}
+                {a.toLocaleString("en-US")} ETB
               </button>
             ))}
           </div>
-          <input
-            id="deposit-amount"
-            type="number"
-            min="10"
-            step="1"
-            inputMode="numeric"
-            className="input"
-            placeholder="e.g. 2000"
-            value={amount}
-            onChange={(e) => {
-              setAmount(e.target.value);
-              setError("");
-            }}
-          />
+          <div className="wlt-input-wrap">
+            <input
+              id="deposit-amount"
+              type="number"
+              min="10"
+              step="1"
+              inputMode="numeric"
+              className="wlt-input wlt-input-amount"
+              placeholder="Enter amount"
+              value={amount}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                setStatusBanner(null);
+              }}
+              data-testid="wallet-amount-input"
+            />
+            <span className="wlt-input-unit">ETB</span>
+          </div>
         </div>
 
-        <div className="field">
-          <label className="label" htmlFor="deposit-ref">
-            3. Transaction reference
+        {/* 5. Proof of Payment */}
+        <div className="wlt-field">
+          <label className="wlt-label" htmlFor="deposit-ref">
+            {method === "Telebirr"
+              ? "Receipt link or transaction reference"
+              : "CBE receipt link or FT reference"}
           </label>
           <input
             id="deposit-ref"
             type="text"
-            className="input"
-            placeholder={method === "Telebirr" ? "e.g. TB-982341" : "e.g. FT25108X92"}
+            className="wlt-input wlt-input-mono"
+            placeholder={
+              method === "Telebirr"
+                ? "Paste Telebirr receipt URL or ref (e.g. BL84K29Q1X)"
+                : "Paste CBE receipt link, v2-... ID, or FT reference"
+            }
             value={referenceId}
             onChange={(e) => {
               setReferenceId(e.target.value);
-              setError("");
+              setStatusBanner(null);
             }}
+            data-testid="wallet-reference-input"
           />
+
+          {method === "CBE" && (
+            <>
+              <input
+                id="deposit-cbe-suffix"
+                type="text"
+                inputMode="numeric"
+                maxLength={8}
+                className="wlt-input wlt-input-mono wlt-suffix-input"
+                placeholder="Optional: last 8 digits of account (if pasting FT only)"
+                value={cbeSuffix}
+                onChange={(e) => {
+                  setCbeSuffix(e.target.value.replace(/\D+/g, "").slice(0, 8));
+                  setStatusBanner(null);
+                }}
+                data-testid="wallet-cbe-suffix-input"
+              />
+              <p className="wlt-helper">
+                CBE screenshots often mask the full account suffix — pasting the{" "}
+                <strong>CBE receipt link</strong> or <strong>FT reference + last 8 account digits</strong>{" "}
+                verifies fastest.
+              </p>
+            </>
+          )}
         </div>
 
-        {error && <p className="note warn">{error}</p>}
+        {/* Screenshot Upload Zone */}
+        <div className="wlt-field">
+          <div className="wlt-label-row">
+            <span className="wlt-label">Receipt screenshot</span>
+            <span className="wlt-label-opt">Optional · JPG, PNG, WebP · max 5 MB</span>
+          </div>
 
-        <button type="submit" className="btn-main" disabled={submitting}>
-          {submitting ? "Sending…" : "Submit deposit"}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="wlt-file-hidden"
+            onChange={(e) => handleFileSelected(e.target.files?.[0])}
+            data-testid="wallet-screenshot-input"
+          />
+
+          {!receiptFile ? (
+            <button
+              type="button"
+              className={`wlt-dropzone ${dragOver ? "over" : ""}`}
+              onClick={() => fileInputRef.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                handleFileSelected(e.dataTransfer.files?.[0]);
+              }}
+              data-testid="wallet-upload-zone"
+            >
+              <Upload size={16} strokeWidth={2} aria-hidden="true" />
+              <span className="wlt-dropzone-title">Upload or paste receipt screenshot</span>
+              <span className="wlt-dropzone-sub">Tap to browse or paste from clipboard</span>
+            </button>
+          ) : (
+            <div className="wlt-preview-box" data-testid="wallet-screenshot-preview">
+              <img
+                src={receiptFile.dataUrl}
+                alt="Uploaded payment receipt preview"
+                className="wlt-preview-thumb"
+              />
+              <div className="wlt-preview-meta">
+                <span className="wlt-preview-name">
+                  <ImageIcon size={12} aria-hidden="true" />
+                  <span>{receiptFile.fileName}</span>
+                </span>
+                <span className="wlt-preview-size">{formatFileSize(receiptFile.sizeBytes)}</span>
+                <div className="wlt-preview-actions">
+                  <button
+                    type="button"
+                    className="wlt-mini-btn"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Replace size={12} aria-hidden="true" />
+                    <span>Replace</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="wlt-mini-btn danger"
+                    onClick={clearScreenshot}
+                  >
+                    <X size={12} aria-hidden="true" />
+                    <span>Remove</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Inline Verification Status Banner */}
+        {statusBanner && (
+          <div
+            className={`wlt-status-banner ${statusBanner.state}`}
+            role={statusBanner.state === "failed" ? "alert" : "status"}
+            data-testid="wallet-status-banner"
+          >
+            {statusBanner.state === "checking" && <Loader2 size={15} className="spin" aria-hidden="true" />}
+            {statusBanner.state === "verified" && <CheckCircle2 size={15} aria-hidden="true" />}
+            {statusBanner.state === "pending" && <Clock size={15} aria-hidden="true" />}
+            {statusBanner.state === "failed" && <AlertCircle size={15} aria-hidden="true" />}
+            <span>{statusBanner.text}</span>
+          </div>
+        )}
+
+        {/* 6. Primary CTA */}
+        <button
+          type="submit"
+          className="wlt-submit-btn"
+          disabled={submitting}
+          data-testid="wallet-submit-btn"
+        >
+          {submitting ? (
+            <>
+              <Loader2 size={15} className="spin" aria-hidden="true" />
+              <span>Checking with bank…</span>
+            </>
+          ) : (
+            <span>Submit &amp; Verify Deposit</span>
+          )}
         </button>
       </form>
-    </>
+    </div>
   );
 }
