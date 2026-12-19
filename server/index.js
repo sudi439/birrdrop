@@ -594,7 +594,7 @@ app.get(
 const ALLOWED_RECEIPT_MIMES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
 const MAX_RECEIPT_BYTES = 5 * 1024 * 1024; // 5 MB
 
-async function storeReceiptScreenshot(depositId, receiptImage) {
+function parseValidatedReceiptScreenshot(depositId, receiptImage) {
   if (!receiptImage || typeof receiptImage !== "object") return null;
   const dataUrl = String(receiptImage.dataUrl || "").trim();
   if (!dataUrl) return null;
@@ -619,14 +619,7 @@ async function storeReceiptScreenshot(depositId, receiptImage) {
   const fileName = String(receiptImage.fileName || `receipt-${depositId}.${ext}`).slice(0, 120);
   const thumbDataUrl = typeof receiptImage.thumbDataUrl === "string" ? receiptImage.thumbDataUrl : null;
 
-  return saveReceiptProofRecord(depositId, {
-    buf,
-    base64Body,
-    mimeType,
-    ext,
-    fileName,
-    thumbDataUrl
-  });
+  return { buf, base64Body, mimeType, ext, fileName, thumbDataUrl };
 }
 
 function findDuplicateDepositByReference(deposits, refs = []) {
@@ -692,11 +685,11 @@ app.post(
 
     const depositId = `DEP-${Date.now()}-${crypto.randomInt(100, 999)}`;
 
-    // 1. Validate & store uploaded screenshot proof (if attached)
-    let storedProof = null;
+    // 1. Validate uploaded screenshot format & size before calling external API
+    let parsedScreenshot = null;
     if (hasScreenshot) {
       try {
-        storedProof = await storeReceiptScreenshot(depositId, receiptImage);
+        parsedScreenshot = parseValidatedReceiptScreenshot(depositId, receiptImage);
       } catch (err) {
         return res.status(400).json({ error: err.message });
       }
@@ -715,12 +708,12 @@ app.post(
           error:
             existing.status === "approved"
               ? "This payment receipt has already been credited to a wallet."
-              : "A deposit with this receipt reference is already pending review."
+              : "A deposit with this receipt reference is already under review."
         });
       }
     }
 
-    // 3. Phase 1 — Server-side automated verification via links.et (NEVER auto-credits wallet)
+    // 3. Phase 1 — Strict server-side automated verification via links.et (NEVER auto-credits wallet)
     const verification = await verifyDepositWithLinksEt({
       method,
       referenceId: cleanRef,
@@ -730,7 +723,8 @@ app.post(
       paymentAccounts: livePaymentAccounts
     });
 
-    // If Phase 1 definitively FAILS (invalid receipt, wrong receiver, amount mismatch), reject immediately
+    // If Phase 1 FAILS (invalid/unreadable receipt, wrong receiver, amount mismatch, ok:false),
+    // HARD-REJECT immediately with HTTP 422 (do NOT save screenshot or deposit to pending_review).
     if (verification.state === "failed") {
       metric("deposits.created", 1, { outcome: "phase1_failed", method });
       metric("deposits.duration_ms", performance.now() - startedAt);
@@ -741,6 +735,30 @@ app.post(
           message: verification.reason
         }
       });
+    }
+
+    // Check duplicate on canonical verified reference before persisting screenshot
+    if (verification.canonicalReference) {
+      const existingCanon = findDuplicateDepositByReference(snapshot.deposits || [], [
+        cleanRef,
+        verification.canonicalReference
+      ]);
+      if (existingCanon) {
+        metric("deposits.created", 1, { outcome: "duplicate", method });
+        metric("deposits.duration_ms", performance.now() - startedAt);
+        return res.status(409).json({
+          error:
+            existingCanon.status === "approved"
+              ? "This payment receipt has already been credited to a wallet."
+              : "A deposit with this receipt reference is already under review."
+        });
+      }
+    }
+
+    // Persist screenshot proof only after Phase 1 passed (or legitimate bank timeout/5xx)
+    let storedProof = null;
+    if (parsedScreenshot) {
+      storedProof = await saveReceiptProofRecord(depositId, parsedScreenshot);
     }
 
     // 4. Phase 2 Handoff — Save as pending_review (wallet balance UNCHANGED until Admin approves)

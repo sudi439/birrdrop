@@ -418,56 +418,78 @@ function evaluateConfirmedReceipt({
     };
   }
 
-  // 2. Check receiverCheck (from links.et expect) -> ALWAYS inspect receiverCheck.match even when ok: true
-  if (receiverCheck && receiverCheck.match === false) {
+  // 2. Check receiverCheck & amountCheck strictly
+  let receiverMismatch = receiverCheck?.match === false;
+  let receiverConfirmed = receiverCheck?.match === true;
+  if (!receiverMismatch && !receiverConfirmed) {
+    const fb = fallbackReceiverMatch(method, receipt, expectedAccount);
+    if (fb === false) {
+      receiverMismatch = true;
+    } else if (fb === true) {
+      receiverConfirmed = true;
+    }
+  }
+
+  const effectivePaid =
+    amountCheck && typeof amountCheck.paid === "number" && Number.isFinite(amountCheck.paid)
+      ? amountCheck.paid
+      : parsedAmount;
+
+  const expectedNum = Number(expectedAmount);
+  const amountMismatch =
+    (amountCheck && amountCheck.match === false) ||
+    (effectivePaid !== null &&
+      Number.isFinite(effectivePaid) &&
+      Math.abs(effectivePaid - expectedNum) > 0.01);
+
+  const fmtAmt = (n) =>
+    Number(n).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
+  if (receiverMismatch && amountMismatch && effectivePaid !== null && Number.isFinite(effectivePaid)) {
     return {
       state: "failed",
-      reason: `Receipt receiver does not match BirrDrop's ${expectedAccount.label} account.`,
+      reason: `Wrong recipient and amount mismatch: receipt is ${fmtAmt(
+        effectivePaid
+      )} ETB (not sent to BirrDrop's ${expectedAccount.label} account), but you requested ${fmtAmt(
+        expectedNum
+      )} ETB.`,
       canonicalReference: normalizeReference(canonicalRef),
       audit
     };
   }
 
-  let receiverConfirmed = receiverCheck?.match === true;
-  if (!receiverConfirmed) {
-    const fb = fallbackReceiverMatch(method, receipt, expectedAccount);
-    if (fb === false) {
-      return {
-        state: "failed",
-        reason: `Receipt receiver does not match BirrDrop's ${expectedAccount.label} account.`,
-        canonicalReference: normalizeReference(canonicalRef),
-        audit
-      };
-    }
-    receiverConfirmed = fb === true;
-  }
-
-  // 3. Check amountCheck (from links.et expect.amount)
-  if (amountCheck && amountCheck.match === false) {
-    const paidLabel =
-      typeof amountCheck.paid === "number"
-        ? `${amountCheck.paid.toLocaleString("en-US")} ETB`
+  if (amountMismatch) {
+    const paidPart =
+      effectivePaid !== null && Number.isFinite(effectivePaid)
+        ? `${fmtAmt(effectivePaid)} ETB`
         : "a different amount";
-    const expLabel = `${Number(expectedAmount).toLocaleString("en-US")} ETB`;
-    if (amountCheck.result === "under") {
-      return {
-        state: "failed",
-        reason: `Receipt amount (${paidLabel}) is less than the claimed ${expLabel}.`,
-        canonicalReference: normalizeReference(canonicalRef),
-        audit
-      };
-    }
-    if (amountCheck.result === "over") {
-      return {
-        state: "failed",
-        reason: `Receipt shows ${paidLabel} paid, which does not match the entered ${expLabel}. Enter the exact amount sent.`,
-        canonicalReference: normalizeReference(canonicalRef),
-        audit
-      };
-    }
+    return {
+      state: "failed",
+      reason: `Amount mismatch: receipt is ${paidPart}, but you requested ${fmtAmt(expectedNum)} ETB.`,
+      canonicalReference: normalizeReference(canonicalRef),
+      audit
+    };
   }
 
-  if (parsedAmount === null || !Number.isFinite(parsedAmount)) {
+  if (receiverMismatch) {
+    return {
+      state: "failed",
+      reason: `Wrong recipient: receipt was not sent to BirrDrop's ${expectedAccount.label} account (${expectedAccount.accountNumber}).`,
+      canonicalReference: normalizeReference(canonicalRef),
+      audit
+    };
+  }
+
+  if (effectivePaid === null || !Number.isFinite(effectivePaid)) {
+    if (via === "verify-image") {
+      return {
+        state: "failed",
+        reason:
+          "Wrong recipient or unreadable receipt — please upload a valid Telebirr/CBE transfer receipt to BirrDrop.",
+        canonicalReference: normalizeReference(canonicalRef),
+        audit
+      };
+    }
     return {
       state: "pending_review",
       reason: "Receipt fetched, but settled amount needs manual confirmation — queued for review.",
@@ -476,30 +498,16 @@ function evaluateConfirmedReceipt({
     };
   }
 
-  if (!amountCheck) {
-    if (parsedAmount + 0.01 < Number(expectedAmount)) {
-      return {
-        state: "failed",
-        reason: `Receipt amount (${parsedAmount.toLocaleString("en-US")} ETB) is less than the claimed ${Number(
-          expectedAmount
-        ).toLocaleString("en-US")} ETB.`,
-        canonicalReference: normalizeReference(canonicalRef),
-        audit
-      };
-    }
-    if (Math.abs(parsedAmount - Number(expectedAmount)) > 0.01) {
-      return {
-        state: "failed",
-        reason: `Receipt shows ${parsedAmount.toLocaleString("en-US")} ETB paid, which does not match the entered ${Number(
-          expectedAmount
-        ).toLocaleString("en-US")} ETB.`,
-        canonicalReference: normalizeReference(canonicalRef),
-        audit
-      };
-    }
-  }
-
   if (!receiverConfirmed) {
+    if (via === "verify-image") {
+      return {
+        state: "failed",
+        reason:
+          "Wrong recipient or unreadable receipt — please upload a valid Telebirr/CBE transfer receipt to BirrDrop.",
+        canonicalReference: normalizeReference(canonicalRef),
+        audit
+      };
+    }
     return {
       state: "pending_review",
       reason: "Receipt verified, but receiver details require manual check — awaiting admin approval.",
@@ -512,7 +520,7 @@ function evaluateConfirmedReceipt({
   return {
     state: "phase1_passed",
     reason: "Receipt verified (Phase 1 passed) — awaiting manual approval.",
-    settledAmount: Math.round(parsedAmount),
+    settledAmount: Math.round(effectivePaid),
     canonicalReference: normalizeReference(canonicalRef),
     audit
   };
@@ -890,12 +898,14 @@ export async function verifyDepositWithLinksEt({
     };
   }
 
-  // Path B: Screenshot-only submission -> POST /api/verify-image
-  const rawBase64 = String(receiptImageDataUrl || "").replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, "").trim();
+  // Path B: Screenshot-only submission -> STRICT Phase 1 gate via POST /api/verify-image
+  const rawBase64 = String(receiptImageDataUrl || "")
+    .replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, "")
+    .trim();
   if (!rawBase64) {
     return {
-      state: "pending_review",
-      reason: "Receipt screenshot attached — queued for manual verification.",
+      state: "failed",
+      reason: "Please attach a valid receipt screenshot or paste a receipt link/reference.",
       canonicalReference: "",
       audit: null
     };
@@ -903,10 +913,10 @@ export async function verifyDepositWithLinksEt({
 
   if (Buffer.byteLength(rawBase64, "utf8") > MAX_VERIFY_IMAGE_BASE64_BYTES) {
     return {
-      state: "pending_review",
-      reason: "Screenshot saved for manual review (exceeded automated OCR size cap).",
+      state: "failed",
+      reason: "Screenshot exceeds the 5 MB verification limit. Please upload a smaller image.",
       canonicalReference: "",
-      audit: { via: "verify-image", skipped: "base64_over_5mb", fetchedAt: new Date().toISOString() }
+      audit: { via: "verify-image", errorCode: "image_too_large", fetchedAt: new Date().toISOString() }
     };
   }
 
@@ -924,14 +934,20 @@ export async function verifyDepositWithLinksEt({
     apiKey
   });
 
+  // ONLY allow pending_review fallback on network timeout/outage
   if (imgCall.networkError || !imgCall.response) {
     const isTimeout = imgCall.networkError === "timeout";
+    console.log(
+      `[links.et] /api/verify-image summary -> httpStatus=none ok=false errorCode=${
+        imgCall.networkError || "network_error"
+      } amount=none receiver=none -> pending_review`
+    );
     return {
       state: "pending_review",
       timedOut: isTimeout,
       reason: isTimeout
-        ? "Screenshot uploaded — bank verification timed out, queued for manual review."
-        : "Screenshot uploaded — automated verification unreachable, queued for manual review.",
+        ? "Bank verification timed out — your deposit has been saved for manual review."
+        : "Bank verification service is temporarily unreachable — your deposit is saved for manual review.",
       canonicalReference: "",
       audit: {
         via: "verify-image",
@@ -942,35 +958,117 @@ export async function verifyDepositWithLinksEt({
     };
   }
 
+  const imgErrCode =
+    imgCall.data?.error && typeof imgCall.data.error === "object"
+      ? String(imgCall.data.error.code || "")
+      : "";
+  const imgErrMessage = scrubUrlsFromMessage(
+    imgCall.data?.error && typeof imgCall.data.error === "object"
+      ? imgCall.data.error.message
+      : typeof imgCall.data?.error === "string"
+      ? imgCall.data.error
+      : ""
+  );
+
+  // Non-2xx from /api/verify-image
   if (!imgCall.response.ok) {
-    // Only hard-reject on explicit not_an_image; otherwise keep screenshot for manual review
-    const errCode =
-      imgCall.data?.error && typeof imgCall.data.error === "object" ? imgCall.data.error.code : "";
-    if (errCode === "not_an_image") {
+    const status = imgCall.response.status;
+    console.log(
+      `[links.et] /api/verify-image summary -> httpStatus=${status} ok=${Boolean(
+        imgCall.data?.ok
+      )} errorCode=${imgErrCode || "none"} amount=none receiver=none`
+    );
+
+    // Allow pending_review ONLY on explicit 5xx outage or 400 bank timeout (no error.code)
+    const isExplicitTimeout400 =
+      status === 400 &&
+      !imgErrCode &&
+      /timeout|timed out|busy bank|gave up waiting|unreachable|unavailable/i.test(imgErrMessage);
+
+    if (status >= 500 || isExplicitTimeout400) {
       return {
-        state: "failed",
-        reason: "Uploaded file is not a valid receipt image. Please upload a JPG, PNG, or WebP screenshot.",
+        state: "pending_review",
+        timedOut: isExplicitTimeout400,
+        reason: isExplicitTimeout400
+          ? "Bank verification timed out — your deposit has been saved for manual review."
+          : "Verification service is experiencing a temporary outage — your deposit is saved for manual review.",
         canonicalReference: "",
-        audit: { via: "verify-image", errorCode: errCode, fetchedAt: new Date().toISOString() }
+        audit: {
+          via: "verify-image",
+          httpStatus: status,
+          errorCode: imgErrCode || null,
+          error: imgErrMessage || `HTTP ${status}`,
+          timedOut: isExplicitTimeout400,
+          fetchedAt: new Date().toISOString()
+        }
       };
     }
+
+    // Hard-reject (422) on all client/image/verification errors
     return {
-      state: "pending_review",
-      reason: "Receipt screenshot uploaded — queued for manual verification.",
+      state: "failed",
+      reason:
+        imgErrCode === "not_an_image"
+          ? "Uploaded file is not a valid receipt image. Please upload a JPG, PNG, or WebP screenshot."
+          : imgErrCode === "image_too_large"
+          ? "Screenshot exceeds the 5 MB verification limit. Please upload a smaller image."
+          : imgErrMessage ||
+            "Wrong recipient or unreadable receipt — please upload a valid Telebirr/CBE transfer receipt to BirrDrop.",
+      canonicalReference: "",
+      audit: {
+        via: "verify-image",
+        httpStatus: status,
+        errorCode: imgErrCode || null,
+        error: imgErrMessage || `HTTP ${status}`,
+        fetchedAt: new Date().toISOString()
+      }
+    };
+  }
+
+  // HTTP 200 response from /api/verify-image
+  const upstream = imgCall.data?.upstream;
+  const upstreamResult = upstream?.result;
+  const upstreamReceipt = upstreamResult?.receipt || null;
+  const loggedAmount =
+    imgCall.data?.amountCheck?.paid ??
+    parseReceiptAmountBySource(upstreamReceipt, imgCall.data?.amountCheck || null);
+  const loggedReceiverInfo = extractReceiverInfo(upstreamReceipt);
+  const loggedReceiver =
+    imgCall.data?.receiverCheck?.receiver ||
+    loggedReceiverInfo.receiverName ||
+    loggedReceiverInfo.receiverAccount ||
+    "none";
+
+  console.log(
+    `[links.et] /api/verify-image summary -> httpStatus=${imgCall.response.status} ok=${Boolean(
+      imgCall.data?.ok
+    )} errorCode=${imgErrCode || "none"} upstreamAttempted=${Boolean(
+      upstream?.attempted
+    )} upstreamOk=${Boolean(upstreamResult?.ok)} upstreamReason=${
+      upstream?.reason || "none"
+    } amount=${loggedAmount ?? "none"} receiver=${JSON.stringify(loggedReceiver)}`
+  );
+
+  // If links.et returned ok: false inside 200 envelope -> hard-reject (422)
+  if (imgCall.data?.ok === false) {
+    return {
+      state: "failed",
+      reason:
+        imgErrMessage ||
+        "Wrong recipient or unreadable receipt — please upload a valid Telebirr/CBE transfer receipt to BirrDrop.",
       canonicalReference: "",
       audit: {
         via: "verify-image",
         httpStatus: imgCall.response.status,
-        errorCode: errCode || null,
+        errorCode: imgErrCode || null,
+        error: imgErrMessage || "verify_image_ok_false",
         fetchedAt: new Date().toISOString()
       }
     };
   }
 
   // Per verify-image.md: NEVER trust `detected` alone — ONLY read `upstream.result.receipt`!
-  const upstream = imgCall.data?.upstream;
-  const upstreamResult = upstream?.result;
-  if (upstream?.attempted && upstreamResult?.ok && upstreamResult?.receipt) {
+  if (upstream?.attempted && upstreamResult?.ok && upstreamReceipt) {
     const evaluated = evaluateConfirmedReceipt({
       method,
       expectedAmount,
@@ -989,26 +1087,93 @@ export async function verifyDepositWithLinksEt({
     return evaluated;
   }
 
+  // Upstream was attempted against the bank, and the bank returned ok: false
+  if (upstream?.attempted && upstreamResult && upstreamResult.ok === false) {
+    const upStatus = Number(upstreamResult.httpStatus || 0);
+    const upErr = scrubUrlsFromMessage(upstreamResult.error || "");
+    const isUpstreamOutageOrTimeout =
+      upStatus >= 500 ||
+      upStatus === 408 ||
+      /timeout|timed out|busy bank|gave up waiting|unreachable|unavailable|5\d\d/i.test(upErr);
+
+    if (isUpstreamOutageOrTimeout) {
+      const isTimeout = /timeout|timed out|busy bank|gave up waiting/i.test(upErr) || upStatus === 408;
+      return {
+        state: "pending_review",
+        timedOut: isTimeout,
+        reason: isTimeout
+          ? "Bank verification timed out — your deposit has been saved for manual review."
+          : "The bank server is temporarily unavailable — your deposit has been saved for manual review.",
+        canonicalReference: normalizeReference(imgCall.data?.detected?.reference || ""),
+        audit: {
+          via: "verify-image",
+          httpStatus: upStatus || imgCall.response.status,
+          error: upErr || "upstream_bank_unavailable",
+          timedOut: isTimeout,
+          fetchedAt: new Date().toISOString()
+        }
+      };
+    }
+
+    return {
+      state: "failed",
+      reason:
+        upErr ||
+        "Bank could not verify the receipt from this screenshot — please upload a valid Telebirr/CBE transfer receipt to BirrDrop.",
+      canonicalReference: normalizeReference(imgCall.data?.detected?.reference || ""),
+      audit: {
+        via: "verify-image",
+        httpStatus: upStatus || imgCall.response.status,
+        error: upErr || "upstream_verification_failed",
+        fetchedAt: new Date().toISOString()
+      }
+    };
+  }
+
+  // Upstream verifier threw due to timeout/5xx -> allow pending_review only if timeout/outage
+  if (upstream?.reason === "verifier_threw") {
+    const upErr = scrubUrlsFromMessage(upstream.error || "");
+    const isOutage = /timeout|timed out|unreachable|unavailable|5\d\d|econn|network/i.test(upErr);
+    if (isOutage) {
+      return {
+        state: "pending_review",
+        timedOut: /timeout|timed out/i.test(upErr),
+        reason: "Bank verification timed out — your deposit has been saved for manual review.",
+        canonicalReference: "",
+        audit: {
+          via: "verify-image",
+          upstreamReason: "verifier_threw",
+          error: upErr,
+          timedOut: /timeout|timed out/i.test(upErr),
+          fetchedAt: new Date().toISOString()
+        }
+      };
+    }
+  }
+
+  // Strict Phase 1 Gate: Unreadable receipt, non-receipt, bill payment, or masked CBE screenshot
+  // -> HARD-REJECT (HTTP 422), NEVER fall back to "Screenshot Only" / pending_review!
+  const reasonText =
+    upstream?.reason === "provider_needs_full_url"
+      ? "Could not verify this CBE screenshot automatically because account digits are masked. Please paste your CBE receipt link or FT reference + last 8 account digits."
+      : "Wrong recipient or unreadable receipt — please upload a valid Telebirr/CBE transfer receipt to BirrDrop.";
+
   console.log(
-    `[links.et] Phase 1 /api/verify-image fallback -> pending_review upstreamAttempted=${Boolean(
+    `[links.et] Phase 1 /api/verify-image rejected (422) -> upstreamAttempted=${Boolean(
       upstream?.attempted
-    )} reason=${upstream?.reason || "none"}`
+    )} reason=${upstream?.reason || "unreadable"}`
   );
 
-  // Screenshot couldn't be auto-resolved against the bank (e.g., CBE masked suffix: provider_needs_full_url)
-  // NEVER auto-reject a screenshot — keep it saved for manual review!
   return {
-    state: "pending_review",
-    reason:
-      upstream?.reason === "provider_needs_full_url"
-        ? "Receipt screenshot saved — queued for manual review (paste the receipt link next time for instant Phase 1 check)."
-        : "Receipt screenshot uploaded — queued for manual verification.",
+    state: "failed",
+    reason: reasonText,
     canonicalReference: "",
     audit: {
       via: "verify-image",
+      httpStatus: imgCall.response.status,
       fetchedAt: new Date().toISOString(),
       upstreamAttempted: Boolean(upstream?.attempted),
-      upstreamReason: upstream?.reason || null,
+      upstreamReason: upstream?.reason || "unreadable",
       detectedProvider: imgCall.data?.detected?.provider || null,
       detectedConfidence: imgCall.data?.detected?.confidence ?? null
     }
