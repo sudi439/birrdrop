@@ -228,7 +228,7 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
 
     setStatusBanner({
       state: "checking",
-      text: cleanRef ? "Checking with bank…" : "Uploading receipt proof…"
+      text: "Checking receipt (Phase 1)…"
     });
 
     try {
@@ -245,13 +245,14 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
           : null
       });
 
-      const vState = res?.verification?.state || "pending";
+      const vState = res?.verification?.state || "pending_review";
       const vMessage = res?.verification?.message;
 
-      if (vState === "verified") {
+      if (vState === "phase1_passed") {
         setStatusBanner({
-          state: "verified",
-          text: vMessage || "Verified & credited to your wallet."
+          state: "passed",
+          title: "Passed Phase 1 · Awaiting manual review",
+          text: vMessage || "Receipt verified (Phase 1 passed) — awaiting manual approval."
         });
         setReferenceId("");
         setCbeSuffix("");
@@ -259,12 +260,14 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
       } else if (vState === "failed") {
         setStatusBanner({
           state: "failed",
-          text: vMessage || "Verification failed. Please double-check your receipt."
+          title: "Verification failed",
+          text: vMessage || "Please double-check your receipt reference or link."
         });
       } else {
         setStatusBanner({
           state: "pending",
-          text: vMessage || "Pending review — your deposit is queued for confirmation."
+          title: "Queued for manual review",
+          text: vMessage || "Deposit saved for manual review."
         });
         setReferenceId("");
         setCbeSuffix("");
@@ -273,7 +276,8 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
     } catch (err) {
       setStatusBanner({
         state: "failed",
-        text: err.message || "Could not submit deposit. Please try again."
+        title: "Verification failed",
+        text: err.message || "Could not verify deposit. Please double-check and try again."
       });
     }
   };
@@ -405,9 +409,9 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
                 data-testid="wallet-cbe-suffix-input"
               />
               <p className="wlt-helper">
-                CBE screenshots often mask the full account suffix — pasting the{" "}
+                CBE screenshots often mask the account suffix — pasting the{" "}
                 <strong>CBE receipt link</strong> or <strong>FT reference + last 8 account digits</strong>{" "}
-                verifies fastest.
+                speeds up Phase 1 verification.
               </p>
             </>
           )}
@@ -494,10 +498,13 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
             data-testid="wallet-status-banner"
           >
             {statusBanner.state === "checking" && <Loader2 size={15} className="spin" aria-hidden="true" />}
-            {statusBanner.state === "verified" && <CheckCircle2 size={15} aria-hidden="true" />}
+            {statusBanner.state === "passed" && <CheckCircle2 size={15} aria-hidden="true" />}
             {statusBanner.state === "pending" && <Clock size={15} aria-hidden="true" />}
             {statusBanner.state === "failed" && <AlertCircle size={15} aria-hidden="true" />}
-            <span>{statusBanner.text}</span>
+            <div className="wlt-status-copy">
+              {statusBanner.title && <strong>{statusBanner.title}</strong>}
+              <span>{statusBanner.text}</span>
+            </div>
           </div>
         )}
 
@@ -511,10 +518,10 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
           {submitting ? (
             <>
               <Loader2 size={15} className="spin" aria-hidden="true" />
-              <span>Checking with bank…</span>
+              <span>Checking receipt (Phase 1)…</span>
             </>
           ) : (
-            <span>Submit &amp; Verify Deposit</span>
+            <span>Submit for Verification</span>
           )}
         </button>
       </form>

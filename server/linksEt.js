@@ -1,13 +1,23 @@
 /**
  * Server-side Ethiopian bank & mobile money receipt verification via links.et
- * Docs: https://links.et/docs
+ * Spec: https://links.et/agents.md
+ *       https://links.et/docs/providers/cbe.md
+ *       https://links.et/docs/verify-image.md
  *
- * SECURITY: Always reads LINKS_ET_API_KEY strictly from process.env on the server.
- * Never expose this key to any client/frontend bundle.
+ * SECURITY & PRIVACY:
+ * - Always reads LINKS_ET_API_KEY strictly from process.env on the server.
+ * - Never expose LINKS_ET_API_KEY to any client/frontend bundle.
+ * - Never log or include raw receipt URLs in error messages (links.et Rule #4).
  */
 
-const LINKS_ET_ENDPOINT = (process.env.LINKS_ET_API_URL || "https://links.et/api/verify").trim();
-const DEFAULT_TIMEOUT_MS = Number(process.env.LINKS_ET_TIMEOUT_MS || 15000);
+import crypto from "crypto";
+
+const LINKS_ET_BASE_URL = (process.env.LINKS_ET_BASE_URL || "https://links.et")
+  .trim()
+  .replace(/\/+$/, "");
+const VERIFY_WAIT_MS = Math.min(30000, Math.max(1000, Number(process.env.LINKS_ET_WAIT_MS || 25000)));
+const FETCH_TIMEOUT_MS = Math.max(VERIFY_WAIT_MS + 8000, Number(process.env.LINKS_ET_TIMEOUT_MS || 35000));
+const MAX_VERIFY_IMAGE_BASE64_BYTES = 5 * 1024 * 1024; // links.et limit: 5 MB of base64 per image
 
 export const BIRRDROP_PAYMENT_ACCOUNTS = {
   Telebirr: {
@@ -24,9 +34,6 @@ export const BIRRDROP_PAYMENT_ACCOUNTS = {
   }
 };
 
-/**
- * Normalize a payment reference string for duplicate / idempotency comparison.
- */
 export function normalizeReference(ref) {
   return String(ref || "")
     .trim()
@@ -34,16 +41,25 @@ export function normalizeReference(ref) {
     .toUpperCase();
 }
 
-/**
- * Extract digits only from an account number or phone number for safe comparison.
- */
 function digitsOnly(val) {
   return String(val || "").replace(/\D+/g, "");
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
- * Resolve the active receiving Telebirr or CBE account from DB paymentAccounts settings
- * (falling back to env/default values only if omitted).
+ * Strip any http(s) receipt URLs before returning a message to the client (Rule #4).
+ */
+function scrubUrlsFromMessage(msg) {
+  return String(msg || "")
+    .replace(/https?:\/\/\S+/gi, "[receipt-link]")
+    .trim();
+}
+
+/**
+ * Resolve active Telebirr or CBE receiving account from live DB settings.
  */
 export function resolveExpectedAccount(method, paymentAccounts = null) {
   const fallback = BIRRDROP_PAYMENT_ACCOUNTS[method];
@@ -74,11 +90,15 @@ export function resolveExpectedAccount(method, paymentAccounts = null) {
 }
 
 /**
- * Build the links.et request payload for Telebirr or CBE.
- * Supports:
- *  - Telebirr: receipt URL or bare transaction reference
- *  - CBE: full apps.cbe.com.et URL, links.et short link, v2-... receipt ID,
- *         or FT reference + 8-digit account suffix
+ * Build the POST /api/verify payload for Telebirr or CBE per links.et/agents.md & cbe.md.
+ *
+ * - Telebirr: `{ url, expect, waitMs }` or `{ reference, expect, waitMs }`
+ * - CBE:      `{ url, expect, waitMs }` supporting:
+ *             - full receipt URLs (apps.cbe.com.et:100, mbreciept.cbe.com.et, mb.cbe.com.et, links.et)
+ *             - v2-... Receipt ID -> https://mbreciept.cbe.com.et/<v2-id>
+ *             - FT reference + 8 digits -> https://apps.cbe.com.et:100/?id=<FT><8digits>
+ *             - Bare FT reference -> appends last 8 digits of BirrDrop's live CBE receiver account
+ *               (per cbe.md: either payer's or receiver's last 8 digits resolves the receipt)
  */
 export function buildLinksEtPayload({
   method,
@@ -92,104 +112,136 @@ export function buildLinksEtPayload({
   const account = resolveExpectedAccount(method, paymentAccounts);
 
   const expect = {
-    receiverAccount: account?.accountNumberClean || "",
-    receiverName: account?.accountName || "",
-    amount: Number(amount)
+    ...(account?.accountNumberClean ? { receiverAccount: account.accountNumberClean } : {}),
+    ...(account?.accountName ? { receiverName: account.accountName } : {}),
+    ...(Number.isFinite(Number(amount)) && Number(amount) > 0 ? { amount: Number(amount) } : {})
   };
 
-  if (!raw) {
-    return null;
-  }
+  if (!raw) return null;
 
-  // Extract URL if embedded inside pasted SMS text
   const urlMatch = raw.match(/https?:\/\/[^\s"'<>]+/i);
 
   if (method === "Telebirr") {
     if (urlMatch) {
-      return { url: urlMatch[0], expect };
+      return { url: urlMatch[0], expect, waitMs: VERIFY_WAIT_MS };
     }
     if (/^(www\.)?(transactioninfo\.ethiotelecom\.et|links\.et)\//i.test(raw)) {
-      return { url: `https://${raw.replace(/^www\./i, "")}`, expect };
+      return { url: `https://${raw.replace(/^www\./i, "")}`, expect, waitMs: VERIFY_WAIT_MS };
     }
-    return { reference: raw, expect };
+    return { reference: raw, expect, waitMs: VERIFY_WAIT_MS };
   }
 
   // CBE
   if (urlMatch) {
-    return { url: urlMatch[0], expect };
+    return { url: urlMatch[0], expect, waitMs: VERIFY_WAIT_MS };
   }
-  if (/^(www\.)?(apps\.cbe\.com\.et|links\.et)\//i.test(raw)) {
-    return { url: `https://${raw.replace(/^www\./i, "")}`, expect };
+  if (/^(www\.)?(apps\.cbe\.com\.et|mbreciept\.cbe\.com\.et|mb\.cbe\.com\.et|links\.et)\//i.test(raw)) {
+    return { url: `https://${raw.replace(/^www\./i, "")}`, expect, waitMs: VERIFY_WAIT_MS };
   }
   if (/^v2-[a-zA-Z0-9_-]+$/i.test(raw)) {
-    return { url: raw, expect };
+    return { url: `https://mbreciept.cbe.com.et/${raw}`, expect, waitMs: VERIFY_WAIT_MS };
   }
 
-  // CBE FT reference + 8-digit account suffix (either in separate field or space-separated)
-  const ftParts = raw.split(/[\s,:/-]+/).filter(Boolean);
+  // CBE dashed short-link token e.g. FT00000ABCDE-12345678 or space-separated FT + 8 digits
+  const ftParts = raw.split(/[\s,:/&-]+/).filter(Boolean);
   if (ftParts.length >= 2 && /^FT[A-Z0-9]{6,}$/i.test(ftParts[0]) && /^\d{8}$/.test(ftParts[1])) {
     return {
       url: `https://apps.cbe.com.et:100/?id=${ftParts[0].toUpperCase()}${ftParts[1]}`,
-      expect
-    };
-  }
-  if (/^FT[A-Z0-9]{6,}$/i.test(raw) && suffixDigits.length === 8) {
-    return {
-      url: `https://apps.cbe.com.et:100/?id=${raw.toUpperCase()}${suffixDigits}`,
-      expect
-    };
-  }
-  // Combined FT + 8 digits (e.g. FT25108X9248291045)
-  if (/^FT[A-Z0-9]{6,}\d{8}$/i.test(raw)) {
-    return {
-      url: `https://apps.cbe.com.et:100/?id=${raw.toUpperCase()}`,
-      expect
+      expect,
+      waitMs: VERIFY_WAIT_MS
     };
   }
 
-  // Fallback: pass as url/reference so links.et can attempt to resolve it
-  return { url: raw, expect };
+  // Combined FT + 8 digits (e.g. FT00000ABCDE12345678)
+  if (/^FT[A-Z0-9]{8,}\d{8}$/i.test(raw)) {
+    return {
+      url: `https://apps.cbe.com.et:100/?id=${raw.toUpperCase()}`,
+      expect,
+      waitMs: VERIFY_WAIT_MS
+    };
+  }
+
+  // Bare FT reference + explicit suffix OR BirrDrop's live CBE receiver last 8 digits
+  if (/^FT[A-Z0-9]{6,}$/i.test(raw)) {
+    const resolvedSuffix =
+      suffixDigits.length === 8
+        ? suffixDigits
+        : account?.accountNumberClean?.length >= 8
+        ? account.accountNumberClean.slice(-8)
+        : "";
+    if (resolvedSuffix.length === 8) {
+      return {
+        url: `https://apps.cbe.com.et:100/?id=${raw.toUpperCase()}${resolvedSuffix}`,
+        expect,
+        waitMs: VERIFY_WAIT_MS
+      };
+    }
+  }
+
+  // Plain mixed-case CBE short-link token (16+ alphanumeric with at least one lowercase)
+  if (/^[A-Za-z0-9]{16,}$/.test(raw) && /[a-z]/.test(raw)) {
+    return { url: `https://mbreciept.cbe.com.et/${raw}`, expect, waitMs: VERIFY_WAIT_MS };
+  }
+
+  return { url: raw, expect, waitMs: VERIFY_WAIT_MS };
 }
 
 /**
- * Parse a numeric ETB amount from various links.et receipt field shapes.
+ * Parse numeric ETB amount strictly per receipt.source (Rules #1 & #6).
  */
-function parseReceiptAmount(receipt) {
-  if (!receipt || typeof receipt !== "object") return null;
-  const candidates = [
-    receipt.settledAmount,
-    receipt.amount,
-    receipt.transferredAmount,
-    receipt.totalPaidAmount,
-    receipt.paidAmount,
-    receipt.debitAmount,
-    receipt.creditAmount
-  ];
-  for (const val of candidates) {
-    if (typeof val === "number" && Number.isFinite(val)) return val;
-    if (typeof val === "string") {
-      const cleaned = val.replace(/ETB|Birr|,|\s+/gi, "");
-      const num = Number(cleaned);
-      if (Number.isFinite(num) && num > 0) return num;
-    }
+function parseNumberLoose(val) {
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  if (typeof val === "string") {
+    const cleaned = val.replace(/ETB|Birr|,|\s+/gi, "");
+    const num = Number(cleaned);
+    if (Number.isFinite(num) && num > 0) return num;
   }
   return null;
 }
 
-/**
- * Extract canonical receipt reference from links.et parsed receipt JSON.
- */
-function extractCanonicalReference(receipt, fallbackRef = "") {
+function parseReceiptAmountBySource(receipt, amountCheck = null) {
+  // Prefer links.et's authoritative amountCheck.paid (net amount received without fee/VAT)
+  if (amountCheck && typeof amountCheck.paid === "number" && Number.isFinite(amountCheck.paid)) {
+    return amountCheck.paid;
+  }
+  if (!receipt || typeof receipt !== "object") return null;
+
+  const source = String(receipt.source || "").toLowerCase();
+  if (source === "telebirr-html") {
+    return (
+      parseNumberLoose(receipt.settledAmount) ??
+      parseNumberLoose(receipt.transferredAmount) ??
+      parseNumberLoose(receipt.amount) ??
+      parseNumberLoose(receipt.totalPaidAmount)
+    );
+  }
+  if (source === "cbe-pdf" || source === "mb-json") {
+    return (
+      parseNumberLoose(receipt.transferredAmount) ??
+      parseNumberLoose(receipt.creditAmount) ??
+      parseNumberLoose(receipt.amount) ??
+      parseNumberLoose(receipt.totalAmount)
+    );
+  }
+  return (
+    parseNumberLoose(receipt.transferredAmount) ??
+    parseNumberLoose(receipt.settledAmount) ??
+    parseNumberLoose(receipt.creditAmount) ??
+    parseNumberLoose(receipt.amount) ??
+    parseNumberLoose(receipt.totalAmount)
+  );
+}
+
+function extractCanonicalReferenceBySource(receipt, fallbackRef = "") {
   if (!receipt || typeof receipt !== "object") return fallbackRef;
-  const candidates = [
-    receipt.receiptNo,
-    receipt.reference,
-    receipt.referenceNo,
-    receipt.transactionId,
-    receipt.transactionNumber,
-    receipt.ftNumber,
-    receipt.id
-  ];
+  const source = String(receipt.source || "").toLowerCase();
+  const candidates =
+    source === "telebirr-html"
+      ? [receipt.receiptNo, receipt.invoiceNo, receipt.reference, receipt.transactionId]
+      : source === "cbe-pdf" || source === "mb-json"
+      ? [receipt.reference, receipt.vatReceiptNo, receipt.receiptNo, receipt.transactionId]
+      : [receipt.receiptNo, receipt.reference, receipt.referenceNo, receipt.transactionId, receipt.ftNumber];
+
   for (const val of candidates) {
     const s = String(val || "").trim();
     if (s) return s;
@@ -197,9 +249,6 @@ function extractCanonicalReference(receipt, fallbackRef = "") {
   return fallbackRef;
 }
 
-/**
- * Extract receiver account & name fields from links.et parsed receipt JSON.
- */
 function extractReceiverInfo(receipt) {
   if (!receipt || typeof receipt !== "object") {
     return { receiverAccount: "", receiverName: "", rawReceiver: "" };
@@ -223,16 +272,10 @@ function extractReceiverInfo(receipt) {
       (typeof receipt.receiver === "string" ? receipt.receiver : "")
   ).trim();
 
-  const rawReceiver = [receiverAccount, receiverName, typeof receipt.receiver === "string" ? receipt.receiver : ""]
-    .filter(Boolean)
-    .join(" ");
-
+  const rawReceiver = [receiverAccount, receiverName].filter(Boolean).join(" ");
   return { receiverAccount, receiverName, rawReceiver };
 }
 
-/**
- * Extract sender info from links.et parsed receipt JSON.
- */
 function extractSenderInfo(receipt) {
   if (!receipt || typeof receipt !== "object") return "";
   const senderObj = typeof receipt.sender === "object" && receipt.sender ? receipt.sender : null;
@@ -249,25 +292,21 @@ function extractSenderInfo(receipt) {
 }
 
 /**
- * Server-side match check for receiver account (supports full match,
- * last-4 / last-8 suffix match for masked bank receipts, and Ethiopian phone normalization).
+ * Fallback server-side receiver match when links.et receiverCheck is absent or null.
  */
-function doesReceiverMatch(method, receipt, expectedAccount) {
-  const expectedDigits = digitsOnly(expectedAccount.accountNumberClean);
+function fallbackReceiverMatch(method, receipt, expectedAccount) {
+  const expectedDigits = digitsOnly(expectedAccount?.accountNumberClean);
   const { receiverAccount, receiverName, rawReceiver } = extractReceiverInfo(receipt);
   const actualDigits = digitsOnly(receiverAccount || rawReceiver);
 
-  if (!expectedDigits) return false;
+  if (!expectedDigits) return null;
 
-  // Normalize Ethiopian phone numbers (2519... vs 09...)
   const normPhone = (d) => (d.startsWith("251") && d.length === 12 ? `0${d.slice(3)}` : d);
   const expNorm = normPhone(expectedDigits);
   const actNorm = normPhone(actualDigits);
 
   if (actNorm && expNorm && actNorm === expNorm) return true;
 
-  // Masked receipt accounts (e.g. 1000****0457 or 0911****90):
-  // Require >= 4 trailing digits, or >= 2 trailing digits paired with matching leading digits.
   const maskedText = String(receiverAccount || rawReceiver || "");
   if (maskedText.includes("*")) {
     const tailMatch = maskedText.match(/(\d{2,8})\s*$/);
@@ -275,206 +314,65 @@ function doesReceiverMatch(method, receipt, expectedAccount) {
     if (tailMatch && expNorm.endsWith(tailMatch[1])) {
       const hasHeadMatch =
         headMatch && (expNorm.startsWith(headMatch[1]) || expectedDigits.startsWith(headMatch[1]));
-      if (tailMatch[1].length >= 4 && (!headMatch || hasHeadMatch)) {
-        return true;
-      }
-      if (tailMatch[1].length >= 2 && hasHeadMatch) {
-        return true;
-      }
+      if (tailMatch[1].length >= 4 && (!headMatch || hasHeadMatch)) return true;
+      if (tailMatch[1].length >= 2 && hasHeadMatch) return true;
     }
+    return false;
   }
 
-  // Last 8 digits match for CBE accounts (13-digit account numbers)
-  if (method === "CBE" && actNorm.length >= 8 && expNorm.endsWith(actNorm.slice(-8))) {
-    return true;
+  if (method === "CBE" && actNorm.length >= 8) {
+    return expNorm.endsWith(actNorm.slice(-8));
   }
 
-  // Fallback: exact case-insensitive receiver name match only if account digits were omitted by upstream
-  if (!actualDigits && receiverName && expectedAccount.accountName) {
+  if (actualDigits) return false;
+
+  if (receiverName && expectedAccount.accountName) {
     const a = receiverName.toLowerCase().replace(/\s+/g, " ").trim();
     const b = expectedAccount.accountName.toLowerCase().replace(/\s+/g, " ").trim();
-    if (a === b || a.includes(b)) return true;
+    return a === b || a.includes(b);
   }
 
-  return false;
+  return null;
 }
 
 /**
- * Verify a Telebirr or CBE deposit receipt via POST https://links.et/api/verify.
- *
- * Returns a structured three-state outcome:
- *  - state: "verified"  -> receiver & settled amount confirmed; safe to credit wallet
- *  - state: "pending"   -> slow/unreachable bank, timeout, missing API key, or inconclusive; queue for review
- *  - state: "failed"    -> definitive mismatch (wrong receiver, insufficient amount, failed/invalid tx)
+ * Evaluate a verified bank receipt + receiverCheck + amountCheck into a 2-phase result:
+ * - "phase1_passed":  Bank confirmed receipt AND receiver + amount match -> save as pending_review (do NOT auto-credit)
+ * - "pending_review": Bank confirmed receipt, but receiver/amount cannot be deterministically checked -> manual review
+ * - "failed":         Definitive mismatch (wrong receiver, wrong amount, or bank marked transfer failed)
  */
-export async function verifyDepositWithLinksEt({
+function evaluateConfirmedReceipt({
   method,
-  referenceId,
-  cbeAccountSuffix = "",
   expectedAmount,
-  paymentAccounts = null
+  expectedAccount,
+  fallbackRef,
+  envelope,
+  topReceiverCheck = null,
+  topAmountCheck = null,
+  via = "verify"
 }) {
-  const apiKey = (process.env.LINKS_ET_API_KEY || "").trim();
-  const expectedAccount = resolveExpectedAccount(method, paymentAccounts);
-
-  if (!apiKey) {
-    return {
-      state: "pending",
-      reason: "Automated verification is currently offline — your deposit is queued for manual review.",
-      canonicalReference: normalizeReference(referenceId),
-      audit: null
-    };
-  }
-
-  const payload = buildLinksEtPayload({
-    method,
-    referenceId,
-    cbeAccountSuffix,
-    amount: expectedAmount,
-    paymentAccounts
-  });
-
-  if (!payload) {
-    return {
-      state: "pending",
-      reason: "Receipt screenshot attached — queued for manual verification.",
-      canonicalReference: "",
-      audit: null
-    };
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
-
-  let response;
-  let data = null;
-  try {
-    response = await fetch(LINKS_ET_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": apiKey
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal
-    });
-    data = await response.json().catch(() => null);
-  } catch (err) {
-    const isTimeout = err?.name === "AbortError";
-    return {
-      state: "pending",
-      reason: isTimeout
-        ? "Bank verification timed out — your deposit has been saved and queued for review."
-        : "Bank verification service is temporarily unreachable — your deposit is queued for review.",
-      canonicalReference: normalizeReference(referenceId),
-      audit: {
-        providerKey: method.toLowerCase(),
-        httpStatus: null,
-        fetchedAt: new Date().toISOString(),
-        error: isTimeout ? "timeout" : err?.message || "network_error"
-      }
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-
-  // Treat 429 / 5xx / upstream gateway timeouts as PENDING (never auto-reject a genuine payment)
-  if (!response.ok) {
-    if (response.status >= 500 || response.status === 429 || response.status === 408) {
-      return {
-        state: "pending",
-        reason: "The bank server is slow right now — your deposit is saved and queued for review.",
-        canonicalReference: normalizeReference(referenceId),
-        audit: {
-          providerKey: data?.providerKey || method.toLowerCase(),
-          httpStatus: response.status,
-          fetchedAt: data?.fetchedAt || new Date().toISOString(),
-          error: data?.error || `HTTP ${response.status}`
-        }
-      };
-    }
-
-    // 400 / 404 / 422 from links.et -> receipt invalid or not found
-    const errMsg = String(data?.error || data?.message || "").trim();
-    // If links.et indicates upstream bank unreachable inside a 4xx envelope, keep pending
-    if (/timeout|timed out|unreachable|unavailable|temporarily|network/i.test(errMsg)) {
-      return {
-        state: "pending",
-        reason: "Bank verification is temporarily unavailable — your deposit is queued for review.",
-        canonicalReference: normalizeReference(referenceId),
-        audit: {
-          providerKey: data?.providerKey || method.toLowerCase(),
-          httpStatus: response.status,
-          fetchedAt: data?.fetchedAt || new Date().toISOString(),
-          error: errMsg
-        }
-      };
-    }
-
-    return {
-      state: "failed",
-      reason: errMsg || "Receipt could not be verified with the bank. Double-check the reference or link.",
-      canonicalReference: normalizeReference(referenceId),
-      audit: {
-        providerKey: data?.providerKey || method.toLowerCase(),
-        httpStatus: response.status,
-        fetchedAt: data?.fetchedAt || new Date().toISOString(),
-        error: errMsg || `HTTP ${response.status}`,
-        rawReceipt: data?.receipt || null
-      }
-    };
-  }
-
-  // Handle ok: false inside 200 JSON envelope
-  if (!data || data.ok === false || !data.receipt) {
-    const errMsg = String(data?.error || "").trim();
-    if (!errMsg || /timeout|timed out|unreachable|unavailable|5\d\d|retry/i.test(errMsg)) {
-      return {
-        state: "pending",
-        reason: "Bank did not respond in time — your deposit is saved and queued for review.",
-        canonicalReference: normalizeReference(referenceId),
-        audit: {
-          providerKey: data?.providerKey || method.toLowerCase(),
-          resolvedUrl: data?.resolvedUrl || null,
-          httpStatus: data?.httpStatus || response.status,
-          fetchedAt: data?.fetchedAt || new Date().toISOString(),
-          error: errMsg || "incomplete_upstream_response"
-        }
-      };
-    }
-    return {
-      state: "failed",
-      reason: errMsg,
-      canonicalReference: normalizeReference(referenceId),
-      audit: {
-        providerKey: data?.providerKey || method.toLowerCase(),
-        resolvedUrl: data?.resolvedUrl || null,
-        httpStatus: data?.httpStatus || response.status,
-        fetchedAt: data?.fetchedAt || new Date().toISOString(),
-        error: errMsg,
-        rawReceipt: data?.receipt || null
-      }
-    };
-  }
-
-  const receipt = data.receipt;
-  const parsedAmount = parseReceiptAmount(receipt);
-  const canonicalRef = extractCanonicalReference(receipt, referenceId);
+  const receipt = envelope.receipt;
+  const receiverCheck = topReceiverCheck || envelope.receiverCheck || null;
+  const amountCheck = topAmountCheck || envelope.amountCheck || null;
+  const parsedAmount = parseReceiptAmountBySource(receipt, amountCheck);
+  const canonicalRef = extractCanonicalReferenceBySource(receipt, fallbackRef);
   const receiverInfo = extractReceiverInfo(receipt);
   const senderInfo = extractSenderInfo(receipt);
+  const source = String(receipt.source || "");
   const txStatus = String(receipt.transactionStatus || receipt.status || "").trim();
   const timestamp =
-    receipt.timestamp ||
-    receipt.paymentDate ||
-    receipt.transactionDate ||
-    receipt.date ||
-    null;
+    receipt.timestamp || receipt.paymentDate || receipt.transactionDate || receipt.date || null;
 
   const audit = {
-    providerKey: data.providerKey || method.toLowerCase(),
-    resolvedUrl: data.resolvedUrl || null,
-    httpStatus: data.httpStatus ?? response.status,
-    fetchedAt: data.fetchedAt || new Date().toISOString(),
+    via,
+    source: source || null,
+    providerKey: envelope.providerKey || method.toLowerCase(),
+    httpStatus: envelope.httpStatus ?? 200,
+    fetchedAt: envelope.fetchedAt || new Date().toISOString(),
+    cached: Boolean(envelope.cached),
+    history: envelope.history || null,
+    receiverCheck,
+    amountCheck,
     amount: parsedAmount,
     currency: receipt.currency || "ETB",
     sender: senderInfo || null,
@@ -483,12 +381,31 @@ export async function verifyDepositWithLinksEt({
     reference: canonicalRef || null,
     timestamp,
     transactionStatus: txStatus || null,
-    expectChecks: data.checks || data.expect || null,
     rawReceipt: receipt
   };
 
-  // Check if transaction itself failed/cancelled/reversed
-  if (txStatus && /fail|cancel|revers|reject|declin|void/i.test(txStatus)) {
+  // 1. Check provider-specific failure flags (Rule #1: switch on receipt.source)
+  if (source === "mb-json") {
+    if (receipt.thirdPartyStatus && String(receipt.thirdPartyStatus).toUpperCase() !== "SUCCESS") {
+      return {
+        state: "failed",
+        reason: `CBE reports third-party leg status "${receipt.thirdPartyStatus}".`,
+        canonicalReference: normalizeReference(canonicalRef),
+        audit
+      };
+    }
+    if (
+      String(receipt.status || "").toUpperCase() === "FAILED" ||
+      String(receipt.statusDesc || "").toUpperCase() === "FAILURE"
+    ) {
+      return {
+        state: "failed",
+        reason: "CBE marks this transfer as failed.",
+        canonicalReference: normalizeReference(canonicalRef),
+        audit
+      };
+    }
+  } else if (txStatus && /fail|cancel|revers|reject|declin|void/i.test(txStatus)) {
     return {
       state: "failed",
       reason: `Bank receipt shows transaction status "${txStatus}".`,
@@ -497,9 +414,8 @@ export async function verifyDepositWithLinksEt({
     };
   }
 
-  // Server-side receiver match check
-  const receiverMatched = doesReceiverMatch(method, receipt, expectedAccount);
-  if (!receiverMatched) {
+  // 2. Check receiverCheck (from links.et expect) -> ALWAYS inspect receiverCheck.match even when ok: true
+  if (receiverCheck && receiverCheck.match === false) {
     return {
       state: "failed",
       reason: `Receipt receiver does not match BirrDrop's ${expectedAccount.label} account.`,
@@ -508,32 +424,533 @@ export async function verifyDepositWithLinksEt({
     };
   }
 
-  // Server-side settled amount check
+  let receiverConfirmed = receiverCheck?.match === true;
+  if (!receiverConfirmed) {
+    const fb = fallbackReceiverMatch(method, receipt, expectedAccount);
+    if (fb === false) {
+      return {
+        state: "failed",
+        reason: `Receipt receiver does not match BirrDrop's ${expectedAccount.label} account.`,
+        canonicalReference: normalizeReference(canonicalRef),
+        audit
+      };
+    }
+    receiverConfirmed = fb === true;
+  }
+
+  // 3. Check amountCheck (from links.et expect.amount)
+  if (amountCheck && amountCheck.match === false) {
+    const paidLabel =
+      typeof amountCheck.paid === "number"
+        ? `${amountCheck.paid.toLocaleString("en-US")} ETB`
+        : "a different amount";
+    const expLabel = `${Number(expectedAmount).toLocaleString("en-US")} ETB`;
+    if (amountCheck.result === "under") {
+      return {
+        state: "failed",
+        reason: `Receipt amount (${paidLabel}) is less than the claimed ${expLabel}.`,
+        canonicalReference: normalizeReference(canonicalRef),
+        audit
+      };
+    }
+    if (amountCheck.result === "over") {
+      return {
+        state: "failed",
+        reason: `Receipt shows ${paidLabel} paid, which does not match the entered ${expLabel}. Enter the exact amount sent.`,
+        canonicalReference: normalizeReference(canonicalRef),
+        audit
+      };
+    }
+  }
+
   if (parsedAmount === null || !Number.isFinite(parsedAmount)) {
     return {
-      state: "pending",
+      state: "pending_review",
       reason: "Receipt fetched, but settled amount needs manual confirmation — queued for review.",
       canonicalReference: normalizeReference(canonicalRef),
       audit
     };
   }
 
-  if (parsedAmount + 0.01 < Number(expectedAmount)) {
+  if (!amountCheck) {
+    if (parsedAmount + 0.01 < Number(expectedAmount)) {
+      return {
+        state: "failed",
+        reason: `Receipt amount (${parsedAmount.toLocaleString("en-US")} ETB) is less than the claimed ${Number(
+          expectedAmount
+        ).toLocaleString("en-US")} ETB.`,
+        canonicalReference: normalizeReference(canonicalRef),
+        audit
+      };
+    }
+    if (Math.abs(parsedAmount - Number(expectedAmount)) > 0.01) {
+      return {
+        state: "failed",
+        reason: `Receipt shows ${parsedAmount.toLocaleString("en-US")} ETB paid, which does not match the entered ${Number(
+          expectedAmount
+        ).toLocaleString("en-US")} ETB.`,
+        canonicalReference: normalizeReference(canonicalRef),
+        audit
+      };
+    }
+  }
+
+  if (!receiverConfirmed) {
     return {
-      state: "failed",
-      reason: `Receipt amount (${parsedAmount.toLocaleString("en-US")} ETB) is less than the requested ${Number(
-        expectedAmount
-      ).toLocaleString("en-US")} ETB.`,
+      state: "pending_review",
+      reason: "Receipt verified, but receiver details require manual check — awaiting admin approval.",
       canonicalReference: normalizeReference(canonicalRef),
       audit
     };
   }
 
+  // Phase 1 PASSED — do NOT auto-credit; wait for Phase 2 manual admin approval
   return {
-    state: "verified",
-    reason: "Verified with bank & credited to your wallet.",
+    state: "phase1_passed",
+    reason: "Receipt verified (Phase 1 passed) — awaiting manual approval.",
     settledAmount: Math.round(parsedAmount),
     canonicalReference: normalizeReference(canonicalRef),
     audit
+  };
+}
+
+/**
+ * Send one HTTP request to links.et with x-api-key and abort timeout.
+ */
+async function callLinksEt(endpointPath, { method = "POST", body = null, apiKey, idempotencyKey = null }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const headers = {
+      "x-api-key": apiKey,
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {})
+    };
+    const response = await fetch(`${LINKS_ET_BASE_URL}${endpointPath}`, {
+      method,
+      headers,
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: controller.signal
+    });
+    const data = await response.json().catch(() => null);
+    const retryAfterSec = Number(response.headers.get("retry-after") || 0);
+    return { response, data, retryAfterSec, networkError: null };
+  } catch (err) {
+    return {
+      response: null,
+      data: null,
+      retryAfterSec: 0,
+      networkError: err?.name === "AbortError" ? "timeout" : err?.message || "network_error"
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Poll GET {statusUrl} briefly after a 202 Accepted queued response.
+ */
+async function pollQueuedVerification(statusUrl, apiKey, maxAttempts = 3) {
+  const path = statusUrl.startsWith("/") ? statusUrl : `/${statusUrl}`;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    await sleep(2000);
+    const res = await callLinksEt(path, { method: "GET", apiKey });
+    if (res.networkError || !res.response) continue;
+    if (res.response.status === 202 || res.data?.processingStatus === "queued" || res.data?.processingStatus === "processing") {
+      continue;
+    }
+    return res;
+  }
+  return null;
+}
+
+/**
+ * Handle structured & unstructured error responses strictly per links.et/agents.md table.
+ */
+function classifyLinksEtError({ status, data, method, referenceId, via = "verify" }) {
+  const structuredCode =
+    data?.error && typeof data.error === "object" ? String(data.error.code || "") : "";
+  const rawMessage =
+    data?.error && typeof data.error === "object"
+      ? String(data.error.message || "")
+      : typeof data?.error === "string"
+      ? data.error
+      : "";
+  const safeMessage = scrubUrlsFromMessage(rawMessage);
+  const auditBase = {
+    via,
+    providerKey: data?.providerKey || method.toLowerCase(),
+    httpStatus: data?.httpStatus ?? status,
+    fetchedAt: data?.fetchedAt || new Date().toISOString(),
+    cached: Boolean(data?.cached),
+    cachedFailure: Boolean(data?.cachedFailure),
+    errorCode: structuredCode || null,
+    error: safeMessage || `HTTP ${status}`
+  };
+
+  // 401 auth / 503 ai_not_configured / 429 quota/caps -> NEVER auto-reject user's payment
+  if (
+    status === 401 ||
+    structuredCode === "missing_key" ||
+    structuredCode === "invalid_key" ||
+    structuredCode === "revoked_key" ||
+    structuredCode === "quota_exceeded" ||
+    structuredCode === "image_cap_reached" ||
+    structuredCode === "ocr_daily_cap_reached" ||
+    structuredCode === "rate_limited" ||
+    structuredCode === "detection_failed" ||
+    structuredCode === "ai_not_configured" ||
+    status === 429 ||
+    status === 503
+  ) {
+    return {
+      state: "pending_review",
+      reason: "Automated verification is temporarily unavailable — your deposit is saved for manual review.",
+      canonicalReference: normalizeReference(referenceId),
+      audit: auditBase
+    };
+  }
+
+  // 400 with structured error.code -> invalid request/image; do not retry
+  if (
+    status === 400 &&
+    ["invalid_json", "invalid_request", "not_an_image", "image_too_large", "invalid_request_id"].includes(
+      structuredCode
+    )
+  ) {
+    return {
+      state: "failed",
+      reason:
+        structuredCode === "not_an_image"
+          ? "Uploaded file is not a valid receipt image. Please upload a JPG, PNG, or WebP screenshot."
+          : structuredCode === "image_too_large"
+          ? "Screenshot exceeds the 5 MB verification limit. Please upload a smaller image."
+          : safeMessage || "Invalid receipt reference or link. Please check and try again.",
+      canonicalReference: normalizeReference(referenceId),
+      audit: auditBase
+    };
+  }
+
+  // 400 with NO error.code: per agents.md, there is NO 504 — timeouts come back as 400!
+  // Distinguish bad/unsupported URL vs timeout/busy bank.
+  if (status === 400 && !structuredCode) {
+    if (/invalid url|unsupported|malformed|not a valid url|unknown provider|receipt link is not correct/i.test(safeMessage)) {
+      return {
+        state: "failed",
+        reason: safeMessage || "Receipt link or reference is invalid. Double-check and try again.",
+        canonicalReference: normalizeReference(referenceId),
+        audit: auditBase
+      };
+    }
+    return {
+      state: "pending_review",
+      reason: "Bank verification timed out — your deposit has been saved for manual review.",
+      canonicalReference: normalizeReference(referenceId),
+      audit: auditBase
+    };
+  }
+
+  // 502 with NO error.code: bank was reached but returned an error or bad body
+  if (status === 502 && !structuredCode) {
+    const upstreamStatus = Number(data?.httpStatus || 0);
+    const definitiveBankFailure =
+      upstreamStatus === 404 ||
+      /the bank marks this transfer failed|not found|does not exist|no record|receipt link is not correct|not allowed to see this data|invalid.*token/i.test(
+        safeMessage
+      );
+    if (definitiveBankFailure) {
+      return {
+        state: "failed",
+        reason: safeMessage || "Receipt could not be found at the bank. Double-check your reference or link.",
+        canonicalReference: normalizeReference(referenceId),
+        audit: auditBase
+      };
+    }
+    return {
+      state: "pending_review",
+      reason: "The bank returned an unreadable or temporary error — your deposit is saved for manual review.",
+      canonicalReference: normalizeReference(referenceId),
+      audit: auditBase
+    };
+  }
+
+  // Any other 5xx -> pending_review
+  if (status >= 500) {
+    return {
+      state: "pending_review",
+      reason: "The bank server is temporarily unavailable — your deposit is saved for manual review.",
+      canonicalReference: normalizeReference(referenceId),
+      audit: auditBase
+    };
+  }
+
+  return {
+    state: "failed",
+    reason: safeMessage || "Receipt verification failed. Double-check your reference or link.",
+    canonicalReference: normalizeReference(referenceId),
+    audit: auditBase
+  };
+}
+
+/**
+ * Phase 1 Verification via links.et:
+ * - Uses POST /api/verify when a reference or receipt URL is provided.
+ * - Uses POST /api/verify-image when only a receipt screenshot is provided.
+ *
+ * Returns one of 3 states:
+ * - "phase1_passed":  Bank confirmed receipt + receiver & amount match (save as pending_review; DO NOT auto-credit)
+ * - "pending_review": Bank unreachable/timeout/cap/screenshot-only fallback (save as pending_review; NEVER auto-reject)
+ * - "failed":         Invalid receipt, wrong receiver, amount mismatch, or bank marked transfer failed
+ */
+export async function verifyDepositWithLinksEt({
+  method,
+  referenceId = "",
+  cbeAccountSuffix = "",
+  receiptImageDataUrl = "",
+  expectedAmount,
+  paymentAccounts = null
+}) {
+  const apiKey = (process.env.LINKS_ET_API_KEY || "").trim();
+  const expectedAccount = resolveExpectedAccount(method, paymentAccounts);
+  const cleanRef = String(referenceId || "").trim();
+
+  if (!apiKey) {
+    return {
+      state: "pending_review",
+      reason: "Automated verification is currently offline — your deposit is queued for manual review.",
+      canonicalReference: normalizeReference(cleanRef),
+      audit: null
+    };
+  }
+
+  // Path A: Reference or Receipt Link provided -> POST /api/verify
+  if (cleanRef) {
+    const payload = buildLinksEtPayload({
+      method,
+      referenceId: cleanRef,
+      cbeAccountSuffix,
+      amount: expectedAmount,
+      paymentAccounts
+    });
+
+    if (!payload) {
+      return {
+        state: "failed",
+        reason: "Enter a valid receipt reference or link.",
+        canonicalReference: "",
+        audit: null
+      };
+    }
+
+    // Never retry Siinqee links (Rule #2)
+    const isSiinqee = /siinqee/i.test(payload.url || "");
+    let call = await callLinksEt("/api/verify", {
+      method: "POST",
+      body: payload,
+      apiKey,
+      idempotencyKey: crypto.randomUUID()
+    });
+
+    // Respect short Retry-After on 429 rate_limited (NOT quota_exceeded — Rule #3)
+    const errCode =
+      call.data?.error && typeof call.data.error === "object" ? call.data.error.code : "";
+    if (
+      !isSiinqee &&
+      call.response?.status === 429 &&
+      errCode === "rate_limited" &&
+      call.retryAfterSec > 0 &&
+      call.retryAfterSec <= 4
+    ) {
+      await sleep(call.retryAfterSec * 1000);
+      call = await callLinksEt("/api/verify", {
+        method: "POST",
+        body: payload,
+        apiKey,
+        idempotencyKey: crypto.randomUUID()
+      });
+    }
+
+    if (call.networkError || !call.response) {
+      return {
+        state: "pending_review",
+        reason:
+          call.networkError === "timeout"
+            ? "Bank verification timed out — your deposit has been saved for manual review."
+            : "Bank verification service is temporarily unreachable — your deposit is saved for manual review.",
+        canonicalReference: normalizeReference(cleanRef),
+        audit: {
+          via: "verify",
+          providerKey: method.toLowerCase(),
+          httpStatus: null,
+          fetchedAt: new Date().toISOString(),
+          error: call.networkError || "network_error"
+        }
+      };
+    }
+
+    // Handle 202 Accepted queued response
+    if (call.response.status === 202 && call.data?.statusUrl) {
+      const polled = await pollQueuedVerification(call.data.statusUrl, apiKey, 3);
+      if (!polled || !polled.response || polled.response.status === 202) {
+        return {
+          state: "pending_review",
+          reason: "The bank is still processing this check — your deposit is saved for manual review.",
+          canonicalReference: normalizeReference(cleanRef),
+          audit: {
+            via: "verify",
+            providerKey: method.toLowerCase(),
+            httpStatus: 202,
+            fetchedAt: new Date().toISOString(),
+            requestId: call.data.requestId || null,
+            statusUrl: call.data.statusUrl || null,
+            processingStatus: "queued"
+          }
+        };
+      }
+      call = polled;
+    }
+
+    // Rule #8: Even on 502 or ok:false, check typo.verification for mistyped Telebirr numbers!
+    const effective = call.data?.ok ? call.data : call.data?.typo?.verification;
+    if (effective?.ok && effective?.receipt) {
+      return evaluateConfirmedReceipt({
+        method,
+        expectedAmount,
+        expectedAccount,
+        fallbackRef: cleanRef,
+        envelope: effective,
+        via: call.data?.ok ? "verify" : "verify-typo-corrected"
+      });
+    }
+
+    if (!call.response.ok || call.data?.ok === false) {
+      return classifyLinksEtError({
+        status: call.response.status,
+        data: call.data,
+        method,
+        referenceId: cleanRef,
+        via: "verify"
+      });
+    }
+
+    return {
+      state: "pending_review",
+      reason: "Bank response was incomplete — your deposit has been saved for manual review.",
+      canonicalReference: normalizeReference(cleanRef),
+      audit: {
+        via: "verify",
+        providerKey: method.toLowerCase(),
+        httpStatus: call.response.status,
+        fetchedAt: new Date().toISOString(),
+        error: "missing_receipt_in_response"
+      }
+    };
+  }
+
+  // Path B: Screenshot-only submission -> POST /api/verify-image
+  const rawBase64 = String(receiptImageDataUrl || "").replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, "").trim();
+  if (!rawBase64) {
+    return {
+      state: "pending_review",
+      reason: "Receipt screenshot attached — queued for manual verification.",
+      canonicalReference: "",
+      audit: null
+    };
+  }
+
+  if (Buffer.byteLength(rawBase64, "utf8") > MAX_VERIFY_IMAGE_BASE64_BYTES) {
+    return {
+      state: "pending_review",
+      reason: "Screenshot saved for manual review (exceeded automated OCR size cap).",
+      canonicalReference: "",
+      audit: { via: "verify-image", skipped: "base64_over_5mb", fetchedAt: new Date().toISOString() }
+    };
+  }
+
+  const expect = {
+    ...(expectedAccount?.accountNumberClean ? { receiverAccount: expectedAccount.accountNumberClean } : {}),
+    ...(expectedAccount?.accountName ? { receiverName: expectedAccount.accountName } : {}),
+    ...(Number.isFinite(Number(expectedAmount)) && Number(expectedAmount) > 0
+      ? { amount: Number(expectedAmount) }
+      : {})
+  };
+
+  const imgCall = await callLinksEt("/api/verify-image", {
+    method: "POST",
+    body: { imageBase64: rawBase64, expect },
+    apiKey
+  });
+
+  if (imgCall.networkError || !imgCall.response) {
+    return {
+      state: "pending_review",
+      reason: "Screenshot uploaded — automated check timed out, queued for manual review.",
+      canonicalReference: "",
+      audit: {
+        via: "verify-image",
+        fetchedAt: new Date().toISOString(),
+        error: imgCall.networkError || "network_error"
+      }
+    };
+  }
+
+  if (!imgCall.response.ok) {
+    // Only hard-reject on explicit not_an_image; otherwise keep screenshot for manual review
+    const errCode =
+      imgCall.data?.error && typeof imgCall.data.error === "object" ? imgCall.data.error.code : "";
+    if (errCode === "not_an_image") {
+      return {
+        state: "failed",
+        reason: "Uploaded file is not a valid receipt image. Please upload a JPG, PNG, or WebP screenshot.",
+        canonicalReference: "",
+        audit: { via: "verify-image", errorCode: errCode, fetchedAt: new Date().toISOString() }
+      };
+    }
+    return {
+      state: "pending_review",
+      reason: "Receipt screenshot uploaded — queued for manual verification.",
+      canonicalReference: "",
+      audit: {
+        via: "verify-image",
+        httpStatus: imgCall.response.status,
+        errorCode: errCode || null,
+        fetchedAt: new Date().toISOString()
+      }
+    };
+  }
+
+  // Per verify-image.md: NEVER trust `detected` alone — ONLY read `upstream.result.receipt`!
+  const upstream = imgCall.data?.upstream;
+  const upstreamResult = upstream?.result;
+  if (upstream?.attempted && upstreamResult?.ok && upstreamResult?.receipt) {
+    return evaluateConfirmedReceipt({
+      method,
+      expectedAmount,
+      expectedAccount,
+      fallbackRef: imgCall.data?.detected?.reference || "",
+      envelope: upstreamResult,
+      topReceiverCheck: imgCall.data?.receiverCheck || null,
+      topAmountCheck: imgCall.data?.amountCheck || null,
+      via: "verify-image"
+    });
+  }
+
+  // Screenshot couldn't be auto-resolved against the bank (e.g., CBE masked suffix: provider_needs_full_url)
+  // NEVER auto-reject a screenshot — keep it saved for manual review!
+  return {
+    state: "pending_review",
+    reason:
+      upstream?.reason === "provider_needs_full_url"
+        ? "Receipt screenshot saved — queued for manual review (paste the receipt link next time for instant Phase 1 check)."
+        : "Receipt screenshot uploaded — queued for manual verification.",
+    canonicalReference: "",
+    audit: {
+      via: "verify-image",
+      fetchedAt: new Date().toISOString(),
+      upstreamAttempted: Boolean(upstream?.attempted),
+      upstreamReason: upstream?.reason || null,
+      detectedProvider: imgCall.data?.detected?.provider || null,
+      detectedConfidence: imgCall.data?.detected?.confidence ?? null
+    }
   };
 }

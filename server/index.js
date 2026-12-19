@@ -4,7 +4,7 @@ import { fileURLToPath } from "url";
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
-import { put as putBlob } from "@vercel/blob";
+import { get as getBlob, put as putBlob } from "@vercel/blob";
 import { metric } from "@vercel/functions";
 import {
   getPaymentAccountsFromDb,
@@ -51,6 +51,7 @@ const isOpenOrderStatus = (status) =>
   status === "Pending Fulfillment" ||
   status === "Processing" ||
   status === "Manual Review";
+const isPendingDepositStatus = (status) => status === "pending" || status === "pending_review";
 const newestFirst = (a, b) => new Date(b.createdAt) - new Date(a.createdAt);
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -161,11 +162,19 @@ const getUserOrders = (db, telegramId) =>
 
 const sanitizeDepositForUser = (deposit) => {
   if (!deposit || typeof deposit !== "object") return deposit;
-  const { receiptProof, linksEtAudit, ...rest } = deposit;
+  const { receiptProof, linksEtAudit, submittedReference, ...rest } = deposit;
+  const safeRef =
+    linksEtAudit?.reference ||
+    rest.verifiedReference ||
+    (/^https?:\/\//i.test(String(rest.referenceId || ""))
+      ? `RECEIPT-${String(rest.id || "").slice(-6)}`
+      : rest.referenceId);
   return {
     ...rest,
+    referenceId: safeRef,
     hasReceiptProof: Boolean(receiptProof),
     receiptProofName: receiptProof?.fileName || null,
+    phase1Passed: Boolean(rest.phase1Passed || rest.verificationStatus === "phase1_passed"),
     verifiedReference: linksEtAudit?.reference || rest.verifiedReference || null
   };
 };
@@ -650,11 +659,11 @@ function findDuplicateDepositByReference(deposits, refs = []) {
 
   return (
     deposits.find((d) => {
-      // Allow retrying a previously rejected deposit only if it was never credited;
-      // block any duplicate against approved or pending deposits.
-      if (d.status !== "approved" && d.status !== "pending") return false;
+      // Block any duplicate against approved or pending/pending_review deposits.
+      if (d.status !== "approved" && !isPendingDepositStatus(d.status)) return false;
       const existingRefs = [
         d.referenceId,
+        d.submittedReference,
         d.verifiedReference,
         d.linksEtAudit?.reference
       ]
@@ -735,25 +744,30 @@ app.post(
       }
     }
 
-    // 3. Server-side payment verification via links.et (when a reference or receipt link is provided)
-    let verification = {
-      state: "pending",
-      reason: "Receipt screenshot uploaded — queued for manual verification.",
-      canonicalReference: "",
-      audit: null
-    };
+    // 3. Phase 1 — Server-side automated verification via links.et (NEVER auto-credits wallet)
+    const verification = await verifyDepositWithLinksEt({
+      method,
+      referenceId: cleanRef,
+      cbeAccountSuffix: cleanSuffix,
+      receiptImageDataUrl: hasScreenshot ? receiptImage.dataUrl : "",
+      expectedAmount: roundedAmount,
+      paymentAccounts: livePaymentAccounts
+    });
 
-    if (cleanRef) {
-      verification = await verifyDepositWithLinksEt({
-        method,
-        referenceId: cleanRef,
-        cbeAccountSuffix: cleanSuffix,
-        expectedAmount: roundedAmount,
-        paymentAccounts: livePaymentAccounts
+    // If Phase 1 definitively FAILS (invalid receipt, wrong receiver, amount mismatch), reject immediately
+    if (verification.state === "failed") {
+      metric("deposits.created", 1, { outcome: "phase1_failed", method });
+      metric("deposits.duration_ms", performance.now() - startedAt);
+      return res.status(422).json({
+        error: verification.reason,
+        verification: {
+          state: "failed",
+          message: verification.reason
+        }
       });
     }
 
-    // 4. Atomic database mutation with strict idempotency & server-side balance credit
+    // 4. Phase 2 Handoff — Save as pending_review (wallet balance UNCHANGED until Admin approves)
     const result = await mutateDb((db) => {
       let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
       if (!user && (bodyUser || auth.verified)) {
@@ -772,20 +786,17 @@ app.post(
           error:
             duplicate.status === "approved"
               ? "This payment receipt has already been credited to a wallet."
-              : "A deposit with this receipt reference is already pending review."
+              : "A deposit with this receipt reference is already under review."
         };
       }
 
       const nowIso = new Date().toISOString();
       const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
+      const phase1Passed = verification.state === "phase1_passed";
       const displayReference =
         verification.canonicalReference ||
-        cleanRef ||
-        `SCREENSHOT-${depositId.slice(-6)}`;
-
-      const isVerified = verification.state === "verified";
-      const isFailed = verification.state === "failed";
-      const finalStatus = isVerified ? "approved" : isFailed ? "rejected" : "pending";
+        (cleanRef && !/^https?:\/\//i.test(cleanRef) ? cleanRef : "") ||
+        `RECEIPT-${depositId.slice(-6)}`;
 
       const deposit = {
         id: depositId,
@@ -793,25 +804,22 @@ app.post(
         buyerName,
         buyerUsername: user.username || "",
         amount: roundedAmount,
-        settledAmount: isVerified ? verification.settledAmount || roundedAmount : null,
+        settledAmount: phase1Passed ? verification.settledAmount || roundedAmount : null,
         method,
         referenceId: displayReference,
         submittedReference: cleanRef || null,
         verifiedReference: verification.canonicalReference || null,
-        status: finalStatus,
+        status: "pending_review",
+        phase1Passed,
         verificationStatus: verification.state,
         verificationMessage: verification.reason,
         linksEtAudit: verification.audit || null,
         receiptProof: storedProof,
         createdAt: nowIso,
-        ...(isVerified ? { verifiedAt: nowIso, approvedAt: nowIso } : {}),
-        ...(isFailed ? { rejectedAt: nowIso, rejectionReason: verification.reason } : {})
+        ...(phase1Passed ? { phase1VerifiedAt: nowIso } : {})
       };
 
-      if (isVerified) {
-        user.walletBalance = Number(user.walletBalance || 0) + roundedAmount;
-      }
-
+      // DO NOT credit user.walletBalance here — Phase 2 requires manual Admin approval
       db.deposits.unshift(deposit);
       return {
         save: true,
@@ -826,7 +834,7 @@ app.post(
       return res.status(result.status).json({ error: result.error });
     }
 
-    metric("deposits.created", 1, { outcome: result.deposit.status, method });
+    metric("deposits.created", 1, { outcome: verification.state, method });
     metric("deposits.duration_ms", performance.now() - startedAt);
     return res.status(201).json({
       deposit: sanitizeDepositForUser(result.deposit),
@@ -898,7 +906,7 @@ function buyerMeta(db, record) {
 
 function buildSummary(db) {
   return {
-    pendingDeposits: db.deposits.filter((d) => d.status === "pending").length,
+    pendingDeposits: db.deposits.filter((d) => isPendingDepositStatus(d.status)).length,
     pendingApprovalOrders: db.orders.filter((o) => o.status === "pending_approval").length,
     pendingOrders: db.orders.filter((o) => isOpenOrderStatus(o.status)).length,
     processingOrders: db.orders.filter((o) => o.status === "Processing").length,
@@ -1387,8 +1395,45 @@ app.get(
   wrap(async (req, res) => {
     const db = await loadDb();
     let deposits = buildAdminDeposits(db);
-    if (req.query.status) deposits = deposits.filter((d) => d.status === req.query.status);
+    if (req.query.status) {
+      deposits =
+        req.query.status === "pending"
+          ? deposits.filter((d) => isPendingDepositStatus(d.status))
+          : deposits.filter((d) => d.status === req.query.status);
+    }
     res.json({ deposits });
+  })
+);
+
+app.get(
+  "/api/admin/deposits/:id/proof",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const db = await loadDb();
+    const deposit = db.deposits.find((d) => d.id === req.params.id);
+    if (!deposit || !deposit.receiptProof) {
+      return res.status(404).json({ error: "No receipt screenshot attached to this deposit." });
+    }
+    const proof = deposit.receiptProof;
+    if (proof.storage === "inline" && proof.dataUrl) {
+      const m = String(proof.dataUrl).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!m) return res.status(404).json({ error: "Stored receipt image is malformed." });
+      res.set("Content-Type", m[1]);
+      return res.send(Buffer.from(m[2], "base64"));
+    }
+    if (proof.storage === "vercel-blob" && (proof.pathname || proof.blobUrl)) {
+      const result = await getBlob(proof.pathname || proof.blobUrl, { access: "private" });
+      if (!result || !result.stream) {
+        return res.status(404).json({ error: "Receipt blob not found." });
+      }
+      res.set("Content-Type", proof.mimeType || "image/jpeg");
+      const chunks = [];
+      for await (const chunk of result.stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      return res.send(Buffer.concat(chunks));
+    }
+    return res.status(404).json({ error: "Receipt image unavailable." });
   })
 );
 
@@ -1401,7 +1446,7 @@ app.post(
       if (!deposit) {
         return { save: false, status: 404, error: "Deposit request not found." };
       }
-      if (deposit.status !== "pending") {
+      if (!isPendingDepositStatus(deposit.status)) {
         return { save: false, status: 400, error: `Deposit is already ${deposit.status}.` };
       }
 
@@ -1433,7 +1478,7 @@ app.post(
       if (!deposit) {
         return { save: false, status: 404, error: "Deposit request not found." };
       }
-      if (deposit.status !== "pending") {
+      if (!isPendingDepositStatus(deposit.status)) {
         return { save: false, status: 400, error: `Deposit is already ${deposit.status}.` };
       }
 
@@ -1846,7 +1891,7 @@ app.post(
       if (deposit.status === "approved") {
         return { save: false, status: 200, alreadyApproved: true, deposit };
       }
-      if (deposit.status !== "pending") {
+      if (!isPendingDepositStatus(deposit.status)) {
         return { save: false, status: 400, error: `Deposit is already ${deposit.status}.` };
       }
       if (paidAmount !== null && Number.isFinite(paidAmount) && Math.round(paidAmount) < deposit.amount) {

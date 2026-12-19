@@ -136,7 +136,9 @@ export default function App() {
         "running"
       ].includes(String(o.gemini.status || "").toLowerCase())
   );
-  const hasPendingDeposits = deposits.some((d) => d.status === "pending");
+  const hasPendingDeposits = deposits.some(
+    (d) => d.status === "pending" || d.status === "pending_review"
+  );
 
   // Dedicated 12-second batch status sync for active Gemini 3M reseller orders.
   useEffect(() => {
@@ -297,12 +299,12 @@ export default function App() {
       }
       setLastSyncedAt(new Date());
       const vState = res.verification?.state;
-      if (vState === "verified") {
-        showToast("Deposit verified & credited to your wallet.");
+      if (vState === "phase1_passed") {
+        showToast("Receipt verified (Phase 1 passed) — awaiting manual approval.");
       } else if (vState === "failed") {
-        showToast(res.verification?.message || "Deposit verification failed.");
+        showToast(res.verification?.message || "Verification failed.");
       } else {
-        showToast("Deposit submitted — queued for review.");
+        showToast("Deposit submitted — awaiting manual review.");
       }
       return res;
     } finally {
@@ -569,7 +571,9 @@ export default function App() {
       o.status === "Processing" ||
       o.status === "Manual Review"
   ).length;
-  const pendingDepositsCount = deposits.filter((d) => d.status === "pending").length;
+  const pendingDepositsCount = deposits.filter(
+    (d) => d.status === "pending" || d.status === "pending_review"
+  ).length;
 
   const openTopUpFlow = () => {
     goToTab("wallet");

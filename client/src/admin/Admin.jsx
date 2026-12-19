@@ -10,6 +10,7 @@ import BrandWordmark from "../components/BrandWordmark.jsx";
 import "./admin.css";
 
 const etb = (n) => `${Number(n || 0).toLocaleString("en-US")} ETB`;
+const isPendingDeposit = (status) => status === "pending" || status === "pending_review";
 const when = (iso) =>
   new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -423,7 +424,7 @@ export default function Admin() {
   const depositCounts = useMemo(
     () => ({
       all: deposits.length,
-      pending: deposits.filter((d) => d.status === "pending").length,
+      pending: deposits.filter((d) => isPendingDeposit(d.status)).length,
       approved: deposits.filter((d) => d.status === "approved").length,
       rejected: deposits.filter((d) => d.status === "rejected").length
     }),
@@ -442,11 +443,15 @@ export default function Admin() {
 
   const shownDeposits = useMemo(() => {
     const list =
-      depositFilter === "all" ? deposits : deposits.filter((d) => d.status === depositFilter);
+      depositFilter === "all"
+        ? deposits
+        : depositFilter === "pending"
+        ? deposits.filter((d) => isPendingDeposit(d.status))
+        : deposits.filter((d) => d.status === depositFilter);
     return [...list].sort((a, b) => {
       if (depositFilter === "all") {
-        const aHot = a.status === "pending" ? 0 : 1;
-        const bHot = b.status === "pending" ? 0 : 1;
+        const aHot = isPendingDeposit(a.status) ? 0 : 1;
+        const bHot = isPendingDeposit(b.status) ? 0 : 1;
         if (aHot !== bHot) return aHot - bHot;
       }
       return new Date(b.createdAt) - new Date(a.createdAt);
@@ -725,44 +730,98 @@ export default function Admin() {
                 </tr>
               </thead>
               <tbody>
-                {shownDeposits.map((d) => (
-                  <tr key={d.id} className={d.status === "pending" ? "adm-row-hot" : ""}>
-                    <td>{when(d.createdAt)}</td>
-                    <td>
-                      <BuyerCell
-                        name={d.buyerName}
-                        username={d.buyerUsername}
-                        telegramId={d.telegramId}
-                        fallback={d.userLabel}
-                      />
-                    </td>
-                    <td className="num strong">{etb(d.amount)}</td>
-                    <td>{d.method}</td>
-                    <td>
-                      <code>{d.referenceId}</code>
-                      {d.duplicateRef && <span className="adm-flag">Used more than once</span>}
-                    </td>
-                    <td>
-                      <span className={`tag ${TAG[d.status] || "wait"}`}>{d.status}</span>
-                    </td>
-                    <td className="adm-actions">
-                      {d.status === "pending" ? (
-                        <>
-                          <button type="button" className="btn-small solid" disabled={busyId === d.id} onClick={() => approve(d)}>
-                            Approve
+                {shownDeposits.map((d) => {
+                  const awaitingReview = isPendingDeposit(d.status);
+                  const statusLabel =
+                    d.status === "pending_review"
+                      ? d.phase1Passed
+                        ? "Phase 1 Passed"
+                        : "Pending Review"
+                      : d.status;
+                  return (
+                    <tr key={d.id} className={awaitingReview ? "adm-row-hot" : ""}>
+                      <td>{when(d.createdAt)}</td>
+                      <td>
+                        <BuyerCell
+                          name={d.buyerName}
+                          username={d.buyerUsername}
+                          telegramId={d.telegramId}
+                          fallback={d.userLabel}
+                        />
+                      </td>
+                      <td className="num strong">{etb(d.amount)}</td>
+                      <td>{d.method}</td>
+                      <td>
+                        <code>{d.referenceId}</code>
+                        {d.duplicateRef && <span className="adm-flag">Used more than once</span>}
+                        {d.linksEtAudit?.sender && (
+                          <span className="adm-sub" style={{ display: "block", marginTop: 2 }}>
+                            From: {d.linksEtAudit.sender}
+                          </span>
+                        )}
+                        {d.receiptProof && (
+                          <button
+                            type="button"
+                            className="adm-proof-link"
+                            onClick={async () => {
+                              try {
+                                if (d.receiptProof.dataUrl) {
+                                  const w = window.open("", "_blank");
+                                  if (w) {
+                                    w.document.write(
+                                      `<title>Receipt ${d.id}</title><body style="margin:0;background:#121216;display:grid;place-items:center;min-height:100vh"><img src="${d.receiptProof.dataUrl}" style="max-width:100%;max-height:100vh" /></body>`
+                                    );
+                                  }
+                                  return;
+                                }
+                                const res = await fetch(`/api/admin/deposits/${encodeURIComponent(d.id)}/proof`, {
+                                  headers: { Authorization: `Bearer ${getToken()}` }
+                                });
+                                if (!res.ok) throw new Error("Could not load receipt screenshot.");
+                                const blob = await res.blob();
+                                const url = URL.createObjectURL(blob);
+                                window.open(url, "_blank", "noopener,noreferrer");
+                              } catch (err) {
+                                flash(err.message || "Could not open receipt screenshot.", true);
+                              }
+                            }}
+                          >
+                            View screenshot
                           </button>
-                          <button type="button" className="btn-small" disabled={busyId === d.id} onClick={() => reject(d)}>
-                            Reject
-                          </button>
-                        </>
-                      ) : (
-                        <span className="adm-sub">
-                          {d.approvedAt ? when(d.approvedAt) : d.rejectedAt ? when(d.rejectedAt) : "Done"}
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          className={`tag ${
+                            d.status === "pending_review"
+                              ? d.phase1Passed
+                                ? "info"
+                                : "wait"
+                              : TAG[d.status] || "wait"
+                          }`}
+                        >
+                          {statusLabel}
                         </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="adm-actions">
+                        {awaitingReview ? (
+                          <>
+                            <button type="button" className="btn-small solid" disabled={busyId === d.id} onClick={() => approve(d)}>
+                              Approve
+                            </button>
+                            <button type="button" className="btn-small" disabled={busyId === d.id} onClick={() => reject(d)}>
+                              Reject
+                            </button>
+                          </>
+                        ) : (
+                          <span className="adm-sub">
+                            {d.approvedAt ? when(d.approvedAt) : d.rejectedAt ? when(d.rejectedAt) : "Done"}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

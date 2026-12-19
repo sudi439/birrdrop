@@ -5344,12 +5344,12 @@ ul {
 
 
 /* =====================================================================
-   Wallet Page — Flat Utilitarian Fintech UI (Scoped to .wlt-*)
+   Wallet Page — Theme-Matched Flat Utilitarian UI (Scoped to .wlt-*)
    ===================================================================== */
 .wlt-page {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   padding-top: 4px;
 }
 
@@ -5357,22 +5357,17 @@ ul {
   background: var(--card);
   border: 1px solid var(--line-strong);
   border-radius: 12px;
-  padding: 16px;
+  padding: 15px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
   box-shadow: none;
-}
-
-:root[data-theme="dark"] .wlt-card {
-  background: #141414;
-  border-color: #1f1f1f;
 }
 
 /* 1. Balance Card */
 .wlt-balance-card {
   gap: 4px;
-  padding: 18px 16px;
+  padding: 16px 15px;
 }
 
 .wlt-balance-label {
@@ -5396,11 +5391,7 @@ ul {
   margin-top: 4px;
   font-size: 12px;
   font-weight: 500;
-  color: #b45309;
-}
-
-:root[data-theme="dark"] .wlt-balance-pending {
-  color: #e5a93c;
+  color: var(--stock-low);
 }
 
 .wlt-card-head {
@@ -5428,7 +5419,7 @@ ul {
 .wlt-deposit-stack {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
 }
 
 /* 2. Payment Method Segmented Toggle */
@@ -5438,13 +5429,8 @@ ul {
   gap: 4px;
   padding: 4px;
   border-radius: 9px;
-  background: var(--sunken);
+  background: var(--paper);
   border: 1px solid var(--line-strong);
-}
-
-:root[data-theme="dark"] .wlt-segment {
-  background: #0d0d0d;
-  border-color: #1f1f1f;
 }
 
 .wlt-segment-btn {
@@ -5465,7 +5451,7 @@ ul {
 }
 
 .wlt-segment-btn.on {
-  background: #ff4d2e;
+  background: var(--accent);
   color: #ffffff;
   font-weight: 700;
   box-shadow: none;
@@ -5481,11 +5467,6 @@ ul {
   border-radius: 9px;
   background: var(--paper);
   border: 1px solid var(--line-strong);
-}
-
-:root[data-theme="dark"] .wlt-account-row {
-  background: #0d0d0d;
-  border-color: #1f1f1f;
 }
 
 .wlt-account-meta {
@@ -5534,25 +5515,21 @@ ul {
   transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 
-:root[data-theme="dark"] .wlt-copy-btn {
-  background: #141414;
-  border-color: #262626;
-}
-
-.wlt-copy-btn:hover {
+.wlt-copy-btn:hover:not(:disabled) {
+  background: var(--card-active);
   border-color: var(--muted);
 }
 
-:root[data-theme="dark"] .wlt-copy-btn:hover {
-  background: #1c1c1c;
-  border-color: #363636;
+.wlt-copy-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* 4. Form & Amount Input */
 .wlt-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
 }
 
 .wlt-field {
@@ -5602,27 +5579,17 @@ ul {
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
-:root[data-theme="dark"] .wlt-amt-pill {
-  background: #0d0d0d;
-  border-color: #1f1f1f;
-  color: #b4b8c0;
-}
-
 .wlt-amt-pill:hover {
+  background: var(--card-active);
   border-color: var(--muted);
   color: var(--ink);
 }
 
 .wlt-amt-pill.on {
-  background: var(--ink);
+  background: var(--card-active);
   border-color: var(--ink);
-  color: var(--paper);
-}
-
-:root[data-theme="dark"] .wlt-amt-pill.on {
-  background: #242424;
-  border-color: #404040;
-  color: #ffffff;
+  color: var(--ink);
+  font-weight: 700;
 }
 
 .wlt-input-wrap {
@@ -5646,19 +5613,13 @@ ul {
   transition: border-color 0.14s ease;
 }
 
-:root[data-theme="dark"] .wlt-input {
-  background: #0d0d0d;
-  border-color: #242424;
-  color: #ffffff;
-}
-
 .wlt-input::placeholder {
   color: var(--muted);
   opacity: 0.78;
 }
 
 .wlt-input:focus {
-  border-color: #ff4d2e;
+  border-color: var(--accent);
 }
 
 .wlt-input-amount {
@@ -5705,7 +5666,7 @@ ul {
 
 .wlt-dropzone {
   width: 100%;
-  padding: 18px 14px;
+  padding: 17px 14px;
   border-radius: 9px;
   background: var(--paper);
   border: 1px dashed var(--line-strong);
@@ -5721,15 +5682,10 @@ ul {
   transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
 }
 
-:root[data-theme="dark"] .wlt-dropzone {
-  background: #0d0d0d;
-  border-color: #2b2b2b;
-  color: #9ca3af;
-}
-
 .wlt-dropzone:hover,
 .wlt-dropzone.over {
-  border-color: #ff4d2e;
+  background: var(--card-active);
+  border-color: var(--accent);
   color: var(--ink);
 }
 
@@ -5755,11 +5711,6 @@ ul {
   border: 1px solid var(--line-strong);
 }
 
-:root[data-theme="dark"] .wlt-preview-box {
-  background: #0d0d0d;
-  border-color: #242424;
-}
-
 .wlt-preview-thumb {
   width: 58px;
   height: 58px;
@@ -5767,11 +5718,7 @@ ul {
   object-fit: cover;
   border: 1px solid var(--line-strong);
   flex-shrink: 0;
-  background: #141414;
-}
-
-:root[data-theme="dark"] .wlt-preview-thumb {
-  border-color: #262626;
+  background: var(--sunken);
 }
 
 .wlt-preview-meta {
@@ -5826,9 +5773,8 @@ ul {
   cursor: pointer;
 }
 
-:root[data-theme="dark"] .wlt-mini-btn {
-  background: #141414;
-  border-color: #262626;
+.wlt-mini-btn:hover {
+  background: var(--card-active);
 }
 
 .wlt-mini-btn.danger {
@@ -5855,30 +5801,42 @@ ul {
 
 .wlt-status-banner svg {
   flex-shrink: 0;
-  margin-top: 1px;
+  margin-top: 2px;
+}
+
+.wlt-status-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wlt-status-copy strong {
+  font-size: 12.5px;
+  font-weight: 700;
 }
 
 .wlt-status-banner.checking {
-  background: #eef3fa;
+  background: #eaf2fc;
   border-color: #c9ddf6;
   color: #1d4f91;
 }
 
 :root[data-theme="dark"] .wlt-status-banner.checking {
-  background: #141d2b;
-  border-color: #23334b;
+  background: #182334;
+  border-color: #253650;
   color: #7cb0f5;
 }
 
-.wlt-status-banner.verified {
+.wlt-status-banner.passed {
   background: #eaf7ef;
   border-color: #ccebd8;
   color: #157a3c;
 }
 
-:root[data-theme="dark"] .wlt-status-banner.verified {
-  background: #13241b;
-  border-color: #203b2c;
+:root[data-theme="dark"] .wlt-status-banner.passed {
+  background: #16291f;
+  border-color: #213d2e;
   color: #5cd68d;
 }
 
@@ -5889,8 +5847,8 @@ ul {
 }
 
 :root[data-theme="dark"] .wlt-status-banner.pending {
-  background: #241e13;
-  border-color: #3a2e1b;
+  background: #2b2316;
+  border-color: #3f321e;
   color: #e8b34a;
 }
 
@@ -5901,8 +5859,8 @@ ul {
 }
 
 :root[data-theme="dark"] .wlt-status-banner.failed {
-  background: #271617;
-  border-color: #422224;
+  background: #2c191a;
+  border-color: #442527;
   color: #f2746d;
 }
 
@@ -5911,9 +5869,9 @@ ul {
   width: 100%;
   height: 44px;
   padding: 0 16px;
-  border: 1px solid #ff4d2e;
+  border: 1px solid var(--accent);
   border-radius: 9px;
-  background: #ff4d2e;
+  background: var(--accent);
   color: #ffffff;
   font-size: 14px;
   font-weight: 700;
@@ -5927,8 +5885,8 @@ ul {
 }
 
 .wlt-submit-btn:hover:not(:disabled) {
-  background: #ff6044;
-  border-color: #ff6044;
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 .wlt-submit-btn:active:not(:disabled) {
@@ -5977,11 +5935,6 @@ ul {
   text-align: center;
 }
 
-:root[data-theme="dark"] .wlt-empty {
-  background: #141414;
-  border-color: #1f1f1f;
-}
-
 .wlt-empty strong {
   display: block;
   font-size: 14px;
@@ -6005,11 +5958,6 @@ ul {
   overflow: hidden;
 }
 
-:root[data-theme="dark"] .wlt-deposit-list {
-  background: #141414;
-  border-color: #1f1f1f;
-}
-
 .wlt-deposit-row {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto auto;
@@ -6021,10 +5969,6 @@ ul {
 
 .wlt-deposit-row + .wlt-deposit-row {
   border-top: 1px solid var(--line);
-}
-
-:root[data-theme="dark"] .wlt-deposit-row + .wlt-deposit-row {
-  border-top-color: #1f1f1f;
 }
 
 .wlt-dep-amt {
@@ -6076,9 +6020,9 @@ ul {
 }
 
 :root[data-theme="dark"] .wlt-dep-pill.credited {
-  background: #13241b;
+  background: #16291f;
   color: #5cd68d;
-  border-color: #203b2c;
+  border-color: #213d2e;
 }
 
 .wlt-dep-pill.pending {
@@ -6088,9 +6032,9 @@ ul {
 }
 
 :root[data-theme="dark"] .wlt-dep-pill.pending {
-  background: #241e13;
+  background: #2b2316;
   color: #e8b34a;
-  border-color: #3a2e1b;
+  border-color: #3f321e;
 }
 
 .wlt-dep-pill.rejected {
@@ -6100,9 +6044,9 @@ ul {
 }
 
 :root[data-theme="dark"] .wlt-dep-pill.rejected {
-  background: #271617;
+  background: #2c191a;
   color: #f2746d;
-  border-color: #422224;
+  border-color: #442527;
 }
 
 @media (max-width: 370px) {

@@ -1965,15 +1965,15 @@
 
 
 /* =====================================================================
-   Admin Payment Accounts Settings Card (Flat Dark UI)
+   Admin Payment Accounts Settings Card (Theme-Matched Flat UI)
    ===================================================================== */
 .adm-pay-card {
   margin-bottom: 16px;
   padding: 16px;
   border-radius: 10px;
-  background: #141414;
-  border: 1px solid #242424;
-  color: #f4f4f5;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
   box-shadow: none;
 }
 
@@ -1990,19 +1990,19 @@
   margin: 0;
   font-size: 15.5px;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--ink);
   letter-spacing: -0.01em;
 }
 
 .adm-pay-head p {
   margin: 3px 0 0;
   font-size: 12.5px;
-  color: #a1a1aa;
+  color: var(--muted);
 }
 
 .adm-pay-updated {
   font-size: 11.5px;
-  color: #8b8b94;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2027,8 +2027,8 @@
 .adm-pay-group {
   padding: 12px;
   border-radius: 8px;
-  background: #0d0d0d;
-  border: 1px solid #1f1f1f;
+  background: var(--paper);
+  border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -2039,7 +2039,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #d4d4d8;
+  color: var(--text-body);
 }
 
 .adm-pay-field {
@@ -2051,7 +2051,7 @@
 .adm-pay-field span {
   font-size: 12px;
   font-weight: 500;
-  color: #a1a1aa;
+  color: var(--muted);
 }
 
 .adm-pay-field input {
@@ -2059,9 +2059,9 @@
   height: 38px;
   padding: 0 11px;
   border-radius: 7px;
-  background: #141414;
-  border: 1px solid #262626;
-  color: #ffffff;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
   font-size: 13.5px;
   outline: none;
   box-shadow: none;
@@ -2073,7 +2073,7 @@
 }
 
 .adm-pay-field input:focus {
-  border-color: #ff4d2e;
+  border-color: var(--accent);
 }
 
 .adm-pay-foot {
@@ -2087,8 +2087,8 @@
   height: 38px;
   padding: 0 16px;
   border-radius: 8px;
-  background: #ff4d2e;
-  border: 1px solid #ff4d2e;
+  background: var(--accent);
+  border: 1px solid var(--accent);
   color: #ffffff;
   font-size: 13px;
   font-weight: 700;
@@ -2098,8 +2098,8 @@
 }
 
 .adm-pay-save-btn:hover:not(:disabled) {
-  background: #ff6044;
-  border-color: #ff6044;
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 .adm-pay-save-btn:disabled {
@@ -2113,9 +2113,27 @@
 }
 
 .adm-pay-feedback.ok {
-  color: #5cd68d;
+  color: var(--green);
 }
 
 .adm-pay-feedback.err {
-  color: #f2746d;
+  color: var(--accent);
+}
+
+.adm-proof-link {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.adm-proof-link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }

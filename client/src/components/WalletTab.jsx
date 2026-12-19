@@ -3,7 +3,8 @@ import { formatEtb } from "../utils/telegram.js";
 
 const DEPOSIT_STATUS_META = {
   approved: { label: "Credited", cls: "credited" },
-  pending: { label: "Pending", cls: "pending" },
+  pending: { label: "Under Review", cls: "pending" },
+  pending_review: { label: "Under Review", cls: "pending" },
   rejected: { label: "Rejected", cls: "rejected" }
 };
 
@@ -29,7 +30,9 @@ function fmtShortDate(iso) {
 }
 
 export default function WalletTab({ walletBalance, deposits = [], submitting, onSubmitDeposit }) {
-  const pendingCount = deposits.filter((d) => d.status === "pending").length;
+  const pendingCount = deposits.filter(
+    (d) => d.status === "pending" || d.status === "pending_review"
+  ).length;
 
   return (
     <div className="wlt-page" data-testid="wallet-page">
@@ -41,7 +44,7 @@ export default function WalletTab({ walletBalance, deposits = [], submitting, on
         </strong>
         {pendingCount > 0 && (
           <span className="wlt-balance-pending">
-            {pendingCount} deposit{pendingCount === 1 ? "" : "s"} pending review
+            {pendingCount} deposit{pendingCount === 1 ? "" : "s"} under review
           </span>
         )}
       </section>
@@ -50,7 +53,7 @@ export default function WalletTab({ walletBalance, deposits = [], submitting, on
       <section className="wlt-card" id="wallet-topup-section" aria-label="Add funds">
         <div className="wlt-card-head">
           <h2>Top up wallet</h2>
-          <span>Instant verification</span>
+          <span>2-step verification</span>
         </div>
         <DepositForm submitting={submitting} onSubmitDeposit={onSubmitDeposit} />
       </section>
