@@ -13,8 +13,8 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  Package,
   RefreshCw,
-  Search,
   ShieldCheck,
   Sparkles,
   Star,
@@ -75,6 +75,28 @@ function fullTimestamp(iso) {
   } catch {
     return String(iso);
   }
+}
+
+function shortOrderDate(iso) {
+  if (!iso) return "—";
+  try {
+    return new Date(iso).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "numeric"
+    });
+  } catch {
+    return String(iso);
+  }
+}
+
+function shortOrderId(id) {
+  const s = String(id || "").trim();
+  if (!s) return "—";
+  const m = s.match(/^([A-Z]+)-\d{6,}(\d{4})-([A-Za-z0-9]+)$/i);
+  if (m) return `${m[1]}-…${m[2]}-${m[3]}`;
+  if (s.length > 16) return `${s.slice(0, 4)}…${s.slice(-7)}`;
+  return s;
 }
 
 function formatEta(g) {
@@ -260,7 +282,6 @@ export default function OrderHistory({
   onViewProduct = null,
   onRefresh,
   refreshing = false,
-  lastSyncedAt = null,
   onCancelGeminiOrder = null,
   cancellingOrderId = null,
   onRefreshSupplierOrder = null,
@@ -270,7 +291,6 @@ export default function OrderHistory({
   const [revealedIds, setRevealedIds] = useState(() => new Set());
   const [copiedKey, setCopiedKey] = useState(null);
   const [filter, setFilter] = useState("all");
-  const [query, setQuery] = useState("");
 
   const productById = useMemo(() => {
     const map = new Map();
@@ -311,20 +331,13 @@ export default function OrderHistory({
   );
 
   const visibleOrders = useMemo(() => {
-    const q = query.trim().toLowerCase();
     return orders.filter((o) => {
       if (filter === "active" && !isOpenStatus(o.status)) return false;
       if (filter === "delivered" && o.status !== "Delivered") return false;
       if (filter === "refunded" && o.status !== "Refunded") return false;
-      if (!q) return true;
-      return (
-        String(o.id || "").toLowerCase().includes(q) ||
-        String(o.productName || "").toLowerCase().includes(q) ||
-        String(o.packageLabel || "").toLowerCase().includes(q) ||
-        String(o.targetAccount || "").toLowerCase().includes(q)
-      );
+      return true;
     });
-  }, [orders, filter, query]);
+  }, [orders, filter]);
 
   const activeOrder = useMemo(
     () => (selectedOrderId ? orders.find((o) => o.id === selectedOrderId) || null : null),
@@ -756,131 +769,115 @@ export default function OrderHistory({
   // =========================================================================
   // Clean Order List View (Tap any order to open YeneShop Order Details)
   // =========================================================================
+  const filterPills = [
+    { key: "all", label: "All", count: counts.all },
+    { key: "active", label: "Processing", count: counts.active },
+    { key: "delivered", label: "Delivered", count: counts.delivered },
+    { key: "refunded", label: "Refunded", count: counts.refunded }
+  ];
+  const activeFilterLabel =
+    filterPills.find((p) => p.key === filter)?.label.toLowerCase() || "";
+
   return (
     <div className="orders-wrap">
-      <div className="track-bar">
-        <div className="track-bar-info">
-          <span className={`track-pulse ${counts.active > 0 ? "live" : ""}`} aria-hidden="true" />
-          <div>
-            <strong>
-              {counts.active > 0
-                ? `${counts.active} order${counts.active === 1 ? "" : "s"} in progress · Live updates`
-                : "All orders up to date"}
-            </strong>
-            <small>
-              {lastSyncedAt
-                ? `Updated ${shortTime(lastSyncedAt.toISOString())}`
-                : "Syncing live status…"}
-            </small>
-          </div>
-        </div>
-        {onRefresh && (
+      <div className="order-filters" role="tablist" aria-label="Filter orders">
+        {filterPills.map((pill) => (
           <button
+            key={pill.key}
             type="button"
-            className="btn-small track-refresh"
-            disabled={refreshing}
-            onClick={onRefresh}
+            role="tab"
+            aria-selected={filter === pill.key}
+            className={`order-filter-pill ${filter === pill.key ? "on" : ""}`}
+            onClick={() => setFilter(pill.key)}
+            data-testid={`orders-filter-${pill.key}`}
           >
-            <RefreshCw size={13} className={refreshing ? "spin" : ""} />
-            <span>{refreshing ? "Checking" : "Refresh"}</span>
+            {pill.label}
           </button>
-        )}
+        ))}
       </div>
 
-      {orders.length > 0 && (
-        <>
-          <div className="order-filters" role="tablist" aria-label="Filter orders">
-            {[
-              ["all", "All", counts.all],
-              ["active", "In progress", counts.active],
-              ["delivered", "Delivered", counts.delivered],
-              ...(counts.refunded > 0 ? [["refunded", "Refunded", counts.refunded]] : [])
-            ].map(([key, label, count]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={filter === key}
-                className={`chip ${filter === key ? "on" : ""}`}
-                onClick={() => setFilter(key)}
-              >
-                {label} ({count})
-              </button>
-            ))}
-          </div>
-
-          <div className="order-search">
-            <Search size={15} className="order-search-icon" aria-hidden="true" />
-            <input
-              type="search"
-              className="input order-search-input"
-              placeholder="Track by Order ID (ORD-...) or product..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
-        </>
-      )}
-
       {!orders.length ? (
-        <div className="empty">
+        <div className="od-empty-state" data-testid="orders-empty-state">
+          <span className="od-empty-icon" aria-hidden="true">
+            <Package size={22} strokeWidth={1.8} />
+          </span>
           <strong>No orders yet</strong>
-          Pick a top-up, gift card or subscription from the Store tab.
+          <p>Your top-ups, game passes, and digital items will appear here.</p>
         </div>
       ) : visibleOrders.length === 0 ? (
-        <div className="empty tight">
-          <strong>No matching orders</strong>
-          Try clearing your search or switching the status filter.
+        <div className="od-empty-state" data-testid="orders-empty-filtered">
+          <span className="od-empty-icon" aria-hidden="true">
+            <Package size={22} strokeWidth={1.8} />
+          </span>
+          <strong>No {activeFilterLabel} orders</strong>
+          <p>Try switching to another status filter to view your purchases.</p>
+          <button
+            type="button"
+            className="od-empty-reset"
+            onClick={() => setFilter("all")}
+          >
+            View all orders
+          </button>
         </div>
       ) : (
         <ul className="od-list" aria-label="Order history">
           {visibleOrders.map((order) => {
             const meta = STATUS_META[order.status] || { label: order.status, tone: "wait" };
             const matchedProduct = productById.get(order.productId) || null;
-            const hasDigitalItem = Boolean(getOrderDigitalCode(order)) && order.status === "Delivered";
-            const isSdk = isOrderSdkRedeem(order);
+            const hasDigitalItem =
+              Boolean(getOrderDigitalCode(order)) && order.status === "Delivered";
+            const statusKey =
+              order.status === "Delivered"
+                ? "delivered"
+                : order.status === "Refunded"
+                ? "refunded"
+                : "processing";
+            const actionLabel = hasDigitalItem ? "View item" : "View details";
 
             return (
               <li key={order.id}>
-                <button
-                  type="button"
+                <article
                   className={`od-list-card ${isOpenStatus(order.status) ? "live" : ""}`}
                   onClick={() => setSelectedOrderId(order.id)}
                   data-testid={`order-list-item-${order.id}`}
                 >
                   <div className="od-list-top">
-                    <span className="od-list-id">{order.id}</span>
-                    <span className={`tag ${meta.tone}`}>{meta.label}</span>
+                    <span className={`od-card-status ${statusKey}`}>
+                      <span className="od-status-dot" aria-hidden="true" />
+                      {meta.label}
+                    </span>
+                    <span className="od-list-date">{shortOrderDate(order.createdAt)}</span>
                   </div>
 
                   <div className="od-list-main">
                     <OrderThumb order={order} matchedProduct={matchedProduct} />
                     <div className="od-list-info">
                       <h3>{order.productName}</h3>
-                      <p>{order.packageLabel}</p>
-                      <div className="od-list-meta">
-                        <strong>{formatEtb(order.priceEtb)}</strong>
-                        <span>· {fullTimestamp(order.createdAt)}</span>
-                      </div>
+                      <p>
+                        {order.packageLabel}
+                        <span className="od-list-qty"> · Qty {order.quantity || 1}</span>
+                      </p>
                     </div>
-                    <ChevronRight size={18} className="od-list-chev" aria-hidden="true" />
+                    <strong className="od-list-price">{formatEtb(order.priceEtb)}</strong>
                   </div>
 
                   <div className="od-list-foot">
-                    <span className="od-list-hint">
-                      {hasDigitalItem
-                        ? isSdk
-                          ? "SDK Code ready · Open to redeem"
-                          : "Digital code ready · Tap to reveal"
-                        : order.status === "pending_approval"
-                        ? "Awaiting admin approval"
-                        : order.status === "Refunded"
-                        ? "Refunded to wallet"
-                        : "Tap for live tracking & order details"}
+                    <span className="od-list-id" title={order.id}>
+                      {shortOrderId(order.id)}
                     </span>
-                    <span className="od-list-cta">Details</span>
+                    <button
+                      type="button"
+                      className="od-view-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedOrderId(order.id);
+                      }}
+                    >
+                      <span>{actionLabel}</span>
+                      <ChevronRight size={13} strokeWidth={2.6} aria-hidden="true" />
+                    </button>
                   </div>
-                </button>
+                </article>
               </li>
             );
           })}

@@ -705,9 +705,8 @@ export default function App() {
             />
           ) : (
             <>
-              <div className="page-head">
-                <h1>Your orders</h1>
-                <p>Track live delivery progress for top-ups, subscriptions, and instant codes.</p>
+              <div className="page-head orders-page-head">
+                <h1>Orders</h1>
               </div>
 
               <OrderHistory
