@@ -698,54 +698,10 @@ ul {
 }
 
 .cat.active {
-  background: var(--cat-active-bg);
-  color: var(--cat-active-fg);
-  border-color: var(--cat-active-border);
+  background: #ff4d2e;
+  color: #ffffff;
+  border-color: #ff4d2e;
   font-weight: 700;
-}
-
-.quick-filters {
-  margin-top: 2px;
-}
-
-.qf-row {
-  display: flex;
-  gap: 6px;
-  margin: 0 -16px;
-  padding: 2px 16px 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.qf-row::-webkit-scrollbar {
-  display: none;
-}
-
-.qf-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-  padding: 5px 11px;
-  background: transparent;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
-}
-
-.qf-pill:hover:not(.active) {
-  border-color: var(--line-strong);
-  color: var(--ink);
-}
-
-.qf-pill.active {
-  background: rgba(255, 77, 46, 0.12);
-  color: var(--accent);
-  border-color: var(--accent);
 }
 
 .search-banner {

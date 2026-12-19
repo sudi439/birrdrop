@@ -1,4 +1,4 @@
-import { CheckCircle2, Flame, Sparkles, Tag, X, Zap } from "lucide-react";
+import { CheckCircle2, Flame, LayoutGrid, Sparkles, Tag, Zap } from "lucide-react";
 
 function iconForFilter(filter) {
   if (!filter) return Tag;
@@ -17,14 +17,27 @@ function iconForFilter(filter) {
 export default function QuickFilterPills({
   filters = [],
   activeFilterId = null,
+  isAllActive = true,
+  onSelectAll,
   onSelectFilter
 }) {
   const visible = (filters || []).filter((f) => f && f.visible !== false);
-  if (visible.length === 0) return null;
 
   return (
-    <section className="quick-filters" aria-label="Quick filters">
-      <div className="qf-row" role="group" aria-label="Quick filters">
+    <section className="filters" aria-label="Storefront filters">
+      <div className="cats" role="tablist" aria-label="Storefront filters">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={isAllActive}
+          className={`cat ${isAllActive ? "active" : ""}`}
+          onClick={() => onSelectAll?.()}
+          data-testid="store-tab-all"
+        >
+          <LayoutGrid size={14} strokeWidth={2} aria-hidden="true" />
+          <span>All</span>
+        </button>
+
         {visible.map((filter) => {
           const Icon = iconForFilter(filter);
           const active = activeFilterId === filter.id;
@@ -32,14 +45,14 @@ export default function QuickFilterPills({
             <button
               key={filter.id}
               type="button"
-              aria-pressed={active}
-              className={`qf-pill ${active ? "active" : ""}`}
+              role="tab"
+              aria-selected={active}
+              className={`cat ${active ? "active" : ""}`}
               onClick={() => onSelectFilter?.(filter)}
               data-testid={`store-filter-${filter.slug}`}
             >
-              <Icon size={12} strokeWidth={2} aria-hidden="true" />
+              <Icon size={14} strokeWidth={2} aria-hidden="true" />
               <span>{filter.label}</span>
-              {active && <X size={11} strokeWidth={2.4} aria-hidden="true" />}
             </button>
           );
         })}

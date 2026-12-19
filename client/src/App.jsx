@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Header from "./components/Header.jsx";
 import Hero from "./components/Hero.jsx";
-import CategoryTabs from "./components/CategoryTabs.jsx";
 import QuickFilterPills from "./components/QuickFilterPills.jsx";
 import PackageShelf from "./components/PackageShelf.jsx";
 import ProductDetailPage from "./components/ProductDetailPage.jsx";
@@ -688,18 +687,29 @@ export default function App() {
               {!searchQuery.trim() && <Hero onPick={handleHeroPick} />}
 
               <div ref={catalogRef} className="catalog-anchor">
-                <CategoryTabs
-                  categories={storeCategories}
-                  activeCategory={activeCategory}
-                  onSelectCategory={handleSelectCategory}
-                  hasActiveFilter={Boolean(activeFilter)}
-                />
                 <QuickFilterPills
                   filters={storefrontFilters}
                   activeFilterId={activeFilterId}
+                  isAllActive={activeCategory === "All" && !activeFilterId}
+                  onSelectAll={() => handleSelectCategory("All")}
                   onSelectFilter={handleSelectFilter}
                 />
               </div>
+
+              {!isSearching && !activeFilter && activeCategory !== "All" && (
+                <div className="search-banner">
+                  <span>
+                    Category: <strong>{activeCategory}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-small"
+                    onClick={() => handleSelectCategory("All")}
+                  >
+                    All categories
+                  </button>
+                </div>
+              )}
 
               {isSearching && (
                 <div className="search-banner">
