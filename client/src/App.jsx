@@ -533,12 +533,9 @@ export default function App() {
     );
   }, [allProducts, searchQuery]);
 
-  const isHomeShelfFilter = (f) =>
-    Boolean(
-      f &&
-        (f.type === "max_price" ||
-          (f.type === "flag" && String(f.config?.flag || "").toLowerCase() === "popular"))
-    );
+  // Category pills sit in the top bar beside "All"; collection/rule pills (Popular, Under 600 ETB,
+  // UID Top-Ups, New Items, etc.) render down on the homepage as horizontal shelves.
+  const isHomeShelfFilter = (f) => Boolean(f && f.type !== "category");
 
   const topBarFilters = useMemo(
     () => storefrontFilters.filter((f) => f && f.visible !== false && !isHomeShelfFilter(f)),
