@@ -136,11 +136,44 @@ const GEMINI_PRO_PRODUCT = {
   ]
 };
 
+export function getDefaultPaymentAccounts() {
+  return {
+    telebirr: {
+      accountName: (process.env.BIRRDROP_TELEBIRR_NAME || "BirrDrop Digital ET").trim(),
+      phoneNumber: (process.env.BIRRDROP_TELEBIRR_ACCOUNT || "0911 24 88 90").trim()
+    },
+    cbe: {
+      accountName: (process.env.BIRRDROP_CBE_NAME || "BirrDrop Digital Trading").trim(),
+      accountNumber: (process.env.BIRRDROP_CBE_ACCOUNT || "1000482910457").trim()
+    },
+    updatedAt: null
+  };
+}
+
+export function getPaymentAccountsFromDb(db) {
+  const defaults = getDefaultPaymentAccounts();
+  const saved = db?.settings?.paymentAccounts || {};
+  return {
+    telebirr: {
+      accountName: String(saved.telebirr?.accountName || "").trim() || defaults.telebirr.accountName,
+      phoneNumber: String(saved.telebirr?.phoneNumber || "").trim() || defaults.telebirr.phoneNumber
+    },
+    cbe: {
+      accountName: String(saved.cbe?.accountName || "").trim() || defaults.cbe.accountName,
+      accountNumber: String(saved.cbe?.accountNumber || "").trim() || defaults.cbe.accountNumber
+    },
+    updatedAt: saved.updatedAt || null
+  };
+}
+
 const SEED_DATA = {
   users: [],
   orders: [],
   deposits: [],
   reseller_cdks: [],
+  settings: {
+    paymentAccounts: getDefaultPaymentAccounts()
+  },
   geminiConfig: {
     simulationMode: false,
     simulatedUses: 10,
@@ -311,6 +344,13 @@ function normalizeDb(db) {
   }
   if (!Array.isArray(db.reseller_cdks)) {
     db.reseller_cdks = [];
+    migrated = true;
+  }
+  if (!db.settings || typeof db.settings !== "object" || Array.isArray(db.settings)) {
+    db.settings = { paymentAccounts: getDefaultPaymentAccounts() };
+    migrated = true;
+  } else if (!db.settings.paymentAccounts || typeof db.settings.paymentAccounts !== "object") {
+    db.settings.paymentAccounts = getDefaultPaymentAccounts();
     migrated = true;
   }
   if (!db.geminiConfig || typeof db.geminiConfig !== "object") {

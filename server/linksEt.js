@@ -42,16 +42,54 @@ function digitsOnly(val) {
 }
 
 /**
+ * Resolve the active receiving Telebirr or CBE account from DB paymentAccounts settings
+ * (falling back to env/default values only if omitted).
+ */
+export function resolveExpectedAccount(method, paymentAccounts = null) {
+  const fallback = BIRRDROP_PAYMENT_ACCOUNTS[method];
+  if (!paymentAccounts || typeof paymentAccounts !== "object") {
+    return fallback;
+  }
+  if (method === "Telebirr" && paymentAccounts.telebirr) {
+    const accountName = String(paymentAccounts.telebirr.accountName || fallback.accountName).trim();
+    const accountNumber = String(paymentAccounts.telebirr.phoneNumber || fallback.accountNumber).trim();
+    return {
+      label: "Telebirr",
+      accountName,
+      accountNumber,
+      accountNumberClean: digitsOnly(accountNumber)
+    };
+  }
+  if (method === "CBE" && paymentAccounts.cbe) {
+    const accountName = String(paymentAccounts.cbe.accountName || fallback.accountName).trim();
+    const accountNumber = String(paymentAccounts.cbe.accountNumber || fallback.accountNumber).trim();
+    return {
+      label: "Commercial Bank of Ethiopia",
+      accountName,
+      accountNumber,
+      accountNumberClean: digitsOnly(accountNumber)
+    };
+  }
+  return fallback;
+}
+
+/**
  * Build the links.et request payload for Telebirr or CBE.
  * Supports:
  *  - Telebirr: receipt URL or bare transaction reference
  *  - CBE: full apps.cbe.com.et URL, links.et short link, v2-... receipt ID,
  *         or FT reference + 8-digit account suffix
  */
-export function buildLinksEtPayload({ method, referenceId, cbeAccountSuffix = "", amount }) {
+export function buildLinksEtPayload({
+  method,
+  referenceId,
+  cbeAccountSuffix = "",
+  amount,
+  paymentAccounts = null
+}) {
   const raw = String(referenceId || "").trim();
   const suffixDigits = digitsOnly(cbeAccountSuffix).slice(-8);
-  const account = BIRRDROP_PAYMENT_ACCOUNTS[method];
+  const account = resolveExpectedAccount(method, paymentAccounts);
 
   const expect = {
     receiverAccount: account?.accountNumberClean || "",
@@ -273,10 +311,11 @@ export async function verifyDepositWithLinksEt({
   method,
   referenceId,
   cbeAccountSuffix = "",
-  expectedAmount
+  expectedAmount,
+  paymentAccounts = null
 }) {
   const apiKey = (process.env.LINKS_ET_API_KEY || "").trim();
-  const expectedAccount = BIRRDROP_PAYMENT_ACCOUNTS[method];
+  const expectedAccount = resolveExpectedAccount(method, paymentAccounts);
 
   if (!apiKey) {
     return {
@@ -291,7 +330,8 @@ export async function verifyDepositWithLinksEt({
     method,
     referenceId,
     cbeAccountSuffix,
-    amount: expectedAmount
+    amount: expectedAmount,
+    paymentAccounts
   });
 
   if (!payload) {

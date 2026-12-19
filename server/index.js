@@ -7,6 +7,7 @@ import dotenv from "dotenv";
 import { put as putBlob } from "@vercel/blob";
 import { metric } from "@vercel/functions";
 import {
+  getPaymentAccountsFromDb,
   getStorageStatus,
   loadDb,
   migrateLegacyBlobToCurrentStore,
@@ -716,9 +717,11 @@ app.post(
       }
     }
 
-    // 2. Fast pre-check for duplicate submitted reference before calling external bank API
+    // 2. Load live DB snapshot for payment accounts + duplicate reference pre-check
+    const snapshot = await loadDb();
+    const livePaymentAccounts = getPaymentAccountsFromDb(snapshot);
+
     if (cleanRef) {
-      const snapshot = await loadDb();
       const existing = findDuplicateDepositByReference(snapshot.deposits || [], [cleanRef]);
       if (existing) {
         metric("deposits.created", 1, { outcome: "duplicate", method });
@@ -745,7 +748,8 @@ app.post(
         method,
         referenceId: cleanRef,
         cbeAccountSuffix: cleanSuffix,
-        expectedAmount: roundedAmount
+        expectedAmount: roundedAmount,
+        paymentAccounts: livePaymentAccounts
       });
     }
 
@@ -832,6 +836,14 @@ app.post(
         message: verification.reason
       }
     });
+  })
+);
+
+app.get(
+  "/api/settings/payment-accounts",
+  wrap(async (_req, res) => {
+    const db = await loadDb();
+    res.json({ paymentAccounts: getPaymentAccountsFromDb(db) });
   })
 );
 
@@ -934,6 +946,7 @@ function buildAdminSnapshot(db) {
   return {
     summary: buildSummary(db),
     storageStatus: getStorageStatus(),
+    paymentAccounts: getPaymentAccountsFromDb(db),
     deposits: buildAdminDeposits(db),
     orders: buildAdminOrders(db),
     products: db.products,
@@ -941,6 +954,59 @@ function buildAdminSnapshot(db) {
     users: buildAdminUsers(db)
   };
 }
+
+app.get(
+  "/api/admin/settings/payment-accounts",
+  requireAdmin,
+  wrap(async (_req, res) => {
+    const db = await loadDb();
+    res.json({ paymentAccounts: getPaymentAccountsFromDb(db) });
+  })
+);
+
+app.put(
+  "/api/admin/settings/payment-accounts",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const { telebirr, cbe } = req.body || {};
+    const tbName = String(telebirr?.accountName || "").trim();
+    const tbPhone = String(telebirr?.phoneNumber || "").trim();
+    const cbeName = String(cbe?.accountName || "").trim();
+    const cbeAcc = String(cbe?.accountNumber || "").trim();
+
+    if (!tbName || !tbPhone) {
+      return res.status(400).json({ error: "Telebirr account holder name and phone number are required." });
+    }
+    if (tbPhone.replace(/\D+/g, "").length < 9) {
+      return res.status(400).json({ error: "Enter a valid Telebirr phone number (e.g. 09XXXXXXXX)." });
+    }
+    if (!cbeName || !cbeAcc) {
+      return res.status(400).json({ error: "CBE account holder name and account number are required." });
+    }
+    if (cbeAcc.replace(/\D+/g, "").length < 8) {
+      return res.status(400).json({ error: "Enter a valid CBE account number (e.g. 1000XXXXXXXXX)." });
+    }
+
+    const result = await mutateDb((db) => {
+      if (!db.settings || typeof db.settings !== "object") db.settings = {};
+      db.settings.paymentAccounts = {
+        telebirr: {
+          accountName: tbName,
+          phoneNumber: tbPhone
+        },
+        cbe: {
+          accountName: cbeName,
+          accountNumber: cbeAcc
+        },
+        updatedAt: new Date().toISOString()
+      };
+      return { save: true, paymentAccounts: getPaymentAccountsFromDb(db) };
+    });
+
+    metric("admin.payment_accounts_updated", 1);
+    return res.json({ ok: true, paymentAccounts: result.paymentAccounts });
+  })
+);
 
 app.get(
   "/api/admin/snapshot",

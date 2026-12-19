@@ -116,6 +116,13 @@ export default function Admin() {
   const [orders, setOrders] = useState([]);
   const [products, setProducts] = useState([]);
   const [users, setUsers] = useState([]);
+  const [paymentAccounts, setPaymentAccounts] = useState({
+    telebirr: { accountName: "", phoneNumber: "" },
+    cbe: { accountName: "", accountNumber: "" },
+    updatedAt: null
+  });
+  const [savingAccounts, setSavingAccounts] = useState(false);
+  const [accountsFeedback, setAccountsFeedback] = useState(null);
   const [storageStatus, setStorageStatus] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -158,6 +165,19 @@ export default function Admin() {
       if (seq !== loadSeqRef.current) return;
       setSummary(snap.summary);
       setStorageStatus(snap.storageStatus || null);
+      if (snap.paymentAccounts) {
+        setPaymentAccounts({
+          telebirr: {
+            accountName: snap.paymentAccounts.telebirr?.accountName || "",
+            phoneNumber: snap.paymentAccounts.telebirr?.phoneNumber || ""
+          },
+          cbe: {
+            accountName: snap.paymentAccounts.cbe?.accountName || "",
+            accountNumber: snap.paymentAccounts.cbe?.accountNumber || ""
+          },
+          updatedAt: snap.paymentAccounts.updatedAt || null
+        });
+      }
       setDeposits(snap.deposits || []);
       setOrders(snap.orders || []);
       setProducts(snap.products || []);
@@ -243,6 +263,33 @@ export default function Admin() {
         ? "Approved & dispatched to CheapTools!"
         : "Order approved."
     );
+  };
+
+  const handleSavePaymentAccounts = async (e) => {
+    e.preventDefault();
+    setSavingAccounts(true);
+    setAccountsFeedback(null);
+    try {
+      const res = await adminApi.savePaymentAccounts({
+        telebirr: paymentAccounts.telebirr,
+        cbe: paymentAccounts.cbe
+      });
+      if (res.paymentAccounts) {
+        setPaymentAccounts(res.paymentAccounts);
+      }
+      setAccountsFeedback({
+        ok: true,
+        text: "Payment accounts saved. Wallet UI and links.et verification updated."
+      });
+    } catch (err) {
+      if (err.status === 401) {
+        signOut();
+        return;
+      }
+      setAccountsFeedback({ ok: false, text: err.message || "Could not save payment accounts." });
+    } finally {
+      setSavingAccounts(false);
+    }
   };
 
   const rejectAndRefund = (o) => {
@@ -548,7 +595,118 @@ export default function Admin() {
       </div>
 
       {tab === "deposits" && (
-        <div className="adm-table-wrap">
+        <>
+          <section className="adm-pay-card" aria-label="Payment Accounts Settings" data-testid="admin-payment-accounts">
+            <div className="adm-pay-head">
+              <div>
+                <h2>Payment Accounts</h2>
+                <p>Receiving accounts shown on the Wallet page and enforced during links.et verification.</p>
+              </div>
+              {paymentAccounts.updatedAt && (
+                <span className="adm-pay-updated">Updated {when(paymentAccounts.updatedAt)}</span>
+              )}
+            </div>
+
+            <form className="adm-pay-form" onSubmit={handleSavePaymentAccounts}>
+              <div className="adm-pay-grid">
+                <div className="adm-pay-group">
+                  <span className="adm-pay-group-title">Telebirr</span>
+                  <label className="adm-pay-field">
+                    <span>Account Holder Name</span>
+                    <input
+                      type="text"
+                      value={paymentAccounts.telebirr.accountName}
+                      onChange={(e) => {
+                        setAccountsFeedback(null);
+                        setPaymentAccounts((prev) => ({
+                          ...prev,
+                          telebirr: { ...prev.telebirr, accountName: e.target.value }
+                        }));
+                      }}
+                      placeholder="e.g. BirrDrop Digital ET"
+                      data-testid="admin-telebirr-name"
+                    />
+                  </label>
+                  <label className="adm-pay-field">
+                    <span>Phone Number</span>
+                    <input
+                      type="text"
+                      className="mono"
+                      value={paymentAccounts.telebirr.phoneNumber}
+                      onChange={(e) => {
+                        setAccountsFeedback(null);
+                        setPaymentAccounts((prev) => ({
+                          ...prev,
+                          telebirr: { ...prev.telebirr, phoneNumber: e.target.value }
+                        }));
+                      }}
+                      placeholder="09XXXXXXXX"
+                      data-testid="admin-telebirr-phone"
+                    />
+                  </label>
+                </div>
+
+                <div className="adm-pay-group">
+                  <span className="adm-pay-group-title">CBE (Commercial Bank of Ethiopia)</span>
+                  <label className="adm-pay-field">
+                    <span>Account Holder Name</span>
+                    <input
+                      type="text"
+                      value={paymentAccounts.cbe.accountName}
+                      onChange={(e) => {
+                        setAccountsFeedback(null);
+                        setPaymentAccounts((prev) => ({
+                          ...prev,
+                          cbe: { ...prev.cbe, accountName: e.target.value }
+                        }));
+                      }}
+                      placeholder="e.g. BirrDrop Digital Trading"
+                      data-testid="admin-cbe-name"
+                    />
+                  </label>
+                  <label className="adm-pay-field">
+                    <span>Account Number</span>
+                    <input
+                      type="text"
+                      className="mono"
+                      value={paymentAccounts.cbe.accountNumber}
+                      onChange={(e) => {
+                        setAccountsFeedback(null);
+                        setPaymentAccounts((prev) => ({
+                          ...prev,
+                          cbe: { ...prev.cbe, accountNumber: e.target.value }
+                        }));
+                      }}
+                      placeholder="1000XXXXXXXXX"
+                      data-testid="admin-cbe-account"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="adm-pay-foot">
+                <button
+                  type="submit"
+                  className="adm-pay-save-btn"
+                  disabled={savingAccounts}
+                  data-testid="admin-save-payment-accounts"
+                >
+                  {savingAccounts ? "Saving…" : "Save Payment Accounts"}
+                </button>
+                {accountsFeedback && (
+                  <span
+                    className={`adm-pay-feedback ${accountsFeedback.ok ? "ok" : "err"}`}
+                    role={accountsFeedback.ok ? "status" : "alert"}
+                    data-testid="admin-payment-accounts-feedback"
+                  >
+                    {accountsFeedback.text}
+                  </span>
+                )}
+              </div>
+            </form>
+          </section>
+
+          <div className="adm-table-wrap">
           {shownDeposits.length === 0 ? (
             <p className="adm-empty">
               {depositFilter === "all" ? "No deposits yet." : `No ${depositFilter} deposits right now.`}
@@ -608,7 +766,8 @@ export default function Admin() {
               </tbody>
             </table>
           )}
-        </div>
+          </div>
+        </>
       )}
 
       {tab === "orders" && (

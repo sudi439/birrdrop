@@ -71,6 +71,8 @@ const del = (path) => call(path, { method: "DELETE" });
 export const adminApi = {
   snapshot: () => call("/snapshot"),
   summary: () => call("/summary"),
+  getPaymentAccounts: () => call("/settings/payment-accounts"),
+  savePaymentAccounts: (payload) => put("/settings/payment-accounts", payload),
   deposits: () => call("/deposits"),
   orders: () => call("/orders"),
   users: () => call("/users"),
