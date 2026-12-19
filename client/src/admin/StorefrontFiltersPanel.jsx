@@ -1,12 +1,14 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
   Check,
   Eye,
   EyeOff,
+  ListChecks,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -14,12 +16,16 @@ import {
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
 import Art from "../components/Art.jsx";
-import { getProductStartingPrice, matchStorefrontFilterProducts } from "../utils/brand.js";
+import {
+  buildFilterShelfItems,
+  getProductStartingPrice,
+  matchStorefrontFilterProducts
+} from "../utils/brand.js";
 
 const RULE_TYPES = [
   { value: "max_price", label: "Price Cap (ETB)", hint: "Matches products starting at or under an ETB cap" },
   { value: "flag", label: "Tag / Flag", hint: "Matches popular, in-stock, auto-delivery, or new items" },
-  { value: "manual", label: "Manual Pick", hint: "Curate specific products into a custom collection" },
+  { value: "manual", label: "Manual Pick", hint: "Curate specific products into a custom shelf or pill" },
   { value: "category", label: "Category", hint: "Links directly to a storefront category" }
 ];
 
@@ -40,6 +46,13 @@ function slugify(value) {
 function formatPrice(product) {
   const startPrice = getProductStartingPrice(product);
   return Number.isFinite(startPrice) ? `${startPrice.toLocaleString("en-US")} ETB` : "—";
+}
+
+function getEffectivePlacement(filter) {
+  if (filter?.placement === "top_bar" || filter?.placement === "home_shelf") {
+    return filter.placement;
+  }
+  return filter?.type === "category" ? "top_bar" : "home_shelf";
 }
 
 function describeRule(filter, categories) {
@@ -64,12 +77,25 @@ function describeRule(filter, categories) {
   return filter.type;
 }
 
-function FilterEditorModal({ initial, categories, products, busy, onClose, onSave }) {
+function FilterEditorModal({
+  initial,
+  focusItems = false,
+  categories,
+  products,
+  busy,
+  onClose,
+  onSave
+}) {
   const isNew = !initial;
+  const pickerRef = useRef(null);
   const [label, setLabel] = useState(initial?.label || "");
   const [slug, setSlug] = useState(initial?.slug || "");
   const [slugTouched, setSlugTouched] = useState(!isNew);
-  const [type, setType] = useState(initial?.type || "max_price");
+  const [type, setType] = useState(initial?.type || "manual");
+  const [placement, setPlacement] = useState(() =>
+    initial ? getEffectivePlacement(initial) : "home_shelf"
+  );
+  const [placementTouched, setPlacementTouched] = useState(!isNew);
   const [visible, setVisible] = useState(initial ? initial.visible !== false : true);
 
   // Rule configs
@@ -86,7 +112,7 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
     return categories[0]?.slug || "";
   });
 
-  // Included & excluded product IDs (works for both manual and rule-based pills)
+  // Included & excluded product IDs (works for both manual and rule-based shelves/pills)
   const [manualIds, setManualIds] = useState(() => {
     if (initial?.type === "manual" && Array.isArray(initial.config?.productIds)) {
       return initial.config.productIds;
@@ -100,87 +126,34 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
     Array.isArray(initial?.config?.excludeProductIds) ? initial.config.excludeProductIds : []
   );
 
-  // For rule-based pills: toggle between adding Pinned/Included items vs Excluded items
-  const [pickerMode, setPickerMode] = useState("include"); // "include" | "exclude"
+  // For rule-based shelves: "showing" shows EVERY live item (Pinned + Auto) with 1-click Remove;
+  // "excluded" shows hidden items with 1-click Restore.
+  const [pickerTab, setPickerTab] = useState("showing"); // "showing" | "excluded"
   const [itemSearch, setItemSearch] = useState("");
   const [err, setErr] = useState("");
 
+  useEffect(() => {
+    if (focusItems && pickerRef.current) {
+      window.setTimeout(() => {
+        pickerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 40);
+    }
+  }, [focusItems]);
+
   const isManual = type === "manual";
+  const visibleProds = useMemo(
+    () => (products || []).filter((p) => p.visible !== false),
+    [products]
+  );
   const productById = useMemo(
     () => new Map((products || []).map((p) => [p.id, p])),
     [products]
   );
 
-  // Active products for search picker (visible products first, still searchable across catalog)
-  const searchableProducts = useMemo(() => {
-    const q = itemSearch.trim().toLowerCase();
-    const list = (products || []).filter((p) => p.visible !== false);
-    if (!q) return list.slice(0, 50);
-    return list
-      .filter(
-        (p) =>
-          String(p.name || "").toLowerCase().includes(q) ||
-          String(p.category || "").toLowerCase().includes(q) ||
-          String(p.id || "").toLowerCase().includes(q)
-      )
-      .slice(0, 60);
-  }, [products, itemSearch]);
-
-  // Active list being viewed/edited in the picker
-  const activeIds = isManual ? manualIds : pickerMode === "exclude" ? excludeIds : includeIds;
-  const activeProducts = useMemo(
-    () => activeIds.map((id) => productById.get(id)).filter(Boolean),
-    [activeIds, productById]
-  );
-
-  const addItem = (id) => {
-    if (isManual) {
-      setManualIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
-      return;
-    }
-    if (pickerMode === "exclude") {
-      setIncludeIds((prev) => prev.filter((x) => x !== id));
-      setExcludeIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
-    } else {
-      setExcludeIds((prev) => prev.filter((x) => x !== id));
-      setIncludeIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
-    }
-  };
-
-  const removeItem = (id) => {
-    if (isManual) {
-      setManualIds((prev) => prev.filter((x) => x !== id));
-      return;
-    }
-    if (pickerMode === "exclude") {
-      setExcludeIds((prev) => prev.filter((x) => x !== id));
-    } else {
-      setIncludeIds((prev) => prev.filter((x) => x !== id));
-    }
-  };
-
-  const moveManualItem = (idx, dir) => {
-    const target = idx + dir;
-    if (target < 0 || target >= manualIds.length) return;
-    setManualIds((prev) => {
-      const next = [...prev];
-      const [moved] = next.splice(idx, 1);
-      next.splice(target, 0, moved);
-      return next;
-    });
-  };
-
-  const clearActiveItems = () => {
-    if (isManual) setManualIds([]);
-    else if (pickerMode === "exclude") setExcludeIds([]);
-    else setIncludeIds([]);
-  };
-
-  // Live preview of total matched storefront products
-  const liveMatchCount = useMemo(() => {
-    const visibleProds = (products || []).filter((p) => p.visible !== false);
-    const previewFilter = {
+  const previewFilter = useMemo(
+    () => ({
       type,
+      placement,
       config:
         type === "manual"
           ? { productIds: manualIds }
@@ -194,9 +167,112 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
               includeProductIds: includeIds,
               excludeProductIds: excludeIds
             }
-    };
-    return matchStorefrontFilterProducts(visibleProds, previewFilter, categories).length;
-  }, [products, type, manualIds, maxPrice, flag, categorySlug, includeIds, excludeIds, categories]);
+    }),
+    [type, placement, manualIds, maxPrice, flag, categorySlug, includeIds, excludeIds, categories]
+  );
+
+  // Live items currently showing on this shelf/pill (deduplicated by product)
+  const liveShowingProducts = useMemo(() => {
+    if (isManual) {
+      return manualIds.map((id) => productById.get(id)).filter(Boolean);
+    }
+    // Use buildFilterShelfItems(compact=false) for Popular so order matches exact homepage shelf order
+    if (type === "flag" && flag === "popular") {
+      const shelf = buildFilterShelfItems(visibleProds, previewFilter, categories, { compact: false });
+      const seen = new Set();
+      const out = [];
+      for (const entry of shelf) {
+        if (!entry?.product || seen.has(entry.product.id)) continue;
+        seen.add(entry.product.id);
+        out.push(entry.product);
+      }
+      return out;
+    }
+    return matchStorefrontFilterProducts(visibleProds, previewFilter, categories);
+  }, [isManual, manualIds, productById, type, flag, visibleProds, previewFilter, categories]);
+
+  const excludedProducts = useMemo(
+    () => excludeIds.map((id) => productById.get(id)).filter(Boolean),
+    [excludeIds, productById]
+  );
+
+  const showingIdSet = useMemo(
+    () => new Set(liveShowingProducts.map((p) => p.id)),
+    [liveShowingProducts]
+  );
+
+  const searchableProducts = useMemo(() => {
+    const q = itemSearch.trim().toLowerCase();
+    if (!q) return visibleProds.slice(0, 50);
+    return visibleProds
+      .filter(
+        (p) =>
+          String(p.name || "").toLowerCase().includes(q) ||
+          String(p.category || "").toLowerCase().includes(q) ||
+          String(p.id || "").toLowerCase().includes(q)
+      )
+      .slice(0, 60);
+  }, [visibleProds, itemSearch]);
+
+  const handleTypeChange = (nextType) => {
+    setType(nextType);
+    if (!placementTouched) {
+      setPlacement(nextType === "category" ? "top_bar" : "home_shelf");
+    }
+  };
+
+  const addItem = (id) => {
+    if (isManual) {
+      setManualIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      return;
+    }
+    // Pin to top of shelf & remove from excluded if it was hidden
+    setExcludeIds((prev) => prev.filter((x) => x !== id));
+    setIncludeIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  };
+
+  const removeShowingItem = (id) => {
+    if (isManual) {
+      setManualIds((prev) => prev.filter((x) => x !== id));
+      return;
+    }
+    // If pinned, unpin it; if it would still auto-match, also exclude it so clicking Remove truly removes it
+    const wasPinned = includeIds.includes(id);
+    if (wasPinned) {
+      setIncludeIds((prev) => prev.filter((x) => x !== id));
+    }
+    // Check if the base auto-rule still matches this product — if so, add to excludeIds so it disappears cleanly
+    const prod = productById.get(id);
+    if (prod) {
+      const autoOnlyFilter = {
+        ...previewFilter,
+        config: { ...previewFilter.config, includeProductIds: [], excludeProductIds: [] }
+      };
+      const stillMatchesAuto = matchStorefrontFilterProducts([prod], autoOnlyFilter, categories).length > 0;
+      if (stillMatchesAuto || !wasPinned) {
+        setExcludeIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      }
+    }
+  };
+
+  const restoreExcludedItem = (id) => {
+    setExcludeIds((prev) => prev.filter((x) => x !== id));
+  };
+
+  const moveItem = (id, dir) => {
+    const list = isManual ? manualIds : includeIds;
+    const setter = isManual ? setManualIds : setIncludeIds;
+    const idx = list.indexOf(id);
+    if (idx === -1) return;
+    const target = idx + dir;
+    if (target < 0 || target >= list.length) return;
+    setter((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
 
   const handleLabelChange = (v) => {
     setLabel(v);
@@ -208,7 +284,7 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
     setErr("");
     const trimmedLabel = label.trim();
     if (!trimmedLabel) {
-      setErr("Enter a pill label (e.g. Under 500 ETB or Weekend Deals).");
+      setErr("Enter a title (e.g. Under 500 ETB, Popular, or UID Top-Ups).");
       return;
     }
 
@@ -251,11 +327,12 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
         label: trimmedLabel,
         slug: slug.trim() || slugify(trimmedLabel),
         type,
+        placement,
         config,
         visible
       });
     } catch (error) {
-      setErr(error?.message || "Could not save filter pill.");
+      setErr(error?.message || "Could not save changes.");
     }
   };
 
@@ -264,14 +341,14 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
       className="modal-bg"
       role="dialog"
       aria-modal="true"
-      aria-label={isNew ? "Add storefront filter pill" : `Edit ${initial.label}`}
+      aria-label={isNew ? "Add storefront filter or shelf" : `Edit ${initial.label}`}
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
       <div className="modal adm-modal adm-filter-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-top">
-          <h3>{isNew ? "New Filter Pill" : `Edit "${initial.label}"`}</h3>
+          <h3>{isNew ? "New Pill / Shelf" : `Edit "${initial.label}"`}</h3>
           <button
             type="button"
             className="btn-small"
@@ -286,12 +363,12 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
         <form className="adm-filter-form" onSubmit={submit}>
           <div className="adm-filter-grid">
             <label className="adm-pay-field">
-              <span>Pill Label</span>
+              <span>Title / Label</span>
               <input
                 type="text"
                 value={label}
                 onChange={(e) => handleLabelChange(e.target.value)}
-                placeholder="e.g. Under 500 ETB"
+                placeholder="e.g. Popular, Under 500 ETB, UID Top-Ups"
                 maxLength={60}
                 required
                 data-testid="filter-modal-label"
@@ -315,6 +392,40 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
           </div>
 
           <div className="adm-pay-field">
+            <span>Where to Show on Storefront</span>
+            <div className="adm-placement-row" role="radiogroup" aria-label="Storefront location">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={placement === "home_shelf"}
+                className={`adm-rule-type-btn ${placement === "home_shelf" ? "on" : ""}`}
+                onClick={() => {
+                  setPlacementTouched(true);
+                  setPlacement("home_shelf");
+                }}
+                data-testid="filter-place-home_shelf"
+              >
+                <strong>Homepage Shelf (Down)</strong>
+                <small>Horizontal product row on the All homepage</small>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={placement === "top_bar"}
+                className={`adm-rule-type-btn ${placement === "top_bar" ? "on" : ""}`}
+                onClick={() => {
+                  setPlacementTouched(true);
+                  setPlacement("top_bar");
+                }}
+                data-testid="filter-place-top_bar"
+              >
+                <strong>Top Pill Bar</strong>
+                <small>Tappable tab beside &ldquo;All&rdquo; under the hero banner</small>
+              </button>
+            </div>
+          </div>
+
+          <div className="adm-pay-field">
             <span>Rule Type</span>
             <div className="adm-rule-types" role="radiogroup" aria-label="Filter rule type">
               {RULE_TYPES.map((rt) => (
@@ -324,7 +435,7 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
                   role="radio"
                   aria-checked={type === rt.value}
                   className={`adm-rule-type-btn ${type === rt.value ? "on" : ""}`}
-                  onClick={() => setType(rt.value)}
+                  onClick={() => handleTypeChange(rt.value)}
                   data-testid={`filter-type-${rt.value}`}
                 >
                   <strong>{rt.label}</strong>
@@ -387,39 +498,40 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
             </label>
           )}
 
-          {/* Included Items / Product Picker (works for BOTH manual & rule-based pills) */}
-          <div className="adm-picker-box" data-testid="filter-items-picker">
+          {/* Live Items Editor — inspect, add, remove, and reorder items in ANY shelf or pill */}
+          <div className="adm-picker-box" ref={pickerRef} data-testid="filter-items-picker">
             <div className="adm-picker-head">
               <div className="adm-picker-title-row">
-                <span className="adm-picker-title">Included Items</span>
+                <span className="adm-picker-title">
+                  {placement === "home_shelf" ? "Shelf Items" : "Included Items"}
+                </span>
                 <span className="adm-picker-count mono" data-testid="filter-items-count">
-                  {isManual
-                    ? `${manualIds.length} ${manualIds.length === 1 ? "item" : "items"}`
-                    : `${liveMatchCount} total on store`}
+                  {liveShowingProducts.length}{" "}
+                  {liveShowingProducts.length === 1 ? "item" : "items"}
                 </span>
               </div>
 
               {!isManual ? (
-                <div className="adm-picker-tabs" role="tablist" aria-label="Item override mode">
+                <div className="adm-picker-tabs" role="tablist" aria-label="Items view">
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={pickerMode === "include"}
-                    className={`adm-picker-tab ${pickerMode === "include" ? "on" : ""}`}
-                    onClick={() => setPickerMode("include")}
-                    data-testid="filter-mode-include"
+                    aria-selected={pickerTab === "showing"}
+                    className={`adm-picker-tab ${pickerTab === "showing" ? "on" : ""}`}
+                    onClick={() => setPickerTab("showing")}
+                    data-testid="filter-tab-showing"
                   >
-                    Pinned / Included ({includeIds.length})
+                    Showing ({liveShowingProducts.length})
                   </button>
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={pickerMode === "exclude"}
-                    className={`adm-picker-tab ${pickerMode === "exclude" ? "on" : ""}`}
-                    onClick={() => setPickerMode("exclude")}
-                    data-testid="filter-mode-exclude"
+                    aria-selected={pickerTab === "excluded"}
+                    className={`adm-picker-tab ${pickerTab === "excluded" ? "on" : ""}`}
+                    onClick={() => setPickerTab("excluded")}
+                    data-testid="filter-tab-excluded"
                   >
-                    Excluded ({excludeIds.length})
+                    Hidden ({excludedProducts.length})
                   </button>
                 </div>
               ) : (
@@ -427,7 +539,7 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
                   <button
                     type="button"
                     className="btn-small"
-                    onClick={clearActiveItems}
+                    onClick={() => setManualIds([])}
                   >
                     Clear all
                   </button>
@@ -437,85 +549,120 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
 
             {!isManual && (
               <p className="adm-picker-hint">
-                {pickerMode === "include"
-                  ? "Pin extra products to always appear first in this filter pill, even outside the automatic rule."
-                  : "Hide specific products from this filter pill even if they match the automatic rule."}
+                {pickerTab === "showing"
+                  ? "Every product currently showing in this section. Click Remove to hide any item, or search below to pin extra items to the top."
+                  : "Products you removed from this section. Click Restore to show them again."}
               </p>
             )}
 
-            {/* Selected Items List */}
-            {activeProducts.length > 0 ? (
-              <div className="adm-picked-list" data-testid="filter-selected-list">
-                {activeProducts.map((p, idx) => (
-                  <div
-                    key={p.id}
-                    className={`adm-picked-row ${!isManual && pickerMode === "exclude" ? "excl" : ""}`}
-                    data-testid={`filter-selected-${p.id}`}
-                  >
-                    <Art product={p} className="adm-thumb-xs" />
-                    <div className="adm-picked-meta">
-                      <strong>{p.name}</strong>
-                      <small>{p.category}</small>
-                    </div>
-                    <span className="adm-picked-price mono">{formatPrice(p)}</span>
-                    <div className="adm-picked-actions">
-                      {isManual && (
-                        <>
-                          <button
-                            type="button"
-                            className="adm-icon-sq"
-                            disabled={idx === 0}
-                            onClick={() => moveManualItem(idx, -1)}
-                            title="Move up"
-                            aria-label={`Move ${p.name} up`}
-                          >
-                            <ArrowUp size={11} />
-                          </button>
-                          <button
-                            type="button"
-                            className="adm-icon-sq"
-                            disabled={idx === activeProducts.length - 1}
-                            onClick={() => moveManualItem(idx, 1)}
-                            title="Move down"
-                            aria-label={`Move ${p.name} down`}
-                          >
-                            <ArrowDown size={11} />
-                          </button>
-                        </>
-                      )}
+            {/* Showing / Selected Items OR Hidden Items */}
+            {!isManual && pickerTab === "excluded" ? (
+              excludedProducts.length > 0 ? (
+                <div className="adm-picked-list" data-testid="filter-excluded-list">
+                  {excludedProducts.map((p) => (
+                    <div key={p.id} className="adm-picked-row excl">
+                      <Art product={p} className="adm-thumb-xs" />
+                      <div className="adm-picked-meta">
+                        <strong>{p.name}</strong>
+                        <small>{p.category}</small>
+                      </div>
+                      <span className="adm-picked-price mono">{formatPrice(p)}</span>
                       <button
                         type="button"
-                        className="adm-picked-remove"
-                        onClick={() => removeItem(p.id)}
-                        title="Remove"
-                        aria-label={`Remove ${p.name}`}
-                        data-testid={`filter-remove-${p.id}`}
+                        className="adm-add-item-btn"
+                        onClick={() => restoreExcludedItem(p.id)}
+                        data-testid={`filter-restore-${p.id}`}
                       >
-                        <X size={12} />
-                        <span>Remove</span>
+                        <RotateCcw size={11} aria-hidden="true" />
+                        <span>Restore</span>
                       </button>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
+              ) : (
+                <p className="adm-picked-empty">No hidden items in this section.</p>
+              )
+            ) : liveShowingProducts.length > 0 ? (
+              <div className="adm-picked-list" data-testid="filter-selected-list">
+                {liveShowingProducts.map((p) => {
+                  const isPinned = !isManual && includeIds.includes(p.id);
+                  const reorderList = isManual ? manualIds : isPinned ? includeIds : null;
+                  const reorderIdx = reorderList ? reorderList.indexOf(p.id) : -1;
+
+                  return (
+                    <div
+                      key={p.id}
+                      className="adm-picked-row"
+                      data-testid={`filter-selected-${p.id}`}
+                    >
+                      <Art product={p} className="adm-thumb-xs" />
+                      <div className="adm-picked-meta">
+                        <strong>
+                          {p.name}
+                          {!isManual && (
+                            <span className={`adm-item-src ${isPinned ? "pin" : "auto"}`}>
+                              {isPinned ? "Pinned" : "Auto"}
+                            </span>
+                          )}
+                        </strong>
+                        <small>{p.category}</small>
+                      </div>
+                      <span className="adm-picked-price mono">{formatPrice(p)}</span>
+                      <div className="adm-picked-actions">
+                        {reorderList && reorderIdx !== -1 && (
+                          <>
+                            <button
+                              type="button"
+                              className="adm-icon-sq"
+                              disabled={reorderIdx === 0}
+                              onClick={() => moveItem(p.id, -1)}
+                              title="Move up"
+                              aria-label={`Move ${p.name} up`}
+                            >
+                              <ArrowUp size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="adm-icon-sq"
+                              disabled={reorderIdx === reorderList.length - 1}
+                              onClick={() => moveItem(p.id, 1)}
+                              title="Move down"
+                              aria-label={`Move ${p.name} down`}
+                            >
+                              <ArrowDown size={11} />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          className="adm-picked-remove"
+                          onClick={() => removeShowingItem(p.id)}
+                          title="Remove from this section"
+                          aria-label={`Remove ${p.name}`}
+                          data-testid={`filter-remove-${p.id}`}
+                        >
+                          <X size={12} />
+                          <span>Remove</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               <p className="adm-picked-empty">
-                {isManual
-                  ? "No items selected yet. Search below and click + Add."
-                  : pickerMode === "include"
-                  ? "No pinned items yet. Search below to pin extra products on top of the automatic rule."
-                  : "No excluded items. Search below to hide specific products from this pill."}
+                No items showing yet. Search products below and click + Add.
               </p>
             )}
 
-            {/* Search & Add Products */}
+            {/* Fast Search & Add Products */}
             <div className="adm-search-box adm-manual-search">
               <Search size={13} aria-hidden="true" />
               <input
                 type="search"
                 value={itemSearch}
                 onChange={(e) => setItemSearch(e.target.value)}
-                placeholder="Search active products by title or category…"
+                placeholder="Search active products to add / pin to top…"
                 data-testid="filter-item-search"
               />
             </div>
@@ -525,34 +672,34 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
                 <p className="adm-manual-empty">No matching active products.</p>
               ) : (
                 searchableProducts.map((p) => {
-                  const isInActive = activeIds.includes(p.id);
-                  const isPinnedOther = !isManual && pickerMode === "exclude" && includeIds.includes(p.id);
-                  const isExcludedOther = !isManual && pickerMode === "include" && excludeIds.includes(p.id);
+                  const isAdded = isManual
+                    ? manualIds.includes(p.id)
+                    : includeIds.includes(p.id);
+                  const isShowingAuto = !isManual && !isAdded && showingIdSet.has(p.id);
 
                   return (
                     <div
                       key={p.id}
-                      className={`adm-manual-item ${isInActive ? "on" : ""}`}
+                      className={`adm-manual-item ${isAdded ? "on" : ""}`}
                     >
                       <Art product={p} className="adm-thumb-xs" />
                       <span className="adm-manual-item-main">
                         <strong>{p.name}</strong>
                         <small>
                           {p.category}
-                          {isPinnedOther ? " · Currently pinned" : ""}
-                          {isExcludedOther ? " · Currently excluded" : ""}
+                          {isShowingAuto ? " · Already in shelf (auto)" : ""}
                         </small>
                       </span>
                       <span className="adm-manual-item-price mono">{formatPrice(p)}</span>
-                      {isInActive ? (
+                      {isAdded ? (
                         <button
                           type="button"
                           className="adm-add-item-btn added"
-                          onClick={() => removeItem(p.id)}
+                          onClick={() => removeShowingItem(p.id)}
                           data-testid={`filter-toggle-${p.id}`}
                         >
                           <Check size={11} aria-hidden="true" />
-                          <span>{!isManual && pickerMode === "exclude" ? "Excluded" : "Added"}</span>
+                          <span>{isManual ? "Added" : "Pinned"}</span>
                         </button>
                       ) : (
                         <button
@@ -562,7 +709,7 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
                           data-testid={`filter-add-${p.id}`}
                         >
                           <Plus size={11} aria-hidden="true" />
-                          <span>{!isManual && pickerMode === "exclude" ? "Exclude" : "Add"}</span>
+                          <span>{isManual ? "Add" : isShowingAuto ? "Pin top" : "Add"}</span>
                         </button>
                       )}
                     </div>
@@ -579,7 +726,7 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
               onChange={(e) => setVisible(e.target.checked)}
               data-testid="filter-modal-visible"
             />
-            <span>Visible on storefront filter bar</span>
+            <span>Visible on storefront</span>
           </label>
 
           {err && (
@@ -599,7 +746,7 @@ function FilterEditorModal({ initial, categories, products, busy, onClose, onSav
               data-testid="filter-modal-save"
             >
               <Check size={13} aria-hidden="true" />
-              <span>{busy ? "Saving…" : isNew ? "Add Filter Pill" : "Save Changes"}</span>
+              <span>{busy ? "Saving…" : isNew ? "Add" : "Save Changes"}</span>
             </button>
           </div>
         </form>
@@ -617,7 +764,7 @@ export default function StorefrontFiltersPanel({
   onUnauthorized
 }) {
   const [busyId, setBusyId] = useState(null);
-  const [modalFilter, setModalFilter] = useState(undefined); // undefined=closed, null=new, object=edit
+  const [modalState, setModalState] = useState(null); // null=closed, { filter: null|obj, focusItems: bool }
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [inlineStatus, setInlineStatus] = useState(null); // { ok: boolean, text: string }
 
@@ -640,18 +787,19 @@ export default function StorefrontFiltersPanel({
   }, [filters, visibleProducts, categories]);
 
   const handleSave = async (payload) => {
-    const isNew = modalFilter === null;
-    setBusyId(isNew ? "create" : modalFilter.id);
+    const target = modalState?.filter;
+    const isNew = !target;
+    setBusyId(isNew ? "create" : target.id);
     try {
       let res;
       if (isNew) {
         res = await adminApi.createStorefrontFilter(payload);
-        showStatus(`Added filter pill "${res?.filter?.label || payload.label}".`, true);
+        showStatus(`Added "${res?.filter?.label || payload.label}".`, true);
       } else {
-        res = await adminApi.updateStorefrontFilter(modalFilter.id, payload);
+        res = await adminApi.updateStorefrontFilter(target.id, payload);
         showStatus(`Saved "${res?.filter?.label || payload.label}".`, true);
       }
-      setModalFilter(undefined);
+      setModalState(null);
       await onChanged?.(res?.storefrontFilters);
     } catch (err) {
       if (err?.status === 401) onUnauthorized?.();
@@ -667,14 +815,14 @@ export default function StorefrontFiltersPanel({
       const res = await adminApi.updateStorefrontFilter(f.id, { visible: !f.visible });
       showStatus(
         !f.visible
-          ? `"${f.label}" is now visible in the storefront pill bar.`
-          : `"${f.label}" hidden from the storefront pill bar.`,
+          ? `"${f.label}" is now visible on the storefront.`
+          : `"${f.label}" hidden from the storefront.`,
         true
       );
       await onChanged?.(res?.storefrontFilters);
     } catch (err) {
       if (err?.status === 401) onUnauthorized?.();
-      else showStatus(err.message || "Could not update filter visibility.", false);
+      else showStatus(err.message || "Could not update visibility.", false);
     } finally {
       setBusyId(null);
     }
@@ -693,7 +841,7 @@ export default function StorefrontFiltersPanel({
       await onChanged?.(res?.storefrontFilters);
     } catch (err) {
       if (err?.status === 401) onUnauthorized?.();
-      else showStatus(err.message || "Could not reorder filter pills.", false);
+      else showStatus(err.message || "Could not reorder items.", false);
     } finally {
       setBusyId(null);
     }
@@ -704,11 +852,11 @@ export default function StorefrontFiltersPanel({
     try {
       const res = await adminApi.deleteStorefrontFilter(f.id);
       setConfirmDeleteId(null);
-      showStatus(`Deleted filter pill "${f.label}".`, true);
+      showStatus(`Deleted "${f.label}".`, true);
       await onChanged?.(res?.storefrontFilters);
     } catch (err) {
       if (err?.status === 401) onUnauthorized?.();
-      else showStatus(err.message || "Could not delete filter pill.", false);
+      else showStatus(err.message || "Could not delete.", false);
     } finally {
       setBusyId(null);
     }
@@ -723,23 +871,23 @@ export default function StorefrontFiltersPanel({
           <div className="adm-panel-head-col">
             <div className="adm-card-title">
               <SlidersHorizontal size={15} className="adm-head-ic" aria-hidden="true" />
-              <h2>Storefront Filter Pills</h2>
+              <h2>Storefront Filter Pills &amp; Homepage Shelves</h2>
               <span>
                 {visibleCount} visible · {(filters || []).length} total
               </span>
             </div>
             <p className="adm-panel-sub">
-              Top pill bar under the hero banner — e.g., Popular, Under 600 ETB, UID Top-Ups.
+              Manage top bar tabs (Games &amp; Passes, Subscriptions) and homepage shelves below (Popular, Under 600 ETB, UID Top-Ups, New Items) — click Edit Items to add, remove, or reorder products in any section.
             </p>
           </div>
           <button
             type="button"
             className="btn-small adm-btn-primary"
-            onClick={() => setModalFilter(null)}
+            onClick={() => setModalState({ filter: null, focusItems: false })}
             data-testid="add-filter-pill-btn"
           >
             <Plus size={13} aria-hidden="true" />
-            <span>Add Filter Pill</span>
+            <span>Add Filter / Shelf</span>
           </button>
         </div>
 
@@ -763,7 +911,7 @@ export default function StorefrontFiltersPanel({
 
         {(filters || []).length === 0 ? (
           <p className="adm-empty">
-            No filter pills configured. Click &ldquo;Add Filter Pill&rdquo; to create quick filters like Popular or Under 600 ETB.
+            No pills or shelves configured. Click &ldquo;Add Filter / Shelf&rdquo; to create one.
           </p>
         ) : (
           <div className="adm-table-wrap">
@@ -771,9 +919,10 @@ export default function StorefrontFiltersPanel({
               <thead>
                 <tr>
                   <th style={{ width: 76 }}>Order</th>
-                  <th>Pill Label</th>
+                  <th>Title</th>
+                  <th>Location</th>
                   <th>Rule &amp; Overrides</th>
-                  <th>Matches</th>
+                  <th>Items</th>
                   <th>Visibility</th>
                   <th className="r">Actions</th>
                 </tr>
@@ -783,6 +932,7 @@ export default function StorefrontFiltersPanel({
                   const busy = busyId === f.id;
                   const confirming = confirmDeleteId === f.id;
                   const matches = matchCounts.get(f.id) || 0;
+                  const place = getEffectivePlacement(f);
                   const pinnedCount =
                     f.type !== "manual" && Array.isArray(f.config?.includeProductIds)
                       ? f.config.includeProductIds.length
@@ -829,6 +979,11 @@ export default function StorefrontFiltersPanel({
                         </div>
                       </td>
                       <td>
+                        <span className={`adm-place-badge ${place}`}>
+                          {place === "top_bar" ? "Top Bar" : "Homepage Shelf"}
+                        </span>
+                      </td>
+                      <td>
                         <div className="adm-rule-cell">
                           <span className="adm-rule-pill">{describeRule(f, categories)}</span>
                           {pinnedCount > 0 && (
@@ -858,7 +1013,7 @@ export default function StorefrontFiltersPanel({
                       <td className="r">
                         {confirming ? (
                           <div className="adm-actions adm-confirm-inline">
-                            <span className="adm-confirm-note">Delete pill?</span>
+                            <span className="adm-confirm-note">Delete?</span>
                             <button
                               type="button"
                               className="btn-small adm-btn-danger"
@@ -885,7 +1040,21 @@ export default function StorefrontFiltersPanel({
                               disabled={busy}
                               onClick={() => {
                                 setConfirmDeleteId(null);
-                                setModalFilter(f);
+                                setModalState({ filter: f, focusItems: true });
+                              }}
+                              data-testid={`filter-items-${f.slug}`}
+                              title="Add, remove, or reorder products in this section"
+                            >
+                              <ListChecks size={12} aria-hidden="true" />
+                              <span>Edit Items</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-small"
+                              disabled={busy}
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                setModalState({ filter: f, focusItems: false });
                               }}
                               data-testid={`filter-edit-${f.slug}`}
                             >
@@ -914,13 +1083,17 @@ export default function StorefrontFiltersPanel({
         )}
       </section>
 
-      {modalFilter !== undefined && (
+      {modalState && (
         <FilterEditorModal
-          initial={modalFilter}
+          initial={modalState.filter}
+          focusItems={modalState.focusItems}
           categories={categories}
           products={products}
-          busy={busyId === "create" || (modalFilter && busyId === modalFilter.id)}
-          onClose={() => setModalFilter(undefined)}
+          busy={
+            busyId === "create" ||
+            (modalState.filter && busyId === modalState.filter.id)
+          }
+          onClose={() => setModalState(null)}
           onSave={handleSave}
         />
       )}

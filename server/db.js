@@ -318,11 +318,20 @@ export function normalizeStorefrontFilter(raw, idx = 0) {
       excludeProductIds
     };
   }
+  const rawPlacement = String(raw?.placement || "").trim().toLowerCase();
+  const placement =
+    rawPlacement === "top_bar" || rawPlacement === "home_shelf"
+      ? rawPlacement
+      : type === "category"
+      ? "top_bar"
+      : "home_shelf";
+
   return {
     id: String(raw?.id || `filter-${slug}`),
     label,
     slug,
     type,
+    placement,
     config,
     sortOrder: Number.isFinite(Number(raw?.sortOrder)) ? Math.floor(Number(raw.sortOrder)) : idx,
     visible: raw?.visible !== false

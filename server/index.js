@@ -1686,11 +1686,23 @@ function validateStorefrontFilterBody(body, existing = null) {
     };
   }
 
+  const rawPlacement =
+    body.placement !== undefined
+      ? String(body.placement || "").trim().toLowerCase()
+      : existing?.placement || "";
+  const placement =
+    rawPlacement === "top_bar" || rawPlacement === "home_shelf"
+      ? rawPlacement
+      : type === "category"
+      ? "top_bar"
+      : "home_shelf";
+
   return {
     data: {
       label,
       slug,
       type,
+      placement,
       config,
       visible: body.visible !== undefined ? Boolean(body.visible) : existing ? existing.visible !== false : true,
       sortOrder:
