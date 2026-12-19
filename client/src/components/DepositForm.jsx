@@ -12,8 +12,9 @@ import {
   X
 } from "lucide-react";
 import { copyText } from "../utils/telegram.js";
+import { fetchPaymentAccounts } from "../utils/api.js";
 
-const PAYMENT_ACCOUNTS = {
+const FALLBACK_PAYMENT_ACCOUNTS = {
   Telebirr: {
     label: "Telebirr",
     accountName: "BirrDrop Digital ET",
@@ -104,9 +105,49 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
   const [dragOver, setDragOver] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
   const [statusBanner, setStatusBanner] = useState(null); // { state: 'checking'|'verified'|'pending'|'failed', text }
+  const [paymentAccounts, setPaymentAccounts] = useState(FALLBACK_PAYMENT_ACCOUNTS);
+  const [loadingAccounts, setLoadingAccounts] = useState(true);
   const fileInputRef = useRef(null);
 
-  const account = PAYMENT_ACCOUNTS[method];
+  useEffect(() => {
+    let cancelled = false;
+    fetchPaymentAccounts()
+      .then((res) => {
+        if (cancelled) return;
+        const pa = res?.paymentAccounts;
+        if (!pa) return;
+        setPaymentAccounts({
+          Telebirr: {
+            label: "Telebirr",
+            accountName:
+              String(pa.telebirr?.accountName || "").trim() ||
+              FALLBACK_PAYMENT_ACCOUNTS.Telebirr.accountName,
+            accountNumber:
+              String(pa.telebirr?.phoneNumber || "").trim() ||
+              FALLBACK_PAYMENT_ACCOUNTS.Telebirr.accountNumber
+          },
+          CBE: {
+            label: "Commercial Bank of Ethiopia",
+            accountName:
+              String(pa.cbe?.accountName || "").trim() || FALLBACK_PAYMENT_ACCOUNTS.CBE.accountName,
+            accountNumber:
+              String(pa.cbe?.accountNumber || "").trim() ||
+              FALLBACK_PAYMENT_ACCOUNTS.CBE.accountNumber
+          }
+        });
+      })
+      .catch(() => {
+        // Keep safe fallback defaults if network request fails
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAccounts(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const account = paymentAccounts[method];
 
   const handleFileSelected = async (file) => {
     if (!file) return;
@@ -264,13 +305,16 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
         <div className="wlt-account-meta">
           <span className="wlt-account-kicker">Send to {account.label}</span>
           <span className="wlt-account-num" data-testid="wallet-account-number">
-            {account.accountNumber}
+            {loadingAccounts ? "Loading account…" : account.accountNumber}
           </span>
-          <span className="wlt-account-name">{account.accountName}</span>
+          <span className="wlt-account-name">
+            {loadingAccounts ? "Fetching receiving details" : account.accountName}
+          </span>
         </div>
         <button
           type="button"
           className="wlt-copy-btn"
+          disabled={loadingAccounts}
           onClick={handleCopyAccount}
           data-testid="wallet-copy-account"
         >

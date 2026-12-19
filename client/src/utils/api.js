@@ -67,6 +67,10 @@ export function fetchDeposits(telegramId) {
   return request(`/deposits/${encodeURIComponent(telegramId)}`);
 }
 
+export function fetchPaymentAccounts() {
+  return request("/settings/payment-accounts");
+}
+
 export function recordProductView(productId) {
   return request(`/products/${encodeURIComponent(productId)}/view`, {
     method: "POST"
