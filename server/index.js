@@ -1618,29 +1618,42 @@ function validateStorefrontFilterBody(body, existing = null) {
       : existing?.type === type && existing?.config
       ? existing.config
       : {};
+  const sanitizeIds = (val) =>
+    Array.isArray(val)
+      ? [...new Set(val.map((x) => String(x || "").trim()).filter(Boolean))]
+      : [];
+  const rawInclude =
+    rawCfg.includeProductIds !== undefined
+      ? rawCfg.includeProductIds
+      : body.includeProductIds !== undefined
+      ? body.includeProductIds
+      : existing?.config?.includeProductIds;
+  const rawExclude =
+    rawCfg.excludeProductIds !== undefined
+      ? rawCfg.excludeProductIds
+      : body.excludeProductIds !== undefined
+      ? body.excludeProductIds
+      : existing?.config?.excludeProductIds;
+  const includeProductIds = sanitizeIds(rawInclude);
+  const excludeSet = new Set(sanitizeIds(rawExclude));
+  for (const id of includeProductIds) excludeSet.delete(id);
+  const excludeProductIds = [...excludeSet];
+
   let config = {};
   if (type === "max_price") {
     const maxPrice = Math.round(Number(rawCfg.maxPrice ?? body.maxPrice));
     if (!Number.isFinite(maxPrice) || maxPrice <= 0 || maxPrice > 10_000_000) {
       return { error: "Price cap must be a positive ETB amount." };
     }
-    config = { maxPrice };
+    config = { maxPrice, includeProductIds, excludeProductIds };
   } else if (type === "flag") {
     const flag = String(rawCfg.flag ?? body.flag ?? "").trim().toLowerCase();
     if (!STOREFRONT_FILTER_FLAGS.has(flag)) {
       return { error: "Flag must be popular, in_stock, auto_delivery, or new." };
     }
-    config = { flag };
+    config = { flag, includeProductIds, excludeProductIds };
   } else if (type === "manual") {
-    const ids = Array.isArray(rawCfg.productIds ?? body.productIds)
-      ? [
-          ...new Set(
-            (rawCfg.productIds ?? body.productIds)
-              .map((x) => String(x || "").trim())
-              .filter(Boolean)
-          )
-        ]
-      : [];
+    const ids = sanitizeIds(rawCfg.productIds ?? body.productIds);
     config = { productIds: ids };
   } else if (type === "category") {
     const rawCatSlug = String(
@@ -1651,7 +1664,12 @@ function validateStorefrontFilterBody(body, existing = null) {
     }
     const categorySlug = slugify(rawCatSlug);
     const categoryName = String(rawCfg.categoryName ?? body.categoryName ?? "").trim();
-    config = { categorySlug, ...(categoryName ? { categoryName } : {}) };
+    config = {
+      categorySlug,
+      ...(categoryName ? { categoryName } : {}),
+      includeProductIds,
+      excludeProductIds
+    };
   }
 
   return {

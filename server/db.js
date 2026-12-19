@@ -259,29 +259,50 @@ export function getDefaultStorefrontFilters() {
   ];
 }
 
+function sanitizeIdList(arr) {
+  if (!Array.isArray(arr)) return [];
+  return [...new Set(arr.map((x) => String(x || "").trim()).filter(Boolean))];
+}
+
 export function normalizeStorefrontFilter(raw, idx = 0) {
   const label = String(raw?.label || "").trim().slice(0, 60) || "Collection";
   const slug = slugifyCategory(String(raw?.slug || "").trim() || label);
   const type = ALLOWED_FILTER_TYPES.has(raw?.type) ? raw.type : "flag";
   const rawCfg = raw?.config && typeof raw.config === "object" ? raw.config : {};
+  const includeProductIds = sanitizeIdList(rawCfg.includeProductIds ?? raw?.includeProductIds);
+  const excludeSet = new Set(sanitizeIdList(rawCfg.excludeProductIds ?? raw?.excludeProductIds));
+  for (const id of includeProductIds) excludeSet.delete(id);
+  const excludeProductIds = [...excludeSet];
+
   let config = {};
   if (type === "max_price") {
     const parsedMax = Math.round(Number(rawCfg.maxPrice ?? raw?.maxPrice ?? 600));
-    config = { maxPrice: Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : 600 };
+    config = {
+      maxPrice: Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : 600,
+      includeProductIds,
+      excludeProductIds
+    };
   } else if (type === "flag") {
     const f = String(rawCfg.flag || raw?.flag || "popular").trim().toLowerCase();
-    config = { flag: ALLOWED_FILTER_FLAGS.has(f) ? f : "popular" };
+    config = {
+      flag: ALLOWED_FILTER_FLAGS.has(f) ? f : "popular",
+      includeProductIds,
+      excludeProductIds
+    };
   } else if (type === "manual") {
-    const ids = Array.isArray(rawCfg.productIds)
-      ? [...new Set(rawCfg.productIds.map((x) => String(x || "").trim()).filter(Boolean))]
-      : [];
+    const ids = sanitizeIdList(rawCfg.productIds ?? raw?.productIds);
     config = { productIds: ids };
   } else if (type === "category") {
     const categorySlug = slugifyCategory(
       String(rawCfg.categorySlug || rawCfg.categoryName || "").trim()
     );
     const categoryName = String(rawCfg.categoryName || "").trim();
-    config = { categorySlug, ...(categoryName ? { categoryName } : {}) };
+    config = {
+      categorySlug,
+      ...(categoryName ? { categoryName } : {}),
+      includeProductIds,
+      excludeProductIds
+    };
   }
   return {
     id: String(raw?.id || `filter-${slug}`),

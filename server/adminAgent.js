@@ -615,6 +615,13 @@ async function buildWriteProposal(name, args, signingSecret) {
         ? existing.visible !== false
         : true;
 
+    const preservedInclude = Array.isArray(existing?.config?.includeProductIds)
+      ? existing.config.includeProductIds
+      : [];
+    const preservedExclude = Array.isArray(existing?.config?.excludeProductIds)
+      ? existing.config.excludeProductIds
+      : [];
+
     let config = {};
     let ruleDesc = "";
     if (type === "max_price") {
@@ -622,14 +629,14 @@ async function buildWriteProposal(name, args, signingSecret) {
       if (!Number.isFinite(cap) || cap <= 0) {
         return { error: "maxPrice must be a positive ETB amount." };
       }
-      config = { maxPrice: cap };
+      config = { maxPrice: cap, includeProductIds: preservedInclude, excludeProductIds: preservedExclude };
       ruleDesc = `Price ≤ ${cap.toLocaleString("en-US")} ETB`;
     } else if (type === "flag") {
       const flag = String(args?.flag ?? existing?.config?.flag ?? "popular").trim().toLowerCase();
       if (!ALLOWED_FILTER_FLAGS.has(flag)) {
         return { error: "flag must be popular, in_stock, auto_delivery, or new." };
       }
-      config = { flag };
+      config = { flag, includeProductIds: preservedInclude, excludeProductIds: preservedExclude };
       ruleDesc = `Flag: ${flag}`;
     } else if (type === "manual") {
       const ids = Array.isArray(args?.productIds)
@@ -651,7 +658,9 @@ async function buildWriteProposal(name, args, signingSecret) {
       );
       config = {
         categorySlug: matchedCat?.slug || slugify(rawCat),
-        categoryName: matchedCat?.name || rawCat
+        categoryName: matchedCat?.name || rawCat,
+        includeProductIds: preservedInclude,
+        excludeProductIds: preservedExclude
       };
       ruleDesc = `Category: ${config.categoryName}`;
     }

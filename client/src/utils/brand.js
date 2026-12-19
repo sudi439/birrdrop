@@ -489,23 +489,36 @@ function matchesPopularProduct(product) {
 export function matchStorefrontFilterProducts(products, filter, categoriesList = []) {
   if (!filter || !Array.isArray(products)) return [];
   const cfg = filter.config || {};
+  const byId = new Map(products.map((p) => [p.id, p]));
 
-  if (filter.type === "max_price") {
-    const cap = Number(cfg.maxPrice || 0);
-    if (!Number.isFinite(cap) || cap <= 0) return [];
-    return products.filter((p) => getProductStartingPrice(p) <= cap);
+  if (filter.type === "manual") {
+    const ids = Array.isArray(cfg.productIds) ? [...new Set(cfg.productIds)] : [];
+    return ids.map((id) => byId.get(id)).filter(Boolean);
   }
 
-  if (filter.type === "flag") {
+  const includeIds = Array.isArray(cfg.includeProductIds)
+    ? [...new Set(cfg.includeProductIds.map((x) => String(x || "").trim()).filter(Boolean))]
+    : [];
+  const excludeSet = new Set(
+    Array.isArray(cfg.excludeProductIds)
+      ? cfg.excludeProductIds.map((x) => String(x || "").trim()).filter(Boolean)
+      : []
+  );
+
+  let autoMatched = [];
+  if (filter.type === "max_price") {
+    const cap = Number(cfg.maxPrice || 0);
+    if (Number.isFinite(cap) && cap > 0) {
+      autoMatched = products.filter((p) => getProductStartingPrice(p) <= cap);
+    }
+  } else if (filter.type === "flag") {
     const flag = String(cfg.flag || "popular").toLowerCase();
     if (flag === "popular") {
-      return products.filter((p) => matchesPopularProduct(p));
-    }
-    if (flag === "in_stock") {
-      return products.filter((p) => (p.stock ?? 0) > 0 && p.supplierInStock !== false);
-    }
-    if (flag === "auto_delivery") {
-      return products.filter(
+      autoMatched = products.filter((p) => matchesPopularProduct(p));
+    } else if (flag === "in_stock") {
+      autoMatched = products.filter((p) => (p.stock ?? 0) > 0 && p.supplierInStock !== false);
+    } else if (flag === "auto_delivery") {
+      autoMatched = products.filter(
         (p) =>
           p.fulfillmentType === "auto_cheaptools" ||
           p.fulfillmentType === "auto_fazercards" ||
@@ -513,22 +526,12 @@ export function matchStorefrontFilterProducts(products, filter, categoriesList =
           p.deliveryType === "Automated Activation" ||
           /\b(auto|instant)\b/i.test(String(p.badge || ""))
       );
-    }
-    if (flag === "new") {
-      return products.filter(
+    } else if (flag === "new") {
+      autoMatched = products.filter(
         (p) => /\bnew\b/i.test(String(p.badge || "")) || p.isNew === true
       );
     }
-    return [];
-  }
-
-  if (filter.type === "manual") {
-    const ids = Array.isArray(cfg.productIds) ? cfg.productIds : [];
-    const byId = new Map(products.map((p) => [p.id, p]));
-    return ids.map((id) => byId.get(id)).filter(Boolean);
-  }
-
-  if (filter.type === "category") {
+  } else if (filter.type === "category") {
     const targetSlug = slugifyStr(cfg.categorySlug || cfg.categoryName || "");
     const matchedCat = categoriesList.find(
       (c) => slugifyStr(c.slug) === targetSlug || slugifyStr(c.name) === targetSlug
@@ -537,7 +540,7 @@ export function matchStorefrontFilterProducts(products, filter, categoriesList =
     const isGamesTarget =
       targetSlug === "games-passes" || targetName.toLowerCase() === "games & passes";
 
-    return products.filter((p) => {
+    autoMatched = products.filter((p) => {
       if (isGamesTarget) return isGameCategory(p.category) || p.category === "Games & Passes";
       if (targetName && String(p.category || "").toLowerCase() === targetName.toLowerCase()) {
         return true;
@@ -546,7 +549,23 @@ export function matchStorefrontFilterProducts(products, filter, categoriesList =
     });
   }
 
-  return [];
+  // Merge: pinned includeProductIds first, then auto matches, excluding excludeProductIds (deduplicated)
+  const seen = new Set();
+  const merged = [];
+  for (const id of includeIds) {
+    if (excludeSet.has(id) || seen.has(id)) continue;
+    const prod = byId.get(id);
+    if (prod) {
+      seen.add(id);
+      merged.push(prod);
+    }
+  }
+  for (const prod of autoMatched) {
+    if (excludeSet.has(prod.id) || seen.has(prod.id)) continue;
+    seen.add(prod.id);
+    merged.push(prod);
+  }
+  return merged;
 }
 
 /**
@@ -556,41 +575,93 @@ export function matchStorefrontFilterProducts(products, filter, categoriesList =
 export function buildFilterShelfItems(products, filter, categoriesList = [], { compact = false } = {}) {
   if (!filter || !Array.isArray(products)) return [];
   const cfg = filter.config || {};
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const includeIds = Array.isArray(cfg.includeProductIds)
+    ? [...new Set(cfg.includeProductIds.map((x) => String(x || "").trim()).filter(Boolean))]
+    : [];
+  const excludeSet = new Set(
+    Array.isArray(cfg.excludeProductIds)
+      ? cfg.excludeProductIds.map((x) => String(x || "").trim()).filter(Boolean)
+      : []
+  );
 
   if (filter.type === "max_price") {
     const cap = Number(cfg.maxPrice || 0);
     if (!Number.isFinite(cap) || cap <= 0) return [];
-    const flat = flattenProducts(products)
-      .filter((item) => Number(item.pkg.priceEtb) <= cap && (!compact || (item.product.stock ?? 0) > 0))
+
+    // Pinned items appear first (even if their packages exceed cap)
+    const pinnedItems = [];
+    const pinnedProdSet = new Set();
+    const seenPkg = new Set();
+    for (const id of includeIds) {
+      if (excludeSet.has(id) || pinnedProdSet.has(id)) continue;
+      const prod = byId.get(id);
+      if (!prod || !prod.packages?.length) continue;
+      pinnedProdSet.add(id);
+      if (compact) {
+        const pkg = prod.packages.find((k) => Number(k.priceEtb) <= cap) || prod.packages.find((k) => k.popular) || prod.packages[0];
+        if (pkg && !seenPkg.has(pkg.id)) {
+          seenPkg.add(pkg.id);
+          pinnedItems.push({ product: prod, pkg });
+        }
+      } else {
+        for (const pkg of prod.packages) {
+          if (!seenPkg.has(pkg.id)) {
+            seenPkg.add(pkg.id);
+            pinnedItems.push({ product: prod, pkg });
+          }
+        }
+      }
+    }
+
+    const autoFlat = flattenProducts(products)
+      .filter(
+        (item) =>
+          !excludeSet.has(item.product.id) &&
+          !seenPkg.has(item.pkg.id) &&
+          Number(item.pkg.priceEtb) <= cap &&
+          (!compact || (item.product.stock ?? 0) > 0)
+      )
       .sort((a, b) => {
         const aIn = (a.product.stock ?? 0) > 0 && a.product.supplierInStock !== false ? 0 : 1;
         const bIn = (b.product.stock ?? 0) > 0 && b.product.supplierInStock !== false ? 0 : 1;
         if (aIn !== bIn) return aIn - bIn;
         return (a.pkg.priceEtb || 0) - (b.pkg.priceEtb || 0);
       });
-    if (!compact) return flat;
-    const seen = new Set();
-    const out = [];
-    for (const item of flat) {
-      if (seen.has(item.product.id)) continue;
-      seen.add(item.product.id);
-      out.push(item);
+
+    if (!compact) return [...pinnedItems, ...autoFlat];
+    const out = [...pinnedItems];
+    const seenProd = new Set(pinnedItems.map((x) => x.product.id));
+    for (const item of autoFlat) {
       if (out.length >= 12) break;
+      if (seenProd.has(item.product.id)) continue;
+      seenProd.add(item.product.id);
+      out.push(item);
     }
-    return out;
+    return out.slice(0, 12);
   }
 
   if (filter.type === "flag" && String(cfg.flag || "").toLowerCase() === "popular") {
     const items = [];
     const seenPkg = new Set();
-    // 1. Admin-featured products first
-    for (const prod of products) {
-      if (!prod?.featured || !prod.packages?.length) continue;
-      const pkg = prod.packages.find((k) => k.popular) || prod.packages[0];
+    const seenProd = new Set();
+    const pushProd = (prod, preferredPkg = null) => {
+      if (!prod || excludeSet.has(prod.id) || !prod.packages?.length) return;
+      const pkg = preferredPkg || prod.packages.find((k) => k.popular) || prod.packages[0];
       if (pkg && !seenPkg.has(pkg.id)) {
         seenPkg.add(pkg.id);
+        seenProd.add(prod.id);
         items.push({ product: prod, pkg });
       }
+    };
+
+    // 0. Manually pinned items first
+    for (const id of includeIds) {
+      pushProd(byId.get(id));
+    }
+    // 1. Admin-featured products
+    for (const prod of products) {
+      if (prod?.featured && !seenProd.has(prod.id)) pushProd(prod);
     }
     // 2. Curated flagship picks
     for (const spec of POPULAR_PICKS) {
@@ -599,28 +670,20 @@ export function buildFilterShelfItems(products, filter, categoriesList = [], { c
           (spec.slug && String(p.fazercardsCategoryId || "").toLowerCase() === spec.slug) ||
           (spec.productId && p.id === spec.productId)
       );
-      if (!prod || !prod.packages?.length) continue;
+      if (!prod || excludeSet.has(prod.id) || seenProd.has(prod.id) || !prod.packages?.length) continue;
       const pkg =
         prod.packages.find((k) => spec.labelMatch && spec.labelMatch.test(k.label || "")) ||
         prod.packages[Math.min(1, prod.packages.length - 1)] ||
         prod.packages[0];
-      if (pkg && !seenPkg.has(pkg.id)) {
-        seenPkg.add(pkg.id);
-        items.push({ product: prod, pkg });
-      }
+      pushProd(prod, pkg);
     }
     // 3. Any other products with a popular package or Popular badge
     for (const prod of products) {
-      if (!prod.packages?.length) continue;
+      if (seenProd.has(prod.id) || !prod.packages?.length) continue;
       const isPop =
         /\bpopular\b/i.test(String(prod.badge || "")) ||
         prod.packages.some((k) => k.popular);
-      if (!isPop) continue;
-      const pkg = prod.packages.find((k) => k.popular) || prod.packages[0];
-      if (pkg && !seenPkg.has(pkg.id)) {
-        seenPkg.add(pkg.id);
-        items.push({ product: prod, pkg });
-      }
+      if (isPop) pushProd(prod);
     }
     return compact ? items.slice(0, 12) : items;
   }
