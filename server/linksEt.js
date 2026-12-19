@@ -116,8 +116,11 @@ export function buildLinksEtPayload({
   const account = resolveExpectedAccount(method, paymentAccounts);
 
   const expect = {
-    ...(account?.accountNumberClean ? { receiverAccount: account.accountNumberClean } : {}),
-    ...(account?.accountName ? { receiverName: account.accountName } : {}),
+    ...(account?.accountNumberClean
+      ? { receiverAccount: account.accountNumberClean }
+      : account?.accountName
+      ? { receiverName: account.accountName }
+      : {}),
     ...(Number.isFinite(Number(amount)) && Number(amount) > 0 ? { amount: Number(amount) } : {})
   };
 
@@ -307,6 +310,7 @@ function fallbackReceiverMatch(method, receipt, expectedAccount) {
 
   const normPhone = (d) => (d.startsWith("251") && d.length === 12 ? `0${d.slice(3)}` : d);
   const expNorm = normPhone(expectedDigits);
+  const expIntl = expNorm.startsWith("0") && expNorm.length === 10 ? `251${expNorm.slice(1)}` : expNorm;
   const actNorm = normPhone(actualDigits);
 
   if (actNorm && expNorm && actNorm === expNorm) return true;
@@ -317,7 +321,10 @@ function fallbackReceiverMatch(method, receipt, expectedAccount) {
     const headMatch = maskedText.match(/(\d{2,4})\*+/);
     if (tailMatch && expNorm.endsWith(tailMatch[1])) {
       const hasHeadMatch =
-        headMatch && (expNorm.startsWith(headMatch[1]) || expectedDigits.startsWith(headMatch[1]));
+        headMatch &&
+        (expNorm.startsWith(headMatch[1]) ||
+          expIntl.startsWith(headMatch[1]) ||
+          expectedDigits.startsWith(headMatch[1]));
       if (tailMatch[1].length >= 4 && (!headMatch || hasHeadMatch)) return true;
       if (tailMatch[1].length >= 2 && hasHeadMatch) return true;
     }
@@ -419,8 +426,12 @@ function evaluateConfirmedReceipt({
   }
 
   // 2. Check receiverCheck & amountCheck strictly
-  let receiverMismatch = receiverCheck?.match === false;
-  let receiverConfirmed = receiverCheck?.match === true;
+  // Account number is authoritative when shown (per links.et/docs/verify.md).
+  let receiverMismatch =
+    receiverCheck?.account === "mismatch" ||
+    (receiverCheck?.account !== "match" && receiverCheck?.match === false);
+  let receiverConfirmed =
+    receiverCheck?.account === "match" || receiverCheck?.match === true;
   if (!receiverMismatch && !receiverConfirmed) {
     const fb = fallbackReceiverMatch(method, receipt, expectedAccount);
     if (fb === false) {
@@ -921,8 +932,11 @@ export async function verifyDepositWithLinksEt({
   }
 
   const expect = {
-    ...(expectedAccount?.accountNumberClean ? { receiverAccount: expectedAccount.accountNumberClean } : {}),
-    ...(expectedAccount?.accountName ? { receiverName: expectedAccount.accountName } : {}),
+    ...(expectedAccount?.accountNumberClean
+      ? { receiverAccount: expectedAccount.accountNumberClean }
+      : expectedAccount?.accountName
+      ? { receiverName: expectedAccount.accountName }
+      : {}),
     ...(Number.isFinite(Number(expectedAmount)) && Number(expectedAmount) > 0
       ? { amount: Number(expectedAmount) }
       : {})

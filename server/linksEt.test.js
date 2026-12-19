@@ -236,3 +236,60 @@ test("valid matching screenshot passes Phase 1 (phase1_passed -> saved as pendin
   assert.equal(res.canonicalReference, "TBOK500");
   assert.equal(res.settledAmount, 500);
 });
+
+test("Telebirr receipt with 2519****4865 and legal name passes when Admin display name differs (account number matches)", async () => {
+  process.env.LINKS_ET_API_KEY = "vk_live_test_key_never_logged";
+  let sentBody = null;
+  globalThis.fetch = async (_url, opts) => {
+    sentBody = JSON.parse(opts.body);
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => ({
+        ok: true,
+        detected: { provider: "telebirr", reference: "TB355REAL", confidence: 0.98 },
+        receiverCheck: {
+          match: true,
+          account: "match",
+          name: "not_sent",
+          receiver: { name: "sudeis fuad ahemed", account: "2519****4865" }
+        },
+        amountCheck: { match: true, result: "exact", expected: 355, paid: 355, difference: 0 },
+        upstream: {
+          attempted: true,
+          via: "reference",
+          result: {
+            ok: true,
+            providerKey: "telebirr",
+            httpStatus: 200,
+            fetchedAt: "2026-12-19T20:47:00.000Z",
+            receipt: {
+              source: "telebirr-html",
+              receiptNo: "TB355REAL",
+              amount: "355 Birr",
+              receiverAccount: "2519****4865",
+              receiverName: "sudeis fuad ahemed"
+            }
+          }
+        }
+      })
+    };
+  };
+
+  const res = await verifyDepositWithLinksEt({
+    method: "Telebirr",
+    referenceId: "",
+    receiptImageDataUrl: SAMPLE_SCREENSHOT,
+    expectedAmount: 355,
+    paymentAccounts: {
+      telebirr: { accountName: "Sudeis", phoneNumber: "0940534865" },
+      cbe: LIVE_ACCOUNTS.cbe
+    }
+  });
+
+  assert.equal(sentBody.expect.receiverAccount, "0940534865");
+  assert.equal(sentBody.expect.receiverName, undefined);
+  assert.equal(res.state, "phase1_passed");
+  assert.equal(res.settledAmount, 355);
+});
