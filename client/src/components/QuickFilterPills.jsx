@@ -16,7 +16,11 @@ function iconForFilter(filter) {
     if (f === "auto_delivery") return Zap;
     if (f === "new") return Sparkles;
   }
-  if (filter.type === "manual") return Sparkles;
+  if (filter.type === "manual") {
+    const slug = String(filter.slug || filter.label || "").toLowerCase();
+    if (slug.includes("uid")) return Zap;
+    return Sparkles;
+  }
   return Tag;
 }
 

@@ -236,22 +236,22 @@ const SUBSCRIPTION_GROUPS = [
   { key: "learning", title: "Learning & Courses", match: /\b(coursera|udemy|edx|quizlet|duolingo|wordwall|waking\s*up)\b/i }
 ];
 
-// Curated flagship picks pinned to the "Popular packages" shelf (Top 10 Ethiopia games first + flagship subs).
+// Curated flagship picks pinned to the "Popular" shelf — interleaved mix of Games & AI/Subscriptions.
 const POPULAR_PICKS = [
-  { slug: "pubg_mobile_auto", productId: "pubg-uc", labelMatch: /\b325\b/i },
-  { slug: "garena_free_fire_global", productId: "ff-diamonds", labelMatch: /\b(210|231|310|341)\b/i },
-  { slug: "mobile_legends_global", productId: "mobile-legends", labelMatch: /\b(250|275|500|weekly)\b/i },
-  { slug: "blood_strike", labelMatch: /\b(300|500|gold)\b/i },
+  { slug: "pubg_mobile_auto", productId: "pubg-mobile-auto", labelMatch: /\b325\b/i },
+  { productId: "cdk-gemini-pro-3m", nameMatch: /\bgemini\s*pro\b/i },
+  { slug: "free_fire_mena", productId: "free-fire-mena", labelMatch: /\b(210|231|310|341)\b/i },
+  { productId: "chat-gpt-plus-pix-1m-nw", nameMatch: /\bchat\s*gpt\s*plus\b/i },
+  { slug: "mobile_legends_global", productId: "mobile-legends-global", labelMatch: /\b(250|275|500|weekly)\b/i },
+  { productId: "netflix-premium-4k-uhd-1m", nameMatch: /\bnetflix\b/i },
   { slug: "roblox_global", productId: "roblox-global", labelMatch: /\b(400|800|10)\b/i },
-  { slug: "valorant_bh", labelMatch: /\b(475|500|1000)\b/i },
-  { slug: "genshin_impact_global", labelMatch: /\b(welkin|300|980)\b/i },
+  { productId: "spotify-3m-redeem-link", nameMatch: /\bspotify\b/i },
+  { slug: "blood_strike", productId: "blood-strike", labelMatch: /\b(300|500|gold)\b/i },
+  { productId: "capcut-pro-1m", nameMatch: /\bcapcut\b/i },
+  { slug: "genshin_impact_global", productId: "genshin-impact-global", labelMatch: /\b(welkin|300|980)\b/i },
+  { productId: "100-api-claude-30d-fw-ct-556", nameMatch: /\bclaude\b/i },
   { slug: "steam_wallet_global", productId: "steam-10", labelMatch: /\b(5|10)\s*usd\b|\$(5|10)\b/i },
-  { slug: "ea_sports_fctm_26_ea_points", labelMatch: /\b(500|1050)\b/i },
-  { slug: "minecraft_minecoins", labelMatch: /\b(1720|3500)\b/i },
-  { productId: "gemini-pro-3m", labelMatch: /3\s*month/i },
-  { productId: "chatgpt-plus", labelMatch: /plus/i },
-  { productId: "netflix-4k", labelMatch: /4k/i },
-  { productId: "canva-pro", labelMatch: /pro/i }
+  { productId: "canva-business-individual-3m", nameMatch: /\bcanva\b/i }
 ];
 const BUDGET_LIMIT_ETB = 600;
 
@@ -289,7 +289,8 @@ export function buildShelves(products) {
     const prod = products.find(
       (p) =>
         (spec.slug && String(p.fazercardsCategoryId || "").toLowerCase() === spec.slug) ||
-        (spec.productId && p.id === spec.productId)
+        (spec.productId && p.id === spec.productId) ||
+        (spec.nameMatch && (p.stock ?? 0) > 0 && spec.nameMatch.test(String(p.name || "")))
     );
     if (!prod || !prod.packages?.length) continue;
     const pkg =
@@ -482,7 +483,8 @@ function matchesPopularProduct(product) {
   return POPULAR_PICKS.some(
     (spec) =>
       (spec.slug && String(product.fazercardsCategoryId || "").toLowerCase() === spec.slug) ||
-      (spec.productId && product.id === spec.productId)
+      (spec.productId && product.id === spec.productId) ||
+      (spec.nameMatch && (product.stock ?? 0) > 0 && spec.nameMatch.test(String(product.name || "")))
   );
 }
 
@@ -668,7 +670,8 @@ export function buildFilterShelfItems(products, filter, categoriesList = [], { c
       const prod = products.find(
         (p) =>
           (spec.slug && String(p.fazercardsCategoryId || "").toLowerCase() === spec.slug) ||
-          (spec.productId && p.id === spec.productId)
+          (spec.productId && p.id === spec.productId) ||
+          (spec.nameMatch && (p.stock ?? 0) > 0 && spec.nameMatch.test(String(p.name || "")))
       );
       if (!prod || excludeSet.has(prod.id) || seenProd.has(prod.id) || !prod.packages?.length) continue;
       const pkg =
