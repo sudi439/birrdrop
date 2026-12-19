@@ -74,7 +74,7 @@ export default function Art({ product, className = "", showBadge = false, childr
 
   return (
     <span className={`art ${className}`} style={{ background: brand.bg, color: brand.fg }}>
-      {failed ? (
+      {!brand.image || failed ? (
         <b className="art-mark" aria-hidden="true">
           {brand.mark}
         </b>

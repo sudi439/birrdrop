@@ -1,11 +1,11 @@
 // Hand-picked marks, tile colours and 800x600 WebP artwork per product.
 // All assets live in client/public/images/products/*.webp.
 const BRAND = {
-  "pubg-uc": { mark: "UC", badge: "PUBG", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/pubg-uc.webp" },
-  "ff-diamonds": { mark: "FF", badge: "FREE FIRE", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/ff-diamonds.webp" },
+  "pubg-uc": { mark: "UC", badge: "PUBG", bg: "#141414", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp" },
+  "ff-diamonds": { mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp" },
   "xbox-gpu": { mark: "XB", badge: "XBOX", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/xbox-gpu.webp" },
   "psn-10": { mark: "PS", badge: "PSN", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/psn-10.webp" },
-  "steam-10": { mark: "ST", badge: "STEAM", bg: "#14161d", fg: "#f3ede2", image: "/images/products/steam.webp" },
+  "steam-10": { mark: "ST", badge: "STEAM", bg: "#141414", fg: "#f3ede2", image: "/images/games/steam-wallet.webp" },
   "canva-pro": { mark: "Cv", badge: "CANVA", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/canva-pro.webp" },
   "gemini-pro-3m": { mark: "Gm", badge: "GEMINI", bg: "#14161d", fg: "#ffffff", image: "/images/products/gemini-pro.webp" },
   "chatgpt-plus": { mark: "GP", badge: "CHATGPT", bg: "#14161d", fg: "#ffffff", image: "/images/products/chatgpt.webp" },
@@ -13,43 +13,17 @@ const BRAND = {
 };
 
 const KEYWORD_BRANDS = [
-  // Games & Passes
-  { match: /\bpubg\b/i, mark: "UC", badge: "PUBG", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/pubg-uc.webp" },
-  { match: /\bfree\s*fire\b/i, mark: "FF", badge: "FREE FIRE", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/ff-diamonds.webp" },
-  { match: /\bmobile\s*legends\b/i, mark: "ML", badge: "MLBB", bg: "#14161d", fg: "#ffffff", image: "/images/products/mobile-legends.webp" },
-  { match: /\bgenshin\b/i, mark: "GI", badge: "GENSHIN", bg: "#14161d", fg: "#ffffff", image: "/images/products/genshin-impact.webp" },
-  { match: /\bhonkai\b/i, mark: "SR", badge: "STAR RAIL", bg: "#14161d", fg: "#ffffff", image: "/images/products/honkai-star-rail.webp" },
-  { match: /\bzenless\b/i, mark: "ZZ", badge: "ZZZ", bg: "#14161d", fg: "#ffffff", image: "/images/products/zenless-zone-zero.webp" },
-  { match: /\bwuthering\b/i, mark: "WW", badge: "WUWA", bg: "#14161d", fg: "#ffffff", image: "/images/products/wuthering-waves.webp" },
-  { match: /\bdelta\s*force\b/i, mark: "DF", badge: "DELTA", bg: "#14161d", fg: "#ffffff", image: "/images/products/delta-force.webp" },
-  { match: /\barena\s*breakout\b/i, mark: "AB", badge: "ARENA", bg: "#14161d", fg: "#ffffff", image: "/images/products/arena-breakout.webp" },
-  { match: /\bblood\s*strike\b/i, mark: "BS", badge: "STRIKE", bg: "#14161d", fg: "#ffffff", image: "/images/products/blood-strike.webp" },
-  { match: /\bhonor\s*of\s*kings\b/i, mark: "HK", badge: "HOK", bg: "#14161d", fg: "#ffffff", image: "/images/products/honor-of-kings.webp" },
-  { match: /\b8\s*ball\s*pool\b/i, mark: "8B", badge: "8 BALL", bg: "#14161d", fg: "#ffffff", image: "/images/products/8-ball-pool.webp" },
-  { match: /\bbigo\s*live\b/i, mark: "BG", badge: "BIGO", bg: "#14161d", fg: "#ffffff", image: "/images/products/bigo-live.webp" },
-  { match: /\broblox\b/i, mark: "RB", badge: "ROBLOX", bg: "#14161d", fg: "#ffffff", image: "/images/products/roblox.webp" },
-  { match: /\bvalorant\b/i, mark: "VL", badge: "VALORANT", bg: "#14161d", fg: "#ffffff", image: "/images/products/valorant.webp" },
-  { match: /\bxbox\b/i, mark: "XB", badge: "XBOX", bg: "#14161d", fg: "#ffffff", image: "/images/products/xbox-gpu.webp" },
-  { match: /\b(psn|playstation)\b/i, mark: "PS", badge: "PSN", bg: "#14161d", fg: "#ffffff", image: "/images/products/psn-10.webp" },
-  { match: /\bsteam\b/i, mark: "ST", badge: "STEAM", bg: "#14161d", fg: "#f8fafc", image: "/images/products/steam.webp" },
-  { match: /\bnintendo\b/i, mark: "NT", badge: "NINTENDO", bg: "#14161d", fg: "#ffffff", image: "/images/products/nintendo.webp" },
-  { match: /\brazer\s*gold\b/i, mark: "RZ", badge: "RAZER", bg: "#14161d", fg: "#ffffff", image: "/images/products/razer-gold.webp" },
-  { match: /\bgoogle\s*play\b/i, mark: "GP", badge: "PLAY", bg: "#14161d", fg: "#ffffff", image: "/images/products/google-play.webp" },
-  { match: /\b(app\s*store|itunes)\b/i, mark: "AP", badge: "APPLE", bg: "#14161d", fg: "#ffffff", image: "/images/products/apple-itunes.webp" },
-  { match: /\bamazon\b/i, mark: "AZ", badge: "AMAZON", bg: "#14161d", fg: "#ffffff", image: "/images/products/amazon.webp" },
-  { match: /\bfortnite\b/i, mark: "FN", badge: "FORTNITE", bg: "#14161d", fg: "#ffffff", image: "/images/products/fortnite.webp" },
-  { match: /\bminecraft\b/i, mark: "MC", badge: "MINECRAFT", bg: "#14161d", fg: "#ffffff", image: "/images/products/minecraft.webp" },
-  { match: /\b(ea\s*sports|fc\s*2[456])\b/i, mark: "FC", badge: "EA FC", bg: "#14161d", fg: "#ffffff", image: "/images/products/ea-fc-26.webp" },
-  { match: /\bapex\s*legends\b/i, mark: "AP", badge: "APEX", bg: "#14161d", fg: "#ffffff", image: "/images/products/apex-legends.webp" },
-  { match: /\byalla\s*ludo\b/i, mark: "YL", badge: "YALLA LUDO", bg: "#14161d", fg: "#ffffff", image: "/images/products/yalla-ludo.webp" },
-  { match: /\bfarlight\s*84\b/i, mark: "F8", badge: "FARLIGHT", bg: "#14161d", fg: "#ffffff", image: null },
-  { match: /\b(nikke|goddess\s*of\s*victory)\b/i, mark: "NK", badge: "NIKKE", bg: "#14161d", fg: "#ffffff", image: null },
-  { match: /\bmagic\s*chess\b/i, mark: "MC", badge: "MAGIC CHESS", bg: "#14161d", fg: "#ffffff", image: null },
-  { match: /\bnew\s*state\b/i, mark: "NS", badge: "NEW STATE", bg: "#14161d", fg: "#ffffff", image: "/images/products/pubg-uc.webp" },
-  { match: /\bmarvel\s*rivals\b/i, mark: "MR", badge: "RIVALS", bg: "#14161d", fg: "#ffffff", image: null },
-  { match: /\boverwatch\b/i, mark: "OW", badge: "OVERWATCH", bg: "#14161d", fg: "#ffffff", image: null },
-  { match: /\bexitlag\b/i, mark: "EL", badge: "EXITLAG", bg: "#14161d", fg: "#ffffff", image: null },
-  { match: /\bgearup\b/i, mark: "GU", badge: "GEARUP", bg: "#14161d", fg: "#ffffff", image: null },
+  // Curated Top 10 Games & Passes (local dark-mode WebP assets in /images/games/)
+  { match: /\bpubg\b/i, mark: "UC", badge: "PUBG", bg: "#141414", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp" },
+  { match: /\bfree\s*fire\b/i, mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp" },
+  { match: /\bmobile\s*legends\b/i, mark: "ML", badge: "MLBB", bg: "#141414", fg: "#ffffff", image: "/images/games/mobile-legends.webp" },
+  { match: /\bblood\s*strike\b/i, mark: "BS", badge: "STRIKE", bg: "#141414", fg: "#ffffff", image: "/images/games/blood-strike.webp" },
+  { match: /\broblox\b/i, mark: "RB", badge: "ROBLOX", bg: "#141414", fg: "#ffffff", image: "/images/games/roblox.webp" },
+  { match: /\bvalorant\b/i, mark: "VL", badge: "VALORANT", bg: "#141414", fg: "#ffffff", image: "/images/games/valorant.webp" },
+  { match: /\bgenshin\b/i, mark: "GI", badge: "GENSHIN", bg: "#141414", fg: "#ffffff", image: "/images/games/genshin-impact.webp" },
+  { match: /\bsteam\b/i, mark: "ST", badge: "STEAM", bg: "#141414", fg: "#f8fafc", image: "/images/games/steam-wallet.webp" },
+  { match: /\b(ea\s*sports|fc\s*2[456])\b/i, mark: "FC", badge: "EA FC 26", bg: "#141414", fg: "#ffffff", image: "/images/games/ea-fc-26.webp" },
+  { match: /\bminecraft\b/i, mark: "MC", badge: "MINECRAFT", bg: "#141414", fg: "#ffffff", image: "/images/games/minecraft.webp" },
 
   // AI Models & Platforms (Lobe Icons + Custom)
   { match: /\b(gemini|google\s*ai|google\s*one)\b/i, mark: "Gm", badge: "GEMINI", bg: "#14161d", fg: "#ffffff", image: "/images/products/gemini-pro.webp" },
@@ -133,7 +107,11 @@ const FALLBACK_PALETTE = [
 ];
 
 function toSquarePath(imgPath) {
-  if (!imgPath || !imgPath.startsWith("/images/products/") || !imgPath.endsWith(".webp")) {
+  if (
+    !imgPath ||
+    (!imgPath.startsWith("/images/products/") && !imgPath.startsWith("/images/games/")) ||
+    !imgPath.endsWith(".webp")
+  ) {
     return imgPath || null;
   }
   if (imgPath.endsWith("-square.webp")) return imgPath;
@@ -214,38 +192,18 @@ export const HERO_SLIDES = [
 
 export const STORE_CATEGORIES = ["All", "Games & Passes", "Subscriptions"];
 
-// Curated Ethiopia demand order: Tier 1 (Top Priority) -> Tier 2 (Secondary Popular)
+// Curated TOP 10 Ethiopia demand order (Games & Passes ONLY)
 const GAME_GROUPS = [
-  // Tier 1 — Featured & Top Priority
-  { key: "pubg", title: "PUBG Mobile", tier: 1, match: /^(?!.*\bnew\s*state\b).*\bpubg\b/i },
+  { key: "pubg", title: "PUBG Mobile", tier: 1, match: /\bpubg\b/i },
   { key: "free-fire", title: "Free Fire", tier: 1, match: /\bfree\s*fire\b/i },
-  { key: "mobile-legends", title: "Mobile Legends", tier: 1, match: /\bmobile\s*legends\b/i },
+  { key: "mobile-legends", title: "Mobile Legends: Bang Bang", tier: 1, match: /\bmobile\s*legends\b/i },
   { key: "blood-strike", title: "Blood Strike", tier: 1, match: /\bblood\s*strike\b/i },
   { key: "roblox", title: "Roblox", tier: 1, match: /\broblox\b/i },
   { key: "valorant", title: "Valorant VP", tier: 1, match: /\bvalorant\b/i },
   { key: "genshin", title: "Genshin Impact", tier: 1, match: /\bgenshin\b/i },
-  { key: "steam", title: "Steam Wallet", tier: 1, match: /^(?!.*\bdelta\s*force\b).*\bsteam\b/i },
+  { key: "steam", title: "Steam Wallet", tier: 1, match: /\bsteam\b/i },
   { key: "ea-fc", title: "EA SPORTS FC 26", tier: 1, match: /\b(ea\s*sports|fc\s*26)\b/i },
-  { key: "minecraft", title: "Minecraft", tier: 1, match: /\bminecraft\b/i },
-  { key: "razer-gold", title: "Razer Gold", tier: 1, match: /\brazer\s*gold\b/i },
-  { key: "xbox", title: "Xbox Game Pass", tier: 1, match: /\bxbox\b/i },
-
-  // Tier 2 — Secondary Popular Titles
-  { key: "8-ball-pool", title: "8 Ball Pool", tier: 2, match: /\b8\s*ball\s*pool\b/i },
-  { key: "arena-breakout", title: "Arena Breakout", tier: 2, match: /\barena\s*breakout\b/i },
-  { key: "delta-force", title: "Delta Force", tier: 2, match: /\bdelta\s*force\b/i },
-  { key: "honor-of-kings", title: "Honor of Kings", tier: 2, match: /\bhonor\s*of\s*kings\b/i },
-  { key: "farlight-84", title: "Farlight 84", tier: 2, match: /\bfarlight\s*84\b/i },
-  { key: "honkai", title: "Honkai: Star Rail", tier: 2, match: /\bhonkai\b/i },
-  { key: "zenless", title: "Zenless Zone Zero", tier: 2, match: /\bzenless\b/i },
-  { key: "wuthering", title: "Wuthering Waves", tier: 2, match: /\bwuthering\b/i },
-  { key: "nikke", title: "Goddess of Victory: NIKKE", tier: 2, match: /\b(nikke|goddess\s*of\s*victory)\b/i },
-  { key: "magic-chess", title: "Magic Chess Go Go", tier: 2, match: /\bmagic\s*chess\b/i },
-  { key: "yalla-ludo", title: "Yalla Ludo", tier: 2, match: /\byalla\s*ludo\b/i },
-  { key: "pubg-new-state", title: "PUBG: New State", tier: 2, match: /\bnew\s*state\b/i },
-  { key: "marvel-rivals", title: "Marvel Rivals", tier: 2, match: /\bmarvel\s*rivals\b/i },
-  { key: "overwatch", title: "Overwatch Coins", tier: 2, match: /\boverwatch\b/i },
-  { key: "game-boosters", title: "ExitLag & GearUP Booster", tier: 2, match: /\b(exitlag|gearup)\b/i }
+  { key: "minecraft", title: "Minecraft", tier: 1, match: /\bminecraft\b/i }
 ];
 
 const SUBSCRIPTION_GROUPS = [
@@ -274,7 +232,7 @@ const SUBSCRIPTION_GROUPS = [
   { key: "learning", title: "Learning & Courses", match: /\b(coursera|udemy|edx|quizlet|duolingo|wordwall|waking\s*up)\b/i }
 ];
 
-// Curated flagship picks pinned to the "Popular packages" shelf (Tier 1 games first + flagship subs).
+// Curated flagship picks pinned to the "Popular packages" shelf (Top 10 Ethiopia games first + flagship subs).
 const POPULAR_PICKS = [
   { slug: "pubg_mobile_auto", productId: "pubg-uc", labelMatch: /\b325\b/i },
   { slug: "garena_free_fire_global", productId: "ff-diamonds", labelMatch: /\b(210|231|310|341)\b/i },
@@ -286,8 +244,6 @@ const POPULAR_PICKS = [
   { slug: "steam_wallet_global", productId: "steam-10", labelMatch: /\b(5|10)\s*usd\b|\$(5|10)\b/i },
   { slug: "ea_sports_fctm_26_ea_points", labelMatch: /\b(500|1050)\b/i },
   { slug: "minecraft_minecoins", labelMatch: /\b(1720|3500)\b/i },
-  { slug: "razer_gold_global", labelMatch: /\b(5|10)\s*usd\b|\$(5|10)\b/i },
-  { slug: "xbox_game_pass_mena", productId: "xbox-gpu", labelMatch: /1\s*month/i },
   { productId: "gemini-pro-3m", labelMatch: /3\s*month/i },
   { productId: "chatgpt-plus", labelMatch: /plus/i },
   { productId: "netflix-4k", labelMatch: /4k/i },
