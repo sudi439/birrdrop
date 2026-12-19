@@ -6,6 +6,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { metric } from "@vercel/functions";
 import {
+  getCategoriesFromDb,
   getPaymentAccountsFromDb,
   getStorageStatus,
   loadDb,
@@ -305,32 +306,73 @@ app.get(
   wrap(async (req, res) => {
     const { category, q } = req.query;
     const db = await loadDb();
+    const allCategories = getCategoriesFromDb(db);
+    const visibleCategories = allCategories.filter((c) => c.visible);
+    const catByLower = new Map(allCategories.map((c) => [c.name.toLowerCase(), c]));
+    const gamesPassesVisible = catByLower.get("games & passes")?.visible !== false;
 
-    // Strict defense-in-depth regional filter: only Global or Ethiopia-compatible products surface to the storefront
+    // Strict defense-in-depth regional filter + Admin visibility filter
     let hiddenRegionalCount = 0;
     let products = [];
     for (const p of db.products) {
+      if (p.visible === false) continue;
+
+      const catKey = String(p.category || "").trim().toLowerCase();
+      const catRec = catByLower.get(catKey);
+      const isLegacyGameCat = catKey === "game currencies" || catKey === "game passes";
+      if (catRec && !catRec.visible && !(isLegacyGameCat && gamesPassesVisible)) {
+        continue;
+      }
+
+      const activePkgs = Array.isArray(p.packages)
+        ? p.packages.filter((pkg) => pkg && pkg.active !== false)
+        : [];
+      if (Array.isArray(p.packages) && p.packages.length > 0 && activePkgs.length === 0) {
+        continue;
+      }
+
       const regionCheck = evaluateRegionCompatibility(p);
       if (!regionCheck.allowed) {
         hiddenRegionalCount++;
         continue;
       }
-      products.push({ ...p, region: p.region || regionCheck.region });
+      products.push({
+        ...p,
+        packages: activePkgs.length > 0 ? activePkgs : p.packages,
+        region: p.region || regionCheck.region
+      });
     }
     if (hiddenRegionalCount > 0) {
       metric("catalog.regional_filtered", hiddenRegionalCount, { vendor: "storefront" });
     }
 
     // Curate Games & Passes strictly to Ethiopia Tier 1 + Tier 2 demand allowlist
-    // (leaves Subscriptions / AI & software tools 100% untouched)
+    // (leaves Subscriptions, custom categories, and featured items untouched)
     const curated = curateStorefrontProducts(products);
     products = curated.products;
     if (curated.hiddenGamesCount > 0) {
       metric("catalog.games_curated_hidden", curated.hiddenGamesCount, { vendor: "storefront" });
     }
 
+    // Respect Admin sortOrder (products without explicit sortOrder keep their relative position)
+    products = products
+      .map((p, idx) => ({ p, idx }))
+      .sort((a, b) => {
+        const ao = Number.isFinite(Number(a.p.sortOrder)) && a.p.sortOrder !== null ? Number(a.p.sortOrder) : 9999;
+        const bo = Number.isFinite(Number(b.p.sortOrder)) && b.p.sortOrder !== null ? Number(b.p.sortOrder) : 9999;
+        if (ao !== bo) return ao - bo;
+        return a.idx - b.idx;
+      })
+      .map((x) => x.p);
+
     if (category && category !== "All") {
-      products = products.filter((p) => p.category === category);
+      if (category === "Games & Passes") {
+        products = products.filter((p) =>
+          ["Games & Passes", "Game Currencies", "Game Passes"].includes(p.category)
+        );
+      } else {
+        products = products.filter((p) => p.category === category);
+      }
     }
     if (q && String(q).trim()) {
       const query = String(q).trim().toLowerCase();
@@ -342,9 +384,17 @@ app.get(
       );
     }
 
+    const storefrontCategories = [
+      "All",
+      ...(visibleCategories.length > 0
+        ? visibleCategories.map((c) => c.name)
+        : CATEGORIES.filter((c) => c !== "All"))
+    ];
+
     res.json({
       products: products.map((p) => attachProductStats(db, p)),
-      categories: CATEGORIES,
+      categories: storefrontCategories,
+      categoryRecords: visibleCategories,
       filteredOutCount: hiddenRegionalCount
     });
   })
@@ -974,15 +1024,17 @@ function buildAdminUsers(db) {
 }
 
 function buildAdminSnapshot(db) {
+  const categoriesList = getCategoriesFromDb(db);
   return {
     summary: buildSummary(db),
     storageStatus: getStorageStatus(),
     linksEtConfigured: isLinksEtConfigured(),
     paymentAccounts: getPaymentAccountsFromDb(db),
+    categoriesList,
     deposits: buildAdminDeposits(db),
     orders: buildAdminOrders(db),
     products: db.products,
-    categories: CATEGORIES.filter((c) => c !== "All"),
+    categories: categoriesList.map((c) => c.name),
     users: buildAdminUsers(db)
   };
 }
@@ -1086,14 +1138,29 @@ function slugify(value) {
     .slice(0, 32) || "product";
 }
 
+function validateSafeImageField(rawVal, fieldLabel = "Image") {
+  if (rawVal === undefined) return { unchanged: true };
+  const rawImg = rawVal === null ? "" : String(rawVal).trim();
+  if (!rawImg) return { value: null };
+  if (rawImg.length > 1_200_000) {
+    return { error: `${fieldLabel} is too large. Please upload a smaller image (under 1 MB).` };
+  }
+  const isSafeDataUrl = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rawImg);
+  const isSafeHttpUrl = /^https?:\/\/[^\s]+$/i.test(rawImg);
+  const isSafeRelative = /^\/images\/[A-Za-z0-9._/-]+$/i.test(rawImg);
+  if (!isSafeDataUrl && !isSafeHttpUrl && !isSafeRelative) {
+    return { error: `${fieldLabel} must be a PNG/JPG/WebP/GIF upload or a valid http(s) image URL.` };
+  }
+  return { value: rawImg };
+}
+
 function normalizeProductPayload(body, existing = null) {
   const name = String(body.name ?? existing?.name ?? "").trim();
   if (!name) return { error: "Product title is required." };
 
-  const validCategories = CATEGORIES.filter((c) => c !== "All");
   const category = String(body.category ?? existing?.category ?? "Game Currencies").trim();
-  if (!validCategories.includes(category)) {
-    return { error: `Category must be one of: ${validCategories.join(", ")}.` };
+  if (!category || category.toLowerCase() === "all" || category.length > 60) {
+    return { error: "Enter a valid category name (1–60 characters)." };
   }
 
   const stockRaw = body.stock ?? existing?.stock ?? 0;
@@ -1152,7 +1219,9 @@ function normalizeProductPayload(body, existing = null) {
         id: String(rawPkg.id || `${slug}-pkg-${i + 1}-${crypto.randomInt(10, 99)}`).trim(),
         label,
         priceEtb,
-        tag: String(rawPkg.tag || "Standard").trim() || "Standard"
+        tag: String(rawPkg.tag || "Standard").trim() || "Standard",
+        popular: Boolean(rawPkg.popular),
+        active: rawPkg.active !== false
       };
       const pkgFcCat = String(rawPkg.fazercardsCategoryId || "").trim();
       const pkgFcCard = String(rawPkg.fazercardsCardId || rawPkg.fazercardsOfferId || "").trim();
@@ -1191,23 +1260,25 @@ function normalizeProductPayload(body, existing = null) {
       ? String(body.voucherPrefix ?? existing?.voucherPrefix ?? slug.replace(/-/g, "").slice(0, 4).toUpperCase()).trim() || "DROP"
       : null;
 
-  let imageUrl = existing?.imageUrl ?? null;
-  if (body.imageUrl !== undefined) {
-    const rawImg = body.imageUrl === null ? "" : String(body.imageUrl).trim();
-    if (!rawImg) {
-      imageUrl = null;
-    } else if (rawImg.length > 1_000_000) {
-      return { error: "Image is too large. Please upload a smaller image (under 1 MB)." };
-    } else {
-      const isSafeDataUrl = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rawImg);
-      const isSafeHttpUrl = /^https?:\/\/[^\s]+$/i.test(rawImg);
-      const isSafeRelative = /^\/images\/[A-Za-z0-9._/-]+$/i.test(rawImg);
-      if (!isSafeDataUrl && !isSafeHttpUrl && !isSafeRelative) {
-        return { error: "Image must be a PNG/JPG/WebP/GIF upload or a valid http(s) image URL." };
-      }
-      imageUrl = rawImg;
-    }
-  }
+  const imgCheck = validateSafeImageField(body.imageUrl, "Product image");
+  if (imgCheck.error) return { error: imgCheck.error };
+  const imageUrl = imgCheck.unchanged ? existing?.imageUrl ?? null : imgCheck.value;
+
+  const bannerCheck = validateSafeImageField(body.bannerImage, "Banner image");
+  if (bannerCheck.error) return { error: bannerCheck.error };
+  const bannerImage = bannerCheck.unchanged ? existing?.bannerImage ?? null : bannerCheck.value;
+
+  const visible =
+    body.visible !== undefined ? Boolean(body.visible) : existing?.visible !== false;
+  const featured =
+    body.featured !== undefined ? Boolean(body.featured) : Boolean(existing?.featured);
+  const sortOrderRaw = body.sortOrder !== undefined ? body.sortOrder : existing?.sortOrder;
+  const sortOrder =
+    sortOrderRaw === "" || sortOrderRaw === null || sortOrderRaw === undefined
+      ? null
+      : Number.isFinite(Number(sortOrderRaw))
+      ? Math.floor(Number(sortOrderRaw))
+      : existing?.sortOrder ?? null;
 
   const fazercardsCategoryId =
     body.fazercardsCategoryId !== undefined
@@ -1309,18 +1380,219 @@ function normalizeProductPayload(body, existing = null) {
       accent: String(body.accent ?? existing?.accent ?? "#b8361b").trim(),
       voucherPrefix,
       imageUrl,
+      bannerImage,
+      visible,
+      featured,
+      sortOrder,
       description,
       packages
     }
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* Admin Categories CRUD                                               */
+/* ------------------------------------------------------------------ */
+app.get(
+  "/api/admin/categories",
+  requireAdmin,
+  wrap(async (_req, res) => {
+    const db = await loadDb();
+    res.json({ categories: getCategoriesFromDb(db) });
+  })
+);
+
+app.post(
+  "/api/admin/categories",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const { name: rawName, slug: rawSlug, description = "", visible = true, featured = false } =
+      req.body || {};
+    const name = String(rawName || "").trim();
+    if (!name || name.toLowerCase() === "all" || name.length > 60) {
+      return res.status(400).json({ error: "Enter a valid category name (1–60 characters)." });
+    }
+    const slug = slugify(String(rawSlug || "").trim() || name);
+
+    const result = await mutateDb((db) => {
+      const list = getCategoriesFromDb(db);
+      if (list.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+        return { save: false, status: 409, error: `Category "${name}" already exists.` };
+      }
+      if (list.some((c) => c.slug.toLowerCase() === slug.toLowerCase())) {
+        return { save: false, status: 409, error: `Slug "${slug}" is already in use.` };
+      }
+      const nextOrder = list.reduce((m, c) => Math.max(m, Number(c.sortOrder) || 0), -1) + 1;
+      const created = {
+        id: `cat-${slug}-${crypto.randomInt(10, 99)}`,
+        slug,
+        name,
+        description: String(description || "").trim().slice(0, 200),
+        sortOrder: nextOrder,
+        visible: visible !== false,
+        featured: Boolean(featured)
+      };
+      db.categories = [...list, created];
+      return { save: true, category: created, categories: getCategoriesFromDb(db) };
+    });
+
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    metric("admin.categories_created", 1);
+    return res.status(201).json({ category: result.category, categories: result.categories });
+  })
+);
+
+app.put(
+  "/api/admin/categories/reorder",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const orderedIds = Array.isArray(req.body?.orderedIds)
+      ? req.body.orderedIds.map((id) => String(id))
+      : null;
+    if (!orderedIds || orderedIds.length === 0) {
+      return res.status(400).json({ error: "orderedIds array is required." });
+    }
+
+    const result = await mutateDb((db) => {
+      const list = getCategoriesFromDb(db);
+      const rank = new Map(orderedIds.map((id, i) => [id, i]));
+      const reordered = list
+        .map((c, idx) => ({
+          ...c,
+          sortOrder: rank.has(c.id) ? rank.get(c.id) : orderedIds.length + idx
+        }))
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .map((c, idx) => ({ ...c, sortOrder: idx }));
+      db.categories = reordered;
+      return { save: true, categories: reordered };
+    });
+
+    return res.json({ ok: true, categories: result.categories });
+  })
+);
+
+app.put(
+  "/api/admin/categories/:id",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const catId = String(req.params.id || "").trim();
+    const { name: rawName, slug: rawSlug, description, visible, featured, sortOrder } =
+      req.body || {};
+
+    const result = await mutateDb((db) => {
+      const list = getCategoriesFromDb(db);
+      const idx = list.findIndex((c) => c.id === catId);
+      if (idx === -1) return { save: false, status: 404, error: "Category not found." };
+
+      const existing = list[idx];
+      const nextName = rawName !== undefined ? String(rawName || "").trim() : existing.name;
+      if (!nextName || nextName.toLowerCase() === "all" || nextName.length > 60) {
+        return { save: false, status: 400, error: "Enter a valid category name (1–60 characters)." };
+      }
+      const nextSlug =
+        rawSlug !== undefined ? slugify(String(rawSlug || "").trim() || nextName) : existing.slug;
+
+      if (list.some((c, i) => i !== idx && c.name.toLowerCase() === nextName.toLowerCase())) {
+        return { save: false, status: 409, error: `Category "${nextName}" already exists.` };
+      }
+      if (list.some((c, i) => i !== idx && c.slug.toLowerCase() === nextSlug.toLowerCase())) {
+        return { save: false, status: 409, error: `Slug "${nextSlug}" is already in use.` };
+      }
+
+      const updated = {
+        ...existing,
+        name: nextName,
+        slug: nextSlug,
+        description:
+          description !== undefined
+            ? String(description || "").trim().slice(0, 200)
+            : existing.description,
+        visible: visible !== undefined ? Boolean(visible) : existing.visible,
+        featured: featured !== undefined ? Boolean(featured) : existing.featured,
+        sortOrder:
+          sortOrder !== undefined && Number.isFinite(Number(sortOrder))
+            ? Math.floor(Number(sortOrder))
+            : existing.sortOrder
+      };
+
+      // Cascade rename to products assigned to the previous category name
+      let renamedProducts = 0;
+      if (nextName !== existing.name) {
+        for (const p of db.products) {
+          if (p.category === existing.name) {
+            p.category = nextName;
+            renamedProducts++;
+          }
+        }
+      }
+
+      list[idx] = updated;
+      db.categories = list.sort((a, b) => a.sortOrder - b.sortOrder);
+      return {
+        save: true,
+        category: updated,
+        categories: getCategoriesFromDb(db),
+        renamedProducts
+      };
+    });
+
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    return res.json({
+      category: result.category,
+      categories: result.categories,
+      renamedProducts: result.renamedProducts
+    });
+  })
+);
+
+app.delete(
+  "/api/admin/categories/:id",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const catId = String(req.params.id || "").trim();
+    const result = await mutateDb((db) => {
+      const list = getCategoriesFromDb(db);
+      const idx = list.findIndex((c) => c.id === catId);
+      if (idx === -1) return { save: false, status: 404, error: "Category not found." };
+
+      const [removed] = list.splice(idx, 1);
+      let reassignedCount = 0;
+      for (const p of db.products) {
+        if (p.category === removed.name) {
+          p.category = "Uncategorized";
+          reassignedCount++;
+        }
+      }
+      db.categories = list.map((c, i) => ({ ...c, sortOrder: i }));
+      return {
+        save: true,
+        deletedId: removed.id,
+        reassignedCount,
+        categories: getCategoriesFromDb(db)
+      };
+    });
+
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    return res.json({
+      ok: true,
+      deletedId: result.deletedId,
+      reassignedCount: result.reassignedCount,
+      categories: result.categories
+    });
+  })
+);
+
 app.get(
   "/api/admin/products",
   requireAdmin,
   wrap(async (_req, res) => {
     const db = await loadDb();
-    res.json({ products: db.products, categories: CATEGORIES.filter((c) => c !== "All") });
+    const categoriesList = getCategoriesFromDb(db);
+    res.json({
+      products: db.products,
+      categories: categoriesList.map((c) => c.name),
+      categoriesList
+    });
   })
 );
 
@@ -1372,6 +1644,38 @@ app.put(
       return res.status(result.status).json({ error: result.error });
     }
     return res.json({ product: result.product });
+  })
+);
+
+app.post(
+  "/api/admin/products/:id/duplicate",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const result = await mutateDb((db) => {
+      const existing = db.products.find((p) => p.id === req.params.id);
+      if (!existing) {
+        return { save: false, status: 404, error: "Product not found." };
+      }
+      const copyName = `${existing.name} (Copy)`;
+      const copyId = `${slugify(existing.name)}-copy-${crypto.randomInt(100, 999)}`;
+      const cloned = {
+        ...structuredClone(existing),
+        id: copyId,
+        name: copyName,
+        visible: false,
+        packages: (existing.packages || []).map((pkg, i) => ({
+          ...pkg,
+          id: `${copyId}-pkg-${i + 1}`
+        }))
+      };
+      db.products.unshift(cloned);
+      return { save: true, product: cloned };
+    });
+
+    if (result.error) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    return res.status(201).json({ product: result.product });
   })
 );
 

@@ -3264,3 +3264,268 @@
     flex-wrap: nowrap;
   }
 }
+
+
+/* =====================================================================
+   Categories Manager, Product Toolbar & Enhanced Editor Styles
+   ===================================================================== */
+.adm-cats-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.adm-cat-create-form {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.adm-cat-create-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 820px) {
+  .adm-cat-create-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.adm-cat-create-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.adm-check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-body);
+  cursor: pointer;
+}
+
+.adm-check-inline input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: #ff4d2e;
+  cursor: pointer;
+}
+
+.adm-order-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.adm-icon-sq {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--text-body);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.adm-icon-sq:hover:not(:disabled) {
+  background: var(--card-active);
+  border-color: #464c5e;
+  color: var(--ink);
+}
+
+.adm-icon-sq:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.adm-order-num {
+  margin-left: 4px;
+  font-size: 11.5px;
+  font-family: var(--adm-mono);
+  color: var(--muted);
+}
+
+.adm-vis-toggle {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.adm-vis-toggle.on {
+  background: rgba(36, 180, 86, 0.11);
+  border-color: rgba(36, 180, 86, 0.25);
+  color: #5cd68d;
+}
+
+.adm-vis-toggle.off {
+  background: rgba(148, 163, 184, 0.1);
+  border-color: rgba(148, 163, 184, 0.24);
+  color: var(--muted);
+}
+
+.adm-vis-toggle:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.adm-cat-edit-grid {
+  display: grid;
+  grid-template-columns: 1fr 0.85fr 1.2fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 900px) {
+  .adm-cat-edit-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.adm-cat-edit-checks {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.adm-inline-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.adm-inline-input:focus {
+  border-color: #ff4d2e;
+}
+
+/* Products Table Toolbar (Search + Category filter) */
+.adm-table-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.adm-search-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+}
+
+.adm-search-box:focus-within {
+  border-color: #ff4d2e;
+}
+
+.adm-search-box input {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  width: 170px;
+  outline: none;
+}
+
+.adm-cat-select {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  font-size: 12.5px;
+  outline: none;
+  cursor: pointer;
+}
+
+.adm-cat-select:focus {
+  border-color: #ff4d2e;
+}
+
+.adm-row-muted td {
+  opacity: 0.58;
+}
+
+.adm-mini-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 77, 46, 0.12);
+  border: 1px solid rgba(255, 77, 46, 0.28);
+  color: #ff6b52;
+  font-size: 10px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+/* Enhanced Product Editor Modal (Banner + Store Controls + Package Flags) */
+.adm-banner-preview {
+  width: 128px;
+  height: 72px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.adm-banner-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.adm-store-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.adm-pkg-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.adm-pkg-flags {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-left: 2px;
+}

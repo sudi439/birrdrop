@@ -166,11 +166,79 @@ export function getPaymentAccountsFromDb(db) {
   };
 }
 
+export function getDefaultCategories() {
+  return [
+    {
+      id: "cat-games-passes",
+      slug: "games-passes",
+      name: "Games & Passes",
+      description: "Game top-ups, currencies, and passes",
+      sortOrder: 0,
+      visible: true,
+      featured: true
+    },
+    {
+      id: "cat-subscriptions",
+      slug: "subscriptions",
+      name: "Subscriptions",
+      description: "AI tools, streaming, and digital subscriptions",
+      sortOrder: 1,
+      visible: true,
+      featured: true
+    },
+    {
+      id: "cat-game-currencies",
+      slug: "game-currencies",
+      name: "Game Currencies",
+      description: "Direct UID top-ups and game credits",
+      sortOrder: 2,
+      visible: false,
+      featured: false
+    },
+    {
+      id: "cat-game-passes",
+      slug: "game-passes",
+      name: "Game Passes",
+      description: "Memberships and game passes",
+      sortOrder: 3,
+      visible: false,
+      featured: false
+    }
+  ];
+}
+
+function slugifyCategory(name) {
+  return (
+    String(name || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "") || "category"
+  );
+}
+
+export function getCategoriesFromDb(db) {
+  const list = Array.isArray(db?.categories) && db.categories.length > 0
+    ? db.categories
+    : getDefaultCategories();
+  return [...list]
+    .map((c, idx) => ({
+      id: String(c.id || `cat-${slugifyCategory(c.name)}`),
+      slug: String(c.slug || slugifyCategory(c.name)),
+      name: String(c.name || "").trim() || "Uncategorized",
+      description: String(c.description || "").trim(),
+      sortOrder: Number.isFinite(Number(c.sortOrder)) ? Number(c.sortOrder) : idx,
+      visible: c.visible !== false,
+      featured: Boolean(c.featured)
+    }))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
 const SEED_DATA = {
   users: [],
   orders: [],
   deposits: [],
   reseller_cdks: [],
+  categories: getDefaultCategories(),
   settings: {
     paymentAccounts: getDefaultPaymentAccounts()
   },
@@ -344,6 +412,28 @@ function normalizeDb(db) {
   }
   if (!Array.isArray(db.reseller_cdks)) {
     db.reseller_cdks = [];
+    migrated = true;
+  }
+  if (!Array.isArray(db.categories) || db.categories.length === 0) {
+    const seeded = getDefaultCategories();
+    const seenNames = new Set(seeded.map((c) => c.name.toLowerCase()));
+    let nextOrder = seeded.length;
+    for (const p of Array.isArray(db.products) ? db.products : []) {
+      const catName = String(p?.category || "").trim();
+      if (!catName || seenNames.has(catName.toLowerCase())) continue;
+      seenNames.add(catName.toLowerCase());
+      const slug = slugifyCategory(catName);
+      seeded.push({
+        id: `cat-${slug}`,
+        slug,
+        name: catName,
+        description: "",
+        sortOrder: nextOrder++,
+        visible: true,
+        featured: false
+      });
+    }
+    db.categories = seeded;
     migrated = true;
   }
   if (!db.settings || typeof db.settings !== "object" || Array.isArray(db.settings)) {

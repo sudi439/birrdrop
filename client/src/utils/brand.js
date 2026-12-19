@@ -277,6 +277,14 @@ function flattenProducts(products) {
 export function buildShelves(products) {
   const flat = flattenProducts(products);
   const popular = [];
+  // Surface admin-featured products first in Popular packages
+  for (const prod of products) {
+    if (!prod?.featured || !prod.packages?.length) continue;
+    const pkg = prod.packages.find((k) => k.popular) || prod.packages[0];
+    if (pkg && !popular.some((x) => x.pkg.id === pkg.id)) {
+      popular.push({ product: prod, pkg });
+    }
+  }
   for (const spec of POPULAR_PICKS) {
     const prod = products.find(
       (p) =>
@@ -339,14 +347,29 @@ export function buildShelves(products) {
 }
 
 export function buildGroupedRows(products, activeCategory) {
+  const isAllTab = !activeCategory || activeCategory === "All";
   const isGamesTab = activeCategory === "Games & Passes";
   const isSubsTab = activeCategory === "Subscriptions";
+  const isCustomTab = !isAllTab && !isGamesTab && !isSubsTab;
 
   const scoped = products.filter((p) => {
-    if (isGamesTab) return isGameCategory(p.category);
+    if (isGamesTab) return isGameCategory(p.category) || p.category === "Games & Passes";
     if (isSubsTab) return p.category === "Subscriptions";
+    if (isCustomTab) return p.category === activeCategory;
     return true;
   });
+
+  if (isCustomTab) {
+    const entries = [];
+    for (const product of scoped) {
+      for (const pkg of product.packages || []) {
+        entries.push({ product, pkg });
+      }
+    }
+    return entries.length
+      ? [{ key: `cat-${activeCategory}`, title: activeCategory, items: entries }]
+      : [];
+  }
 
   const rules = isGamesTab
     ? GAME_GROUPS

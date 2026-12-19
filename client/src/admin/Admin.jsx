@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Boxes,
+  Copy,
   CreditCard,
   Eye,
+  FolderKanban,
   Image as ImageIcon,
   Landmark,
   Loader2,
@@ -11,6 +13,7 @@ import {
   Menu,
   Package,
   RefreshCw,
+  Search,
   ShoppingCart,
   Sparkles,
   Trash2,
@@ -20,6 +23,7 @@ import {
 } from "lucide-react";
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
+import CategoriesPanel from "./CategoriesPanel.jsx";
 import GeminiCdkPanel from "./GeminiCdkPanel.jsx";
 import CheapToolsCatalogPanel from "./CheapToolsCatalogPanel.jsx";
 import FazerCardsPanel from "./FazerCardsPanel.jsx";
@@ -323,6 +327,7 @@ const NAV_GROUPS = [
     title: "Catalog & Suppliers",
     items: [
       { key: "products", label: "Products", icon: Package },
+      { key: "categories", label: "Categories", icon: FolderKanban },
       { key: "cheaptools", label: "CheapTools Catalog", icon: Boxes },
       { key: "fazercards", label: "FazerCards", icon: CreditCard },
       { key: "gemini", label: "Gemini CDKs", icon: Sparkles }
@@ -339,6 +344,7 @@ const PAGE_TITLES = {
   orders: "Orders",
   users: "Buyers",
   products: "Products",
+  categories: "Categories",
   cheaptools: "CheapTools Catalog",
   fazercards: "FazerCards",
   gemini: "Gemini CDKs",
@@ -389,6 +395,9 @@ export default function Admin() {
   const [deposits, setDeposits] = useState([]);
   const [orders, setOrders] = useState([]);
   const [products, setProducts] = useState([]);
+  const [categoriesList, setCategoriesList] = useState([]);
+  const [productSearch, setProductSearch] = useState("");
+  const [productCategoryFilter, setProductCategoryFilter] = useState("all");
   const [users, setUsers] = useState([]);
   const [paymentAccounts, setPaymentAccounts] = useState({
     telebirr: { accountName: "", phoneNumber: "" },
@@ -472,6 +481,7 @@ export default function Admin() {
       setDeposits(snap.deposits || []);
       setOrders(snap.orders || []);
       setProducts(snap.products || []);
+      setCategoriesList(snap.categoriesList || []);
       setUsers(snap.users || []);
       setLastSyncedAt(new Date());
     } catch (err) {
@@ -690,6 +700,19 @@ export default function Admin() {
     act(product.id, () => adminApi.deleteProduct(product.id), `Deleted "${product.name}".`);
   };
 
+  const handleToggleProductVisible = (p) => {
+    const nextVisible = p.visible === false;
+    act(
+      p.id,
+      () => adminApi.updateProduct(p.id, { visible: nextVisible }),
+      `${p.name} is now ${nextVisible ? "visible" : "hidden"} in store.`
+    );
+  };
+
+  const handleDuplicateProduct = (p) => {
+    act(p.id, () => adminApi.duplicateProduct(p.id), `Duplicated ${p.name} (starts hidden).`);
+  };
+
   const handleRemoveAllProducts = async () => {
     if (products.length === 0) return;
     if (!window.confirm("Are you sure you want to delete all items in the products page?")) {
@@ -766,6 +789,35 @@ export default function Admin() {
       return new Date(b.createdAt) - new Date(a.createdAt);
     });
   }, [orders, orderFilter]);
+
+  const shownProducts = useMemo(() => {
+    const q = productSearch.trim().toLowerCase();
+    return products.filter((p) => {
+      if (productCategoryFilter !== "all") {
+        if (productCategoryFilter === "Games & Passes") {
+          if (!["Games & Passes", "Game Currencies", "Game Passes"].includes(p.category)) {
+            return false;
+          }
+        } else if (p.category !== productCategoryFilter) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return (
+        String(p.name || "").toLowerCase().includes(q) ||
+        String(p.id || "").toLowerCase().includes(q) ||
+        String(p.category || "").toLowerCase().includes(q)
+      );
+    });
+  }, [products, productSearch, productCategoryFilter]);
+
+  const productFilterCategories = useMemo(() => {
+    const set = new Set(categoriesList.map((c) => c.name));
+    for (const p of products) {
+      if (p.category) set.add(p.category);
+    }
+    return [...set];
+  }, [categoriesList, products]);
 
   if (!authed) return <Login onDone={() => setAuthed(true)} />;
 
@@ -1491,15 +1543,45 @@ export default function Admin() {
             <div className="adm-card-title">
               <h2>Catalog</h2>
               <span>
-                {products.length} products
+                {shownProducts.length}
+                {shownProducts.length !== products.length ? ` of ${products.length}` : ""} products
                 {summary?.outOfStock > 0 ? ` · ${summary.outOfStock} out of stock` : ""}
               </span>
             </div>
+            <div className="adm-table-tools">
+              <div className="adm-search-box">
+                <Search size={13} aria-hidden="true" />
+                <input
+                  type="search"
+                  value={productSearch}
+                  onChange={(e) => setProductSearch(e.target.value)}
+                  placeholder="Search products…"
+                  aria-label="Search products"
+                  data-testid="admin-products-search"
+                />
+              </div>
+              <select
+                className="adm-cat-select"
+                value={productCategoryFilter}
+                onChange={(e) => setProductCategoryFilter(e.target.value)}
+                aria-label="Filter products by category"
+                data-testid="admin-products-cat-filter"
+              >
+                <option value="all">All categories</option>
+                {productFilterCategories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         <div className="adm-table-wrap">
-          {products.length === 0 ? (
+          {shownProducts.length === 0 ? (
             <p className="adm-empty" data-testid="products-empty-state">
-              No items yet. Click &ldquo;+ New product&rdquo; to add one.
+              {products.length === 0
+                ? "No items yet. Click “+ New product” to add one."
+                : "No products match your search or category filter."}
             </p>
           ) : (
             <table className="adm-table">
@@ -1509,25 +1591,28 @@ export default function Admin() {
                   <th>Category</th>
                   <th className="num">Price</th>
                   <th>Stock</th>
-                  <th>ID Check</th>
+                  <th>Visibility</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
-                {products.map((p) => {
+                {shownProducts.map((p) => {
                   const minPrice = p.packages?.length
                     ? Math.min(...p.packages.map((pkg) => pkg.priceEtb))
                     : 0;
                   const stockCount = p.stock ?? 0;
-                  const needsId = Boolean(p.requiresId ?? p.inputType !== "none");
+                  const isVisible = p.visible !== false;
 
                   return (
-                    <tr key={p.id}>
+                    <tr key={p.id} className={!isVisible ? "adm-row-muted" : ""}>
                       <td>
                         <div className="adm-prod-cell">
                           <Art product={p} className="adm-thumb" />
                           <div className="adm-prod-meta">
-                            <span className="strong adm-prod-name">{p.name}</span>
+                            <span className="strong adm-prod-name">
+                              {p.name}
+                              {p.featured && <span className="adm-mini-badge">Featured</span>}
+                            </span>
                             <span className="adm-sub">
                               {p.deliveryType} · {p.packages.length} {p.packages.length === 1 ? "option" : "options"}
                               {p.cheaptoolsVariantId ? ` · CheapTools v#${p.cheaptoolsVariantId}` : ""}
@@ -1570,11 +1655,16 @@ export default function Admin() {
                         </div>
                       </td>
                       <td>
-                        {needsId ? (
-                          <span className="adm-sub strong">{p.inputLabel || "Required"}</span>
-                        ) : (
-                          <span className="adm-sub">None</span>
-                        )}
+                        <button
+                          type="button"
+                          className={`adm-vis-toggle ${isVisible ? "on" : "off"}`}
+                          disabled={busyId === p.id}
+                          onClick={() => handleToggleProductVisible(p)}
+                          title="Click to toggle visibility in storefront"
+                          data-testid={`prod-vis-${p.id}`}
+                        >
+                          {isVisible ? "Visible" : "Hidden"}
+                        </button>
                       </td>
                       <td className="adm-actions">
                         <button
@@ -1587,7 +1677,17 @@ export default function Admin() {
                         </button>
                         <button
                           type="button"
-                          className="btn-small danger"
+                          className="btn-small"
+                          disabled={busyId === p.id}
+                          onClick={() => handleDuplicateProduct(p)}
+                          title="Duplicate product"
+                        >
+                          <Copy size={12} aria-hidden="true" />
+                          <span>Duplicate</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-small adm-btn-reject"
                           disabled={busyId === p.id}
                           onClick={() => handleDeleteProduct(p)}
                         >
@@ -1602,6 +1702,16 @@ export default function Admin() {
           )}
         </div>
         </section>
+      )}
+
+      {tab === "categories" && (
+        <CategoriesPanel
+          categories={categoriesList}
+          products={products}
+          onCategoriesChanged={load}
+          onFlash={flash}
+          onUnauthorized={signOut}
+        />
       )}
 
       {tab === "cheaptools" && (
@@ -1682,6 +1792,7 @@ export default function Admin() {
       {editingProduct !== undefined && (
         <ProductEditorModal
           product={editingProduct}
+          categories={categoriesList}
           saving={savingProduct}
           onClose={() => setEditingProduct(undefined)}
           onSave={handleSaveProduct}

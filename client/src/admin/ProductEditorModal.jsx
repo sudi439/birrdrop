@@ -2,8 +2,9 @@ import { useRef, useState } from "react";
 import { Upload, X } from "lucide-react";
 import Art from "../components/Art.jsx";
 
-const CATEGORIES = ["Game Currencies", "Game Passes", "Subscriptions"];
+const DEFAULT_CATEGORIES = ["Games & Passes", "Game Currencies", "Game Passes", "Subscriptions"];
 const DELIVERY_TYPES = ["UID Top-Up", "Instant Code", "Account Invite", "Account Activation"];
+const BADGE_PRESETS = ["Popular", "Auto", "New", "Instant", "Top-Up", "Best Value"];
 
 /**
  * Resize and compress a local image file to a lightweight JPEG data URL
@@ -41,13 +42,32 @@ function compressImageFile(file, maxDim = 800, quality = 0.84) {
   });
 }
 
-export default function ProductEditorModal({ product, saving, onClose, onSave }) {
+export default function ProductEditorModal({
+  product,
+  categories = [],
+  saving,
+  onClose,
+  onSave
+}) {
   const isEdit = Boolean(product?.id);
   const initialRequiresId = product ? Boolean(product.requiresId ?? product.inputType !== "none") : true;
   const fileInputRef = useRef(null);
+  const bannerFileInputRef = useRef(null);
+
+  const categoryOptions = (() => {
+    const names = (categories.length ? categories.map((c) => c.name || c) : DEFAULT_CATEGORIES).filter(
+      (n) => n && String(n).toLowerCase() !== "all"
+    );
+    const set = new Set(names);
+    if (product?.category && !set.has(product.category)) {
+      names.push(product.category);
+    }
+    return names;
+  })();
 
   const [name, setName] = useState(product?.name || "");
-  const [category, setCategory] = useState(product?.category || "Game Currencies");
+  const [category, setCategory] = useState(product?.category || categoryOptions[0] || "Game Currencies");
+  const [badge, setBadge] = useState(product?.badge || "");
   const [deliveryType, setDeliveryType] = useState(product?.deliveryType || "UID Top-Up");
   const [fulfillmentType, setFulfillmentType] = useState(
     product?.fulfillmentType === "auto_cheaptools"
@@ -69,9 +89,16 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
     product?.fazercardsFieldKey || "player_id"
   );
   const [stock, setStock] = useState(String(product?.stock ?? 10));
+  const [visible, setVisible] = useState(product?.visible !== false);
+  const [featured, setFeatured] = useState(Boolean(product?.featured));
+  const [sortOrder, setSortOrder] = useState(
+    product?.sortOrder !== undefined && product?.sortOrder !== null ? String(product.sortOrder) : ""
+  );
   const [description, setDescription] = useState(product?.description || "");
   const [imageUrl, setImageUrl] = useState(product?.imageUrl || "");
+  const [bannerImage, setBannerImage] = useState(product?.bannerImage || "");
   const [processingImage, setProcessingImage] = useState(false);
+  const [processingBanner, setProcessingBanner] = useState(false);
   const [requiresId, setRequiresId] = useState(initialRequiresId);
   const [inputType, setInputType] = useState(
     product?.inputType === "email" ? "email" : "uid"
@@ -89,18 +116,57 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
           label: pkg.label,
           priceEtb: String(pkg.priceEtb),
           tag: pkg.tag || "Standard",
+          popular: Boolean(pkg.popular || /popular/i.test(String(pkg.tag || ""))),
+          active: pkg.active !== false,
           fazercardsCardId: pkg.fazercardsCardId || pkg.fazercardsOfferId || "",
           wholesaleUsd: pkg.wholesaleUsd != null ? String(pkg.wholesaleUsd) : ""
         }))
-      : [{ id: "", label: "Standard", priceEtb: "500", tag: "Popular", fazercardsCardId: "", wholesaleUsd: "" }]
+      : [
+          {
+            id: "",
+            label: "Standard",
+            priceEtb: "500",
+            tag: "Popular",
+            popular: true,
+            active: true,
+            fazercardsCardId: "",
+            wholesaleUsd: ""
+          }
+        ]
   );
   const [error, setError] = useState("");
 
   const isUploadedDataUrl = imageUrl.startsWith("data:image/");
+  const isBannerDataUrl = bannerImage.startsWith("data:image/");
   const previewProduct = {
     id: product?.id || "new-product",
     name: name.trim() || product?.name || "New",
     imageUrl: imageUrl.trim() || null
+  };
+
+  const handleBannerFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("Please choose an image file (PNG, JPG, WebP, or GIF).");
+      return;
+    }
+    setError("");
+    setProcessingBanner(true);
+    try {
+      const dataUrl = await compressImageFile(file, 1280, 0.82);
+      if (dataUrl.length > 950_000) {
+        const smaller = await compressImageFile(file, 960, 0.72);
+        setBannerImage(smaller);
+      } else {
+        setBannerImage(dataUrl);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setProcessingBanner(false);
+    }
   };
 
   const handleFileChange = async (e) => {
@@ -161,7 +227,16 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
   const addPkg = () => {
     setPackages((prev) => [
       ...prev,
-      { id: "", label: "", priceEtb: "", tag: "Standard", fazercardsCardId: "", wholesaleUsd: "" }
+      {
+        id: "",
+        label: "",
+        priceEtb: "",
+        tag: "Standard",
+        popular: false,
+        active: true,
+        fazercardsCardId: "",
+        wholesaleUsd: ""
+      }
     ]);
   };
 
@@ -223,7 +298,9 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
         ...(row.id ? { id: row.id } : {}),
         label,
         priceEtb,
-        tag: row.tag.trim() || "Standard",
+        tag: row.tag.trim() || (row.popular ? "Popular" : "Standard"),
+        popular: Boolean(row.popular),
+        active: row.active !== false,
         ...(fulfillmentType === "auto_fazercards"
           ? {
               fazercardsCategoryId: cleanFcCategory,
@@ -240,6 +317,7 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
       await onSave({
         name: trimmedName,
         category,
+        badge: badge.trim() || (deliveryType === "Instant Code" ? "Instant" : "Top-Up"),
         deliveryType,
         fulfillmentType,
         cheaptoolsVariantId: fulfillmentType === "auto_cheaptools" ? parsedCheaptoolsVariant : null,
@@ -252,8 +330,12 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
         fazercardsFieldKey:
           fulfillmentType === "auto_fazercards" ? fazercardsFieldKey.trim() || "player_id" : null,
         stock: numericStock,
+        visible,
+        featured,
+        sortOrder: sortOrder.trim() === "" ? null : Math.floor(Number(sortOrder)),
         description: description.trim(),
         imageUrl: imageUrl.trim() || null,
+        bannerImage: bannerImage.trim() || null,
         requiresId,
         inputType: requiresId ? inputType : "none",
         inputLabel: requiresId ? inputLabel.trim() : null,
@@ -338,13 +420,73 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
               ) : (
                 <input
                   id="prod-image-url"
-                  type="url"
+                  type="text"
                   className="input adm-url-input"
-                  placeholder="Or paste an image URL (https://...)"
+                  placeholder="Card thumbnail URL (https://... or /images/...)"
                   aria-label="Product image URL"
                   value={imageUrl}
                   onChange={(e) => {
                     setImageUrl(e.target.value);
+                    setError("");
+                  }}
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="adm-image-box adm-banner-box">
+            <div className="adm-banner-preview">
+              {bannerImage.trim() ? (
+                <img src={bannerImage.trim()} alt="16:9 PDP Banner preview" />
+              ) : (
+                <span>16:9 Banner</span>
+              )}
+            </div>
+            <div className="adm-image-controls">
+              <div className="label" style={{ marginBottom: 4 }}>
+                16:9 PDP Banner (optional)
+              </div>
+              <div className="adm-image-actions">
+                <input
+                  ref={bannerFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="adm-file-hidden"
+                  onChange={handleBannerFileChange}
+                />
+                <button
+                  type="button"
+                  className="btn-small adm-upload-btn"
+                  disabled={processingBanner}
+                  onClick={() => bannerFileInputRef.current?.click()}
+                >
+                  <Upload size={13} />
+                  {processingBanner ? "Processing…" : "Upload banner"}
+                </button>
+                {bannerImage && (
+                  <button
+                    type="button"
+                    className="btn-small"
+                    onClick={() => setBannerImage("")}
+                  >
+                    Clear banner
+                  </button>
+                )}
+              </div>
+              {isBannerDataUrl ? (
+                <p className="adm-image-hint">
+                  Custom 16:9 banner uploaded ({Math.max(1, Math.round((bannerImage.length * 0.75) / 1024))} KB).
+                </p>
+              ) : (
+                <input
+                  id="prod-banner-url"
+                  type="text"
+                  className="input adm-url-input"
+                  placeholder="Dedicated 16:9 banner URL (https://... or /images/...)"
+                  aria-label="PDP Banner URL"
+                  value={bannerImage}
+                  onChange={(e) => {
+                    setBannerImage(e.target.value);
                     setError("");
                   }}
                 />
@@ -377,12 +519,32 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
               >
-                {CATEGORIES.map((c) => (
+                {categoryOptions.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="field">
+              <label className="label" htmlFor="prod-badge">
+                Badge / Tag
+              </label>
+              <input
+                id="prod-badge"
+                type="text"
+                list="adm-badge-presets"
+                className="input"
+                placeholder="e.g. Popular, Auto, New"
+                value={badge}
+                onChange={(e) => setBadge(e.target.value)}
+              />
+              <datalist id="adm-badge-presets">
+                {BADGE_PRESETS.map((b) => (
+                  <option key={b} value={b} />
+                ))}
+              </datalist>
             </div>
 
             <div className="field">
@@ -405,7 +567,7 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
 
             <div className="field">
               <label className="label" htmlFor="prod-stock">
-                Available stock
+                Available stock ({Number(stock) > 0 ? "In Stock" : "Out of Stock"})
               </label>
               <input
                 id="prod-stock"
@@ -417,6 +579,44 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
                 onChange={(e) => setStock(e.target.value)}
               />
             </div>
+
+            <div className="field">
+              <label className="label" htmlFor="prod-sort-order">
+                Sort order (optional)
+              </label>
+              <input
+                id="prod-sort-order"
+                type="number"
+                step="1"
+                className="input"
+                placeholder="Lower shows first (e.g. 1)"
+                value={sortOrder}
+                onChange={(e) => setSortOrder(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="adm-toggle-box adm-store-controls">
+            <label className="adm-check-inline">
+              <input
+                type="checkbox"
+                checked={visible}
+                onChange={(e) => setVisible(e.target.checked)}
+              />
+              <span>
+                <strong>Visible in Store</strong> — show on storefront catalog
+              </span>
+            </label>
+            <label className="adm-check-inline">
+              <input
+                type="checkbox"
+                checked={featured}
+                onChange={(e) => setFeatured(e.target.checked)}
+              />
+              <span>
+                <strong>Featured / Popular</strong> — highlight in storefront shelves
+              </span>
+            </label>
           </div>
 
           <div className="field">
@@ -618,67 +818,88 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
 
             <div className="adm-pkgs-list">
               {packages.map((row, idx) => (
-                <div
-                  key={idx}
-                  className={fulfillmentType === "auto_fazercards" ? "adm-pkg-row-fc" : "adm-pkg-row"}
-                >
-                  <input
-                    type="text"
-                    className="input"
-                    placeholder="Label (e.g. 60 UC)"
-                    aria-label={`Package ${idx + 1} label`}
-                    value={row.label}
-                    onChange={(e) => updatePkg(idx, "label", e.target.value)}
-                  />
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    className="input"
-                    placeholder="Price ETB"
-                    aria-label={`Package ${idx + 1} price`}
-                    value={row.priceEtb}
-                    onChange={(e) => updatePkg(idx, "priceEtb", e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className="input"
-                    placeholder="Tag"
-                    aria-label={`Package ${idx + 1} tag`}
-                    value={row.tag}
-                    onChange={(e) => updatePkg(idx, "tag", e.target.value)}
-                  />
-                  {fulfillmentType === "auto_fazercards" && (
-                    <>
-                      <input
-                        type="text"
-                        className="input"
-                        placeholder="card_id (e.g. 60_uc)"
-                        aria-label={`Package ${idx + 1} FazerCards card_id`}
-                        value={row.fazercardsCardId || ""}
-                        onChange={(e) => updatePkg(idx, "fazercardsCardId", e.target.value)}
-                      />
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.0001"
-                        className="input"
-                        placeholder="USD"
-                        aria-label={`Package ${idx + 1} wholesale USD`}
-                        value={row.wholesaleUsd || ""}
-                        onChange={(e) => updatePkg(idx, "wholesaleUsd", e.target.value)}
-                      />
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    className="btn-small"
-                    disabled={packages.length <= 1}
-                    onClick={() => removePkg(idx)}
-                    aria-label={`Remove package ${idx + 1}`}
+                <div key={idx} className="adm-pkg-card">
+                  <div
+                    className={
+                      fulfillmentType === "auto_fazercards" ? "adm-pkg-row-fc" : "adm-pkg-row"
+                    }
                   >
-                    ×
-                  </button>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="Label (e.g. 60 UC)"
+                      aria-label={`Package ${idx + 1} label`}
+                      value={row.label}
+                      onChange={(e) => updatePkg(idx, "label", e.target.value)}
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      className="input"
+                      placeholder="Price ETB"
+                      aria-label={`Package ${idx + 1} price`}
+                      value={row.priceEtb}
+                      onChange={(e) => updatePkg(idx, "priceEtb", e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="Tag"
+                      aria-label={`Package ${idx + 1} tag`}
+                      value={row.tag}
+                      onChange={(e) => updatePkg(idx, "tag", e.target.value)}
+                    />
+                    {fulfillmentType === "auto_fazercards" && (
+                      <>
+                        <input
+                          type="text"
+                          className="input"
+                          placeholder="card_id (e.g. 60_uc)"
+                          aria-label={`Package ${idx + 1} FazerCards card_id`}
+                          value={row.fazercardsCardId || ""}
+                          onChange={(e) => updatePkg(idx, "fazercardsCardId", e.target.value)}
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.0001"
+                          className="input"
+                          placeholder="USD"
+                          aria-label={`Package ${idx + 1} wholesale USD`}
+                          value={row.wholesaleUsd || ""}
+                          onChange={(e) => updatePkg(idx, "wholesaleUsd", e.target.value)}
+                        />
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-small"
+                      disabled={packages.length <= 1}
+                      onClick={() => removePkg(idx)}
+                      aria-label={`Remove package ${idx + 1}`}
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <div className="adm-pkg-flags">
+                    <label className="adm-check-inline">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(row.popular)}
+                        onChange={(e) => updatePkg(idx, "popular", e.target.checked)}
+                      />
+                      <span>Popular</span>
+                    </label>
+                    <label className="adm-check-inline">
+                      <input
+                        type="checkbox"
+                        checked={row.active !== false}
+                        onChange={(e) => updatePkg(idx, "active", e.target.checked)}
+                      />
+                      <span>Active</span>
+                    </label>
+                  </div>
                 </div>
               ))}
             </div>
@@ -690,7 +911,11 @@ export default function ProductEditorModal({ product, saving, onClose, onSave })
             <button type="button" className="btn-small" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn-main" disabled={saving || processingImage}>
+            <button
+              type="submit"
+              className="btn-main"
+              disabled={saving || processingImage || processingBanner}
+            >
               {saving ? "Saving…" : isEdit ? "Save changes" : "Create product"}
             </button>
           </div>

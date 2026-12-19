@@ -36,6 +36,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState("store");
 
   const [activeCategory, setActiveCategory] = useState("All");
+  const [storeCategories, setStoreCategories] = useState(DEFAULT_CATEGORIES);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
@@ -266,6 +267,10 @@ export default function App() {
           }
           return p;
         });
+        if (Array.isArray(data.categories) && data.categories.length > 0) {
+          setStoreCategories(data.categories);
+          setActiveCategory((prev) => (data.categories.includes(prev) ? prev : "All"));
+        }
         setAllProducts(hydrated);
       } catch (err) {
         if (!cancelled) showToast(err.message, true);
@@ -633,7 +638,7 @@ export default function App() {
 
               <div ref={catalogRef} className="catalog-anchor">
                 <CategoryTabs
-                  categories={DEFAULT_CATEGORIES}
+                  categories={storeCategories}
                   activeCategory={activeCategory}
                   onSelectCategory={setActiveCategory}
                 />
@@ -673,20 +678,53 @@ export default function App() {
                     items={shelves.budget}
                     onSelect={openProduct}
                   />
-                  <PackageShelf
-                    title="Games & Passes"
-                    actionLabel="See all"
-                    onAction={() => handleHeroPick("Games & Passes")}
-                    items={shelves.gameHighlights}
-                    onSelect={openProduct}
-                  />
-                  <PackageShelf
-                    title="AI & Subscriptions"
-                    actionLabel="See all"
-                    onAction={() => handleHeroPick("Subscriptions")}
-                    items={shelves.subHighlights}
-                    onSelect={openProduct}
-                  />
+                  {storeCategories
+                    .filter((cat) => cat !== "All")
+                    .map((cat) => {
+                      if (cat === "Games & Passes") {
+                        return (
+                          <PackageShelf
+                            key={cat}
+                            title="Games & Passes"
+                            actionLabel="See all"
+                            onAction={() => handleHeroPick("Games & Passes")}
+                            items={shelves.gameHighlights}
+                            onSelect={openProduct}
+                          />
+                        );
+                      }
+                      if (cat === "Subscriptions") {
+                        return (
+                          <PackageShelf
+                            key={cat}
+                            title="AI & Subscriptions"
+                            actionLabel="See all"
+                            onAction={() => handleHeroPick("Subscriptions")}
+                            items={shelves.subHighlights}
+                            onSelect={openProduct}
+                          />
+                        );
+                      }
+                      const customItems = [];
+                      for (const prod of allProducts) {
+                        if (prod.category !== cat || !prod.packages?.length) continue;
+                        if (customItems.length >= 12) break;
+                        const pickPkg =
+                          prod.packages.find((k) => k.popular) || prod.packages[0];
+                        if (pickPkg) customItems.push({ product: prod, pkg: pickPkg });
+                      }
+                      if (!customItems.length) return null;
+                      return (
+                        <PackageShelf
+                          key={cat}
+                          title={cat}
+                          actionLabel="See all"
+                          onAction={() => handleHeroPick(cat)}
+                          items={customItems}
+                          onSelect={openProduct}
+                        />
+                      );
+                    })}
                 </>
               ) : groupedRows.length === 0 ? (
                 <div className="empty">
