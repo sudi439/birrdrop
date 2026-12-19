@@ -52,10 +52,25 @@ function prepareReceiptImage(file) {
           height = Math.round(height * scale);
         }
 
+        // Generate a compact ~140px thumbnail for instant Admin table preview
+        let thumbDataUrl = null;
+        try {
+          const thumbMax = 140;
+          const tScale = Math.min(1, thumbMax / Math.max(img.width, img.height));
+          const tCanvas = document.createElement("canvas");
+          tCanvas.width = Math.max(1, Math.round(img.width * tScale));
+          tCanvas.height = Math.max(1, Math.round(img.height * tScale));
+          tCanvas.getContext("2d").drawImage(img, 0, 0, tCanvas.width, tCanvas.height);
+          thumbDataUrl = tCanvas.toDataURL("image/jpeg", 0.7);
+        } catch {
+          thumbDataUrl = null;
+        }
+
         // Small files that don't need resizing can be kept as-is
         if (file.size <= 350 * 1024 && width === img.width && height === img.height) {
           resolve({
             dataUrl: originalDataUrl,
+            thumbDataUrl,
             fileName: file.name || "receipt.jpg",
             sizeBytes: file.size
           });
@@ -72,12 +87,14 @@ function prepareReceiptImage(file) {
           const compressed = canvas.toDataURL(outMime, 0.82);
           resolve({
             dataUrl: compressed,
+            thumbDataUrl,
             fileName: file.name || "receipt.jpg",
             sizeBytes: file.size
           });
         } catch {
           resolve({
             dataUrl: originalDataUrl,
+            thumbDataUrl,
             fileName: file.name || "receipt.jpg",
             sizeBytes: file.size
           });
@@ -240,6 +257,7 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
         receiptImage: receiptFile
           ? {
               dataUrl: receiptFile.dataUrl,
+              thumbDataUrl: receiptFile.thumbDataUrl || null,
               fileName: receiptFile.fileName
             }
           : null

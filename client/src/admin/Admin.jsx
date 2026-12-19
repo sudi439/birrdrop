@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { Eye, Image as ImageIcon, Loader2, Trash2, X } from "lucide-react";
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import GeminiCdkPanel from "./GeminiCdkPanel.jsx";
@@ -13,6 +13,213 @@ const etb = (n) => `${Number(n || 0).toLocaleString("en-US")} ETB`;
 const isPendingDeposit = (status) => status === "pending" || status === "pending_review";
 const when = (iso) =>
   new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+function getPhase1Meta(d) {
+  const audit = d.linksEtAudit || null;
+  const hasShot = Boolean(d.hasReceiptProof || d.receiptProof);
+  const isScreenshotOnly =
+    !d.submittedReference && (hasShot || /^SCREENSHOT-/i.test(String(d.referenceId || "")));
+
+  let badge = null;
+  let tone = "muted";
+
+  if (d.phase1Passed || d.verificationStatus === "phase1_passed") {
+    badge = "Phase 1: Passed";
+    tone = "passed";
+  } else if (d.verificationStatus === "failed") {
+    badge = "Phase 1: Failed";
+    tone = "failed";
+  } else if (isScreenshotOnly) {
+    badge = "Screenshot Only";
+    tone = "shot";
+  } else if (d.status === "pending_review" || audit) {
+    badge = "Phase 1: Needs Review";
+    tone = "review";
+  } else if (d.status === "pending") {
+    badge = "Phase 1: Needs Review";
+    tone = "review";
+  }
+
+  // Build concise summary of links.et matched amount / receiver / sender
+  const parts = [];
+  const matchedAmt =
+    audit?.amountCheck?.paid ?? audit?.amount ?? (d.phase1Passed ? d.settledAmount : null);
+  if (matchedAmt != null && Number.isFinite(Number(matchedAmt))) {
+    parts.push(`${Number(matchedAmt).toLocaleString("en-US")} ETB`);
+  }
+  const receiverLabel = audit?.receiver || audit?.receiverAccount || null;
+  if (receiverLabel) {
+    parts.push(`→ ${receiverLabel}`);
+  }
+  if (audit?.sender) {
+    parts.push(`From ${audit.sender}`);
+  }
+
+  let summary = parts.join(" · ");
+  if (!summary && audit?.upstreamReason === "provider_needs_full_url") {
+    summary = "Screenshot needs manual suffix check";
+  } else if (!summary && audit?.error) {
+    summary = `Check skipped: ${audit.error}`;
+  } else if (!summary && d.verificationMessage && !d.phase1Passed) {
+    summary = d.verificationMessage;
+  }
+
+  return { badge, tone, summary };
+}
+
+function ReceiptLightboxModal({ deposit, busy, onClose, onApprove, onReject }) {
+  const [imgUrl, setImgUrl] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = null;
+    setLoading(true);
+    setError("");
+    setImgUrl(null);
+
+    async function loadProof() {
+      try {
+        const res = await fetch(`/api/admin/deposits/${encodeURIComponent(deposit.id)}/proof`, {
+          headers: { Authorization: `Bearer ${getToken()}` }
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || `Could not load receipt (${res.status})`);
+        }
+        const blob = await res.blob();
+        objectUrl = URL.createObjectURL(blob);
+        if (active) setImgUrl(objectUrl);
+      } catch (err) {
+        if (active) setError(err.message || "Could not load receipt screenshot.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    loadProof();
+
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      active = false;
+      window.removeEventListener("keydown", onKeyDown);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [deposit.id, onClose]);
+
+  const p1 = getPhase1Meta(deposit);
+  const audit = deposit.linksEtAudit || null;
+  const awaiting = isPendingDeposit(deposit.status);
+
+  return (
+    <div
+      className="adm-lightbox-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Receipt screenshot for ${deposit.referenceId}`}
+      onClick={onClose}
+      data-testid="admin-receipt-lightbox"
+    >
+      <div className="adm-lightbox-card" onClick={(e) => e.stopPropagation()}>
+        <div className="adm-lightbox-head">
+          <div>
+            <h3>Receipt Proof · {etb(deposit.amount)}</h3>
+            <p>
+              {deposit.method} · <code>{deposit.referenceId}</code> · {deposit.buyerName || deposit.userLabel}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="adm-lightbox-close"
+            onClick={onClose}
+            aria-label="Close receipt viewer"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="adm-lightbox-stage">
+          {loading ? (
+            <div className="adm-lightbox-state">
+              <Loader2 size={20} className="spin" />
+              <span>Loading receipt screenshot…</span>
+            </div>
+          ) : error ? (
+            <div className="adm-lightbox-state err">
+              <span>{error}</span>
+            </div>
+          ) : (
+            <img
+              src={imgUrl}
+              alt={`Deposit receipt ${deposit.referenceId}`}
+              className="adm-lightbox-img"
+              data-testid="admin-lightbox-image"
+            />
+          )}
+        </div>
+
+        <div className="adm-lightbox-meta">
+          {p1.badge && <span className={`adm-p1-badge ${p1.tone}`}>{p1.badge}</span>}
+          {p1.summary && <span className="adm-lightbox-summary">{p1.summary}</span>}
+          {audit?.fetchedAt && (
+            <span className="adm-lightbox-ts">Checked {when(audit.fetchedAt)}</span>
+          )}
+        </div>
+
+        <div className="adm-lightbox-foot">
+          <div className="adm-lightbox-foot-left">
+            {imgUrl && (
+              <a
+                href={imgUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-small"
+              >
+                Open full size
+              </a>
+            )}
+          </div>
+          <div className="adm-lightbox-foot-right">
+            {awaiting && (
+              <>
+                <button
+                  type="button"
+                  className="btn-small solid"
+                  disabled={busy}
+                  onClick={async () => {
+                    await onApprove(deposit);
+                    onClose();
+                  }}
+                >
+                  Approve &amp; Credit
+                </button>
+                <button
+                  type="button"
+                  className="btn-small"
+                  disabled={busy}
+                  onClick={async () => {
+                    await onReject(deposit);
+                    onClose();
+                  }}
+                >
+                  Reject
+                </button>
+              </>
+            )}
+            <button type="button" className="btn-small" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function Login({ onDone }) {
   const [value, setValue] = useState("");
@@ -132,6 +339,7 @@ export default function Admin() {
   const [editingProduct, setEditingProduct] = useState(undefined); // undefined = closed, null = new, object = edit
   const [savingProduct, setSavingProduct] = useState(false);
   const [removingAllProducts, setRemovingAllProducts] = useState(false);
+  const [viewingProofDeposit, setViewingProofDeposit] = useState(null);
   const loadSeqRef = useRef(0);
 
   const flash = (text, isError = false) => {
@@ -732,12 +940,12 @@ export default function Admin() {
               <tbody>
                 {shownDeposits.map((d) => {
                   const awaitingReview = isPendingDeposit(d.status);
+                  const hasProof = Boolean(d.hasReceiptProof || d.receiptProof);
+                  const isLegacyMissingShot =
+                    !hasProof && /^SCREENSHOT-/i.test(String(d.referenceId || ""));
+                  const p1 = getPhase1Meta(d);
                   const statusLabel =
-                    d.status === "pending_review"
-                      ? d.phase1Passed
-                        ? "Phase 1 Passed"
-                        : "Pending Review"
-                      : d.status;
+                    d.status === "pending_review" ? "Pending Review" : d.status;
                   return (
                     <tr key={d.id} className={awaitingReview ? "adm-row-hot" : ""}>
                       <td>{when(d.createdAt)}</td>
@@ -752,56 +960,51 @@ export default function Admin() {
                       <td className="num strong">{etb(d.amount)}</td>
                       <td>{d.method}</td>
                       <td>
-                        <code>{d.referenceId}</code>
-                        {d.duplicateRef && <span className="adm-flag">Used more than once</span>}
-                        {d.linksEtAudit?.sender && (
-                          <span className="adm-sub" style={{ display: "block", marginTop: 2 }}>
-                            From: {d.linksEtAudit.sender}
-                          </span>
-                        )}
-                        {d.receiptProof && (
-                          <button
-                            type="button"
-                            className="adm-proof-link"
-                            onClick={async () => {
-                              try {
-                                if (d.receiptProof.dataUrl) {
-                                  const w = window.open("", "_blank");
-                                  if (w) {
-                                    w.document.write(
-                                      `<title>Receipt ${d.id}</title><body style="margin:0;background:#121216;display:grid;place-items:center;min-height:100vh"><img src="${d.receiptProof.dataUrl}" style="max-width:100%;max-height:100vh" /></body>`
-                                    );
-                                  }
-                                  return;
-                                }
-                                const res = await fetch(`/api/admin/deposits/${encodeURIComponent(d.id)}/proof`, {
-                                  headers: { Authorization: `Bearer ${getToken()}` }
-                                });
-                                if (!res.ok) throw new Error("Could not load receipt screenshot.");
-                                const blob = await res.blob();
-                                const url = URL.createObjectURL(blob);
-                                window.open(url, "_blank", "noopener,noreferrer");
-                              } catch (err) {
-                                flash(err.message || "Could not open receipt screenshot.", true);
-                              }
-                            }}
-                          >
-                            View screenshot
-                          </button>
-                        )}
+                        <div className="adm-ref-cell">
+                          <code>{d.referenceId}</code>
+                          {d.duplicateRef && <span className="adm-flag">Used more than once</span>}
+                          {hasProof && (
+                            <button
+                              type="button"
+                              className="adm-shot-btn"
+                              onClick={() => setViewingProofDeposit(d)}
+                              data-testid={`admin-view-screenshot-${d.id}`}
+                            >
+                              {d.receiptProof?.thumbDataUrl ? (
+                                <img
+                                  src={d.receiptProof.thumbDataUrl}
+                                  alt=""
+                                  className="adm-shot-thumb"
+                                />
+                              ) : (
+                                <ImageIcon size={13} aria-hidden="true" />
+                              )}
+                              <span>View Screenshot</span>
+                              <Eye size={12} aria-hidden="true" />
+                            </button>
+                          )}
+                          {isLegacyMissingShot && (
+                            <span className="adm-sub">No image saved (older upload)</span>
+                          )}
+                        </div>
                       </td>
                       <td>
-                        <span
-                          className={`tag ${
-                            d.status === "pending_review"
-                              ? d.phase1Passed
-                                ? "info"
-                                : "wait"
-                              : TAG[d.status] || "wait"
-                          }`}
-                        >
-                          {statusLabel}
-                        </span>
+                        <div className="adm-status-cell">
+                          <span className={`tag ${TAG[d.status] || "wait"}`}>{statusLabel}</span>
+                          {p1.badge && (
+                            <span
+                              className={`adm-p1-badge ${p1.tone}`}
+                              data-testid={`admin-phase1-badge-${d.id}`}
+                            >
+                              {p1.badge}
+                            </span>
+                          )}
+                          {p1.summary && (
+                            <span className="adm-p1-summary" title={p1.summary}>
+                              {p1.summary}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="adm-actions">
                         {awaitingReview ? (
@@ -1275,6 +1478,16 @@ export default function Admin() {
           saving={savingProduct}
           onClose={() => setEditingProduct(undefined)}
           onSave={handleSaveProduct}
+        />
+      )}
+
+      {viewingProofDeposit && (
+        <ReceiptLightboxModal
+          deposit={viewingProofDeposit}
+          busy={busyId === viewingProofDeposit.id}
+          onClose={() => setViewingProofDeposit(null)}
+          onApprove={approve}
+          onReject={reject}
         />
       )}
     </div>

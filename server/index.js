@@ -4,14 +4,15 @@ import { fileURLToPath } from "url";
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
-import { get as getBlob, put as putBlob } from "@vercel/blob";
 import { metric } from "@vercel/functions";
 import {
   getPaymentAccountsFromDb,
   getStorageStatus,
   loadDb,
+  loadReceiptProofRecord,
   migrateLegacyBlobToCurrentStore,
-  mutateDb
+  mutateDb,
+  saveReceiptProofRecord
 } from "./db.js";
 import { lookupAccount } from "./lookup.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
@@ -616,41 +617,16 @@ async function storeReceiptScreenshot(depositId, receiptImage) {
 
   const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
   const fileName = String(receiptImage.fileName || `receipt-${depositId}.${ext}`).slice(0, 120);
-  const uploadedAt = new Date().toISOString();
+  const thumbDataUrl = typeof receiptImage.thumbDataUrl === "string" ? receiptImage.thumbDataUrl : null;
 
-  // Prefer Vercel Blob when configured and healthy; fall back to inline proof storage so
-  // manual review proof is never lost if Blob is unavailable or suspended.
-  if ((process.env.BLOB_READ_WRITE_TOKEN || "").trim()) {
-    try {
-      const blobKey = `receipts/${depositId}.${ext}`;
-      const uploaded = await putBlob(blobKey, buf, {
-        access: "private",
-        contentType: mimeType,
-        addRandomSuffix: false,
-        allowOverwrite: true
-      });
-      return {
-        storage: "vercel-blob",
-        blobUrl: uploaded.url,
-        pathname: uploaded.pathname || blobKey,
-        mimeType,
-        fileName,
-        sizeBytes: buf.length,
-        uploadedAt
-      };
-    } catch {
-      // Fall back safely to inline proof storage below
-    }
-  }
-
-  return {
-    storage: "inline",
-    dataUrl: `data:${mimeType};base64,${base64Body}`,
+  return saveReceiptProofRecord(depositId, {
+    buf,
+    base64Body,
     mimeType,
+    ext,
     fileName,
-    sizeBytes: buf.length,
-    uploadedAt
-  };
+    thumbDataUrl
+  });
 }
 
 function findDuplicateDepositByReference(deposits, refs = []) {
@@ -925,11 +901,33 @@ function buildAdminDeposits(db) {
     refCount.set(key, (refCount.get(key) || 0) + 1);
   }
   return db.deposits
-    .map((d) => ({
-      ...d,
-      ...buyerMeta(db, d),
-      duplicateRef: refCount.get(String(d.referenceId).trim().toLowerCase()) > 1
-    }))
+    .map((d) => {
+      // Keep admin snapshot snappy: include compact thumbnail + proof metadata,
+      // while full image loads on-demand via /api/admin/deposits/:id/proof (or inline dataUrl).
+      const proofMeta = d.receiptProof
+        ? {
+            storage: d.receiptProof.storage,
+            fileName: d.receiptProof.fileName || null,
+            mimeType: d.receiptProof.mimeType || "image/jpeg",
+            sizeBytes: d.receiptProof.sizeBytes || null,
+            uploadedAt: d.receiptProof.uploadedAt || null,
+            thumbDataUrl:
+              d.receiptProof.thumbDataUrl ||
+              (d.receiptProof.storage === "inline" &&
+              typeof d.receiptProof.dataUrl === "string" &&
+              d.receiptProof.dataUrl.length <= 120_000
+                ? d.receiptProof.dataUrl
+                : null)
+          }
+        : null;
+      return {
+        ...d,
+        receiptProof: proofMeta,
+        hasReceiptProof: Boolean(proofMeta),
+        ...buyerMeta(db, d),
+        duplicateRef: refCount.get(String(d.referenceId).trim().toLowerCase()) > 1
+      };
+    })
     .sort(newestFirst);
 }
 
@@ -1414,26 +1412,13 @@ app.get(
     if (!deposit || !deposit.receiptProof) {
       return res.status(404).json({ error: "No receipt screenshot attached to this deposit." });
     }
-    const proof = deposit.receiptProof;
-    if (proof.storage === "inline" && proof.dataUrl) {
-      const m = String(proof.dataUrl).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-      if (!m) return res.status(404).json({ error: "Stored receipt image is malformed." });
-      res.set("Content-Type", m[1]);
-      return res.send(Buffer.from(m[2], "base64"));
+    const loaded = await loadReceiptProofRecord(deposit.id, deposit.receiptProof);
+    if (!loaded || !loaded.buffer) {
+      return res.status(404).json({ error: "Stored receipt screenshot could not be found." });
     }
-    if (proof.storage === "vercel-blob" && (proof.pathname || proof.blobUrl)) {
-      const result = await getBlob(proof.pathname || proof.blobUrl, { access: "private" });
-      if (!result || !result.stream) {
-        return res.status(404).json({ error: "Receipt blob not found." });
-      }
-      res.set("Content-Type", proof.mimeType || "image/jpeg");
-      const chunks = [];
-      for await (const chunk of result.stream) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      }
-      return res.send(Buffer.concat(chunks));
-    }
-    return res.status(404).json({ error: "Receipt image unavailable." });
+    res.set("Content-Type", loaded.mimeType || "image/jpeg");
+    res.set("Cache-Control", "private, max-age=300");
+    return res.send(loaded.buffer);
   })
 );
 

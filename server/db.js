@@ -662,6 +662,138 @@ export function mutateDb(mutator) {
 }
 
 /**
+ * Persist an uploaded receipt screenshot outside the main DB JSON blob so large
+ * images never bloat Upstash Redis's main DB key, while staying durable across
+ * serverless invocations.
+ * Priority: Upstash Redis dedicated key -> Vercel Blob -> local/tmp file -> inline fallback.
+ */
+export async function saveReceiptProofRecord(
+  depositId,
+  { buf, base64Body, mimeType, ext, fileName, thumbDataUrl = null }
+) {
+  const uploadedAt = new Date().toISOString();
+  const dataUrl = `data:${mimeType};base64,${base64Body}`;
+  const safeThumb =
+    typeof thumbDataUrl === "string" &&
+    thumbDataUrl.startsWith("data:image/") &&
+    thumbDataUrl.length <= 40_000
+      ? thumbDataUrl
+      : null;
+
+  // 1. Upstash Redis dedicated key (keeps main DB key small & fast)
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    try {
+      const key = `birrdrop:receipt:${depositId}`;
+      const payload = JSON.stringify({ dataUrl, mimeType, fileName, uploadedAt });
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["SET", key, payload])
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && !json?.error) {
+        return {
+          storage: "upstash-redis",
+          redisKey: key,
+          mimeType,
+          fileName,
+          sizeBytes: buf.length,
+          thumbDataUrl: safeThumb,
+          uploadedAt
+        };
+      }
+    } catch {
+      // Fall through to Blob / inline
+    }
+  }
+
+  // 2. Vercel Blob (when configured and not suspended)
+  if (hasBlobToken() && Date.now() >= blobSuspendedUntil) {
+    try {
+      const blobKey = `receipts/${depositId}.${ext}`;
+      const uploaded = await put(blobKey, buf, {
+        access: "private",
+        contentType: mimeType,
+        addRandomSuffix: false,
+        allowOverwrite: true
+      });
+      return {
+        storage: "vercel-blob",
+        blobUrl: uploaded.url,
+        pathname: uploaded.pathname || blobKey,
+        mimeType,
+        fileName,
+        sizeBytes: buf.length,
+        thumbDataUrl: safeThumb,
+        uploadedAt
+      };
+    } catch {
+      // Fall through to inline
+    }
+  }
+
+  // 3. Inline fallback (local dev / no external store)
+  return {
+    storage: "inline",
+    dataUrl,
+    mimeType,
+    fileName,
+    sizeBytes: buf.length,
+    thumbDataUrl: safeThumb,
+    uploadedAt
+  };
+}
+
+/**
+ * Load a stored receipt screenshot binary buffer & mimeType for Admin viewing.
+ */
+export async function loadReceiptProofRecord(depositId, proof) {
+  if (!proof || typeof proof !== "object") return null;
+
+  if (proof.storage === "inline" && proof.dataUrl) {
+    const m = String(proof.dataUrl).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (!m) return null;
+    return { mimeType: m[1], buffer: Buffer.from(m[2], "base64") };
+  }
+
+  if (proof.storage === "upstash-redis") {
+    const upstash = getUpstashConfig();
+    if (!upstash) return null;
+    const key = proof.redisKey || `birrdrop:receipt:${depositId}`;
+    const res = await fetch(upstash.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${upstash.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(["GET", key])
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json?.error || json?.result == null) return null;
+    const parsed = typeof json.result === "string" ? JSON.parse(json.result) : json.result;
+    const m = String(parsed?.dataUrl || "").match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (!m) return null;
+    return { mimeType: m[1], buffer: Buffer.from(m[2], "base64") };
+  }
+
+  if (proof.storage === "vercel-blob" && (proof.pathname || proof.blobUrl)) {
+    const result = await get(proof.pathname || proof.blobUrl, { access: "private" });
+    if (!result || !result.stream) return null;
+    const chunks = [];
+    for await (const chunk of result.stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    return { mimeType: proof.mimeType || "image/jpeg", buffer: Buffer.concat(chunks) };
+  }
+
+  return null;
+}
+
+/**
  * Non-destructively read legacy `db/birrdrop-db.json` from Vercel Blob (when accessible)
  * and merge existing users, ETB balances, orders, deposits, and non-ProStore Ethiopia-compatible
  * products into the active store (Upstash Redis). Does NOT delete or mutate the Blob store.
