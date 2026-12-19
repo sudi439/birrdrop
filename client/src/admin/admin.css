@@ -2949,10 +2949,47 @@
   font-variant-numeric: tabular-nums;
 }
 
-.adm-card .adm-table td:first-child {
+.adm-card .adm-table td.adm-cell-when {
   white-space: nowrap;
   color: var(--muted);
   font-size: 12px;
+}
+
+.adm-shell .adm-prod-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.adm-shell .adm-prod-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  white-space: normal;
+}
+
+.adm-shell .adm-prod-name {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.adm-shell .adm-prod-meta .adm-sub {
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.adm-shell .adm-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  flex-shrink: 0;
 }
 
 .adm-card .adm-actions {

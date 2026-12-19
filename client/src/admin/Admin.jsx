@@ -774,6 +774,11 @@ export default function Admin() {
     orders: summary?.pendingOrders || 0,
     products: summary?.outOfStock || 0
   };
+  const navBadgeTitles = {
+    deposits: `${navBadges.deposits} pending deposit${navBadges.deposits === 1 ? "" : "s"}`,
+    orders: `${navBadges.orders} processing order${navBadges.orders === 1 ? "" : "s"}`,
+    products: `${navBadges.products} out of stock`
+  };
   const pageTitle = PAGE_TITLES[tab] || "Deposits";
   const activeProducts = summary ? Math.max(0, (summary.products || 0) - (summary.outOfStock || 0)) : null;
 
@@ -819,7 +824,11 @@ export default function Admin() {
                   >
                     <Icon size={16} strokeWidth={1.9} aria-hidden="true" />
                     <span className="adm-nav-label">{label}</span>
-                    {n > 0 && <span className="adm-nav-badge">{n}</span>}
+                    {n > 0 && (
+                      <span className="adm-nav-badge" title={navBadgeTitles[key]}>
+                        {n}
+                      </span>
+                    )}
                     {key === "settings" && !linksEtConfigured && (
                       <span className="adm-nav-badge">!</span>
                     )}
@@ -1103,7 +1112,7 @@ export default function Admin() {
                     d.status === "pending_review" ? "Pending Review" : d.status;
                   return (
                     <tr key={d.id} className={awaitingReview ? "adm-row-hot" : ""}>
-                      <td>{when(d.createdAt)}</td>
+                      <td className="adm-cell-when">{when(d.createdAt)}</td>
                       <td>
                         <BuyerCell
                           name={d.buyerName}
@@ -1248,7 +1257,7 @@ export default function Admin() {
                           : ""
                       }
                     >
-                      <td>
+                      <td className="adm-cell-when">
                         <div>{when(o.createdAt)}</div>
                         <code className="adm-sub">{o.id}</code>
                       </td>
@@ -1481,7 +1490,10 @@ export default function Admin() {
           <div className="adm-card-head">
             <div className="adm-card-title">
               <h2>Catalog</h2>
-              <span>{products.length} products</span>
+              <span>
+                {products.length} products
+                {summary?.outOfStock > 0 ? ` · ${summary.outOfStock} out of stock` : ""}
+              </span>
             </div>
           </div>
         <div className="adm-table-wrap">
@@ -1514,9 +1526,8 @@ export default function Admin() {
                       <td>
                         <div className="adm-prod-cell">
                           <Art product={p} className="adm-thumb" />
-                          <div>
-                            <span className="strong">{p.name}</span>
-                            <br />
+                          <div className="adm-prod-meta">
+                            <span className="strong adm-prod-name">{p.name}</span>
                             <span className="adm-sub">
                               {p.deliveryType} · {p.packages.length} {p.packages.length === 1 ? "option" : "options"}
                               {p.cheaptoolsVariantId ? ` · CheapTools v#${p.cheaptoolsVariantId}` : ""}
