@@ -2720,6 +2720,14 @@ ul {
   display: block;
 }
 
+.pdp-image-banner {
+  object-position: center;
+}
+
+.pdp-image-fallback {
+  object-position: center 20%;
+}
+
 .pdp-image-fade {
   position: absolute;
   inset: 0;

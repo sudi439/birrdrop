@@ -169,6 +169,7 @@ export default function ProductDetailPage({
   });
   const [targetAccount, setTargetAccount] = useState("");
   const [localError, setLocalError] = useState("");
+  const [bannerFailed, setBannerFailed] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
 
   const [verifying, setVerifying] = useState(false);
@@ -206,6 +207,7 @@ export default function ProductDetailPage({
     const list = product.packages || [];
     const match = list.find((p) => String(p.id) === String(initialPackageId));
     setSelectedPkgId((match || list[0])?.id ?? "");
+    setBannerFailed(false);
     setImgFailed(false);
     setLocalError("");
     setLiveViews(Number(product.stats?.views ?? 0));
@@ -451,7 +453,7 @@ export default function ProductDetailPage({
       )}
 
       <div className="pdp-body">
-        {/* 2. Product Hero Section (Compact Banner + Above-the-Fold Meta) */}
+        {/* 2. Product Hero Section (Wide 16:9 Banner + Above-the-Fold Meta) */}
         <section className="pdp-hero" aria-label="Product overview">
           <div className="pdp-image-stage">
             <div
@@ -459,27 +461,33 @@ export default function ProductDetailPage({
               style={{ "--brand-bg": brand.bg }}
               data-testid="pdp-hero-banner"
             >
-              {(brand.image || brand.squareImage) && !imgFailed ? (
-                <img
-                  src={brand.image || brand.squareImage}
-                  alt={product.name}
-                  className="pdp-image"
-                  onError={(e) => {
-                    if (
-                      brand.squareImage &&
-                      e.currentTarget.getAttribute("src") !== brand.squareImage
-                    ) {
-                      e.currentTarget.src = brand.squareImage;
-                    } else {
-                      setImgFailed(true);
-                    }
-                  }}
-                />
-              ) : (
-                <span className="pdp-image-mark" style={{ background: brand.bg, color: brand.fg }}>
-                  {brand.mark}
-                </span>
-              )}
+              {(() => {
+                const usingBanner = Boolean(brand.bannerImage && !bannerFailed);
+                const heroSrc = usingBanner
+                  ? brand.bannerImage
+                  : brand.image || brand.squareImage;
+                if (heroSrc && !imgFailed) {
+                  return (
+                    <img
+                      src={heroSrc}
+                      alt={product.name}
+                      className={`pdp-image ${usingBanner ? "pdp-image-banner" : "pdp-image-fallback"}`}
+                      onError={() => {
+                        if (usingBanner) {
+                          setBannerFailed(true);
+                        } else {
+                          setImgFailed(true);
+                        }
+                      }}
+                    />
+                  );
+                }
+                return (
+                  <span className="pdp-image-mark" style={{ background: brand.bg, color: brand.fg }}>
+                    {brand.mark}
+                  </span>
+                );
+              })()}
               <span className="pdp-image-fade" aria-hidden="true" />
               {outOfStock && <span className="oos-stamp">Out of Stock</span>}
             </div>

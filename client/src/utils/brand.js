@@ -1,11 +1,11 @@
 // Hand-picked marks, tile colours and 800x600 WebP artwork per product.
 // All assets live in client/public/images/products/*.webp.
 const BRAND = {
-  "pubg-uc": { mark: "UC", badge: "PUBG", bg: "#141414", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp" },
-  "ff-diamonds": { mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp" },
+  "pubg-uc": { mark: "UC", badge: "PUBG", bg: "#141414", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp", bannerImage: "/images/games/banners/pubg-mobile.webp" },
+  "ff-diamonds": { mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.webp" },
   "xbox-gpu": { mark: "XB", badge: "XBOX", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/xbox-gpu.webp" },
   "psn-10": { mark: "PS", badge: "PSN", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/psn-10.webp" },
-  "steam-10": { mark: "ST", badge: "STEAM", bg: "#141414", fg: "#f3ede2", image: "/images/games/steam-wallet.webp" },
+  "steam-10": { mark: "ST", badge: "STEAM", bg: "#141414", fg: "#f3ede2", image: "/images/games/steam-wallet.webp", bannerImage: "/images/games/banners/steam-wallet.webp" },
   "canva-pro": { mark: "Cv", badge: "CANVA", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/canva-pro.webp" },
   "gemini-pro-3m": { mark: "Gm", badge: "GEMINI", bg: "#14161d", fg: "#ffffff", image: "/images/products/gemini-pro.webp" },
   "chatgpt-plus": { mark: "GP", badge: "CHATGPT", bg: "#14161d", fg: "#ffffff", image: "/images/products/chatgpt.webp" },
@@ -13,17 +13,17 @@ const BRAND = {
 };
 
 const KEYWORD_BRANDS = [
-  // Curated Top 10 Games & Passes (local dark-mode WebP assets in /images/games/)
-  { match: /\bpubg\b/i, mark: "UC", badge: "PUBG", bg: "#141414", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp" },
-  { match: /\bfree\s*fire\b/i, mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp" },
-  { match: /\bmobile\s*legends\b/i, mark: "ML", badge: "MLBB", bg: "#141414", fg: "#ffffff", image: "/images/games/mobile-legends.webp" },
-  { match: /\bblood\s*strike\b/i, mark: "BS", badge: "STRIKE", bg: "#141414", fg: "#ffffff", image: "/images/games/blood-strike.webp" },
-  { match: /\broblox\b/i, mark: "RB", badge: "ROBLOX", bg: "#141414", fg: "#ffffff", image: "/images/games/roblox.webp" },
-  { match: /\bvalorant\b/i, mark: "VL", badge: "VALORANT", bg: "#141414", fg: "#ffffff", image: "/images/games/valorant.webp" },
-  { match: /\bgenshin\b/i, mark: "GI", badge: "GENSHIN", bg: "#141414", fg: "#ffffff", image: "/images/games/genshin-impact.webp" },
-  { match: /\bsteam\b/i, mark: "ST", badge: "STEAM", bg: "#141414", fg: "#f8fafc", image: "/images/games/steam-wallet.webp" },
-  { match: /\b(ea\s*sports|fc\s*2[456])\b/i, mark: "FC", badge: "EA FC 26", bg: "#141414", fg: "#ffffff", image: "/images/games/ea-fc-26.webp" },
-  { match: /\bminecraft\b/i, mark: "MC", badge: "MINECRAFT", bg: "#141414", fg: "#ffffff", image: "/images/games/minecraft.webp" },
+  // Curated Top 10 Games & Passes (card thumbnails in /images/games/, 16:9 PDP banners in /images/games/banners/)
+  { match: /\bpubg\b/i, mark: "UC", badge: "PUBG", bg: "#141414", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp", bannerImage: "/images/games/banners/pubg-mobile.webp" },
+  { match: /\bfree\s*fire\b/i, mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.webp" },
+  { match: /\bmobile\s*legends\b/i, mark: "ML", badge: "MLBB", bg: "#141414", fg: "#ffffff", image: "/images/games/mobile-legends.webp", bannerImage: "/images/games/banners/mobile-legends.webp" },
+  { match: /\bblood\s*strike\b/i, mark: "BS", badge: "STRIKE", bg: "#141414", fg: "#ffffff", image: "/images/games/blood-strike.webp", bannerImage: "/images/games/banners/blood-strike.webp" },
+  { match: /\broblox\b/i, mark: "RB", badge: "ROBLOX", bg: "#141414", fg: "#ffffff", image: "/images/games/roblox.webp", bannerImage: "/images/games/banners/roblox.webp" },
+  { match: /\bvalorant\b/i, mark: "VL", badge: "VALORANT", bg: "#141414", fg: "#ffffff", image: "/images/games/valorant.webp", bannerImage: "/images/games/banners/valorant.webp" },
+  { match: /\bgenshin\b/i, mark: "GI", badge: "GENSHIN", bg: "#141414", fg: "#ffffff", image: "/images/games/genshin-impact.webp", bannerImage: "/images/games/banners/genshin-impact.webp" },
+  { match: /\bsteam\b/i, mark: "ST", badge: "STEAM", bg: "#141414", fg: "#f8fafc", image: "/images/games/steam-wallet.webp", bannerImage: "/images/games/banners/steam-wallet.webp" },
+  { match: /\b(ea\s*sports|fc\s*2[456])\b/i, mark: "FC", badge: "EA FC 26", bg: "#141414", fg: "#ffffff", image: "/images/games/ea-fc-26.webp", bannerImage: "/images/games/banners/ea-fc-26.webp" },
+  { match: /\bminecraft\b/i, mark: "MC", badge: "MINECRAFT", bg: "#141414", fg: "#ffffff", image: "/images/games/minecraft.webp", bannerImage: "/images/games/banners/minecraft.webp" },
 
   // AI Models & Platforms (Lobe Icons + Custom)
   { match: /\b(gemini|google\s*ai|google\s*one)\b/i, mark: "Gm", badge: "GEMINI", bg: "#14161d", fg: "#ffffff", image: "/images/products/gemini-pro.webp" },
@@ -123,7 +123,8 @@ export function brandFor(product) {
   if (known) {
     const image = product.imageUrl || known.image;
     const squareImage = product.imageUrl || toSquarePath(known.image);
-    return { ...known, image, squareImage };
+    const bannerImage = product.bannerImage || (!product.imageUrl ? known.bannerImage || null : null);
+    return { ...known, image, squareImage, bannerImage };
   }
 
   const name = String(product.name || "");
@@ -131,13 +132,15 @@ export function brandFor(product) {
   if (matched) {
     const image = product.imageUrl || matched.image || null;
     const squareImage = product.imageUrl || toSquarePath(matched.image);
+    const bannerImage = product.bannerImage || (!product.imageUrl ? matched.bannerImage || null : null);
     return {
       mark: matched.mark,
       badge: matched.badge,
       bg: matched.bg,
       fg: matched.fg,
       image,
-      squareImage
+      squareImage,
+      bannerImage
     };
   }
 
@@ -152,7 +155,8 @@ export function brandFor(product) {
     bg: tone.bg,
     fg: tone.fg,
     image: product.imageUrl || null,
-    squareImage: product.imageUrl || null
+    squareImage: product.imageUrl || null,
+    bannerImage: product.bannerImage || null
   };
 }
 
