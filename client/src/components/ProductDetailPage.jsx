@@ -162,9 +162,11 @@ export default function ProductDetailPage({
   onOpenWallet,
   onOpenOrders
 }) {
-  const [selectedPkgId, setSelectedPkgId] = useState(
-    product.packages.find((p) => p.id === initialPackageId)?.id || product.packages[0]?.id || ""
-  );
+  const [selectedPkgId, setSelectedPkgId] = useState(() => {
+    const list = product.packages || [];
+    const match = list.find((p) => String(p.id) === String(initialPackageId));
+    return (match || list[0])?.id ?? "";
+  });
   const [targetAccount, setTargetAccount] = useState("");
   const [localError, setLocalError] = useState("");
   const [imgFailed, setImgFailed] = useState(false);
@@ -201,9 +203,9 @@ export default function ProductDetailPage({
   );
 
   useEffect(() => {
-    setSelectedPkgId(
-      product.packages.find((p) => p.id === initialPackageId)?.id || product.packages[0]?.id || ""
-    );
+    const list = product.packages || [];
+    const match = list.find((p) => String(p.id) === String(initialPackageId));
+    setSelectedPkgId((match || list[0])?.id ?? "");
     setImgFailed(false);
     setLocalError("");
     setLiveViews(Number(product.stats?.views ?? 0));
@@ -230,8 +232,20 @@ export default function ProductDetailPage({
     };
   }, [product.id]);
 
+  const orderedPackages = useMemo(() => {
+    const list = [...(product.packages || [])].sort(
+      (a, b) => Number(a.priceEtb || 0) - Number(b.priceEtb || 0)
+    );
+    if (!initialPackageId) return list;
+    const idx = list.findIndex((p) => String(p.id) === String(initialPackageId));
+    if (idx <= 0) return list;
+    const [picked] = list.splice(idx, 1);
+    return [picked, ...list];
+  }, [product, initialPackageId]);
+
   const selectedPkg =
-    product.packages.find((pkg) => pkg.id === selectedPkgId) || product.packages[0];
+    orderedPackages.find((pkg) => String(pkg.id) === String(selectedPkgId)) ||
+    orderedPackages[0];
   const stock = Number(product.stock ?? 0);
   const outOfStock = stock <= 0 || product.supplierInStock === false;
   const lowStock = !outOfStock && stock > 0 && stock <= 5;
@@ -437,22 +451,25 @@ export default function ProductDetailPage({
       )}
 
       <div className="pdp-body">
-        {/* 2. Product Hero Section */}
+        {/* 2. Product Hero Section (Compact Banner + Above-the-Fold Meta) */}
         <section className="pdp-hero" aria-label="Product overview">
           <div className="pdp-image-stage">
-            <div className="pdp-image-box" style={{ "--brand-bg": brand.bg }}>
-              {(brand.squareImage || brand.image) && !imgFailed ? (
+            <div
+              className="pdp-image-box"
+              style={{ "--brand-bg": brand.bg }}
+              data-testid="pdp-hero-banner"
+            >
+              {(brand.image || brand.squareImage) && !imgFailed ? (
                 <img
-                  src={brand.squareImage || brand.image}
+                  src={brand.image || brand.squareImage}
                   alt={product.name}
                   className="pdp-image"
                   onError={(e) => {
                     if (
                       brand.squareImage &&
-                      brand.image &&
-                      e.currentTarget.getAttribute("src") !== brand.image
+                      e.currentTarget.getAttribute("src") !== brand.squareImage
                     ) {
-                      e.currentTarget.src = brand.image;
+                      e.currentTarget.src = brand.squareImage;
                     } else {
                       setImgFailed(true);
                     }
@@ -463,6 +480,7 @@ export default function ProductDetailPage({
                   {brand.mark}
                 </span>
               )}
+              <span className="pdp-image-fade" aria-hidden="true" />
               {outOfStock && <span className="oos-stamp">Out of Stock</span>}
             </div>
           </div>
@@ -541,18 +559,27 @@ export default function ProductDetailPage({
 
           <div className="pdp-section-head">
             <h2>Choose package</h2>
-            <span>{product.packages.length} {product.packages.length === 1 ? "option" : "options"}</span>
+            <span className="pdp-section-meta">
+              {selectedPkg ? (
+                <>
+                  <strong className="pdp-active-label">{selectedPkg.label}</strong>
+                  {" · "}
+                </>
+              ) : null}
+              {product.packages.length} {product.packages.length === 1 ? "option" : "options"}
+            </span>
           </div>
 
           <div className="packages" role="radiogroup" aria-label="Packages">
-            {product.packages.map((pkg) => {
-              const on = pkg.id === selectedPkg?.id;
+            {orderedPackages.map((pkg) => {
+              const on = String(pkg.id) === String(selectedPkg?.id);
               return (
                 <button
                   key={pkg.id}
                   type="button"
                   role="radio"
                   aria-checked={on}
+                  data-selected={on ? "true" : "false"}
                   disabled={outOfStock}
                   className={`package ${on ? "on" : ""}`}
                   onClick={() => {

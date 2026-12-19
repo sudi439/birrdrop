@@ -2582,16 +2582,18 @@ ul {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 12px;
   background: var(--header-bg);
   color: var(--header-text);
   border-bottom: 1px solid var(--header-border);
 }
 
 .pdp-top .wordmark {
-  font-size: 19px;
+  font-size: 17px;
   color: var(--header-text);
+  flex-shrink: 0;
 }
 
 .pdp-top .wordmark-tail {
@@ -2601,15 +2603,17 @@ ul {
 .pdp-back {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 7px 11px;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
   border-radius: 999px;
   background: var(--header-btn-bg);
   border: 1px solid var(--header-btn-border);
   color: var(--header-text);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: transform 0.14s ease, background-color 0.16s ease;
 }
 
@@ -2624,13 +2628,15 @@ ul {
 .pdp-top-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .icon-btn.sm {
   position: relative;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
 }
 
 .pdp-icon-dot {
@@ -2674,10 +2680,10 @@ ul {
 }
 
 .pdp-body {
-  padding: 14px 16px 20px;
+  padding: 10px 14px 18px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
 /* hero section */
@@ -2695,23 +2701,43 @@ ul {
 .pdp-image-box {
   position: relative;
   width: 100%;
-  max-width: 320px;
-  aspect-ratio: 1 / 1;
+  height: 192px;
   padding: 0;
   display: grid;
   place-items: center;
-  background: #14161d;
+  background: #141414;
   border: 1px solid var(--line-strong);
-  border-radius: 20px;
+  border-radius: 16px;
   overflow: hidden;
 }
 
 .pdp-image {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
+  object-position: center;
   border-radius: 0;
   display: block;
+}
+
+.pdp-image-fade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(13, 13, 16, 0) 40%,
+    rgba(13, 13, 16, 0.36) 76%,
+    rgba(13, 13, 16, 0.82) 100%
+  );
+}
+
+:root[data-theme="light"] .pdp-image-fade {
+  background: linear-gradient(
+    to bottom,
+    rgba(13, 13, 16, 0) 58%,
+    rgba(13, 13, 16, 0.22) 100%
+  );
 }
 
 .pdp-image-mark {
@@ -2731,18 +2757,18 @@ ul {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 14px;
+  margin-top: 10px;
   flex-wrap: wrap;
 }
 
 .pdp-cat-badge {
   display: inline-flex;
   align-items: center;
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -2751,13 +2777,13 @@ ul {
 .pdp-seller {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
+  gap: 4px;
+  padding: 3px 9px;
   border-radius: 999px;
   background: var(--card);
   border: 1px solid var(--line-strong);
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
 }
 
@@ -2766,11 +2792,11 @@ ul {
 }
 
 .pdp-title {
-  margin-top: 8px;
+  margin-top: 6px;
   font-family: var(--font-display);
   font-weight: 800;
-  font-size: 26px;
-  line-height: 1.12;
+  font-size: 22px;
+  line-height: 1.14;
   letter-spacing: -0.03em;
   color: var(--ink);
 }
@@ -2779,8 +2805,8 @@ ul {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 6px;
-  font-size: 13px;
+  margin-top: 4px;
+  font-size: 12.5px;
 }
 
 .pdp-stars {
@@ -2804,8 +2830,8 @@ ul {
 .pdp-stats {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 12px;
+  gap: 6px;
+  margin-top: 8px;
   flex-wrap: wrap;
 }
 
@@ -2813,11 +2839,11 @@ ul {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 10px;
+  padding: 4px 9px;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--muted);
 }
@@ -2849,8 +2875,8 @@ ul {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-top: 14px;
-  padding-top: 14px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--line);
   flex-wrap: wrap;
 }
@@ -2858,12 +2884,12 @@ ul {
 .pdp-price-main {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .pdp-price {
   font-family: var(--font-display);
-  font-size: 30px;
+  font-size: 26px;
   font-weight: 800;
   line-height: 1.05;
   letter-spacing: -0.03em;
@@ -2907,7 +2933,7 @@ ul {
 /* package & input card */
 
 .pdp-card {
-  padding: 14px;
+  padding: 12px;
   background: var(--card);
   border: 1px solid var(--line-strong);
   border-radius: 16px;
@@ -2917,29 +2943,75 @@ ul {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 10px;
+  gap: 8px;
+  margin-bottom: 9px;
 }
 
 .pdp-section-head h2 {
   font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 800;
   letter-spacing: -0.02em;
+  flex-shrink: 0;
 }
 
 .pdp-section-head span {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--muted);
+  text-align: right;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pdp-active-label {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.pdp-card .packages {
+  gap: 7px;
+  margin-bottom: 12px;
 }
 
 .pdp-card .package {
   background: var(--paper);
+  border: 1.5px solid var(--line);
   border-radius: 12px;
+  padding: 10px 12px;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 
 .pdp-card .package.on {
-  background: var(--card-active);
+  background: rgba(255, 77, 46, 0.11);
   border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(255, 77, 46, 0.34), 0 6px 16px -8px rgba(255, 77, 46, 0.45);
+}
+
+:root[data-theme="light"] .pdp-card .package.on {
+  background: rgba(255, 77, 46, 0.08);
+  box-shadow: 0 0 0 1px rgba(255, 77, 46, 0.28);
+}
+
+.pdp-card .package.on .radio {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(255, 77, 46, 0.2);
+}
+
+.pdp-card .package.on .radio::after {
+  inset: 4px;
+  background: #ffffff;
+}
+
+.pdp-card .package.on .package-name {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.pdp-card .package.on .package-price {
+  color: var(--accent);
 }
 
 .pdp-pkg-badge {

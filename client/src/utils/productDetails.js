@@ -1,6 +1,16 @@
 // Enriched product details, specs, redemption steps, policies, and verified buyer reviews
 // for the BirrDrop full-page product detail view.
 
+/**
+ * Single fallback config flag for placeholder/seed reviews.
+ * - Real verified buyer reviews from the database (`product.stats.reviews` / `product.reviews`)
+ *   are ALWAYS pulled first.
+ * - Whenever a product has >= 1 real verified review, seed reviews are automatically hidden.
+ * - Keep `false` in production so products with no verified buyer reviews show a clean
+ *   "No verified reviews yet" state instead of hardcoded mock reviews.
+ */
+export const ENABLE_FALLBACK_SEED_REVIEWS = false;
+
 const PRODUCT_META = {
   "pubg-uc": {
     views: "2.4k",
@@ -411,41 +421,110 @@ export function parseDescriptionBlocks(rawText, productName = "") {
   return { blocks, hasSteps };
 }
 
+function formatReviewDate(rev) {
+  if (rev?.date) return String(rev.date);
+  if (rev?.createdAt) {
+    try {
+      return new Date(rev.createdAt).toLocaleDateString(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric"
+      });
+    } catch {
+      return "";
+    }
+  }
+  return "Verified";
+}
+
+function normalizeRealReviews(product) {
+  const raw = Array.isArray(product?.stats?.reviews)
+    ? product.stats.reviews
+    : Array.isArray(product?.reviews)
+    ? product.reviews
+    : [];
+  return raw
+    .filter((r) => r && (r.comment || r.text || r.rating))
+    .map((r, idx) => ({
+      id: r.id || `real-${product.id}-${idx}`,
+      author: String(r.author || r.buyerName || r.username || "BirrDrop Buyer").trim(),
+      date: formatReviewDate(r),
+      rating: Math.max(1, Math.min(5, Number(r.rating || 5))),
+      comment: String(r.comment || r.text || "").trim(),
+      verified: true
+    }));
+}
+
+function resolveStatsAndReviews(product, seedMeta = null, defaultSeedReviews = []) {
+  const liveStats = product?.stats || null;
+  const liveViews = Number(liveStats?.views ?? 0);
+  const liveSold = Number(liveStats?.sold ?? 0);
+  const realReviews = normalizeRealReviews(product);
+
+  // 1. Always prioritize real verified reviews from the database first.
+  if (realReviews.length > 0) {
+    const avg =
+      typeof liveStats?.rating === "number"
+        ? liveStats.rating
+        : Number(
+            (
+              realReviews.reduce((sum, r) => sum + Number(r.rating || 5), 0) /
+              realReviews.length
+            ).toFixed(1)
+          );
+    return {
+      useRealStats: true,
+      views: String(liveViews),
+      sold: String(liveSold),
+      rating: avg,
+      reviewCount: Number(liveStats?.reviewCount ?? realReviews.length),
+      reviews: realReviews,
+      usingFallbackSeedReviews: false
+    };
+  }
+
+  // 2. If no real reviews exist yet, only use isolated seed reviews when the config flag is enabled.
+  const seedReviews = Array.isArray(seedMeta?.reviews) && seedMeta.reviews.length > 0
+    ? seedMeta.reviews
+    : defaultSeedReviews;
+
+  if (ENABLE_FALLBACK_SEED_REVIEWS && !seedMeta?.useRealStats && seedReviews.length > 0) {
+    return {
+      useRealStats: false,
+      views: seedMeta?.views || String(liveViews),
+      sold: seedMeta?.sold || String(liveSold),
+      rating: seedMeta?.rating ?? 5.0,
+      reviewCount: seedMeta?.reviewCount ?? seedReviews.length,
+      reviews: seedReviews,
+      usingFallbackSeedReviews: true
+    };
+  }
+
+  // 3. Default honest live state (no fake/mock reviews shown).
+  return {
+    useRealStats: true,
+    views: String(liveViews),
+    sold: String(liveSold),
+    rating: null,
+    reviewCount: 0,
+    reviews: [],
+    usingFallbackSeedReviews: false
+  };
+}
+
 export function getProductDetails(product) {
   const known = PRODUCT_META[product.id];
   const isInstant = product.deliveryType === "Instant Code";
   const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
-  const liveStats = product.stats || null;
 
   if (known) {
-    if (known.useRealStats) {
-      const views = Number(liveStats?.views ?? 0);
-      const sold = Number(liveStats?.sold ?? 0);
-      const reviews = Array.isArray(liveStats?.reviews) ? liveStats.reviews : [];
-      const reviewCount = Number(liveStats?.reviewCount ?? reviews.length);
-      const rating = liveStats?.rating ?? null;
-
-      return {
-        ...known,
-        views: String(views),
-        sold: String(sold),
-        rating,
-        reviewCount,
-        reviews,
-        specs: [
-          { label: "Delivery format", value: product.deliveryType || "Automated Activation" },
-          { label: "Region", value: known.region },
-          { label: "Warranty", value: known.warranty },
-          { label: "Estimated time", value: known.deliveryTime }
-        ]
-      };
-    }
-
+    const statsBlock = resolveStatsAndReviews(product, known, []);
     return {
       ...known,
+      ...statsBlock,
       specs: [
         { label: "Delivery format", value: product.deliveryType || "Digital Delivery" },
-        { label: "Region", value: known.region },
+        { label: "Region", value: product.region || known.region },
         { label: "Warranty", value: known.warranty },
         { label: "Estimated time", value: known.deliveryTime }
       ]
@@ -453,19 +532,11 @@ export function getProductDetails(product) {
   }
 
   if (product.fulfillmentType === "auto_cheaptools" || product.cheaptoolsVariantId) {
-    const views = Number(liveStats?.views ?? 0);
-    const sold = Number(liveStats?.sold ?? 0);
-    const reviews = Array.isArray(liveStats?.reviews) ? liveStats.reviews : [];
-    const reviewCount = Number(liveStats?.reviewCount ?? reviews.length);
-    const rating = liveStats?.rating ?? null;
+    const statsBlock = resolveStatsAndReviews(product, { useRealStats: true }, []);
     return {
-      useRealStats: true,
-      views: String(views),
-      sold: String(sold),
-      rating,
-      reviewCount,
+      ...statsBlock,
       warranty: "Verified digital delivery",
-      region: "Global",
+      region: product.region || "Global",
       deliveryTime: "Instant (automated)",
       overview:
         product.description ||
@@ -479,25 +550,46 @@ export function getProductDetails(product) {
         "Complete checkout with your BirrDrop ETB wallet.",
         "Your delivered code or credential appears immediately in your Orders tab.",
         "Tap Copy to use or redeem your credential right away."
-      ],
-      reviews
+      ]
     };
   }
 
+  const fallbackSeedReviews = [
+    {
+      id: `r-${product.id}-1`,
+      author: "Yared T.",
+      date: "3 days ago",
+      rating: 5,
+      comment: "Fast delivery and super easy checkout using my BirrDrop ETB wallet."
+    },
+    {
+      id: `r-${product.id}-2`,
+      author: "Selamawit G.",
+      date: "1 week ago",
+      rating: 5,
+      comment: needsId
+        ? "Account verification worked cleanly and my order was fulfilled right on time."
+        : "Got my code right away in the Orders tab with zero waiting."
+    }
+  ];
+
+  const statsBlock = resolveStatsAndReviews(
+    product,
+    { views: "840", sold: "120+", rating: 5.0, reviewCount: 18, reviews: fallbackSeedReviews },
+    fallbackSeedReviews
+  );
+
   return {
-    views: "840",
-    sold: "120+",
-    rating: 5.0,
-    reviewCount: 18,
+    ...statsBlock,
     warranty: "Full BirrDrop delivery guarantee",
-    region: "Global / Ethiopia supported",
+    region: product.region || "Global / Ethiopia supported",
     deliveryTime: isInstant ? "Instant (automated)" : "5 – 20 minutes",
     overview:
       product.description ||
       `${product.name} delivered quickly in Ethiopian Birr with verified checkout and live order tracking.`,
     specs: [
       { label: "Delivery format", value: product.deliveryType || "Digital Delivery" },
-      { label: "Region", value: "Global / Ethiopia supported" },
+      { label: "Region", value: product.region || "Global / Ethiopia supported" },
       { label: "Warranty", value: "Full delivery guarantee" },
       { label: "Estimated time", value: isInstant ? "Instant (automated)" : "5 – 20 minutes" }
     ],
@@ -511,24 +603,6 @@ export function getProductDetails(product) {
           "Select your package above.",
           `Enter your ${product.inputLabel || "Account ID"} and tap Verify before buying.`,
           "Track live progress (Placed → Processing → Delivered) directly in your Orders tab."
-        ],
-    reviews: [
-      {
-        id: `r-${product.id}-1`,
-        author: "Yared T.",
-        date: "3 days ago",
-        rating: 5,
-        comment: "Fast delivery and super easy checkout using my BirrDrop ETB wallet."
-      },
-      {
-        id: `r-${product.id}-2`,
-        author: "Selamawit G.",
-        date: "1 week ago",
-        rating: 5,
-        comment: needsId
-          ? "Account verification worked cleanly and my order was fulfilled right on time."
-          : "Got my code right away in the Orders tab with zero waiting."
-      }
-    ]
+        ]
   };
 }
