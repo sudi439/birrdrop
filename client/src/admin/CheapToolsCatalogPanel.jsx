@@ -1,22 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Check,
-  CheckCircle2,
   Copy,
   Download,
   Edit3,
-  Package,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
-  Send,
-  ShieldCheck,
-  Sliders,
   Terminal,
-  Trash2,
-  Wallet
+  Trash2
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
 
@@ -661,59 +655,47 @@ export default function CheapToolsCatalogPanel({
   const anyBusy = loading || syncingStock || importingBusy || removingBusy;
 
   return (
-    <section className="adm-gemini ct-panel" data-testid="admin-cheaptools-panel">
-      {/* 1. Connection Status Header & Primary Actions */}
-      <div className="adm-gemini-head ct-head">
-        <div className="ct-head-title">
-          <div className="ct-title-row">
-            <h2>
-              <Package size={18} aria-hidden="true" />
-              <span>CheapTools Reseller Hub</span>
-            </h2>
+    <section className="sup-panel" data-testid="admin-cheaptools-panel">
+      {/* Top Bar: Status & Primary Action (restrained single #ff4d2e primary CTA) */}
+      <div className="sup-header">
+        <div className="sup-header-meta">
+          <div className="sup-status-line">
             {isConfigured && !isSandbox ? (
-              <span className="ct-conn-pill live" data-testid="cheaptools-conn-status">
-                <span className="ct-dot" aria-hidden="true" />
-                Live API Connected
+              <span className="sup-tag good" data-testid="cheaptools-conn-status">
+                Live
               </span>
             ) : isConfigured && isSandbox ? (
-              <span className="ct-conn-pill sandbox" data-testid="cheaptools-conn-status">
-                <span className="ct-dot" aria-hidden="true" />
-                Sandbox API Connected
+              <span className="sup-tag warn" data-testid="cheaptools-conn-status">
+                Sandbox
               </span>
             ) : (
-              <span className="ct-conn-pill sandbox" data-testid="cheaptools-sandbox-fallback-badge">
-                <span className="ct-dot" aria-hidden="true" />
-                Sandbox Catalog Mode (No API Key)
+              <span className="sup-tag warn" data-testid="cheaptools-sandbox-fallback-badge">
+                Sandbox · No API Key
+              </span>
+            )}
+            {keyName && (
+              <span className="sup-meta-item">
+                Key <code className="mono">{keyName}</code>
+              </span>
+            )}
+            {Number(catalog?.filteredOutCount || 0) > 0 && (
+              <span className="sup-meta-item">
+                {catalog.filteredOutCount} region-locked filtered
               </span>
             )}
           </div>
-          <p className="adm-sub">
-            {keyName ? (
-              <>
-                Key: <strong>{keyName}</strong> ·{" "}
-              </>
-            ) : null}
-            Ethiopia-compatible AI &amp; digital subscriptions (server-side <code>CHEAPTOOLS_API_KEY</code>).
-            {Number(catalog?.filteredOutCount || 0) > 0 && (
-              <>
-                {" "}
-                · <strong>{catalog.filteredOutCount}</strong> region-locked SKU
-                {catalog.filteredOutCount === 1 ? "" : "s"} auto-filtered.
-              </>
-            )}
-          </p>
         </div>
 
-        <div className="adm-gemini-actions ct-head-actions">
+        <div className="sup-header-actions">
           <button
             type="button"
-            className="btn-small solid"
+            className="btn-small adm-btn-primary"
             disabled={anyBusy || stats.imported <= 0}
             onClick={handleSyncStockAndWholesale}
             data-testid="cheaptools-sync-stock-btn"
           >
-            <RefreshCw size={13} className={syncingStock ? "spin" : ""} />
-            <span>{syncingStock ? "Syncing…" : "Sync Stock & Wholesale Prices"}</span>
+            <RefreshCw size={12} className={syncingStock ? "spin" : ""} aria-hidden="true" />
+            <span>{syncingStock ? "Syncing…" : "Sync Stock & Prices"}</span>
           </button>
           <button
             type="button"
@@ -722,8 +704,8 @@ export default function CheapToolsCatalogPanel({
             onClick={loadCatalog}
             data-testid="cheaptools-refresh-btn"
           >
-            <RefreshCw size={13} className={loading ? "spin" : ""} />
-            <span>{loading ? "Loading…" : "Refresh Catalog"}</span>
+            <RefreshCw size={12} className={loading ? "spin" : ""} aria-hidden="true" />
+            <span>{loading ? "Loading…" : "Refresh"}</span>
           </button>
           <button
             type="button"
@@ -732,7 +714,7 @@ export default function CheapToolsCatalogPanel({
             onClick={handleImportAll}
             data-testid="cheaptools-import-all-btn"
           >
-            <Download size={13} />
+            <Download size={12} aria-hidden="true" />
             <span>
               {importingBusy
                 ? "Importing…"
@@ -743,7 +725,7 @@ export default function CheapToolsCatalogPanel({
           </button>
           <button
             type="button"
-            className="btn-small danger-solid"
+            className="btn-small adm-btn-reject"
             disabled={anyBusy || cheaptoolsStoreCount === 0}
             onClick={handleRemoveAll}
             data-testid="cheaptools-remove-all-btn"
@@ -753,65 +735,57 @@ export default function CheapToolsCatalogPanel({
                 : `Delete all ${cheaptoolsStoreCount} CheapTools items from storefront`
             }
           >
-            <Trash2 size={13} />
+            <Trash2 size={12} aria-hidden="true" />
             <span>{removingBusy ? "Removing…" : "Remove All"}</span>
           </button>
         </div>
       </div>
 
+      {/* Inline Notices */}
       {!loading && cheaptoolsStoreCount === 0 && (
-        <div className="adm-empty-banner" role="status" data-testid="cheaptools-empty-banner">
-          <strong>No items yet</strong>
-          <span>
-            No CheapTools items are currently in your storefront. Use <strong>Import All</strong> or import individual items below.
-          </span>
+        <div className="sup-notice" role="status" data-testid="cheaptools-empty-banner">
+          <strong>No CheapTools items in storefront.</strong> Use <strong>Import All</strong> or import individual rows below.
         </div>
       )}
 
       {error && (
-        <div className="adm-gemini-alert warn" role="alert">
-          <AlertTriangle size={16} aria-hidden="true" />
-          <div>
-            <strong>CheapTools Connection Notice:</strong> {error}
-          </div>
+        <div className="sup-notice warn" role="alert">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>
+            <strong>Connection notice:</strong> {error}
+          </span>
         </div>
       )}
 
       {catalog?.ok && !isConfigured && (
-        <div className="adm-gemini-alert warn" role="status">
-          <AlertTriangle size={16} aria-hidden="true" />
-          <div>
-            <strong>Sandbox Catalog Mode (No API Key):</strong> Reading public Ethiopia-compatible catalog from{" "}
-            <code>/api/v1/sandbox/products</code>. Set <code>CHEAPTOOLS_API_KEY</code> in Vercel for live balance &amp;
-            automated purchases.
-          </div>
+        <div className="sup-notice warn" role="status">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>
+            <strong>Sandbox mode:</strong> Set <code>CHEAPTOOLS_API_KEY</code> on the server for live USD balance &amp; automated fulfillment.
+          </span>
         </div>
       )}
 
-      {/* Top KPI Summary Bar */}
-      <div className="ct-kpi-grid">
-        <div
-          className={`adm-kpi ct-kpi-balance ${isConfigured ? "good" : ""}`}
-          data-testid="cheaptools-balance-kpi"
-        >
-          <div className="ct-kpi-head">
-            <span>
-              <Wallet size={12} aria-hidden="true" />
-              USD Balance {isSandbox ? "(Sandbox)" : "(Live)"}
+      {/* Flat 6-Column Horizontal Stat Strip (1px vertical dividers, tabular-nums) */}
+      <div className="sup-stat-strip" aria-label="CheapTools metrics">
+        <div className="sup-stat-cell" data-testid="cheaptools-balance-kpi">
+          <div className="sup-stat-head">
+            <span className="sup-stat-label">
+              USD Balance {isSandbox ? "(SBX)" : "(Live)"}
             </span>
             <button
               type="button"
-              className="ct-icon-btn"
-              title="Refresh USD reseller balance"
-              aria-label="Refresh USD reseller balance"
+              className="sup-stat-refresh"
+              title="Refresh USD balance"
+              aria-label="Refresh USD balance"
               disabled={refreshingBalance}
               onClick={() => refreshBalance({ silent: false })}
               data-testid="cheaptools-refresh-balance-btn"
             >
-              <RefreshCw size={12} className={refreshingBalance ? "spin" : ""} />
+              <RefreshCw size={11} className={refreshingBalance ? "spin" : ""} />
             </button>
           </div>
-          <b>
+          <b className="sup-stat-val">
             {isConfigured
               ? `$${liveBalanceUsd.toLocaleString("en-US", {
                   minimumFractionDigits: 2,
@@ -820,88 +794,117 @@ export default function CheapToolsCatalogPanel({
               : "Key needed"}
           </b>
         </div>
-
-        <div className="adm-kpi" data-testid="ct-kpi-total">
-          <span>Total Ethiopia-Compatible</span>
-          <b>{stats.total}</b>
+        <div className="sup-stat-cell" data-testid="ct-kpi-total">
+          <span className="sup-stat-label">Compatible SKUs</span>
+          <b className="sup-stat-val">{stats.total}</b>
         </div>
-        <div className="adm-kpi good" data-testid="ct-kpi-instock">
-          <span>In Stock</span>
-          <b>{stats.inStock}</b>
+        <div className="sup-stat-cell" data-testid="ct-kpi-instock">
+          <span className="sup-stat-label">In Stock</span>
+          <b className="sup-stat-val">{stats.inStock}</b>
         </div>
-        <div className={`adm-kpi ${stats.outOfStock > 0 ? "warn" : ""}`} data-testid="ct-kpi-oos">
-          <span>Out of Stock</span>
-          <b>{stats.outOfStock}</b>
+        <div className="sup-stat-cell" data-testid="ct-kpi-oos">
+          <span className="sup-stat-label">Out of Stock</span>
+          <b className={`sup-stat-val ${stats.outOfStock > 0 ? "muted" : ""}`}>{stats.outOfStock}</b>
         </div>
-        <div className="adm-kpi ct-kpi-accent" data-testid="ct-kpi-imported">
-          <span>Imported to Storefront</span>
-          <b>{stats.imported}</b>
+        <div className="sup-stat-cell" data-testid="ct-kpi-imported">
+          <span className="sup-stat-label">Imported</span>
+          <b className="sup-stat-val">{stats.imported}</b>
         </div>
         <div
-          className="adm-kpi ct-kpi-sent"
+          className="sup-stat-cell clickable"
           data-testid="ct-kpi-sent-orders"
-          onClick={() => setSubTab("orders")}
+          onClick={() => {
+            setSubTab("orders");
+            loadSentOrders({ silent: true });
+          }}
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") setSubTab("orders");
+            if (e.key === "Enter" || e.key === " ") {
+              setSubTab("orders");
+              loadSentOrders({ silent: true });
+            }
           }}
         >
-          <span>Total Sent Orders</span>
-          <b>{totalSentCount}</b>
+          <span className="sup-stat-label">Sent Orders</span>
+          <b className="sup-stat-val">{totalSentCount}</b>
         </div>
       </div>
 
-      {/* Sub-Tabs: Catalog & Import vs. Sent CheapTools Orders */}
-      <div className="ct-subtabs" role="tablist" aria-label="CheapTools workspace views">
+      {/* Sub-Tabs Bar */}
+      <div className="sup-subtabs" role="tablist" aria-label="CheapTools workspace views">
         <button
           type="button"
           role="tab"
           aria-selected={subTab === "catalog"}
-          className={`ct-subtab ${subTab === "catalog" ? "on" : ""}`}
+          className={`sup-subtab ${subTab === "catalog" ? "on" : ""}`}
           onClick={() => setSubTab("catalog")}
           data-testid="ct-subtab-catalog"
         >
-          <Package size={14} aria-hidden="true" />
           <span>Catalog &amp; Import</span>
-          <span className="ct-subtab-badge">{stats.total}</span>
+          <span className="sup-count mono">{stats.total}</span>
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={subTab === "orders"}
-          className={`ct-subtab ${subTab === "orders" ? "on" : ""}`}
+          className={`sup-subtab ${subTab === "orders" ? "on" : ""}`}
           onClick={() => {
             setSubTab("orders");
             loadSentOrders({ silent: true });
           }}
           data-testid="ct-subtab-orders"
         >
-          <Send size={14} aria-hidden="true" />
-          <span>Sent CheapTools Orders</span>
-          <span className="ct-subtab-badge">{totalSentCount}</span>
+          <span>Sent Orders</span>
+          <span className="sup-count mono">{totalSentCount}</span>
         </button>
       </div>
 
       {subTab === "orders" ? (
-        <div className="adm-gemini-card ct-sent-card" data-testid="cheaptools-sent-orders-panel">
-          <div className="ct-sent-head">
-            <div>
-              <h3>Sent CheapTools Orders</h3>
-              <p className="adm-sub">
-                Orders dispatched to CheapTools after admin approval, with live status sync &amp; net ETB profit.
-              </p>
+        <div className="adm-card sup-card" data-testid="cheaptools-sent-orders-panel">
+          <div className="sup-toolbar">
+            <div className="sup-search">
+              <Search size={13} aria-hidden="true" />
+              <input
+                type="search"
+                placeholder="Search BirrDrop ID, CheapTools ID, customer, product, or key…"
+                value={sentOrderQuery}
+                onChange={(e) => setSentOrderQuery(e.target.value)}
+              />
             </div>
-            <div className="ct-sent-actions">
+            <select
+              className="sup-select"
+              value={sentOrderFilter}
+              onChange={(e) => setSentOrderFilter(e.target.value)}
+              aria-label="Order status filter"
+            >
+              <option value="all">All statuses ({sentOrders.length})</option>
+              <option value="completed">
+                Completed ({sentOrders.filter((o) => o.cheaptoolsStatus === "completed").length})
+              </option>
+              <option value="processing">
+                Processing ({sentOrders.filter((o) => o.cheaptoolsStatus === "processing").length})
+              </option>
+              <option value="pending">
+                Pending ({sentOrders.filter((o) => o.cheaptoolsStatus === "pending").length})
+              </option>
+              <option value="failed">
+                Failed ({sentOrders.filter((o) => o.cheaptoolsStatus === "failed").length})
+              </option>
+              <option value="refunded">
+                Refunded ({sentOrders.filter((o) => o.cheaptoolsStatus === "refunded").length})
+              </option>
+            </select>
+            <div className="sup-toolbar-actions">
               <button
                 type="button"
-                className="btn-small solid"
+                className="btn-small adm-btn-primary"
                 disabled={syncingAllOrders || loadingOrders || sentOrders.length === 0}
                 onClick={handleSyncAllOrderStatuses}
                 data-testid="ct-sync-all-orders-btn"
               >
-                <RefreshCw size={13} className={syncingAllOrders ? "spin" : ""} />
-                <span>{syncingAllOrders ? "Syncing…" : "Sync All Order Statuses"}</span>
+                <RefreshCw size={12} className={syncingAllOrders ? "spin" : ""} aria-hidden="true" />
+                <span>{syncingAllOrders ? "Syncing…" : "Sync All Statuses"}</span>
               </button>
               <button
                 type="button"
@@ -909,43 +912,9 @@ export default function CheapToolsCatalogPanel({
                 disabled={loadingOrders || syncingAllOrders}
                 onClick={() => loadSentOrders({ silent: false })}
               >
-                <RefreshCw size={13} className={loadingOrders ? "spin" : ""} />
+                <RefreshCw size={12} className={loadingOrders ? "spin" : ""} aria-hidden="true" />
                 <span>Refresh</span>
               </button>
-            </div>
-          </div>
-
-          <div className="ct-filter-stack">
-            <div className="adm-vendor-search ct-search-box">
-              <Search size={14} className="adm-search-icon" aria-hidden="true" />
-              <input
-                type="search"
-                className="input"
-                placeholder="Search by BirrDrop ID, CheapTools ID (SBX-/CT-), customer, product, or key…"
-                value={sentOrderQuery}
-                onChange={(e) => setSentOrderQuery(e.target.value)}
-              />
-            </div>
-
-            <div className="ct-chip-row" role="group" aria-label="Sent order status filter">
-              {[
-                ["all", "All", sentOrders.length],
-                ["completed", "Completed", sentOrders.filter((o) => o.cheaptoolsStatus === "completed").length],
-                ["processing", "Processing", sentOrders.filter((o) => o.cheaptoolsStatus === "processing").length],
-                ["pending", "Pending", sentOrders.filter((o) => o.cheaptoolsStatus === "pending").length],
-                ["failed", "Failed", sentOrders.filter((o) => o.cheaptoolsStatus === "failed").length],
-                ["refunded", "Refunded", sentOrders.filter((o) => o.cheaptoolsStatus === "refunded").length]
-              ].map(([key, label, count]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`ct-chip ${sentOrderFilter === key ? "on" : ""}`}
-                  onClick={() => setSentOrderFilter(key)}
-                >
-                  <span>{label}</span>
-                  <span className="ct-chip-count">{count}</span>
-                </button>
-              ))}
             </div>
           </div>
 
@@ -954,575 +923,533 @@ export default function CheapToolsCatalogPanel({
           ) : filteredSentOrders.length === 0 ? (
             <p className="adm-empty">
               {sentOrders.length === 0
-                ? "No orders have been dispatched to CheapTools yet. Approve a CheapTools order in the Orders tab to dispatch it."
+                ? "No orders have been dispatched to CheapTools yet."
                 : "No sent CheapTools orders match your filter."}
             </p>
           ) : (
-            <div className="ct-sent-list" data-testid="cheaptools-sent-orders-table">
-              {filteredSentOrders.map((ord) => (
-                <div key={ord.id} className={`ct-sent-row status-${ord.cheaptoolsStatus}`}>
-                  <div className="ct-sent-top">
-                    <div className="ct-sent-ids">
-                      <code className="ct-sku">{ord.id}</code>
-                      {ord.cheaptoolsOrderId ? (
-                        <code className="ct-ctid">
-                          {ord.cheaptoolsOrderId}
-                          {ord.sandbox ? " · SBX" : ""}
-                        </code>
-                      ) : (
-                        <span className="adm-sub">No CheapTools ID</span>
-                      )}
-                      <span className={`tag ${CT_ORDER_STATUS_TONE[ord.cheaptoolsStatus] || "wait"}`}>
-                        {ord.cheaptoolsStatus}
-                      </span>
-                    </div>
-                    <span className="adm-sub ct-sent-time">{formatShortWhen(ord.dispatchedAt)}</span>
-                  </div>
-
-                  <div className="ct-sent-main">
-                    <div className="ct-sent-col">
-                      <span className="ct-sent-label">Product / Variant</span>
-                      <strong>{ord.productName}</strong>
-                      <span className="adm-sub">
-                        {ord.packageLabel}
-                        {ord.variantId ? ` · v#${ord.variantId}` : ""}
-                      </span>
-                    </div>
-
-                    <div className="ct-sent-col">
-                      <span className="ct-sent-label">Customer</span>
-                      <strong>{ord.buyerName}</strong>
-                      <span className="adm-sub">
-                        {ord.buyerUsername ? `@${ord.buyerUsername}` : `#${ord.telegramId}`}
-                      </span>
-                    </div>
-
-                    <div className="ct-sent-col ct-sent-money">
-                      <div>
-                        <span className="ct-sent-label">Wholesale</span>
-                        <strong>{ord.costUsd !== null ? `$${Number(ord.costUsd).toFixed(2)}` : "–"}</strong>
-                      </div>
-                      <div>
-                        <span className="ct-sent-label">Paid</span>
-                        <strong>{Number(ord.priceEtb || 0).toLocaleString("en-US")} ETB</strong>
-                      </div>
-                      <div>
-                        <span className="ct-sent-label">Net Profit</span>
-                        {ord.netProfitEtb !== null ? (
-                          <span className={`ct-profit-pill ${ord.netProfitEtb >= 0 ? "pos" : "neg"}`}>
-                            {ord.netProfitEtb >= 0 ? "+" : ""}
-                            {ord.netProfitEtb.toLocaleString("en-US")} ETB
-                          </span>
-                        ) : (
-                          <span className="adm-sub">–</span>
+            <div className="adm-table-wrap" data-testid="cheaptools-sent-orders-table">
+              <table className="adm-table sup-table">
+                <thead>
+                  <tr>
+                    <th>Order / Supplier ID</th>
+                    <th>Product</th>
+                    <th>Customer</th>
+                    <th className="num">Cost</th>
+                    <th className="num">Paid</th>
+                    <th className="num">Profit</th>
+                    <th>Status</th>
+                    <th>When</th>
+                    <th className="r">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredSentOrders.map((ord) => {
+                    const logOpen = openLogIds.has(ord.id);
+                    const hasDetail = Boolean(ord.deliveredCode || ord.error || ord.message || logOpen);
+                    return (
+                      <Fragment key={ord.id}>
+                        <tr>
+                          <td>
+                            <div className="sup-cell-stack">
+                              <code className="sup-mono-id">{ord.id}</code>
+                              <span className="sup-sub-mono">
+                                {ord.cheaptoolsOrderId
+                                  ? `${ord.cheaptoolsOrderId}${ord.sandbox ? " · SBX" : ""}`
+                                  : "No supplier ID"}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <div className="sup-cell-stack">
+                              <span className="sup-primary-text">{ord.productName}</span>
+                              <span className="sup-sub-text">
+                                {ord.packageLabel}
+                                {ord.variantId ? ` · v#${ord.variantId}` : ""}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <div className="sup-cell-stack">
+                              <span className="sup-primary-text">{ord.buyerName}</span>
+                              <span className="sup-sub-mono">
+                                {ord.buyerUsername ? `@${ord.buyerUsername}` : `#${ord.telegramId}`}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="num mono">
+                            {ord.costUsd !== null ? `$${Number(ord.costUsd).toFixed(2)}` : "–"}
+                          </td>
+                          <td className="num mono">
+                            {Number(ord.priceEtb || 0).toLocaleString("en-US")} ETB
+                          </td>
+                          <td className="num">
+                            {ord.netProfitEtb !== null ? (
+                              <span className={`sup-tag ${ord.netProfitEtb >= 0 ? "good" : "bad"} mono`}>
+                                {ord.netProfitEtb >= 0 ? "+" : ""}
+                                {ord.netProfitEtb.toLocaleString("en-US")} ETB
+                              </span>
+                            ) : (
+                              <span className="sup-sub-text">–</span>
+                            )}
+                          </td>
+                          <td>
+                            <div className="sup-cell-stack">
+                              <span className={`sup-tag ${CT_ORDER_STATUS_TONE[ord.cheaptoolsStatus] || "wait"}`}>
+                                {ord.cheaptoolsStatus}
+                              </span>
+                              <span className="sup-sub-text">{ord.birrDropStatus}</span>
+                            </div>
+                          </td>
+                          <td className="sup-when mono">{formatShortWhen(ord.dispatchedAt)}</td>
+                          <td className="r">
+                            <div className="sup-row-actions">
+                              {ord.deliveredCode && (
+                                <button
+                                  type="button"
+                                  className="btn-small"
+                                  onClick={() => handleCopyCredential(ord.id, ord.deliveredCode)}
+                                >
+                                  {copiedCredId === ord.id ? <Check size={12} /> : <Copy size={12} />}
+                                  <span>{copiedCredId === ord.id ? "Copied" : "Key"}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn-small"
+                                onClick={() =>
+                                  setOpenLogIds((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(ord.id)) next.delete(ord.id);
+                                    else next.add(ord.id);
+                                    return next;
+                                  })
+                                }
+                                data-testid={`ct-raw-log-btn-${ord.id}`}
+                              >
+                                <Terminal size={12} />
+                                <span>{logOpen ? "Hide Log" : "Log"}</span>
+                              </button>
+                              {ord.cheaptoolsOrderId && (
+                                <button
+                                  type="button"
+                                  className="btn-small"
+                                  disabled={refreshingOrderId === ord.id || syncingAllOrders}
+                                  onClick={() => handleRefreshSingleOrder(ord)}
+                                  data-testid={`ct-refresh-order-${ord.id}`}
+                                >
+                                  <RefreshCw size={12} className={refreshingOrderId === ord.id ? "spin" : ""} />
+                                  <span>{refreshingOrderId === ord.id ? "Syncing…" : "Sync"}</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                        {hasDetail && (
+                          <tr className="sup-detail-row">
+                            <td colSpan={9}>
+                              <div className="sup-detail-stack">
+                                {ord.deliveredCode && (
+                                  <div className="sup-detail-line">
+                                    <span className="sup-detail-k">Delivered key</span>
+                                    <code className="sup-cred-code">{ord.deliveredCode}</code>
+                                  </div>
+                                )}
+                                {(ord.error || ord.message) && (
+                                  <div className="sup-detail-err">
+                                    Supplier error: <code>{ord.error || "failed"}</code>
+                                    {ord.message ? ` — ${ord.message}` : ""}
+                                  </div>
+                                )}
+                                {logOpen && (
+                                  <pre className="sup-raw-log" data-testid={`ct-raw-log-${ord.id}`}>
+                                    {JSON.stringify(
+                                      ord.rawResponse || {
+                                        orderId: ord.cheaptoolsOrderId || null,
+                                        status: ord.cheaptoolsStatus,
+                                        birrDropStatus: ord.birrDropStatus,
+                                        error: ord.error || null,
+                                        message: ord.message || null,
+                                        costUsd: ord.costUsd,
+                                        sandbox: Boolean(ord.sandbox),
+                                        updatedAt: ord.updatedAt || ord.dispatchedAt || null
+                                      },
+                                      null,
+                                      2
+                                    )}
+                                  </pre>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
                         )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {ord.deliveredCode && (
-                    <div className="ct-cred-box">
-                      <div className="ct-cred-text">
-                        <span className="ct-sent-label">Delivered Key / Credentials</span>
-                        <code>{ord.deliveredCode}</code>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-small"
-                        onClick={() => handleCopyCredential(ord.id, ord.deliveredCode)}
-                      >
-                        {copiedCredId === ord.id ? <Check size={12} /> : <Copy size={12} />}
-                        <span>{copiedCredId === ord.id ? "Copied" : "Copy"}</span>
-                      </button>
-                    </div>
-                  )}
-
-                  {(ord.error || ord.message) && (
-                    <div className="adm-vendor-err">
-                      Supplier error: <code>{ord.error || "failed"}</code>
-                      {ord.message ? ` — ${ord.message}` : ""}
-                    </div>
-                  )}
-
-                  <div className="ct-sent-foot">
-                    <span className="adm-sub">BirrDrop status: {ord.birrDropStatus}</span>
-                    <div className="ct-sent-foot-actions">
-                      <button
-                        type="button"
-                        className={`btn-small ${openLogIds.has(ord.id) ? "solid" : ""}`}
-                        onClick={() =>
-                          setOpenLogIds((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(ord.id)) next.delete(ord.id);
-                            else next.add(ord.id);
-                            return next;
-                          })
-                        }
-                        data-testid={`ct-raw-log-btn-${ord.id}`}
-                      >
-                        <Terminal size={12} />
-                        <span>{openLogIds.has(ord.id) ? "Hide API Log" : "API Log"}</span>
-                      </button>
-                      {ord.cheaptoolsOrderId && (
-                        <button
-                          type="button"
-                          className="btn-small"
-                          disabled={refreshingOrderId === ord.id || syncingAllOrders}
-                          onClick={() => handleRefreshSingleOrder(ord)}
-                          data-testid={`ct-refresh-order-${ord.id}`}
-                        >
-                          <RefreshCw size={12} className={refreshingOrderId === ord.id ? "spin" : ""} />
-                          <span>
-                            {refreshingOrderId === ord.id ? "Checking…" : "Re-sync Status"}
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {openLogIds.has(ord.id) && (
-                    <pre className="ct-raw-log" data-testid={`ct-raw-log-${ord.id}`}>
-                      {JSON.stringify(
-                        ord.rawResponse || {
-                          orderId: ord.cheaptoolsOrderId || null,
-                          status: ord.cheaptoolsStatus,
-                          birrDropStatus: ord.birrDropStatus,
-                          error: ord.error || null,
-                          message: ord.message || null,
-                          costUsd: ord.costUsd,
-                          sandbox: Boolean(ord.sandbox),
-                          updatedAt: ord.updatedAt || ord.dispatchedAt || null
-                        },
-                        null,
-                        2
-                      )}
-                    </pre>
-                  )}
-                </div>
-              ))}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
       ) : (
         <>
-      {/* 3. ETB Markup & Profit Preview Controls */}
-      <div className="adm-gemini-card ct-markup-card" data-testid="cheaptools-markup-bar">
-        <div className="ct-markup-head">
-          <div className="ct-markup-title">
-            <Sliders size={14} aria-hidden="true" />
-            <strong>ETB Pricing &amp; Profit Calculator</strong>
-          </div>
-          <span className="adm-sub">
-            Preview:{" "}
-            <code>
-              {markupMode === "flat"
-                ? `ceil(USD × ${numericRate} + ${numericMarkup} ETB)`
-                : `ceil(USD × ${numericRate} × ${(1 + numericMarkup / 100).toFixed(2)})`}
-            </code>
-          </span>
-        </div>
-
-        <div className="ct-markup-controls">
-          <label className="ct-field">
-            <span className="label">USD → ETB Rate</span>
-            <input
-              type="number"
-              min="1"
-              step="1"
-              className="input"
-              value={exchangeRateEtb}
-              onChange={(e) => setExchangeRateEtb(e.target.value)}
-              data-testid="ct-rate-input"
-            />
-          </label>
-
-          <div className="ct-field">
-            <span className="label">Markup Type</span>
-            <div className="adm-split-mode ct-mode-toggle" role="group" aria-label="Markup type">
-              <button
-                type="button"
-                className={markupMode === "percent" ? "on" : ""}
-                onClick={() => {
-                  setMarkupMode("percent");
-                  if (Number(markupValue) > 300) setMarkupValue("25");
-                }}
-              >
-                % Percent
-              </button>
-              <button
-                type="button"
-                className={markupMode === "flat" ? "on" : ""}
-                onClick={() => {
-                  setMarkupMode("flat");
-                  if (Number(markupValue) <= 50) setMarkupValue("200");
-                }}
-              >
-                + Flat ETB
-              </button>
-            </div>
-          </div>
-
-          <label className="ct-field">
-            <span className="label">
-              Default Markup ({markupMode === "flat" ? "ETB" : "%"})
-            </span>
-            <input
-              type="number"
-              min="0"
-              step={markupMode === "flat" ? "10" : "1"}
-              className="input"
-              value={markupValue}
-              onChange={(e) => setMarkupValue(e.target.value)}
-              data-testid="ct-markup-input"
-            />
-          </label>
-
-          <div className="ct-markup-btns">
-            <button
-              type="button"
-              className="btn-small"
-              disabled={savingConfig}
-              onClick={handleSavePricingDefaults}
-            >
-              <Save size={12} />
-              <span>{savingConfig ? "Saving…" : "Save Defaults"}</span>
-            </button>
-            {overrideCount > 0 && (
+          {/* Compact Pricing & Webhook Strip */}
+          <div className="sup-config-bar" data-testid="cheaptools-markup-bar">
+            <div className="sup-config-group">
+              <label className="sup-inline-field">
+                <span>Rate (ETB/USD)</span>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  className="sup-num-input"
+                  value={exchangeRateEtb}
+                  onChange={(e) => setExchangeRateEtb(e.target.value)}
+                  data-testid="ct-rate-input"
+                />
+              </label>
+              <div className="sup-inline-field">
+                <span>Markup</span>
+                <div className="sup-seg" role="group" aria-label="Markup type">
+                  <button
+                    type="button"
+                    className={markupMode === "percent" ? "on" : ""}
+                    onClick={() => {
+                      setMarkupMode("percent");
+                      if (Number(markupValue) > 300) setMarkupValue("25");
+                    }}
+                  >
+                    %
+                  </button>
+                  <button
+                    type="button"
+                    className={markupMode === "flat" ? "on" : ""}
+                    onClick={() => {
+                      setMarkupMode("flat");
+                      if (Number(markupValue) <= 50) setMarkupValue("200");
+                    }}
+                  >
+                    ETB
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  step={markupMode === "flat" ? "10" : "1"}
+                  className="sup-num-input sm"
+                  value={markupValue}
+                  onChange={(e) => setMarkupValue(e.target.value)}
+                  data-testid="ct-markup-input"
+                />
+              </div>
               <button
                 type="button"
                 className="btn-small"
-                onClick={() => setPriceOverrides({})}
+                disabled={savingConfig}
+                onClick={handleSavePricingDefaults}
               >
-                <RotateCcw size={12} />
-                <span>Reset Overrides ({overrideCount})</span>
+                <Save size={12} aria-hidden="true" />
+                <span>{savingConfig ? "Saving…" : "Save Defaults"}</span>
               </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Webhook Copy Bar */}
-      <div className="adm-gemini-card ct-webhook-card">
-        <div className="adm-fc-copy-row ct-copy-row">
-          <span className="adm-sub" style={{ whiteSpace: "nowrap" }}>
-            Webhook (<code>order.fulfilled</code>):
-          </span>
-          <code className="adm-fc-url" data-testid="cheaptools-webhook-url">
-            {webhookUrl}
-          </code>
-          <button type="button" className="btn-small" onClick={handleCopyWebhook}>
-            {copiedWebhook ? <Check size={12} /> : <Copy size={12} />}
-            <span>{copiedWebhook ? "Copied" : "Copy"}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 2 & 4. Search, Category Tabs, Stock Filter Chips & Catalog List */}
-      <div className="adm-gemini-card ct-catalog-card">
-        <div className="ct-filter-stack">
-          <div className="adm-vendor-search ct-search-box">
-            <Search size={14} className="adm-search-icon" aria-hidden="true" />
-            <input
-              type="search"
-              className="input"
-              placeholder="Search by product name, variant, category, or SKU (e.g. v#157)…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              data-testid="ct-search-input"
-            />
-          </div>
-
-          {/* Stock & Import Filter Chips */}
-          <div className="ct-chip-row" role="group" aria-label="Stock and import filters">
-            {[
-              ["all", "All", stats.total],
-              ["in_stock", "In Stock Only", stats.inStock],
-              ["out_of_stock", "Out of Stock", stats.outOfStock],
-              ["not_imported", "Not Imported", stats.notImported],
-              ["imported", "Already Imported", stats.imported]
-            ].map(([key, label, count]) => (
-              <button
-                key={key}
-                type="button"
-                className={`ct-chip ${stockFilter === key ? "on" : ""}`}
-                onClick={() => setStockFilter(key)}
-                data-testid={`ct-filter-${key}`}
-              >
-                <span>{label}</span>
-                <span className="ct-chip-count">{count}</span>
-              </button>
-            ))}
-          </div>
-
-          {/* Category Filter Tabs */}
-          {categories.length > 2 && (
-            <div className="ct-cat-tabs" role="tablist" aria-label="CheapTools categories">
-              {categories.map((cat) => (
+              {overrideCount > 0 && (
                 <button
-                  key={cat.key}
                   type="button"
-                  role="tab"
-                  aria-selected={activeCategory === cat.key}
-                  className={`ct-cat-tab ${activeCategory === cat.key ? "on" : ""}`}
-                  onClick={() => setActiveCategory(cat.key)}
+                  className="btn-small"
+                  onClick={() => setPriceOverrides({})}
                 >
-                  <span>{cat.label}</span>
-                  <span className="ct-cat-count">{cat.count}</span>
+                  <RotateCcw size={12} aria-hidden="true" />
+                  <span>Reset ({overrideCount})</span>
                 </button>
-              ))}
+              )}
             </div>
-          )}
 
-          {/* Select All Controls */}
-          <div className="ct-select-bar">
-            <label className="ct-select-check">
-              <input
-                type="checkbox"
-                checked={allInStockSelected}
-                disabled={inStockFiltered.length === 0}
-                onChange={handleToggleSelectAllInStock}
-                data-testid="ct-select-all-instock"
-              />
-              <span>Select All (In Stock · {inStockFiltered.length})</span>
-            </label>
-
-            <label className="ct-select-check">
-              <input
-                type="checkbox"
-                checked={allIncludingOosSelected}
-                disabled={filteredItems.length === 0}
-                onChange={handleToggleSelectAllIncludingOos}
-                data-testid="ct-select-all-including-oos"
-              />
-              <span>Select All (Including Out of Stock · {filteredItems.length})</span>
-            </label>
-
-            {selectedVariantIds.size > 0 && (
-              <button
-                type="button"
-                className="ct-clear-link"
-                onClick={() => setSelectedVariantIds(new Set())}
-              >
-                Clear ({selectedVariantIds.size})
+            <div className="sup-webhook-inline">
+              <span className="sup-stat-label">Webhook</span>
+              <code className="sup-webhook-code" data-testid="cheaptools-webhook-url">
+                {webhookUrl}
+              </code>
+              <button type="button" className="btn-small" onClick={handleCopyWebhook}>
+                {copiedWebhook ? <Check size={12} /> : <Copy size={12} />}
+                <span>{copiedWebhook ? "Copied" : "Copy"}</span>
               </button>
+            </div>
+          </div>
+
+          {/* Main Full-Width Catalog Card */}
+          <div className="adm-card sup-card">
+            {/* Single Compact Toolbar Row */}
+            <div className="sup-toolbar">
+              <div className="sup-search">
+                <Search size={13} aria-hidden="true" />
+                <input
+                  type="search"
+                  placeholder="Search product, variant, category, or SKU (v#157)…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  data-testid="ct-search-input"
+                />
+              </div>
+
+              <select
+                className="sup-select"
+                value={stockFilter}
+                onChange={(e) => setStockFilter(e.target.value)}
+                aria-label="Stock and import filter"
+                data-testid="ct-stock-select"
+              >
+                <option value="all">All ({stats.total})</option>
+                <option value="in_stock">In Stock ({stats.inStock})</option>
+                <option value="out_of_stock">Out of Stock ({stats.outOfStock})</option>
+                <option value="not_imported">Not Imported ({stats.notImported})</option>
+                <option value="imported">Imported ({stats.imported})</option>
+              </select>
+
+              {categories.length > 2 && (
+                <select
+                  className="sup-select"
+                  value={activeCategory}
+                  onChange={(e) => setActiveCategory(e.target.value)}
+                  aria-label="CheapTools category filter"
+                >
+                  {categories.map((cat) => (
+                    <option key={cat.key} value={cat.key}>
+                      {cat.label} ({cat.count})
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <div className="sup-toolbar-actions">
+                <button
+                  type="button"
+                  className="btn-small"
+                  disabled={inStockFiltered.length === 0}
+                  onClick={handleToggleSelectAllInStock}
+                  data-testid="ct-select-all-instock"
+                >
+                  {allInStockSelected ? "Unselect In Stock" : `Select In Stock (${inStockFiltered.length})`}
+                </button>
+                <button
+                  type="button"
+                  className="btn-small"
+                  disabled={filteredItems.length === 0}
+                  onClick={handleToggleSelectAllIncludingOos}
+                  data-testid="ct-select-all-including-oos"
+                >
+                  {allIncludingOosSelected ? "Clear All" : `Select All (${filteredItems.length})`}
+                </button>
+              </div>
+            </div>
+
+            {/* Inline Bulk Action Bar when rows selected */}
+            {selectedStats.total > 0 && (
+              <div className="sup-bulk-bar" role="region" aria-label="Bulk actions" data-testid="ct-bulk-bar">
+                <span className="sup-bulk-meta mono">
+                  <strong>{selectedStats.total}</strong> selected ({selectedStats.unlinkedCount} new · {selectedStats.importedCount} imported)
+                </span>
+                <div className="sup-row-actions">
+                  <button
+                    type="button"
+                    className="btn-small adm-btn-primary"
+                    disabled={anyBusy}
+                    onClick={handleBulkImportSelected}
+                    data-testid="cheaptools-import-selected-btn"
+                  >
+                    <Download size={12} aria-hidden="true" />
+                    <span>{importingBusy ? "Importing…" : `Import Selected (${selectedStats.total})`}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-small adm-btn-reject"
+                    disabled={anyBusy || selectedStats.importedCount === 0}
+                    onClick={handleRemoveSelectedFromStorefront}
+                    data-testid="cheaptools-remove-selected-btn"
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                    <span>{removingBusy ? "Removing…" : `Remove (${selectedStats.importedCount})`}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-small"
+                    onClick={() => setSelectedVariantIds(new Set())}
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Dense Full-Width Data Table */}
+            {loading && !catalog ? (
+              <p className="adm-empty">Loading CheapTools catalog…</p>
+            ) : filteredItems.length === 0 ? (
+              <p className="adm-empty" data-testid="cheaptools-empty-state">
+                {stockFilter === "imported" && cheaptoolsStoreCount === 0
+                  ? "No items yet. Import CheapTools products to display them on your storefront."
+                  : items.length === 0
+                  ? "No items yet."
+                  : "No CheapTools variants match your current search or filter."}
+              </p>
+            ) : (
+              <div className="adm-table-wrap" data-testid="cheaptools-catalog-table">
+                <table className="adm-table sup-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: 34 }}>
+                        <input
+                          type="checkbox"
+                          aria-label="Select all visible rows"
+                          checked={allIncludingOosSelected}
+                          onChange={handleToggleSelectAllIncludingOos}
+                        />
+                      </th>
+                      <th style={{ width: 78 }}>SKU</th>
+                      <th>Product</th>
+                      <th>Status</th>
+                      <th className="num">Wholesale</th>
+                      <th className="num" style={{ width: 156 }}>Retail ETB</th>
+                      <th className="num">Margin</th>
+                      <th className="r">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredItems.map((item) => {
+                      const linked = linkedByVariantId.get(item.variant_id);
+                      const isInStock = item.in_stock === true && Number(item.available_count || 0) > 0;
+                      const checked = selectedVariantIds.has(item.variant_id);
+                      const pricing = getRowPricing(item);
+                      const currentStoreEtb = linked?.packages?.[0]?.priceEtb ?? null;
+
+                      return (
+                        <tr
+                          key={item.variant_id}
+                          className={checked ? "sup-row-selected" : ""}
+                        >
+                          <td>
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${item.title}`}
+                              checked={checked}
+                              onChange={() => toggleVariantSelection(item.variant_id)}
+                            />
+                          </td>
+                          <td>
+                            <code className="sup-mono-id">v#{item.variant_id}</code>
+                          </td>
+                          <td>
+                            <div className="sup-cell-stack">
+                              <span className="sup-primary-text">{item.title}</span>
+                              <span className="sup-sub-text">
+                                {normalizeCategoryLabel(item.category)} · {item.region || "Global"}
+                                {item.has_warranty && item.warranty_duration_days > 0
+                                  ? ` · ${item.warranty_duration_days}d warranty`
+                                  : ""}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <div className="sup-tags">
+                              <span className={`sup-tag ${linked ? "good" : "muted"}`}>
+                                {linked ? "Imported" : "Not Imported"}
+                              </span>
+                              <span
+                                className={`sup-tag ${
+                                  !isInStock ? "bad" : item.available_count <= 5 ? "warn" : "good"
+                                } mono`}
+                              >
+                                {isInStock ? `In Stock · ${item.available_count}` : "Out of Stock"}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="num">
+                            <div className="sup-cell-stack r">
+                              <span className="sup-primary-text mono">${pricing.usd.toFixed(2)}</span>
+                              <span className="sup-sub-mono">{pricing.baseCostEtb.toLocaleString("en-US")} ETB</span>
+                            </div>
+                          </td>
+                          <td className="num">
+                            <div className="sup-cell-stack r">
+                              <div className="sup-retail-cell">
+                                <input
+                                  type="number"
+                                  min="1"
+                                  step="1"
+                                  className={`sup-etb-input ${pricing.hasOverride ? "overridden" : ""}`}
+                                  aria-label={`Retail ETB price for ${item.title}`}
+                                  placeholder={String(pricing.calcEtb)}
+                                  value={
+                                    pricing.hasOverride
+                                      ? priceOverrides[String(item.variant_id)]
+                                      : String(pricing.calcEtb)
+                                  }
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setPriceOverrides((prev) => ({
+                                      ...prev,
+                                      [String(item.variant_id)]: val
+                                    }));
+                                  }}
+                                />
+                                {pricing.hasOverride && (
+                                  <button
+                                    type="button"
+                                    className="sup-stat-refresh"
+                                    title="Reset to calculated price"
+                                    aria-label="Reset custom price"
+                                    onClick={() =>
+                                      setPriceOverrides((prev) => {
+                                        const next = { ...prev };
+                                        delete next[String(item.variant_id)];
+                                        return next;
+                                      })
+                                    }
+                                  >
+                                    <RotateCcw size={11} />
+                                  </button>
+                                )}
+                              </div>
+                              {currentStoreEtb !== null && currentStoreEtb !== pricing.retailEtb && (
+                                <span className="sup-sub-mono">
+                                  Live: {currentStoreEtb.toLocaleString("en-US")} ETB
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="num">
+                            <span className={`sup-tag ${pricing.netProfitEtb > 0 ? "good" : "bad"} mono`}>
+                              {pricing.netProfitEtb >= 0 ? "+" : ""}
+                              {pricing.netProfitEtb.toLocaleString("en-US")} ETB
+                            </span>
+                          </td>
+                          <td className="r">
+                            <div className="sup-row-actions">
+                              {linked && (
+                                <button
+                                  type="button"
+                                  className="btn-small"
+                                  onClick={() => onEditLinkedProduct?.(linked)}
+                                >
+                                  <Edit3 size={12} aria-hidden="true" />
+                                  <span>Edit</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn-small"
+                                onClick={() => handleImportSingleClick(item)}
+                              >
+                                <Download size={12} aria-hidden="true" />
+                                <span>{linked ? "Re-import" : "Import"}</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
-        </div>
-
-        {/* Sticky Bulk Action Bar when items selected */}
-        {selectedStats.total > 0 && (
-          <div className="ct-bulk-bar" role="region" aria-label="Bulk actions" data-testid="ct-bulk-bar">
-            <div className="ct-bulk-summary">
-              <strong>{selectedStats.total} selected</strong>
-              <span className="adm-sub">
-                {selectedStats.unlinkedCount} new · {selectedStats.importedCount} imported
-              </span>
-            </div>
-            <div className="ct-bulk-actions">
-              <button
-                type="button"
-                className="btn-small solid"
-                disabled={anyBusy}
-                onClick={handleBulkImportSelected}
-                data-testid="cheaptools-import-selected-btn"
-              >
-                <Download size={13} />
-                <span>
-                  {importingBusy ? "Importing…" : `Bulk Import Selected (${selectedStats.total})`}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="btn-small danger"
-                disabled={anyBusy || selectedStats.importedCount === 0}
-                onClick={handleRemoveSelectedFromStorefront}
-                data-testid="cheaptools-remove-selected-btn"
-              >
-                <Trash2 size={13} />
-                <span>
-                  {removingBusy
-                    ? "Removing…"
-                    : `Remove Selected from Storefront (${selectedStats.importedCount})`}
-                </span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Responsive Catalog Rows (Desktop Grid -> Mobile Stacked Cards) */}
-        {loading && !catalog ? (
-          <p className="adm-empty">Loading CheapTools catalog…</p>
-        ) : filteredItems.length === 0 ? (
-          <p className="adm-empty" data-testid="cheaptools-empty-state">
-            {stockFilter === "imported" && cheaptoolsStoreCount === 0
-              ? "No items yet. Import CheapTools products to display them on your storefront."
-              : items.length === 0
-              ? "No items yet."
-              : "No CheapTools variants match your current search or filter."}
-          </p>
-        ) : (
-          <div className="ct-list" data-testid="cheaptools-catalog-table">
-            <div className="ct-list-header" aria-hidden="true">
-              <span />
-              <span>Product &amp; Status</span>
-              <span>Wholesale</span>
-              <span>Retail ETB (Editable)</span>
-              <span>Net Profit</span>
-              <span>Actions</span>
-            </div>
-
-            {filteredItems.map((item) => {
-              const linked = linkedByVariantId.get(item.variant_id);
-              const isInStock = item.in_stock === true && Number(item.available_count || 0) > 0;
-              const checked = selectedVariantIds.has(item.variant_id);
-              const pricing = getRowPricing(item);
-              const currentStoreEtb = linked?.packages?.[0]?.priceEtb ?? null;
-
-              return (
-                <div
-                  key={item.variant_id}
-                  className={`ct-row ${linked ? "linked" : ""} ${checked ? "selected" : ""}`}
-                >
-                  <div className="ct-col-check">
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${item.title}`}
-                      checked={checked}
-                      onChange={() => toggleVariantSelection(item.variant_id)}
-                    />
-                  </div>
-
-                  <div className="ct-col-info">
-                    <div className="ct-row-title-line">
-                      <code className="ct-sku">v#{item.variant_id}</code>
-                      <span className="ct-row-title">{item.title}</span>
-                    </div>
-                    <div className="ct-row-badges">
-                      {linked ? (
-                        <span className="tag good ct-badge-inline">
-                          <CheckCircle2 size={11} aria-hidden="true" />
-                          Imported
-                        </span>
-                      ) : (
-                        <span className="tag ct-badge-muted">Not Imported</span>
-                      )}
-
-                      {isInStock ? (
-                        <span className={`tag ${item.available_count <= 5 ? "wait" : "good"}`}>
-                          In Stock · {item.available_count}
-                        </span>
-                      ) : (
-                        <span className="tag bad">Out of Stock</span>
-                      )}
-
-                      {item.has_warranty && item.warranty_duration_days > 0 && (
-                        <span className="tag info ct-badge-inline">
-                          <ShieldCheck size={11} aria-hidden="true" />
-                          {item.warranty_duration_days}d Warranty
-                        </span>
-                      )}
-
-                      <span className="ct-cat-pill">
-                        {normalizeCategoryLabel(item.category)} · {item.region || "Global"}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="ct-col-wholesale">
-                    <span className="ct-mobile-label">Wholesale</span>
-                    <div className="ct-price-stack">
-                      <strong>${pricing.usd.toFixed(2)}</strong>
-                      <span className="adm-sub">≈ {pricing.baseCostEtb.toLocaleString("en-US")} ETB</span>
-                    </div>
-                  </div>
-
-                  <div className="ct-col-retail">
-                    <span className="ct-mobile-label">Retail ETB</span>
-                    <div className="ct-retail-input-wrap">
-                      <input
-                        type="number"
-                        min="1"
-                        step="1"
-                        className={`input ct-etb-input ${pricing.hasOverride ? "overridden" : ""}`}
-                        aria-label={`Retail ETB price for ${item.title}`}
-                        placeholder={String(pricing.calcEtb)}
-                        value={
-                          pricing.hasOverride
-                            ? priceOverrides[String(item.variant_id)]
-                            : String(pricing.calcEtb)
-                        }
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setPriceOverrides((prev) => ({
-                            ...prev,
-                            [String(item.variant_id)]: val
-                          }));
-                        }}
-                      />
-                      <span className="ct-etb-unit">ETB</span>
-                      {pricing.hasOverride && (
-                        <button
-                          type="button"
-                          className="ct-icon-btn"
-                          title="Reset to calculated price"
-                          aria-label="Reset custom price"
-                          onClick={() =>
-                            setPriceOverrides((prev) => {
-                              const next = { ...prev };
-                              delete next[String(item.variant_id)];
-                              return next;
-                            })
-                          }
-                        >
-                          <RotateCcw size={11} />
-                        </button>
-                      )}
-                    </div>
-                    {currentStoreEtb !== null && currentStoreEtb !== pricing.retailEtb && (
-                      <span className="adm-sub">
-                        Live store: {currentStoreEtb.toLocaleString("en-US")} ETB
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="ct-col-profit">
-                    <span className="ct-mobile-label">Net Profit</span>
-                    <span
-                      className={`ct-profit-pill ${
-                        pricing.netProfitEtb > 0 ? "pos" : "neg"
-                      }`}
-                    >
-                      {pricing.netProfitEtb >= 0 ? "+" : ""}
-                      {pricing.netProfitEtb.toLocaleString("en-US")} ETB
-                    </span>
-                  </div>
-
-                  <div className="ct-col-actions">
-                    {linked ? (
-                      <button
-                        type="button"
-                        className="btn-small"
-                        onClick={() => onEditLinkedProduct?.(linked)}
-                      >
-                        <Edit3 size={12} />
-                        <span>Edit</span>
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="btn-small solid"
-                      onClick={() => handleImportSingleClick(item)}
-                    >
-                      <Download size={12} />
-                      <span>{linked ? "Re-import" : "Import"}</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
         </>
       )}
     </section>

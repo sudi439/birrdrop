@@ -1,25 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
   Edit3,
-  Gamepad2,
-  Gift,
-  Package,
   RefreshCw,
   Save,
   Search,
-  Send,
-  Sliders,
-  Sparkles,
-  Trash2,
-  TrendingUp,
-  Wallet
+  Trash2
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
 
@@ -701,54 +692,44 @@ export default function FazerCardsPanel({
   const anyBusy = loadingCatalog || syncingStock || importingBusy || importingPopular || removingBusy;
 
   return (
-    <section className="adm-gemini ct-panel" data-testid="admin-fazercards-panel">
-      {/* 1. Connection Header & Primary Actions */}
-      <div className="adm-gemini-head ct-head">
-        <div className="ct-head-title">
-          <div className="ct-title-row">
-            <h2>
-              <Gamepad2 size={18} aria-hidden="true" />
-              <span>FazerCards Reseller Hub</span>
-            </h2>
+    <section className="sup-panel" data-testid="admin-fazercards-panel">
+      {/* Top Bar: Connection Status & Single Primary Action */}
+      <div className="sup-header">
+        <div className="sup-header-meta">
+          <div className="sup-status-line">
             {isConnected ? (
-              <span className="ct-conn-pill live" data-testid="fazercards-conn-status">
-                <span className="ct-dot" aria-hidden="true" />
-                Live API Connected
+              <span className="sup-tag good" data-testid="fazercards-conn-status">
+                Live
               </span>
             ) : (
-              <span className="ct-conn-pill sandbox" data-testid="fazercards-conn-status">
-                <span className="ct-dot" aria-hidden="true" />
-                {loadingAccount ? "Checking API…" : "API Key Required"}
+              <span className="sup-tag warn" data-testid="fazercards-conn-status">
+                {loadingAccount ? "Checking…" : "Key Required"}
+              </span>
+            )}
+            {account?.account?.login && (
+              <span className="sup-meta-item">
+                Account <code className="mono">{account.account.login}</code>
+                {account.account.plan ? ` (${account.account.plan})` : ""}
+              </span>
+            )}
+            {Number(catalogMeta?.filteredOutCount || 0) > 0 && (
+              <span className="sup-meta-item">
+                {catalogMeta.filteredOutCount} region-locked filtered
               </span>
             )}
           </div>
-          <p className="adm-sub">
-            {account?.account?.login ? (
-              <>
-                Account: <strong>{account.account.login}</strong>
-                {account.account.plan ? ` (${account.account.plan})` : ""} ·{" "}
-              </>
-            ) : null}
-            Automated game UID top-ups &amp; Global/MENA gift cards via <code>FAZERCARDS_API_KEY</code>.
-            {Number(catalogMeta?.filteredOutCount || 0) > 0 && (
-              <>
-                {" "}
-                · <strong>{catalogMeta.filteredOutCount}</strong> non-Ethiopia region-locked SKUs auto-filtered.
-              </>
-            )}
-          </p>
         </div>
 
-        <div className="adm-gemini-actions ct-head-actions">
+        <div className="sup-header-actions">
           <button
             type="button"
-            className="btn-small solid"
+            className="btn-small adm-btn-primary"
             disabled={anyBusy || stats.imported <= 0}
             onClick={handleSyncStockAndWholesale}
             data-testid="fazercards-sync-stock-btn"
           >
-            <RefreshCw size={13} className={syncingStock ? "spin" : ""} />
-            <span>{syncingStock ? syncProgress || "Syncing…" : "Sync Stock & Wholesale Prices"}</span>
+            <RefreshCw size={12} className={syncingStock ? "spin" : ""} aria-hidden="true" />
+            <span>{syncingStock ? syncProgress || "Syncing…" : "Sync Stock & Prices"}</span>
           </button>
           <button
             type="button"
@@ -757,8 +738,8 @@ export default function FazerCardsPanel({
             onClick={() => loadCatalog({ refresh: true })}
             data-testid="fazercards-refresh-btn"
           >
-            <RefreshCw size={13} className={loadingCatalog ? "spin" : ""} />
-            <span>{loadingCatalog ? "Loading…" : "Refresh Catalog"}</span>
+            <RefreshCw size={12} className={loadingCatalog ? "spin" : ""} aria-hidden="true" />
+            <span>{loadingCatalog ? "Loading…" : "Refresh"}</span>
           </button>
           <button
             type="button"
@@ -767,11 +748,11 @@ export default function FazerCardsPanel({
             onClick={handleImportFullCatalog}
             data-testid="fazercards-import-all-btn"
           >
-            <Download size={13} />
+            <Download size={12} aria-hidden="true" />
             <span>
               {importingBusy
                 ? importProgress || "Importing…"
-                : `Import Full Catalog (${stats.total})`}
+                : `Import All (${stats.total})`}
             </span>
           </button>
           <button
@@ -780,12 +761,11 @@ export default function FazerCardsPanel({
             disabled={anyBusy}
             onClick={handleImportPopular}
           >
-            <Sparkles size={13} />
             <span>{importingPopular ? "Importing…" : "Import Popular 25"}</span>
           </button>
           <button
             type="button"
-            className="btn-small danger-solid"
+            className="btn-small adm-btn-reject"
             disabled={anyBusy || fazercardsStoreCount === 0}
             onClick={handleRemoveAll}
             data-testid="fazercards-remove-all-btn"
@@ -795,53 +775,44 @@ export default function FazerCardsPanel({
                 : `Delete all ${fazercardsStoreCount} FazerCards items from storefront`
             }
           >
-            <Trash2 size={13} />
+            <Trash2 size={12} aria-hidden="true" />
             <span>{removingBusy ? "Removing…" : "Remove All"}</span>
           </button>
         </div>
       </div>
 
       {!loadingCatalog && fazercardsStoreCount === 0 && (
-        <div className="adm-empty-banner" role="status" data-testid="fazercards-empty-banner">
-          <strong>No items yet</strong>
-          <span>
-            No FazerCards items are currently in your storefront. Use <strong>Import Full Catalog</strong> or <strong>Import Popular 25</strong> to add items.
-          </span>
+        <div className="sup-notice" role="status" data-testid="fazercards-empty-banner">
+          <strong>No FazerCards items in storefront.</strong> Use <strong>Import All</strong> or <strong>Import Popular 25</strong> to add items.
         </div>
       )}
 
       {account && !account.ok && (
-        <div className="adm-gemini-alert warn" role="alert">
-          <AlertTriangle size={16} aria-hidden="true" />
-          <div>
-            <strong>FazerCards Connection Notice:</strong> {account.error || "Could not connect to FazerCards API."}
-          </div>
+        <div className="sup-notice warn" role="alert">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>
+            <strong>Connection notice:</strong> {account.error || "Could not connect to FazerCards API."}
+          </span>
         </div>
       )}
 
-      {/* Top KPI Summary Bar (Mirrors CheapTools Hub + Real-Time Sales Volume) */}
-      <div className="ct-kpi-grid">
-        <div
-          className={`adm-kpi ct-kpi-balance ${isConnected ? "good" : ""}`}
-          data-testid="fazercards-balance-kpi"
-        >
-          <div className="ct-kpi-head">
-            <span>
-              <Wallet size={12} aria-hidden="true" />
-              USD Balance
-            </span>
+      {/* Flat 6-Column Horizontal Stat Strip */}
+      <div className="sup-stat-strip" aria-label="FazerCards metrics">
+        <div className="sup-stat-cell" data-testid="fazercards-balance-kpi">
+          <div className="sup-stat-head">
+            <span className="sup-stat-label">USD Balance</span>
             <button
               type="button"
-              className="ct-icon-btn"
+              className="sup-stat-refresh"
               title="Refresh FazerCards USD balance"
               aria-label="Refresh FazerCards USD balance"
               disabled={loadingAccount}
               onClick={() => loadAccount({ silent: false })}
             >
-              <RefreshCw size={12} className={loadingAccount ? "spin" : ""} />
+              <RefreshCw size={11} className={loadingAccount ? "spin" : ""} />
             </button>
           </div>
-          <b>
+          <b className="sup-stat-val">
             {isConnected
               ? `$${Number(displayBalanceUsd || 0).toLocaleString("en-US", {
                   minimumFractionDigits: 2,
@@ -850,88 +821,158 @@ export default function FazerCardsPanel({
               : "–"}
           </b>
         </div>
-
-        <div className="adm-kpi" data-testid="fc-kpi-total">
-          <span>Ethiopia-Compatible</span>
-          <b>{stats.total}</b>
+        <div className="sup-stat-cell" data-testid="fc-kpi-total">
+          <span className="sup-stat-label">Compatible</span>
+          <b className="sup-stat-val">{stats.total}</b>
         </div>
-        <div className="adm-kpi good" data-testid="fc-kpi-instock">
-          <span>Imported · In Stock</span>
-          <b>{stats.importedInStock}</b>
+        <div className="sup-stat-cell" data-testid="fc-kpi-instock">
+          <span className="sup-stat-label">Imported · In Stock</span>
+          <b className="sup-stat-val">{stats.importedInStock}</b>
         </div>
-        <div className={`adm-kpi ${stats.importedOutOfStock > 0 ? "warn" : ""}`} data-testid="fc-kpi-oos">
-          <span>Imported · Out of Stock</span>
-          <b>{stats.importedOutOfStock}</b>
+        <div className="sup-stat-cell" data-testid="fc-kpi-oos">
+          <span className="sup-stat-label">Imported · OOS</span>
+          <b className={`sup-stat-val ${stats.importedOutOfStock > 0 ? "muted" : ""}`}>
+            {stats.importedOutOfStock}
+          </b>
         </div>
-        <div className="adm-kpi ct-kpi-accent" data-testid="fc-kpi-sales">
-          <span>Sales Volume (ETB)</span>
-          <b>{Number(salesAnalytics?.salesVolumeEtb || 0).toLocaleString("en-US")} ETB</b>
+        <div className="sup-stat-cell" data-testid="fc-kpi-sales">
+          <span className="sup-stat-label">Sales (ETB)</span>
+          <b className="sup-stat-val">
+            {Number(salesAnalytics?.salesVolumeEtb || 0).toLocaleString("en-US")} ETB
+          </b>
         </div>
         <div
-          className="adm-kpi ct-kpi-sent"
+          className="sup-stat-cell clickable"
           data-testid="fc-kpi-sent-orders"
-          onClick={() => setSubTab("orders")}
+          onClick={() => {
+            setSubTab("orders");
+            loadSentOrders({ silent: true });
+          }}
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") setSubTab("orders");
+            if (e.key === "Enter" || e.key === " ") {
+              setSubTab("orders");
+              loadSentOrders({ silent: true });
+            }
           }}
         >
-          <span>Total Sent Orders</span>
-          <b>{sentOrders.length}</b>
+          <span className="sup-stat-label">Sent Orders</span>
+          <b className="sup-stat-val">{sentOrders.length}</b>
         </div>
       </div>
 
-      {/* Sub-Tabs: Catalog & Import vs. Sent FazerCards Orders & Sales */}
-      <div className="ct-subtabs" role="tablist" aria-label="FazerCards workspace views">
+      {/* Sub-Tabs */}
+      <div className="sup-subtabs" role="tablist" aria-label="FazerCards workspace views">
         <button
           type="button"
           role="tab"
           aria-selected={subTab === "catalog"}
-          className={`ct-subtab ${subTab === "catalog" ? "on" : ""}`}
+          className={`sup-subtab ${subTab === "catalog" ? "on" : ""}`}
           onClick={() => setSubTab("catalog")}
           data-testid="fc-subtab-catalog"
         >
-          <Package size={14} aria-hidden="true" />
           <span>Catalog &amp; Import</span>
-          <span className="ct-subtab-badge">{stats.total}</span>
+          <span className="sup-count mono">{stats.total}</span>
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={subTab === "orders"}
-          className={`ct-subtab ${subTab === "orders" ? "on" : ""}`}
+          className={`sup-subtab ${subTab === "orders" ? "on" : ""}`}
           onClick={() => {
             setSubTab("orders");
             loadSentOrders({ silent: true });
           }}
           data-testid="fc-subtab-orders"
         >
-          <Send size={14} aria-hidden="true" />
-          <span>Sent FazerCards Orders &amp; Sales</span>
-          <span className="ct-subtab-badge">{sentOrders.length}</span>
+          <span>Sent Orders &amp; Sales</span>
+          <span className="sup-count mono">{sentOrders.length}</span>
         </button>
       </div>
 
       {subTab === "orders" ? (
-        <div className="adm-gemini-card ct-sent-card" data-testid="fazercards-sent-orders-panel">
-          <div className="ct-sent-head">
-            <div>
-              <h3>Sent FazerCards Orders &amp; Real-Time Sales</h3>
-              <p className="adm-sub">
-                Live sales volume (ETB &amp; USD), remaining USD balance consumption, and fulfillment logs.
-              </p>
+        <div className="adm-card sup-card" data-testid="fazercards-sent-orders-panel">
+          {/* Flat Sales Breakdown Strip */}
+          <div className="sup-stat-strip inside">
+            <div className="sup-stat-cell">
+              <span className="sup-stat-label">Sales Volume</span>
+              <b className="sup-stat-val">
+                {Number(salesAnalytics?.salesVolumeEtb || 0).toLocaleString("en-US")} ETB
+              </b>
             </div>
-            <div className="ct-sent-actions">
+            <div className="sup-stat-cell">
+              <span className="sup-stat-label">Wholesale USD</span>
+              <b className="sup-stat-val">
+                ${Number(salesAnalytics?.consumedUsd || 0).toFixed(4)}
+              </b>
+            </div>
+            <div className="sup-stat-cell">
+              <span className="sup-stat-label">Est. Net Profit</span>
+              <b className="sup-stat-val">
+                {(salesAnalytics?.netProfitEtb || 0) >= 0 ? "+" : ""}
+                {Number(salesAnalytics?.netProfitEtb || 0).toLocaleString("en-US")} ETB
+              </b>
+            </div>
+            <div className="sup-stat-cell">
+              <span className="sup-stat-label">Remaining USD</span>
+              <b className="sup-stat-val">${Number(displayBalanceUsd || 0).toFixed(4)}</b>
+            </div>
+            <div className="sup-stat-cell">
+              <span className="sup-stat-label">Delivered</span>
+              <b className="sup-stat-val">{salesAnalytics?.counts?.completed || 0}</b>
+            </div>
+            <div className="sup-stat-cell">
+              <span className="sup-stat-label">Failed / Refunded</span>
+              <b className="sup-stat-val">
+                {(salesAnalytics?.counts?.failed || 0) + (salesAnalytics?.counts?.refunded || 0)}
+              </b>
+            </div>
+          </div>
+
+          <div className="sup-toolbar">
+            <div className="sup-search">
+              <Search size={13} aria-hidden="true" />
+              <input
+                type="search"
+                placeholder="Search BirrDrop ID, FazerCards ID, Player UID, customer, product, or code…"
+                value={sentQuery}
+                onChange={(e) => setSentQuery(e.target.value)}
+              />
+            </div>
+            <select
+              className="sup-select"
+              value={sentFilter}
+              onChange={(e) => setSentFilter(e.target.value)}
+              aria-label="FazerCards order status filter"
+            >
+              <option value="all">All statuses ({sentOrders.length})</option>
+              <option value="completed">
+                Completed ({sentOrders.filter((o) => o.fazercardsStatus === "completed").length})
+              </option>
+              <option value="processing">
+                Processing ({sentOrders.filter((o) => o.fazercardsStatus === "processing").length})
+              </option>
+              <option value="pending">
+                Pending ({sentOrders.filter((o) => o.fazercardsStatus === "pending").length})
+              </option>
+              <option value="failed">
+                Failed ({sentOrders.filter((o) => o.fazercardsStatus === "failed").length})
+              </option>
+              <option value="refunded">
+                Refunded ({sentOrders.filter((o) => o.fazercardsStatus === "refunded").length})
+              </option>
+            </select>
+            <div className="sup-toolbar-actions">
               <button
                 type="button"
-                className="btn-small solid"
+                className="btn-small adm-btn-primary"
                 disabled={syncingAllOrders || loadingOrders || sentOrders.length === 0}
                 onClick={handleSyncAllOrders}
                 data-testid="fc-sync-all-orders-btn"
               >
-                <RefreshCw size={13} className={syncingAllOrders ? "spin" : ""} />
-                <span>{syncingAllOrders ? "Syncing…" : "Sync All Order Statuses"}</span>
+                <RefreshCw size={12} className={syncingAllOrders ? "spin" : ""} aria-hidden="true" />
+                <span>{syncingAllOrders ? "Syncing…" : "Sync All Statuses"}</span>
               </button>
               <button
                 type="button"
@@ -939,79 +980,9 @@ export default function FazerCardsPanel({
                 disabled={loadingOrders || syncingAllOrders}
                 onClick={() => loadSentOrders({ silent: false })}
               >
-                <RefreshCw size={13} className={loadingOrders ? "spin" : ""} />
+                <RefreshCw size={12} className={loadingOrders ? "spin" : ""} aria-hidden="true" />
                 <span>Refresh</span>
               </button>
-            </div>
-          </div>
-
-          {/* Real-Time Sales Volume & Balance Consumption Breakdown */}
-          <div className="ct-kpi-grid fc-sales-grid">
-            <div className="adm-kpi ct-kpi-accent">
-              <span>
-                <TrendingUp size={11} style={{ display: "inline", marginRight: 4 }} aria-hidden="true" />
-                Sales Volume (ETB)
-              </span>
-              <b>{Number(salesAnalytics?.salesVolumeEtb || 0).toLocaleString("en-US")} ETB</b>
-            </div>
-            <div className="adm-kpi">
-              <span>Wholesale Consumed (USD)</span>
-              <b>${Number(salesAnalytics?.consumedUsd || 0).toFixed(4)} USD</b>
-            </div>
-            <div className={`adm-kpi ${(salesAnalytics?.netProfitEtb || 0) >= 0 ? "good" : "warn"}`}>
-              <span>Est. Net Profit (ETB)</span>
-              <b>
-                {(salesAnalytics?.netProfitEtb || 0) >= 0 ? "+" : ""}
-                {Number(salesAnalytics?.netProfitEtb || 0).toLocaleString("en-US")} ETB
-              </b>
-            </div>
-            <div className="adm-kpi good">
-              <span>Remaining USD Balance</span>
-              <b>${Number(displayBalanceUsd || 0).toFixed(4)} USD</b>
-            </div>
-            <div className="adm-kpi">
-              <span>Delivered Orders</span>
-              <b>{salesAnalytics?.counts?.completed || 0}</b>
-            </div>
-            <div className="adm-kpi">
-              <span>Failed / Refunded</span>
-              <b>
-                {(salesAnalytics?.counts?.failed || 0) + (salesAnalytics?.counts?.refunded || 0)}
-              </b>
-            </div>
-          </div>
-
-          <div className="ct-filter-stack">
-            <div className="adm-vendor-search ct-search-box">
-              <Search size={14} className="adm-search-icon" aria-hidden="true" />
-              <input
-                type="search"
-                className="input"
-                placeholder="Search by BirrDrop ID, FazerCards ID, Player UID, customer, product, or code…"
-                value={sentQuery}
-                onChange={(e) => setSentQuery(e.target.value)}
-              />
-            </div>
-
-            <div className="ct-chip-row" role="group" aria-label="FazerCards order status filter">
-              {[
-                ["all", "All", sentOrders.length],
-                ["completed", "Completed", sentOrders.filter((o) => o.fazercardsStatus === "completed").length],
-                ["processing", "Processing", sentOrders.filter((o) => o.fazercardsStatus === "processing").length],
-                ["pending", "Pending", sentOrders.filter((o) => o.fazercardsStatus === "pending").length],
-                ["failed", "Failed", sentOrders.filter((o) => o.fazercardsStatus === "failed").length],
-                ["refunded", "Refunded", sentOrders.filter((o) => o.fazercardsStatus === "refunded").length]
-              ].map(([key, label, count]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`ct-chip ${sentFilter === key ? "on" : ""}`}
-                  onClick={() => setSentFilter(key)}
-                >
-                  <span>{label}</span>
-                  <span className="ct-chip-count">{count}</span>
-                </button>
-              ))}
             </div>
           </div>
 
@@ -1020,150 +991,157 @@ export default function FazerCardsPanel({
           ) : filteredSentOrders.length === 0 ? (
             <p className="adm-empty">
               {sentOrders.length === 0
-                ? "No orders have been fulfilled via FazerCards yet. Approved FazerCards orders will appear here with real-time ETB/USD sales tracking."
+                ? "No orders have been fulfilled via FazerCards yet."
                 : "No FazerCards orders match your filter."}
             </p>
           ) : (
-            <div className="ct-sent-list" data-testid="fazercards-sent-orders-table">
-              {filteredSentOrders.map((ord) => (
-                <div key={ord.id} className={`ct-sent-row status-${ord.fazercardsStatus}`}>
-                  <div className="ct-sent-top">
-                    <div className="ct-sent-ids">
-                      <code className="ct-sku">{ord.id}</code>
-                      {ord.fazercardsOrderId ? (
-                        <code className="ct-ctid">FC · {ord.fazercardsOrderId}</code>
-                      ) : (
-                        <span className="adm-sub">Pending dispatch</span>
-                      )}
-                      <span className={`tag ${FC_ORDER_STATUS_TONE[ord.fazercardsStatus] || "wait"}`}>
-                        {ord.fazercardsStatus}
-                      </span>
-                    </div>
-                    <span className="adm-sub ct-sent-time">{formatShortWhen(ord.dispatchedAt)}</span>
-                  </div>
-
-                  <div className="ct-sent-main">
-                    <div className="ct-sent-col">
-                      <span className="ct-sent-label">Product / Package</span>
-                      <strong>{ord.productName}</strong>
-                      <span className="adm-sub">
-                        {ord.packageLabel}
-                        {ord.categoryId ? ` · ${ord.categoryId}` : ""}
-                      </span>
-                      {ord.targetAccount && (
-                        <span className="adm-sub">
-                          Target: <code>{ord.targetAccount}</code>
-                          {ord.verifiedNickname ? ` (${ord.verifiedNickname})` : ""}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="ct-sent-col">
-                      <span className="ct-sent-label">Customer</span>
-                      <strong>{ord.buyerName}</strong>
-                      <span className="adm-sub">
-                        {ord.buyerUsername ? `@${ord.buyerUsername}` : `#${ord.telegramId}`}
-                      </span>
-                    </div>
-
-                    <div className="ct-sent-col ct-sent-money">
-                      <div>
-                        <span className="ct-sent-label">Cost (USD)</span>
-                        <strong>{ord.costUsd !== null ? `$${Number(ord.costUsd).toFixed(4)}` : "–"}</strong>
-                      </div>
-                      <div>
-                        <span className="ct-sent-label">Paid (ETB)</span>
-                        <strong>{Number(ord.priceEtb || 0).toLocaleString("en-US")} ETB</strong>
-                      </div>
-                      <div>
-                        <span className="ct-sent-label">Net Profit</span>
-                        {ord.netProfitEtb !== null ? (
-                          <span className={`ct-profit-pill ${ord.netProfitEtb >= 0 ? "pos" : "neg"}`}>
-                            {ord.netProfitEtb >= 0 ? "+" : ""}
-                            {ord.netProfitEtb.toLocaleString("en-US")} ETB
-                          </span>
-                        ) : (
-                          <span className="adm-sub">–</span>
+            <div className="adm-table-wrap" data-testid="fazercards-sent-orders-table">
+              <table className="adm-table sup-table">
+                <thead>
+                  <tr>
+                    <th>Order / FC ID</th>
+                    <th>Product &amp; Target</th>
+                    <th>Customer</th>
+                    <th className="num">Cost</th>
+                    <th className="num">Paid</th>
+                    <th className="num">Profit</th>
+                    <th>Status</th>
+                    <th>When</th>
+                    <th className="r">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredSentOrders.map((ord) => {
+                    const hasDetail = Boolean(ord.deliveredCode || ord.error);
+                    return (
+                      <Fragment key={ord.id}>
+                        <tr>
+                          <td>
+                            <div className="sup-cell-stack">
+                              <code className="sup-mono-id">{ord.id}</code>
+                              <span className="sup-sub-mono">
+                                {ord.fazercardsOrderId ? `FC · ${ord.fazercardsOrderId}` : "Pending dispatch"}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <div className="sup-cell-stack">
+                              <span className="sup-primary-text">{ord.productName}</span>
+                              <span className="sup-sub-text">
+                                {ord.packageLabel}
+                                {ord.categoryId ? ` · ${ord.categoryId}` : ""}
+                              </span>
+                              {ord.targetAccount && (
+                                <span className="sup-sub-mono">
+                                  UID: {ord.targetAccount}
+                                  {ord.verifiedNickname ? ` (${ord.verifiedNickname})` : ""}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td>
+                            <div className="sup-cell-stack">
+                              <span className="sup-primary-text">{ord.buyerName}</span>
+                              <span className="sup-sub-mono">
+                                {ord.buyerUsername ? `@${ord.buyerUsername}` : `#${ord.telegramId}`}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="num mono">
+                            {ord.costUsd !== null ? `$${Number(ord.costUsd).toFixed(4)}` : "–"}
+                          </td>
+                          <td className="num mono">
+                            {Number(ord.priceEtb || 0).toLocaleString("en-US")} ETB
+                          </td>
+                          <td className="num">
+                            {ord.netProfitEtb !== null ? (
+                              <span className={`sup-tag ${ord.netProfitEtb >= 0 ? "good" : "bad"} mono`}>
+                                {ord.netProfitEtb >= 0 ? "+" : ""}
+                                {ord.netProfitEtb.toLocaleString("en-US")} ETB
+                              </span>
+                            ) : (
+                              <span className="sup-sub-text">–</span>
+                            )}
+                          </td>
+                          <td>
+                            <div className="sup-cell-stack">
+                              <span className={`sup-tag ${FC_ORDER_STATUS_TONE[ord.fazercardsStatus] || "wait"}`}>
+                                {ord.fazercardsStatus}
+                              </span>
+                              <span className="sup-sub-text">{ord.birrDropStatus}</span>
+                            </div>
+                          </td>
+                          <td className="sup-when mono">{formatShortWhen(ord.dispatchedAt)}</td>
+                          <td className="r">
+                            <div className="sup-row-actions">
+                              {ord.deliveredCode && (
+                                <button
+                                  type="button"
+                                  className="btn-small"
+                                  onClick={() => handleCopyCred(ord.id, ord.deliveredCode)}
+                                >
+                                  {copiedCredId === ord.id ? <Check size={12} /> : <Copy size={12} />}
+                                  <span>{copiedCredId === ord.id ? "Copied" : "Code"}</span>
+                                </button>
+                              )}
+                              {ord.fazercardsOrderId && (
+                                <button
+                                  type="button"
+                                  className="btn-small"
+                                  disabled={refreshingOrderId === ord.id || syncingAllOrders}
+                                  onClick={() => handleSyncSingleOrder(ord)}
+                                >
+                                  <RefreshCw size={12} className={refreshingOrderId === ord.id ? "spin" : ""} />
+                                  <span>{refreshingOrderId === ord.id ? "Syncing…" : "Sync"}</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                        {hasDetail && (
+                          <tr className="sup-detail-row">
+                            <td colSpan={9}>
+                              <div className="sup-detail-stack">
+                                {ord.deliveredCode && (
+                                  <div className="sup-detail-line">
+                                    <span className="sup-detail-k">Redeem code</span>
+                                    <code className="sup-cred-code">{ord.deliveredCode}</code>
+                                  </div>
+                                )}
+                                {ord.error && (
+                                  <div className="sup-detail-err">FazerCards error: {ord.error}</div>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
                         )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {ord.deliveredCode && (
-                    <div className="ct-cred-box">
-                      <div className="ct-cred-text">
-                        <span className="ct-sent-label">Delivered Redeem Code</span>
-                        <code>{ord.deliveredCode}</code>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-small"
-                        onClick={() => handleCopyCred(ord.id, ord.deliveredCode)}
-                      >
-                        {copiedCredId === ord.id ? <Check size={12} /> : <Copy size={12} />}
-                        <span>{copiedCredId === ord.id ? "Copied" : "Copy"}</span>
-                      </button>
-                    </div>
-                  )}
-
-                  {ord.error && (
-                    <div className="adm-vendor-err">FazerCards error: {ord.error}</div>
-                  )}
-
-                  <div className="ct-sent-foot">
-                    <span className="adm-sub">BirrDrop status: {ord.birrDropStatus}</span>
-                    {ord.fazercardsOrderId && (
-                      <button
-                        type="button"
-                        className="btn-small"
-                        disabled={refreshingOrderId === ord.id || syncingAllOrders}
-                        onClick={() => handleSyncSingleOrder(ord)}
-                      >
-                        <RefreshCw size={12} className={refreshingOrderId === ord.id ? "spin" : ""} />
-                        <span>{refreshingOrderId === ord.id ? "Checking…" : "Refresh Status"}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
       ) : (
         <>
-          {/* ETB Markup & Profit Calculator */}
-          <div className="adm-gemini-card ct-markup-card" data-testid="fazercards-markup-bar">
-            <div className="ct-markup-head">
-              <div className="ct-markup-title">
-                <Sliders size={14} aria-hidden="true" />
-                <strong>ETB Pricing &amp; Markup Calculator</strong>
-              </div>
-              <span className="adm-sub">
-                Formula:{" "}
-                <code>
-                  {markupMode === "flat"
-                    ? `ceil(USD × ${numericRate} + ${numericMarkup} ETB)`
-                    : `ceil(USD × ${numericRate} × ${(1 + numericMarkup / 100).toFixed(2)})`}
-                </code>
-              </span>
-            </div>
-
-            <div className="ct-markup-controls">
-              <label className="ct-field">
-                <span className="label">USD → ETB Rate</span>
+          {/* Compact Pricing & Webhook Strip */}
+          <div className="sup-config-bar" data-testid="fazercards-markup-bar">
+            <div className="sup-config-group">
+              <label className="sup-inline-field">
+                <span>Rate (ETB/USD)</span>
                 <input
                   type="number"
                   min="1"
                   step="1"
-                  className="input"
+                  className="sup-num-input"
                   value={exchangeRateEtb}
                   onChange={(e) => setExchangeRateEtb(e.target.value)}
                 />
               </label>
-
-              <div className="ct-field">
-                <span className="label">Markup Type</span>
-                <div className="adm-split-mode ct-mode-toggle" role="group" aria-label="FazerCards markup type">
+              <div className="sup-inline-field">
+                <span>Markup</span>
+                <div className="sup-seg" role="group" aria-label="FazerCards markup type">
                   <button
                     type="button"
                     className={markupMode === "percent" ? "on" : ""}
@@ -1172,7 +1150,7 @@ export default function FazerCardsPanel({
                       if (Number(markupValue) > 300) setMarkupValue("25");
                     }}
                   >
-                    % Percent
+                    %
                   </button>
                   <button
                     type="button"
@@ -1182,55 +1160,41 @@ export default function FazerCardsPanel({
                       if (Number(markupValue) <= 50) setMarkupValue("200");
                     }}
                   >
-                    + Flat ETB
+                    ETB
                   </button>
                 </div>
-              </div>
-
-              <label className="ct-field">
-                <span className="label">
-                  Default Markup ({markupMode === "flat" ? "ETB" : "%"})
-                </span>
                 <input
                   type="number"
                   min="0"
                   step={markupMode === "flat" ? "10" : "1"}
-                  className="input"
+                  className="sup-num-input sm"
                   value={markupValue}
                   onChange={(e) => setMarkupValue(e.target.value)}
                 />
-              </label>
-
-              <div className="ct-markup-btns">
-                <button
-                  type="button"
-                  className="btn-small"
-                  disabled={savingConfig}
-                  onClick={() => handleSaveConfig(false)}
-                >
-                  <Save size={12} />
-                  <span>{savingConfig ? "Saving…" : "Save Defaults"}</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn-small solid"
-                  disabled={savingConfig}
-                  onClick={() => handleSaveConfig(true)}
-                >
-                  <RefreshCw size={12} />
-                  <span>Save &amp; Reprice All</span>
-                </button>
               </div>
+              <button
+                type="button"
+                className="btn-small"
+                disabled={savingConfig}
+                onClick={() => handleSaveConfig(false)}
+              >
+                <Save size={12} aria-hidden="true" />
+                <span>{savingConfig ? "Saving…" : "Save"}</span>
+              </button>
+              <button
+                type="button"
+                className="btn-small"
+                disabled={savingConfig}
+                onClick={() => handleSaveConfig(true)}
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                <span>Save &amp; Reprice All</span>
+              </button>
             </div>
-          </div>
 
-          {/* Webhook Copy Bar */}
-          <div className="adm-gemini-card ct-webhook-card">
-            <div className="adm-fc-copy-row ct-copy-row">
-              <span className="adm-sub" style={{ whiteSpace: "nowrap" }}>
-                FazerCards Webhook URL:
-              </span>
-              <code className="adm-fc-url">{webhookUrl}</code>
+            <div className="sup-webhook-inline">
+              <span className="sup-stat-label">Webhook</span>
+              <code className="sup-webhook-code">{webhookUrl}</code>
               <button type="button" className="btn-small" onClick={handleCopyWebhook}>
                 {copiedWebhook ? <Check size={12} /> : <Copy size={12} />}
                 <span>{copiedWebhook ? "Copied" : "Copy"}</span>
@@ -1238,134 +1202,105 @@ export default function FazerCardsPanel({
             </div>
           </div>
 
-          {/* Search, Filter Chips, Kind Tabs & Bulk Controls */}
-          <div className="adm-gemini-card ct-catalog-card">
-            <div className="ct-filter-stack">
-              <div className="adm-vendor-search ct-search-box">
-                <Search size={14} className="adm-search-icon" aria-hidden="true" />
+          {/* Main Full-Width Catalog Card */}
+          <div className="adm-card sup-card">
+            {/* Single Compact Toolbar Row */}
+            <div className="sup-toolbar">
+              <div className="sup-search">
+                <Search size={13} aria-hidden="true" />
                 <input
                   type="search"
-                  className="input"
-                  placeholder="Search games, gift cards, or category_id (e.g. pubg_mobile_auto)…"
+                  placeholder="Search games, gift cards, or slug (e.g. pubg_mobile_auto)…"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
               </div>
 
-              <div className="ct-chip-row" role="group" aria-label="FazerCards stock and import filters">
-                {[
-                  ["all", "All", stats.total],
-                  ["in_stock", "In Stock / Available", stats.total - stats.importedOutOfStock],
-                  ["out_of_stock", "Out of Stock", stats.importedOutOfStock],
-                  ["not_imported", "Not Imported", stats.notImported],
-                  ["imported", "Already Imported", stats.imported]
-                ].map(([key, label, count]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`ct-chip ${stockFilter === key ? "on" : ""}`}
-                    onClick={() => setStockFilter(key)}
-                  >
-                    <span>{label}</span>
-                    <span className="ct-chip-count">{count}</span>
-                  </button>
-                ))}
-              </div>
+              <select
+                className="sup-select"
+                value={stockFilter}
+                onChange={(e) => setStockFilter(e.target.value)}
+                aria-label="FazerCards stock and import filter"
+              >
+                <option value="all">All ({stats.total})</option>
+                <option value="in_stock">Available ({stats.total - stats.importedOutOfStock})</option>
+                <option value="out_of_stock">Out of Stock ({stats.importedOutOfStock})</option>
+                <option value="not_imported">Not Imported ({stats.notImported})</option>
+                <option value="imported">Imported ({stats.imported})</option>
+              </select>
 
-              <div className="ct-cat-tabs" role="tablist" aria-label="FazerCards category kinds">
-                {[
-                  ["all", "All Kinds", stats.total],
-                  ["topup", "Game Top-Ups (UID)", stats.topups],
-                  ["gift_card", "Gift Cards (Instant)", stats.giftCards]
-                ].map(([key, label, count]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={kindFilter === key}
-                    className={`ct-cat-tab ${kindFilter === key ? "on" : ""}`}
-                    onClick={() => setKindFilter(key)}
-                  >
-                    <span>{label}</span>
-                    <span className="ct-cat-count">{count}</span>
-                  </button>
-                ))}
-              </div>
+              <select
+                className="sup-select"
+                value={kindFilter}
+                onChange={(e) => setKindFilter(e.target.value)}
+                aria-label="FazerCards product kind filter"
+              >
+                <option value="all">All Types ({stats.total})</option>
+                <option value="topup">UID Top-Ups ({stats.topups})</option>
+                <option value="gift_card">Gift Cards ({stats.giftCards})</option>
+              </select>
 
-              <div className="ct-select-bar">
-                <label className="ct-select-check">
-                  <input
-                    type="checkbox"
-                    checked={allInStockSelected}
-                    disabled={visibleInStockCats.length === 0}
-                    onChange={toggleSelectAllInStock}
-                  />
-                  <span>Select All (In Stock · {visibleInStockCats.length})</span>
-                </label>
-
-                <label className="ct-select-check">
-                  <input
-                    type="checkbox"
-                    checked={allVisibleSelected}
-                    disabled={filteredCategories.length === 0}
-                    onChange={toggleSelectAllVisible}
-                  />
-                  <span>Select All (Including Out of Stock · {filteredCategories.length})</span>
-                </label>
-
-                {selectedCategoryIds.size > 0 && (
-                  <button
-                    type="button"
-                    className="ct-clear-link"
-                    onClick={() => setSelectedCategoryIds(new Set())}
-                  >
-                    Clear ({selectedCategoryIds.size})
-                  </button>
-                )}
+              <div className="sup-toolbar-actions">
+                <button
+                  type="button"
+                  className="btn-small"
+                  disabled={visibleInStockCats.length === 0}
+                  onClick={toggleSelectAllInStock}
+                >
+                  {allInStockSelected ? "Unselect Available" : `Select Available (${visibleInStockCats.length})`}
+                </button>
+                <button
+                  type="button"
+                  className="btn-small"
+                  disabled={filteredCategories.length === 0}
+                  onClick={toggleSelectAllVisible}
+                >
+                  {allVisibleSelected ? "Clear All" : `Select All (${filteredCategories.length})`}
+                </button>
               </div>
             </div>
 
-            {/* Sticky Bulk Action Bar */}
+            {/* Inline Bulk Action Bar */}
             {selectedStats.total > 0 && (
-              <div className="ct-bulk-bar" role="region" aria-label="FazerCards bulk actions">
-                <div className="ct-bulk-summary">
-                  <strong>{selectedStats.total} selected</strong>
-                  <span className="adm-sub">
-                    {selectedStats.newCount} new · {selectedStats.importedCount} imported
-                  </span>
-                </div>
-                <div className="ct-bulk-actions">
+              <div className="sup-bulk-bar" role="region" aria-label="FazerCards bulk actions">
+                <span className="sup-bulk-meta mono">
+                  <strong>{selectedStats.total}</strong> selected ({selectedStats.newCount} new · {selectedStats.importedCount} imported)
+                </span>
+                <div className="sup-row-actions">
                   <button
                     type="button"
-                    className="btn-small solid"
+                    className="btn-small adm-btn-primary"
                     disabled={anyBusy}
                     onClick={handleBulkImportSelected}
                   >
-                    <Download size={13} />
+                    <Download size={12} aria-hidden="true" />
                     <span>
                       {importingBusy
                         ? importProgress || "Importing…"
-                        : `Bulk Import Selected (${selectedStats.total})`}
+                        : `Import Selected (${selectedStats.total})`}
                     </span>
                   </button>
                   <button
                     type="button"
-                    className="btn-small danger"
+                    className="btn-small adm-btn-reject"
                     disabled={anyBusy || selectedStats.importedCount === 0}
                     onClick={handleRemoveSelected}
                   >
-                    <Trash2 size={13} />
-                    <span>
-                      {removingBusy
-                        ? "Removing…"
-                        : `Remove Selected from Storefront (${selectedStats.importedCount})`}
-                    </span>
+                    <Trash2 size={12} aria-hidden="true" />
+                    <span>{removingBusy ? "Removing…" : `Remove (${selectedStats.importedCount})`}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-small"
+                    onClick={() => setSelectedCategoryIds(new Set())}
+                  >
+                    Clear
                   </button>
                 </div>
               </div>
             )}
 
-            {/* Responsive Category List */}
+            {/* Full-Width Dense Data Table */}
             {loadingCatalog && categories.length === 0 ? (
               <p className="adm-empty">Loading Ethiopia-compatible FazerCards catalog…</p>
             ) : filteredCategories.length === 0 ? (
@@ -1377,218 +1312,255 @@ export default function FazerCardsPanel({
                   : "No FazerCards categories match your current search or filter."}
               </p>
             ) : (
-              <div className="ct-list" data-testid="fazercards-catalog-table">
-                {filteredCategories.map((cat) => {
-                  const linked = linkedByCategoryId.get(cat.category_id);
-                  const isOos = linked ? (linked.stock ?? 0) <= 0 || linked.supplierInStock === false : false;
-                  const checked = selectedCategoryIds.has(cat.category_id);
-                  const isExpanded = expandedCat?.category_id === cat.category_id;
-                  const minPriceEtb = linked?.packages?.length
-                    ? Math.min(...linked.packages.map((p) => Number(p.priceEtb || 0)).filter((n) => n > 0))
-                    : null;
+              <div className="adm-table-wrap" data-testid="fazercards-catalog-table">
+                <table className="adm-table sup-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: 34 }}>
+                        <input
+                          type="checkbox"
+                          aria-label="Select all visible rows"
+                          checked={allVisibleSelected}
+                          onChange={toggleSelectAllVisible}
+                        />
+                      </th>
+                      <th>Slug</th>
+                      <th>Product</th>
+                      <th>Type</th>
+                      <th>Status</th>
+                      <th className="num">From ETB</th>
+                      <th className="r">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredCategories.map((cat) => {
+                      const linked = linkedByCategoryId.get(cat.category_id);
+                      const isOos = linked ? (linked.stock ?? 0) <= 0 || linked.supplierInStock === false : false;
+                      const checked = selectedCategoryIds.has(cat.category_id);
+                      const isExpanded = expandedCat?.category_id === cat.category_id;
+                      const minPriceEtb = linked?.packages?.length
+                        ? Math.min(...linked.packages.map((p) => Number(p.priceEtb || 0)).filter((n) => n > 0))
+                        : null;
 
-                  return (
-                    <div
-                      key={`${cat.kind}:${cat.category_id}`}
-                      className={`fc-cat-wrap ${linked ? "linked" : ""} ${checked ? "selected" : ""}`}
-                    >
-                      <div className="fc-cat-row">
-                        <div className="ct-col-check">
-                          <input
-                            type="checkbox"
-                            aria-label={`Select ${cat.name}`}
-                            checked={checked}
-                            onChange={() => toggleCategorySelection(cat.category_id)}
-                          />
-                        </div>
-
-                        <div className="ct-col-info">
-                          <div className="ct-row-title-line">
-                            <code className="ct-sku">{cat.category_id}</code>
-                            <span className="ct-row-title">{cat.name}</span>
-                          </div>
-                          <div className="ct-row-badges">
-                            {linked ? (
-                              <span className="tag good ct-badge-inline">
-                                <CheckCircle2 size={11} aria-hidden="true" />
-                                Imported ({linked.packages?.length || 0} tiers)
+                      return (
+                        <Fragment key={`${cat.kind}:${cat.category_id}`}>
+                          <tr className={checked ? "sup-row-selected" : ""}>
+                            <td>
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${cat.name}`}
+                                checked={checked}
+                                onChange={() => toggleCategorySelection(cat.category_id)}
+                              />
+                            </td>
+                            <td>
+                              <code className="sup-mono-id">{cat.category_id}</code>
+                            </td>
+                            <td>
+                              <div className="sup-cell-stack">
+                                <span className="sup-primary-text">{cat.name}</span>
+                                <span className="sup-sub-text">
+                                  {cat.region || "Global"}
+                                  {linked ? ` · ${linked.packages?.length || 0} tiers` : ""}
+                                </span>
+                              </div>
+                            </td>
+                            <td>
+                              <span className="sup-tag muted">
+                                {cat.kind === "gift_card" ? "Gift Card" : "UID Top-Up"}
                               </span>
-                            ) : (
-                              <span className="tag ct-badge-muted">Not Imported</span>
-                            )}
-
-                            {linked && isOos ? (
-                              <span className="tag bad">Out of Stock</span>
-                            ) : linked ? (
-                              <span className="tag good">In Stock · {linked.stock}</span>
-                            ) : (
-                              <span className="tag info">Available to Import</span>
-                            )}
-
-                            <span className="tag ct-badge-inline">
-                              {cat.kind === "gift_card" ? (
-                                <>
-                                  <Gift size={11} aria-hidden="true" />
-                                  Gift Card
-                                </>
-                              ) : (
-                                <>
-                                  <Gamepad2 size={11} aria-hidden="true" />
-                                  UID Top-Up
-                                </>
-                              )}
-                            </span>
-
-                            <span className="ct-cat-pill">
-                              {cat.region || "Global"}
-                              {minPriceEtb ? ` · from ${minPriceEtb.toLocaleString("en-US")} ETB` : ""}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="ct-col-actions">
-                          <button
-                            type="button"
-                            className="btn-small"
-                            onClick={() => handleInspectOffers(cat)}
-                          >
-                            {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                            <span>{isExpanded ? "Hide Offers" : "Offers"}</span>
-                          </button>
-                          {linked && (
-                            <button
-                              type="button"
-                              className="btn-small"
-                              onClick={() => onEditLinkedProduct?.(linked)}
-                            >
-                              <Edit3 size={12} />
-                              <span>Edit</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="btn-small solid"
-                            disabled={anyBusy}
-                            onClick={async () => {
-                              setImportingBusy(true);
-                              try {
-                                const res = await adminApi.fazercardsImportAll({
-                                  rate: numericRate,
-                                  markupMode,
-                                  markupValue: numericMarkup,
-                                  categoryIds: [cat.category_id],
-                                  includeOutOfStock: true
-                                });
-                                onFlash?.(
-                                  res.importedCount > 0
-                                    ? `Imported "${cat.name}" (${res.importedOutOfStockCount ? "Out of Stock" : "In Stock"}).`
-                                    : `Synced "${cat.name}" stock & pricing.`
-                                );
-                                await onProductsChanged?.();
-                              } catch (err) {
-                                if (err.status === 401) onUnauthorized?.();
-                                else onFlash?.(err.message || "Import failed.", true);
-                              } finally {
-                                setImportingBusy(false);
-                              }
-                            }}
-                          >
-                            <Download size={12} />
-                            <span>{linked ? "Sync" : "Import"}</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Expandable Offer & Package Mapper Drawer */}
-                      {isExpanded && (
-                        <div className="adm-fc-drawer">
-                          {loadingOffers ? (
-                            <p className="adm-empty">Loading live FazerCards offers…</p>
-                          ) : !offersData?.offers?.length ? (
-                            <p className="adm-empty">
-                              No active offers right now (importing this category marks it Out of Stock until restocked).
-                            </p>
-                          ) : (
-                            <>
-                              <div className="adm-fc-map-bar">
-                                <div className="adm-fc-map-group">
-                                  <select
-                                    className="input"
-                                    value={mapTargetProductId}
-                                    onChange={(e) => setMapTargetProductId(e.target.value)}
-                                  >
-                                    <option value="">Create new BirrDrop product</option>
-                                    {products.map((p) => (
-                                      <option key={p.id} value={p.id}>
-                                        Update existing: {p.name}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
+                            </td>
+                            <td>
+                              <div className="sup-tags">
+                                <span className={`sup-tag ${linked ? "good" : "muted"}`}>
+                                  {linked ? "Imported" : "Not Imported"}
+                                </span>
+                                {linked ? (
+                                  <span className={`sup-tag ${isOos ? "bad" : "good"} mono`}>
+                                    {isOos ? "Out of Stock" : `In Stock · ${linked.stock}`}
+                                  </span>
+                                ) : (
+                                  <span className="sup-tag info">Available</span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="num mono">
+                              {minPriceEtb ? `${minPriceEtb.toLocaleString("en-US")} ETB` : "–"}
+                            </td>
+                            <td className="r">
+                              <div className="sup-row-actions">
                                 <button
                                   type="button"
-                                  className="btn-small solid"
-                                  disabled={mappingBusy}
-                                  onClick={handleMapSelectedOffers}
+                                  className="btn-small"
+                                  onClick={() => handleInspectOffers(cat)}
                                 >
-                                  <Download size={12} />
-                                  <span>
-                                    {mappingBusy ? "Saving…" : "Import / Map Selected Offers"}
-                                  </span>
+                                  {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                                  <span>{isExpanded ? "Hide" : "Offers"}</span>
+                                </button>
+                                {linked && (
+                                  <button
+                                    type="button"
+                                    className="btn-small"
+                                    onClick={() => onEditLinkedProduct?.(linked)}
+                                  >
+                                    <Edit3 size={12} aria-hidden="true" />
+                                    <span>Edit</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn-small"
+                                  disabled={anyBusy}
+                                  onClick={async () => {
+                                    setImportingBusy(true);
+                                    try {
+                                      const res = await adminApi.fazercardsImportAll({
+                                        rate: numericRate,
+                                        markupMode,
+                                        markupValue: numericMarkup,
+                                        categoryIds: [cat.category_id],
+                                        includeOutOfStock: true
+                                      });
+                                      onFlash?.(
+                                        res.importedCount > 0
+                                          ? `Imported "${cat.name}" (${res.importedOutOfStockCount ? "Out of Stock" : "In Stock"}).`
+                                          : `Synced "${cat.name}" stock & pricing.`
+                                      );
+                                      await onProductsChanged?.();
+                                    } catch (err) {
+                                      if (err.status === 401) onUnauthorized?.();
+                                      else onFlash?.(err.message || "Import failed.", true);
+                                    } finally {
+                                      setImportingBusy(false);
+                                    }
+                                  }}
+                                >
+                                  <Download size={12} aria-hidden="true" />
+                                  <span>{linked ? "Sync" : "Import"}</span>
                                 </button>
                               </div>
+                            </td>
+                          </tr>
 
-                              <div className="ct-list">
-                                {offersData.offers.map((o) => {
-                                  const retailEtb = computePreviewEtb(
-                                    o.price_usd,
-                                    numericRate,
-                                    markupMode,
-                                    numericMarkup
-                                  );
-                                  const costEtb = Math.round(Number(o.price_usd || 0) * numericRate);
-                                  const profitEtb = retailEtb - costEtb;
-                                  const oInStock = o.inStock !== false && (o.stock === null || o.stock > 0);
-                                  return (
-                                    <div key={o.card_id} className="fc-offer-mini">
-                                      <label className="ct-select-check">
-                                        <input
-                                          type="checkbox"
-                                          checked={Boolean(selectedOfferIds[o.card_id])}
-                                          onChange={() =>
-                                            setSelectedOfferIds((prev) => ({
-                                              ...prev,
-                                              [o.card_id]: !prev[o.card_id]
-                                            }))
-                                          }
-                                        />
-                                        <span>
-                                          <strong>{o.name}</strong>{" "}
-                                          <code className="ct-sku">{o.card_id}</code>
-                                        </span>
-                                      </label>
-                                      <div className="fc-offer-meta">
-                                        <span>${Number(o.price_usd || 0).toFixed(4)}</span>
-                                        <strong>{retailEtb.toLocaleString("en-US")} ETB</strong>
-                                        <span className={`ct-profit-pill ${profitEtb >= 0 ? "pos" : "neg"}`}>
-                                          {profitEtb >= 0 ? "+" : ""}
-                                          {profitEtb.toLocaleString("en-US")} ETB
-                                        </span>
-                                        <span className={`tag ${oInStock ? "good" : "bad"}`}>
-                                          {oInStock ? (o.stock !== null ? `${o.stock} left` : "In Stock") : "Out of Stock"}
-                                        </span>
+                          {/* Expandable Live Offers Sub-Table */}
+                          {isExpanded && (
+                            <tr className="sup-detail-row">
+                              <td colSpan={7}>
+                                <div className="sup-offers-drawer">
+                                  {loadingOffers ? (
+                                    <p className="adm-empty">Loading live FazerCards offers…</p>
+                                  ) : !offersData?.offers?.length ? (
+                                    <p className="adm-empty">
+                                      No active offers right now (importing marks it Out of Stock until restocked).
+                                    </p>
+                                  ) : (
+                                    <>
+                                      <div className="sup-offers-bar">
+                                        <select
+                                          className="sup-select sup-offers-target"
+                                          value={mapTargetProductId}
+                                          onChange={(e) => setMapTargetProductId(e.target.value)}
+                                          aria-label="Target BirrDrop product"
+                                        >
+                                          <option value="">Create new BirrDrop product</option>
+                                          {products.map((p) => (
+                                            <option key={p.id} value={p.id}>
+                                              Update existing: {p.name}
+                                            </option>
+                                          ))}
+                                        </select>
+                                        <button
+                                          type="button"
+                                          className="btn-small adm-btn-primary"
+                                          disabled={mappingBusy}
+                                          onClick={handleMapSelectedOffers}
+                                        >
+                                          <Download size={12} aria-hidden="true" />
+                                          <span>{mappingBusy ? "Saving…" : "Import / Map Selected"}</span>
+                                        </button>
                                       </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </>
+
+                                      <div className="adm-table-wrap">
+                                        <table className="adm-table sup-table sup-subtable">
+                                          <thead>
+                                            <tr>
+                                              <th style={{ width: 32 }} />
+                                              <th>Offer</th>
+                                              <th>Card ID</th>
+                                              <th className="num">Cost USD</th>
+                                              <th className="num">Retail ETB</th>
+                                              <th className="num">Profit</th>
+                                              <th>Stock</th>
+                                            </tr>
+                                          </thead>
+                                          <tbody>
+                                            {offersData.offers.map((o) => {
+                                              const retailEtb = computePreviewEtb(
+                                                o.price_usd,
+                                                numericRate,
+                                                markupMode,
+                                                numericMarkup
+                                              );
+                                              const costEtb = Math.round(Number(o.price_usd || 0) * numericRate);
+                                              const profitEtb = retailEtb - costEtb;
+                                              const oInStock =
+                                                o.inStock !== false && (o.stock === null || o.stock > 0);
+                                              return (
+                                                <tr key={o.card_id}>
+                                                  <td>
+                                                    <input
+                                                      type="checkbox"
+                                                      checked={Boolean(selectedOfferIds[o.card_id])}
+                                                      onChange={() =>
+                                                        setSelectedOfferIds((prev) => ({
+                                                          ...prev,
+                                                          [o.card_id]: !prev[o.card_id]
+                                                        }))
+                                                      }
+                                                    />
+                                                  </td>
+                                                  <td className="sup-primary-text">{o.name}</td>
+                                                  <td>
+                                                    <code className="sup-mono-id">{o.card_id}</code>
+                                                  </td>
+                                                  <td className="num mono">
+                                                    ${Number(o.price_usd || 0).toFixed(4)}
+                                                  </td>
+                                                  <td className="num mono strong">
+                                                    {retailEtb.toLocaleString("en-US")} ETB
+                                                  </td>
+                                                  <td className="num">
+                                                    <span className={`sup-tag ${profitEtb >= 0 ? "good" : "bad"} mono`}>
+                                                      {profitEtb >= 0 ? "+" : ""}
+                                                      {profitEtb.toLocaleString("en-US")} ETB
+                                                    </span>
+                                                  </td>
+                                                  <td>
+                                                    <span className={`sup-tag ${oInStock ? "good" : "bad"} mono`}>
+                                                      {oInStock
+                                                        ? o.stock !== null
+                                                          ? `${o.stock} left`
+                                                          : "In Stock"
+                                                        : "Out of Stock"}
+                                                    </span>
+                                                  </td>
+                                                </tr>
+                                              );
+                                            })}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
                           )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
