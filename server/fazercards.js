@@ -3,6 +3,11 @@ import { metric } from "@vercel/functions";
 import { loadDb, mutateDb } from "./db.js";
 import { sanitizeOrder } from "./gemini.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
+import {
+  CURATED_GAME_MAP,
+  CURATED_GAME_SLUGS,
+  isGameCategory
+} from "./gamesCurated.js";
 import { executeCheapToolsFulfillmentForOrder } from "./cheaptools.js";
 
 const DEFAULT_FAZERCARDS_BASE = "https://reseller.fazercards.com/api/v2";
@@ -2598,6 +2603,105 @@ export function registerFazerCardsRoutes(
         limit: body.limit ?? 40
       });
       return res.status(out.status).json(out.body);
+    })
+  );
+
+  app.post(
+    "/api/admin/fazercards/sync-curated",
+    requireAdmin,
+    wrap(async (req, res) => {
+      const startedAt = performance.now();
+      const body = req.body || {};
+      const offset = Math.max(0, Number(body.offset ?? 0) || 0);
+      const limit = Math.min(40, Math.max(1, Number(body.limit ?? 25) || 25));
+      const chunkSlugs = CURATED_GAME_SLUGS.slice(offset, offset + limit);
+
+      let importResult = { status: 200, body: { ok: true, importedCount: 0, updatedExisting: 0 } };
+      if (chunkSlugs.length > 0) {
+        importResult = await bulkImportFazerCardsCatalog({
+          rate: body.rate ?? null,
+          marginPct: body.marginPct ?? null,
+          markupMode: body.markupMode ?? null,
+          markupValue: body.markupValue ?? null,
+          categoryIds: chunkSlugs,
+          kind: "all",
+          includeOutOfStock: true,
+          offset: 0,
+          limit: chunkSlugs.length
+        });
+        if (importResult.status >= 400) {
+          metric("fazercards.curated_synced", 1, { outcome: "error" });
+          metric("fazercards.curated_sync_duration_ms", performance.now() - startedAt);
+          return res.status(importResult.status).json(importResult.body);
+        }
+      }
+
+      // Normalize display titles/region/tier on curated game products & optionally prune uncurated FazerCards games
+      const pruneOthers = Boolean(body.pruneOthers);
+      const normalized = await mutateDb((db) => {
+        let renamedCount = 0;
+        let prunedCount = 0;
+        const nextProducts = [];
+
+        for (const p of db.products) {
+          if (!p) continue;
+          if (!isGameCategory(p.category)) {
+            // Strictly untouched: AI & Subscriptions / software tools
+            nextProducts.push(p);
+            continue;
+          }
+          const slug = String(p.fazercardsCategoryId || "").trim().toLowerCase();
+          const spec = CURATED_GAME_MAP.get(slug);
+          if (spec) {
+            let changed = false;
+            if (p.name !== spec.displayName) {
+              p.name = spec.displayName;
+              changed = true;
+            }
+            if (p.region !== spec.region) {
+              p.region = spec.region;
+              changed = true;
+            }
+            if (p.curatedTier !== spec.tier || p.curatedOrder !== spec.order) {
+              p.curatedTier = spec.tier;
+              p.curatedOrder = spec.order;
+              changed = true;
+            }
+            if (changed) renamedCount++;
+            nextProducts.push(p);
+          } else if (pruneOthers) {
+            prunedCount++;
+          } else {
+            nextProducts.push(p);
+          }
+        }
+
+        if (renamedCount > 0 || prunedCount > 0) {
+          db.products = nextProducts;
+        }
+        return {
+          save: renamedCount > 0 || prunedCount > 0,
+          renamedCount,
+          prunedCount,
+          totalProductsNow: db.products.length
+        };
+      });
+
+      const nextOffset = offset + chunkSlugs.length;
+      const hasMore = nextOffset < CURATED_GAME_SLUGS.length;
+      metric("fazercards.curated_synced", 1, { outcome: "success" });
+      metric("fazercards.curated_sync_duration_ms", performance.now() - startedAt);
+
+      return res.json({
+        ok: true,
+        totalCuratedSlugs: CURATED_GAME_SLUGS.length,
+        processedSlugs: chunkSlugs,
+        nextOffset,
+        hasMore,
+        importedCount: importResult.body?.importedCount || 0,
+        updatedExisting: importResult.body?.updatedExisting || 0,
+        ...normalized
+      });
     })
   );
 

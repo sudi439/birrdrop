@@ -39,9 +39,17 @@ const KEYWORD_BRANDS = [
   { match: /\bamazon\b/i, mark: "AZ", badge: "AMAZON", bg: "#14161d", fg: "#ffffff", image: "/images/products/amazon.webp" },
   { match: /\bfortnite\b/i, mark: "FN", badge: "FORTNITE", bg: "#14161d", fg: "#ffffff", image: "/images/products/fortnite.webp" },
   { match: /\bminecraft\b/i, mark: "MC", badge: "MINECRAFT", bg: "#14161d", fg: "#ffffff", image: "/images/products/minecraft.webp" },
-  { match: /\b(ea\s*sports|fc\s*26)\b/i, mark: "FC", badge: "EA FC", bg: "#14161d", fg: "#ffffff", image: "/images/products/ea-fc-26.webp" },
+  { match: /\b(ea\s*sports|fc\s*2[456])\b/i, mark: "FC", badge: "EA FC", bg: "#14161d", fg: "#ffffff", image: "/images/products/ea-fc-26.webp" },
   { match: /\bapex\s*legends\b/i, mark: "AP", badge: "APEX", bg: "#14161d", fg: "#ffffff", image: "/images/products/apex-legends.webp" },
   { match: /\byalla\s*ludo\b/i, mark: "YL", badge: "YALLA LUDO", bg: "#14161d", fg: "#ffffff", image: "/images/products/yalla-ludo.webp" },
+  { match: /\bfarlight\s*84\b/i, mark: "F8", badge: "FARLIGHT", bg: "#14161d", fg: "#ffffff", image: null },
+  { match: /\b(nikke|goddess\s*of\s*victory)\b/i, mark: "NK", badge: "NIKKE", bg: "#14161d", fg: "#ffffff", image: null },
+  { match: /\bmagic\s*chess\b/i, mark: "MC", badge: "MAGIC CHESS", bg: "#14161d", fg: "#ffffff", image: null },
+  { match: /\bnew\s*state\b/i, mark: "NS", badge: "NEW STATE", bg: "#14161d", fg: "#ffffff", image: "/images/products/pubg-uc.webp" },
+  { match: /\bmarvel\s*rivals\b/i, mark: "MR", badge: "RIVALS", bg: "#14161d", fg: "#ffffff", image: null },
+  { match: /\boverwatch\b/i, mark: "OW", badge: "OVERWATCH", bg: "#14161d", fg: "#ffffff", image: null },
+  { match: /\bexitlag\b/i, mark: "EL", badge: "EXITLAG", bg: "#14161d", fg: "#ffffff", image: null },
+  { match: /\bgearup\b/i, mark: "GU", badge: "GEARUP", bg: "#14161d", fg: "#ffffff", image: null },
 
   // AI Models & Platforms (Lobe Icons + Custom)
   { match: /\b(gemini|google\s*ai|google\s*one)\b/i, mark: "Gm", badge: "GEMINI", bg: "#14161d", fg: "#ffffff", image: "/images/products/gemini-pro.webp" },
@@ -206,35 +214,38 @@ export const HERO_SLIDES = [
 
 export const STORE_CATEGORIES = ["All", "Games & Passes", "Subscriptions"];
 
+// Curated Ethiopia demand order: Tier 1 (Top Priority) -> Tier 2 (Secondary Popular)
 const GAME_GROUPS = [
-  { key: "pubg", title: "PUBG Mobile", match: /\bpubg\b/i },
-  { key: "free-fire", title: "Free Fire", match: /\bfree\s*fire\b/i },
-  { key: "mobile-legends", title: "Mobile Legends", match: /\bmobile\s*legends\b/i },
-  { key: "roblox", title: "Roblox", match: /\broblox\b/i },
-  { key: "valorant", title: "Valorant VP", match: /\bvalorant\b/i },
-  { key: "genshin", title: "Genshin Impact", match: /\bgenshin\b/i },
-  { key: "honkai", title: "Honkai: Star Rail", match: /\bhonkai\b/i },
-  { key: "zenless", title: "Zenless Zone Zero", match: /\bzenless\b/i },
-  { key: "wuthering", title: "Wuthering Waves", match: /\bwuthering\b/i },
-  { key: "delta-force", title: "Delta Force", match: /\bdelta\s*force\b/i },
-  { key: "arena-breakout", title: "Arena Breakout", match: /\barena\s*breakout\b/i },
-  { key: "blood-strike", title: "Blood Strike", match: /\bblood\s*strike\b/i },
-  { key: "honor-of-kings", title: "Honor of Kings", match: /\bhonor\s*of\s*kings\b/i },
-  { key: "8-ball-pool", title: "8 Ball Pool", match: /\b8\s*ball\s*pool\b/i },
-  { key: "bigo-live", title: "Bigo Live", match: /\bbigo\s*live\b/i },
-  { key: "playstation", title: "PlayStation", match: /\b(psn|playstation)\b/i },
-  { key: "xbox", title: "Xbox & Game Pass", match: /\bxbox\b/i },
-  { key: "steam", title: "Steam Wallet", match: /\bsteam\b/i },
-  { key: "nintendo", title: "Nintendo eShop", match: /\bnintendo\b/i },
-  { key: "razer-gold", title: "Razer Gold", match: /\brazer\s*gold\b/i },
-  { key: "google-play", title: "Google Play", match: /\bgoogle\s*play\b/i },
-  { key: "apple-itunes", title: "App Store & iTunes", match: /\b(app\s*store|itunes)\b/i },
-  { key: "amazon", title: "Amazon Gift Cards", match: /\bamazon\b/i },
-  { key: "fortnite", title: "Fortnite", match: /\bfortnite\b/i },
-  { key: "minecraft", title: "Minecraft", match: /\bminecraft\b/i },
-  { key: "ea-fc", title: "EA SPORTS FC", match: /\b(ea\s*sports|fc\s*26)\b/i },
-  { key: "apex-legends", title: "Apex Legends", match: /\bapex\s*legends\b/i },
-  { key: "yalla-ludo", title: "Yalla Ludo", match: /\byalla\s*ludo\b/i }
+  // Tier 1 — Featured & Top Priority
+  { key: "pubg", title: "PUBG Mobile", tier: 1, match: /^(?!.*\bnew\s*state\b).*\bpubg\b/i },
+  { key: "free-fire", title: "Free Fire", tier: 1, match: /\bfree\s*fire\b/i },
+  { key: "mobile-legends", title: "Mobile Legends", tier: 1, match: /\bmobile\s*legends\b/i },
+  { key: "blood-strike", title: "Blood Strike", tier: 1, match: /\bblood\s*strike\b/i },
+  { key: "roblox", title: "Roblox", tier: 1, match: /\broblox\b/i },
+  { key: "valorant", title: "Valorant VP", tier: 1, match: /\bvalorant\b/i },
+  { key: "genshin", title: "Genshin Impact", tier: 1, match: /\bgenshin\b/i },
+  { key: "steam", title: "Steam Wallet", tier: 1, match: /^(?!.*\bdelta\s*force\b).*\bsteam\b/i },
+  { key: "ea-fc", title: "EA SPORTS FC 26", tier: 1, match: /\b(ea\s*sports|fc\s*26)\b/i },
+  { key: "minecraft", title: "Minecraft", tier: 1, match: /\bminecraft\b/i },
+  { key: "razer-gold", title: "Razer Gold", tier: 1, match: /\brazer\s*gold\b/i },
+  { key: "xbox", title: "Xbox Game Pass", tier: 1, match: /\bxbox\b/i },
+
+  // Tier 2 — Secondary Popular Titles
+  { key: "8-ball-pool", title: "8 Ball Pool", tier: 2, match: /\b8\s*ball\s*pool\b/i },
+  { key: "arena-breakout", title: "Arena Breakout", tier: 2, match: /\barena\s*breakout\b/i },
+  { key: "delta-force", title: "Delta Force", tier: 2, match: /\bdelta\s*force\b/i },
+  { key: "honor-of-kings", title: "Honor of Kings", tier: 2, match: /\bhonor\s*of\s*kings\b/i },
+  { key: "farlight-84", title: "Farlight 84", tier: 2, match: /\bfarlight\s*84\b/i },
+  { key: "honkai", title: "Honkai: Star Rail", tier: 2, match: /\bhonkai\b/i },
+  { key: "zenless", title: "Zenless Zone Zero", tier: 2, match: /\bzenless\b/i },
+  { key: "wuthering", title: "Wuthering Waves", tier: 2, match: /\bwuthering\b/i },
+  { key: "nikke", title: "Goddess of Victory: NIKKE", tier: 2, match: /\b(nikke|goddess\s*of\s*victory)\b/i },
+  { key: "magic-chess", title: "Magic Chess Go Go", tier: 2, match: /\bmagic\s*chess\b/i },
+  { key: "yalla-ludo", title: "Yalla Ludo", tier: 2, match: /\byalla\s*ludo\b/i },
+  { key: "pubg-new-state", title: "PUBG: New State", tier: 2, match: /\bnew\s*state\b/i },
+  { key: "marvel-rivals", title: "Marvel Rivals", tier: 2, match: /\bmarvel\s*rivals\b/i },
+  { key: "overwatch", title: "Overwatch Coins", tier: 2, match: /\boverwatch\b/i },
+  { key: "game-boosters", title: "ExitLag & GearUP Booster", tier: 2, match: /\b(exitlag|gearup)\b/i }
 ];
 
 const SUBSCRIPTION_GROUPS = [
@@ -263,16 +274,21 @@ const SUBSCRIPTION_GROUPS = [
   { key: "learning", title: "Learning & Courses", match: /\b(coursera|udemy|edx|quizlet|duolingo|wordwall|waking\s*up)\b/i }
 ];
 
-// Curated flagship picks pinned to the "Popular packages" shelf.
+// Curated flagship picks pinned to the "Popular packages" shelf (Tier 1 games first + flagship subs).
 const POPULAR_PICKS = [
+  { slug: "pubg_mobile_auto", productId: "pubg-uc", labelMatch: /\b325\b/i },
+  { slug: "garena_free_fire_global", productId: "ff-diamonds", labelMatch: /\b(210|231|310|341)\b/i },
+  { slug: "mobile_legends_global", productId: "mobile-legends", labelMatch: /\b(250|275|500|weekly)\b/i },
+  { slug: "blood_strike", labelMatch: /\b(300|500|gold)\b/i },
+  { slug: "roblox_global", productId: "roblox-global", labelMatch: /\b(400|800|10)\b/i },
+  { slug: "valorant_bh", labelMatch: /\b(475|500|1000)\b/i },
+  { slug: "genshin_impact_global", labelMatch: /\b(welkin|300|980)\b/i },
+  { slug: "steam_wallet_global", productId: "steam-10", labelMatch: /\b(5|10)\s*usd\b|\$(5|10)\b/i },
+  { slug: "ea_sports_fctm_26_ea_points", labelMatch: /\b(500|1050)\b/i },
+  { slug: "minecraft_minecoins", labelMatch: /\b(1720|3500)\b/i },
+  { slug: "razer_gold_global", labelMatch: /\b(5|10)\s*usd\b|\$(5|10)\b/i },
+  { slug: "xbox_game_pass_mena", productId: "xbox-gpu", labelMatch: /1\s*month/i },
   { productId: "gemini-pro-3m", labelMatch: /3\s*month/i },
-  { productId: "pubg-uc", labelMatch: /\b325\b/i },
-  { productId: "ff-diamonds", labelMatch: /\b(231|310|341)\b/i },
-  { productId: "mobile-legends", labelMatch: /\b(250|275|500)\b/i },
-  { productId: "roblox-global", labelMatch: /\b(400|800)\b/i },
-  { productId: "xbox-gpu", labelMatch: /1\s*month/i },
-  { productId: "psn-10", labelMatch: /\b10\s*usd\b|\$10/i },
-  { productId: "steam-10", labelMatch: /\b10\s*usd\b|\$10/i },
   { productId: "chatgpt-plus", labelMatch: /plus/i },
   { productId: "netflix-4k", labelMatch: /4k/i },
   { productId: "canva-pro", labelMatch: /pro/i }
@@ -302,13 +318,19 @@ export function buildShelves(products) {
   const flat = flattenProducts(products);
   const popular = [];
   for (const spec of POPULAR_PICKS) {
-    const prod = products.find((p) => p.id === spec.productId);
+    const prod = products.find(
+      (p) =>
+        (spec.slug && String(p.fazercardsCategoryId || "").toLowerCase() === spec.slug) ||
+        (spec.productId && p.id === spec.productId)
+    );
     if (!prod || !prod.packages?.length) continue;
     const pkg =
       prod.packages.find((k) => spec.labelMatch && spec.labelMatch.test(k.label || "")) ||
       prod.packages[Math.min(1, prod.packages.length - 1)] ||
       prod.packages[0];
-    if (pkg) popular.push({ product: prod, pkg });
+    if (pkg && !popular.some((x) => x.pkg.id === pkg.id)) {
+      popular.push({ product: prod, pkg });
+    }
   }
 
   // Diverse "Under 600 ETB" shelf — at most 1 item per product so it showcases many brands
@@ -323,11 +345,11 @@ export function buildShelves(products) {
     if (budget.length >= 12) break;
   }
 
-  // Curated highlights: 1 flagship card per top game/card row and per subscription row
+  // Curated highlights: Tier 1 games first (up to 12 flagship titles), full Tier 1 + Tier 2 under "See all"
   const gameGroups = buildGroupedRows(products, "Games & Passes");
   const gameHighlights = [];
   for (const group of gameGroups) {
-    if (gameHighlights.length >= 14) break;
+    if (gameHighlights.length >= 12) break;
     const pick =
       group.items.find((x) => (x.product.stock ?? 0) > 0 && x.pkg.priceEtb >= 200) ||
       group.items.find((x) => (x.product.stock ?? 0) > 0) ||

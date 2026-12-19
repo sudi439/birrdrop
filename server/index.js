@@ -13,6 +13,7 @@ import {
 } from "./db.js";
 import { lookupAccount } from "./lookup.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
+import { curateStorefrontProducts } from "./gamesCurated.js";
 import { registerGeminiRoutes, sanitizeOrder } from "./gemini.js";
 import { registerRedeemRoutes } from "./redeem.js";
 import {
@@ -291,6 +292,14 @@ app.get(
     }
     if (hiddenRegionalCount > 0) {
       metric("catalog.regional_filtered", hiddenRegionalCount, { vendor: "storefront" });
+    }
+
+    // Curate Games & Passes strictly to Ethiopia Tier 1 + Tier 2 demand allowlist
+    // (leaves Subscriptions / AI & software tools 100% untouched)
+    const curated = curateStorefrontProducts(products);
+    products = curated.products;
+    if (curated.hiddenGamesCount > 0) {
+      metric("catalog.games_curated_hidden", curated.hiddenGamesCount, { vendor: "storefront" });
     }
 
     if (category && category !== "All") {
