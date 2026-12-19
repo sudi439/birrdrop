@@ -76,7 +76,7 @@ export default function CategoriesPanel({
       setNewDesc("");
       setNewVisible(true);
       onFlash(`Category "${res.category?.name || name}" created.`);
-      await onCategoriesChanged?.();
+      await onCategoriesChanged?.(res?.categories, false);
     } catch (err) {
       if (err.status === 401) onUnauthorized?.();
       else onFlash(err.message || "Could not create category.", true);
@@ -114,7 +114,7 @@ export default function CategoriesPanel({
       const extra =
         res.renamedProducts > 0 ? ` (${res.renamedProducts} product${res.renamedProducts === 1 ? "" : "s"} updated)` : "";
       onFlash(`Saved "${res.category?.name || editDraft.name}"${extra}.`);
-      await onCategoriesChanged?.();
+      await onCategoriesChanged?.(res?.categories, Boolean(res?.renamedProducts > 0));
     } catch (err) {
       if (err.status === 401) onUnauthorized?.();
       else onFlash(err.message || "Could not update category.", true);
@@ -127,9 +127,9 @@ export default function CategoriesPanel({
     setBusyId(cat.id);
     try {
       const next = cat.visible === false;
-      await adminApi.updateCategory(cat.id, { visible: next });
+      const res = await adminApi.updateCategory(cat.id, { visible: next });
       onFlash(`"${cat.name}" is now ${next ? "visible" : "hidden"} in store.`);
-      await onCategoriesChanged?.();
+      await onCategoriesChanged?.(res?.categories, false);
     } catch (err) {
       if (err.status === 401) onUnauthorized?.();
       else onFlash(err.message || "Could not update visibility.", true);
@@ -146,9 +146,9 @@ export default function CategoriesPanel({
     next.splice(target, 0, moved);
     setBusyId(moved.id);
     try {
-      await adminApi.reorderCategories(next.map((c) => c.id));
+      const res = await adminApi.reorderCategories(next.map((c) => c.id));
       onFlash(`Moved "${moved.name}" ${delta < 0 ? "up" : "down"}.`);
-      await onCategoriesChanged?.();
+      await onCategoriesChanged?.(res?.categories, false);
     } catch (err) {
       if (err.status === 401) onUnauthorized?.();
       else onFlash(err.message || "Could not reorder categories.", true);
@@ -176,7 +176,7 @@ export default function CategoriesPanel({
           ? ` (${res.reassignedCount} product${res.reassignedCount === 1 ? "" : "s"} moved to Uncategorized)`
           : "";
       onFlash(`Deleted "${cat.name}"${reassignedNote}.`);
-      await onCategoriesChanged?.();
+      await onCategoriesChanged?.(res?.categories, Boolean(res?.reassignedCount > 0));
     } catch (err) {
       if (err.status === 401) onUnauthorized?.();
       else onFlash(err.message || "Could not delete category.", true);

@@ -15,7 +15,8 @@ import {
   migrateLegacyBlobToCurrentStore,
   mutateDb,
   normalizeStorefrontFilter,
-  saveReceiptProofRecord
+  saveReceiptProofRecord,
+  setCategoriesInDb
 } from "./db.js";
 import { lookupAccount } from "./lookup.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
@@ -1440,7 +1441,7 @@ app.post(
         visible: visible !== false,
         featured: Boolean(featured)
       };
-      db.categories = [...list, created];
+      setCategoriesInDb(db, [...list, created]);
       return { save: true, category: created, categories: getCategoriesFromDb(db) };
     });
 
@@ -1471,7 +1472,7 @@ app.put(
         }))
         .sort((a, b) => a.sortOrder - b.sortOrder)
         .map((c, idx) => ({ ...c, sortOrder: idx }));
-      db.categories = reordered;
+      setCategoriesInDb(db, reordered);
       return { save: true, categories: reordered };
     });
 
@@ -1535,7 +1536,7 @@ app.put(
       }
 
       list[idx] = updated;
-      db.categories = list.sort((a, b) => a.sortOrder - b.sortOrder);
+      setCategoriesInDb(db, list.sort((a, b) => a.sortOrder - b.sortOrder));
       return {
         save: true,
         category: updated,
@@ -1571,7 +1572,7 @@ app.delete(
           reassignedCount++;
         }
       }
-      db.categories = list.map((c, i) => ({ ...c, sortOrder: i }));
+      setCategoriesInDb(db, list.map((c, i) => ({ ...c, sortOrder: i })));
       return {
         save: true,
         deletedId: removed.id,

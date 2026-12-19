@@ -217,10 +217,12 @@ function slugifyCategory(name) {
 }
 
 export function getCategoriesFromDb(db) {
-  const list = Array.isArray(db?.categories) && db.categories.length > 0
+  const saved = Array.isArray(db?.settings?.categories) && db.settings.categories.length > 0
+    ? db.settings.categories
+    : Array.isArray(db?.categories) && db.categories.length > 0
     ? db.categories
     : getDefaultCategories();
-  return [...list]
+  return [...saved]
     .map((c, idx) => ({
       id: String(c.id || `cat-${slugifyCategory(c.name)}`),
       slug: String(c.slug || slugifyCategory(c.name)),
@@ -231,6 +233,18 @@ export function getCategoriesFromDb(db) {
       featured: Boolean(c.featured)
     }))
     .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+export function setCategoriesInDb(db, categories) {
+  if (!db.settings || typeof db.settings !== "object" || Array.isArray(db.settings)) {
+    db.settings = {
+      paymentAccounts: getDefaultPaymentAccounts(),
+      categories: [],
+      storefrontFilters: getDefaultStorefrontFilters()
+    };
+  }
+  db.settings.categories = categories;
+  if ("categories" in db) delete db.categories;
 }
 
 const ALLOWED_FILTER_TYPES = new Set(["max_price", "flag", "manual", "category"]);
@@ -328,9 +342,9 @@ const SEED_DATA = {
   orders: [],
   deposits: [],
   reseller_cdks: [],
-  categories: getDefaultCategories(),
   settings: {
     paymentAccounts: getDefaultPaymentAccounts(),
+    categories: getDefaultCategories(),
     storefrontFilters: getDefaultStorefrontFilters()
   },
   geminiConfig: {
@@ -505,31 +519,10 @@ function normalizeDb(db) {
     db.reseller_cdks = [];
     migrated = true;
   }
-  if (!Array.isArray(db.categories) || db.categories.length === 0) {
-    const seeded = getDefaultCategories();
-    const seenNames = new Set(seeded.map((c) => c.name.toLowerCase()));
-    let nextOrder = seeded.length;
-    for (const p of Array.isArray(db.products) ? db.products : []) {
-      const catName = String(p?.category || "").trim();
-      if (!catName || seenNames.has(catName.toLowerCase())) continue;
-      seenNames.add(catName.toLowerCase());
-      const slug = slugifyCategory(catName);
-      seeded.push({
-        id: `cat-${slug}`,
-        slug,
-        name: catName,
-        description: "",
-        sortOrder: nextOrder++,
-        visible: true,
-        featured: false
-      });
-    }
-    db.categories = seeded;
-    migrated = true;
-  }
   if (!db.settings || typeof db.settings !== "object" || Array.isArray(db.settings)) {
     db.settings = {
       paymentAccounts: getDefaultPaymentAccounts(),
+      categories: getDefaultCategories(),
       storefrontFilters: getDefaultStorefrontFilters()
     };
     migrated = true;
@@ -542,6 +535,37 @@ function normalizeDb(db) {
       db.settings.storefrontFilters = getDefaultStorefrontFilters();
       migrated = true;
     }
+  }
+  // Migrate legacy top-level db.categories strictly into db.settings.categories
+  if (!Array.isArray(db.settings.categories) || db.settings.categories.length === 0) {
+    if (Array.isArray(db.categories) && db.categories.length > 0) {
+      db.settings.categories = db.categories;
+    } else {
+      const seeded = getDefaultCategories();
+      const seenNames = new Set(seeded.map((c) => c.name.toLowerCase()));
+      let nextOrder = seeded.length;
+      for (const p of Array.isArray(db.products) ? db.products : []) {
+        const catName = String(p?.category || "").trim();
+        if (!catName || seenNames.has(catName.toLowerCase())) continue;
+        seenNames.add(catName.toLowerCase());
+        const slug = slugifyCategory(catName);
+        seeded.push({
+          id: `cat-${slug}`,
+          slug,
+          name: catName,
+          description: "",
+          sortOrder: nextOrder++,
+          visible: true,
+          featured: false
+        });
+      }
+      db.settings.categories = seeded;
+    }
+    migrated = true;
+  }
+  if ("categories" in db) {
+    delete db.categories;
+    migrated = true;
   }
   if (!db.geminiConfig || typeof db.geminiConfig !== "object") {
     db.geminiConfig = {

@@ -636,15 +636,16 @@ export default function StorefrontFiltersPanel({
     const isNew = modalFilter === null;
     setBusyId(isNew ? "create" : modalFilter.id);
     try {
+      let res;
       if (isNew) {
-        await adminApi.createStorefrontFilter(payload);
+        res = await adminApi.createStorefrontFilter(payload);
         onNotify?.(`Added filter pill "${payload.label}".`, false);
       } else {
-        await adminApi.updateStorefrontFilter(modalFilter.id, payload);
+        res = await adminApi.updateStorefrontFilter(modalFilter.id, payload);
         onNotify?.(`Saved "${payload.label}".`, false);
       }
       setModalFilter(undefined);
-      await onChanged?.();
+      await onChanged?.(res?.storefrontFilters);
     } finally {
       setBusyId(null);
     }
@@ -653,12 +654,12 @@ export default function StorefrontFiltersPanel({
   const handleToggleVisible = async (f) => {
     setBusyId(f.id);
     try {
-      await adminApi.updateStorefrontFilter(f.id, { visible: !f.visible });
+      const res = await adminApi.updateStorefrontFilter(f.id, { visible: !f.visible });
       onNotify?.(
         !f.visible ? `"${f.label}" is now visible on the storefront.` : `"${f.label}" hidden from storefront.`,
         false
       );
-      await onChanged?.();
+      await onChanged?.(res?.storefrontFilters);
     } catch (err) {
       onNotify?.(err.message || "Could not update filter visibility.", true);
     } finally {
@@ -674,9 +675,9 @@ export default function StorefrontFiltersPanel({
     next.splice(target, 0, moved);
     setBusyId(moved.id);
     try {
-      await adminApi.reorderStorefrontFilters(next.map((f) => f.id));
+      const res = await adminApi.reorderStorefrontFilters(next.map((f) => f.id));
       onNotify?.("Filter pill order updated.", false);
-      await onChanged?.();
+      await onChanged?.(res?.storefrontFilters);
     } catch (err) {
       onNotify?.(err.message || "Could not reorder filter pills.", true);
     } finally {
@@ -687,10 +688,10 @@ export default function StorefrontFiltersPanel({
   const handleDelete = async (f) => {
     setBusyId(f.id);
     try {
-      await adminApi.deleteStorefrontFilter(f.id);
+      const res = await adminApi.deleteStorefrontFilter(f.id);
       setConfirmDeleteId(null);
       onNotify?.(`Deleted "${f.label}".`, false);
-      await onChanged?.();
+      await onChanged?.(res?.storefrontFilters);
     } catch (err) {
       onNotify?.(err.message || "Could not delete filter pill.", true);
     } finally {

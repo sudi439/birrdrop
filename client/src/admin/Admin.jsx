@@ -731,6 +731,42 @@ export default function Admin() {
     );
   };
 
+  const handleFiltersUpdated = useCallback((nextFilters) => {
+    if (Array.isArray(nextFilters)) {
+      setStorefrontFilters(nextFilters);
+      return;
+    }
+    adminApi
+      .storefrontFilters()
+      .then((res) => {
+        if (Array.isArray(res?.storefrontFilters)) {
+          setStorefrontFilters(res.storefrontFilters);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleCategoriesUpdated = useCallback(
+    (nextCategories, reloadProducts = false) => {
+      if (Array.isArray(nextCategories)) {
+        setCategoriesList(nextCategories);
+      } else {
+        adminApi
+          .categories()
+          .then((res) => {
+            if (Array.isArray(res?.categories)) {
+              setCategoriesList(res.categories);
+            }
+          })
+          .catch(() => {});
+      }
+      if (reloadProducts) {
+        load();
+      }
+    },
+    [load]
+  );
+
   const handleDuplicateProduct = (p) => {
     act(p.id, () => adminApi.duplicateProduct(p.id), `Duplicated ${p.name} (starts hidden).`);
   };
@@ -1743,13 +1779,13 @@ export default function Admin() {
             filters={storefrontFilters}
             categories={categoriesList}
             products={products}
-            onChanged={load}
+            onChanged={handleFiltersUpdated}
             onNotify={flash}
           />
           <CategoriesPanel
             categories={categoriesList}
             products={products}
-            onCategoriesChanged={load}
+            onCategoriesChanged={handleCategoriesUpdated}
             onFlash={flash}
             onUnauthorized={signOut}
           />
