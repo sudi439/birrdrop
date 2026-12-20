@@ -5,11 +5,13 @@ import {
   Bell,
   Check,
   ChevronDown,
-  Eye,
+  Clock,
+  Globe,
+  Info,
   KeyRound,
   Loader2,
   Moon,
-  ShieldCheck,
+  PackageCheck,
   ShoppingBag,
   Star,
   Sun
@@ -35,6 +37,13 @@ function isReadyForAutoLookup(product, value) {
     return /^\d{6,15}$/.test(v.replace(/-/g, ""));
   }
   return v.length >= 3;
+}
+
+function isPackageOutOfStock(pkg, productOutOfStock) {
+  if (productOutOfStock) return true;
+  if (!pkg) return true;
+  if (pkg.active === false || pkg.inStock === false) return true;
+  return /^out\s+of\s+stock$/i.test(String(pkg.tag || "").trim());
 }
 
 function renderTextWithLinks(text) {
@@ -162,11 +171,35 @@ export default function ProductDetailPage({
   onOpenWallet,
   onOpenOrders
 }) {
-  const [selectedPkgId, setSelectedPkgId] = useState(() => {
-    const list = product.packages || [];
-    const match = list.find((p) => String(p.id) === String(initialPackageId));
-    return (match || list[0])?.id ?? "";
-  });
+  const stock = Number(product.stock ?? 0);
+  const productOutOfStock = stock <= 0 || product.supplierInStock === false;
+
+  const orderedPackages = useMemo(() => {
+    const list = [...(product.packages || [])].sort(
+      (a, b) => Number(a.priceEtb || 0) - Number(b.priceEtb || 0)
+    );
+    if (!initialPackageId) return list;
+    const idx = list.findIndex((p) => String(p.id) === String(initialPackageId));
+    if (idx <= 0) return list;
+    const [picked] = list.splice(idx, 1);
+    return [picked, ...list];
+  }, [product, initialPackageId]);
+
+  const pickInitialPkgId = useCallback(
+    (list, prefId) => {
+      const pref = list.find(
+        (p) => String(p.id) === String(prefId) && !isPackageOutOfStock(p, productOutOfStock)
+      );
+      if (pref) return pref.id;
+      const firstAvail = list.find((p) => !isPackageOutOfStock(p, productOutOfStock));
+      return (firstAvail || list[0])?.id ?? "";
+    },
+    [productOutOfStock]
+  );
+
+  const [selectedPkgId, setSelectedPkgId] = useState(() =>
+    pickInitialPkgId(orderedPackages, initialPackageId)
+  );
   const [targetAccount, setTargetAccount] = useState("");
   const [localError, setLocalError] = useState("");
   const [bannerFailed, setBannerFailed] = useState(false);
@@ -180,9 +213,9 @@ export default function ProductDetailPage({
   const reviewsRef = useRef(null);
 
   const [openSections, setOpenSections] = useState({
-    about: true,
-    delivery: false,
-    refund: false
+    howItWorks: true,
+    about: false,
+    notes: false
   });
   const [notifOpen, setNotifOpen] = useState(false);
 
@@ -194,23 +227,15 @@ export default function ProductDetailPage({
       product.inputType === "gemini_account" ||
       /\b(sdk|cdk)\b/i.test(`${product.name || ""} ${product.description || ""}`)
   );
-  const [liveViews, setLiveViews] = useState(() => Number(product.stats?.views ?? 0));
 
   const brand = useMemo(() => brandFor(product), [product]);
   const details = useMemo(() => getProductDetails(product), [product]);
-  const parsedDesc = useMemo(
-    () => parseDescriptionBlocks(details.overview, product.name),
-    [details.overview, product.name]
-  );
 
   useEffect(() => {
-    const list = product.packages || [];
-    const match = list.find((p) => String(p.id) === String(initialPackageId));
-    setSelectedPkgId((match || list[0])?.id ?? "");
+    setSelectedPkgId(pickInitialPkgId(orderedPackages, initialPackageId));
     setBannerFailed(false);
     setImgFailed(false);
     setLocalError("");
-    setLiveViews(Number(product.stats?.views ?? 0));
     if (focusReviews) {
       window.setTimeout(() => {
         reviewsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -218,41 +243,19 @@ export default function ProductDetailPage({
     } else {
       window.scrollTo({ top: 0 });
     }
-  }, [product, initialPackageId, focusReviews]);
+  }, [product, initialPackageId, focusReviews, orderedPackages, pickInitialPkgId]);
 
   useEffect(() => {
-    let cancelled = false;
-    recordProductView(product.id)
-      .then((res) => {
-        if (!cancelled && typeof res.views === "number") {
-          setLiveViews(res.views);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
+    recordProductView(product.id).catch(() => {});
   }, [product.id]);
-
-  const orderedPackages = useMemo(() => {
-    const list = [...(product.packages || [])].sort(
-      (a, b) => Number(a.priceEtb || 0) - Number(b.priceEtb || 0)
-    );
-    if (!initialPackageId) return list;
-    const idx = list.findIndex((p) => String(p.id) === String(initialPackageId));
-    if (idx <= 0) return list;
-    const [picked] = list.splice(idx, 1);
-    return [picked, ...list];
-  }, [product, initialPackageId]);
 
   const selectedPkg =
     orderedPackages.find((pkg) => String(pkg.id) === String(selectedPkgId)) ||
     orderedPackages[0];
-  const stock = Number(product.stock ?? 0);
-  const outOfStock = stock <= 0 || product.supplierInStock === false;
-  const lowStock = !outOfStock && stock > 0 && stock <= 5;
-  const needsId = !isSdkRedeemProduct && Boolean(product.requiresId ?? product.inputType !== "none");
-  const isInstant = product.deliveryType === "Instant Code";
+  const outOfStock = isPackageOutOfStock(selectedPkg, productOutOfStock);
+  const lowStock = !productOutOfStock && stock > 0 && stock <= 5;
+  const needsId =
+    !isSdkRedeemProduct && Boolean(product.requiresId ?? product.inputType !== "none");
   const priceEtb = selectedPkg?.priceEtb || 0;
   const insufficient = selectedPkg ? walletBalance < priceEtb : false;
   const isVerified =
@@ -261,6 +264,12 @@ export default function ProductDetailPage({
     Boolean(verifiedAccount && verifiedAccount.accountId === targetAccount.trim());
   const isDark = theme === "dark";
   const totalAlerts = activeOrdersCount + pendingDepositsCount;
+
+  const stockLabel = productOutOfStock
+    ? "Out of Stock"
+    : stock >= 999
+    ? "999+ left"
+    : `${stock} left`;
 
   const runLookup = useCallback(
     async (value) => {
@@ -354,26 +363,21 @@ export default function ProductDetailPage({
     }
   };
 
-  const shortInputLabel =
-    product.inputType === "email" ? "Email" : "Player ID";
+  const shortInputLabel = product.inputType === "email" ? "Email" : "Player ID";
 
-  const stickyBtnLabel =
-    outOfStock
-      ? "Out of Stock"
-      : submitting
-      ? "Placing order…"
-      : needsId && verifying
-      ? "Verifying…"
-      : needsId && !isVerified
-      ? `Verify ${shortInputLabel} to buy`
-      : insufficient
-      ? "Top up wallet"
-      : `Buy now — ${formatEtb(priceEtb)}`;
+  const stickyBtnLabel = outOfStock
+    ? "Out of Stock"
+    : submitting
+    ? "Placing order…"
+    : needsId && verifying
+    ? "Verifying…"
+    : needsId && !isVerified
+    ? `Verify ${shortInputLabel} to buy`
+    : insufficient
+    ? "Top up wallet"
+    : `Buy now — ${formatEtb(priceEtb)}`;
 
-  const stickyDisabled =
-    outOfStock ||
-    submitting ||
-    (needsId && verifying);
+  const stickyDisabled = outOfStock || submitting || (needsId && verifying);
 
   return (
     <div className="pdp-page" data-testid="product-detail-page">
@@ -386,7 +390,7 @@ export default function ProductDetailPage({
           data-testid="pdp-back-btn"
         >
           <ArrowLeft size={16} strokeWidth={2.4} aria-hidden="true" />
-          <span>Back to store</span>
+          <span>Back</span>
         </button>
 
         <BrandWordmark />
@@ -428,7 +432,7 @@ export default function ProductDetailPage({
       {notifOpen && (
         <div className="pdp-notif" role="status">
           <div className="pdp-notif-text">
-            <strong>Live account activity</strong>
+            <strong>Account activity</strong>
             <span>
               {activeOrdersCount > 0
                 ? `${activeOrdersCount} active order${activeOrdersCount === 1 ? "" : "s"} in progress`
@@ -453,7 +457,7 @@ export default function ProductDetailPage({
       )}
 
       <div className="pdp-body">
-        {/* 2. Product Hero Section (Wide 16:9 Banner + Above-the-Fold Meta) */}
+        {/* 2. Product Hero + Core 3-Item Spec Strip */}
         <section className="pdp-hero" aria-label="Product overview">
           <div className="pdp-image-stage">
             <div
@@ -489,55 +493,58 @@ export default function ProductDetailPage({
                 );
               })()}
               <span className="pdp-image-fade" aria-hidden="true" />
-              {outOfStock && <span className="oos-stamp">Out of Stock</span>}
+              {productOutOfStock && <span className="oos-stamp">Out of Stock</span>}
             </div>
           </div>
 
           <div className="pdp-meta-head">
             <span className="pdp-cat-badge">{product.category}</span>
-            <span className="pdp-seller">
-              <ShieldCheck size={13} strokeWidth={2.3} aria-hidden="true" />
-              Sold by BirrDrop
+            <span
+              className={`pdp-stat stock ${
+                productOutOfStock ? "out" : lowStock ? "low" : "in"
+              }`}
+              data-testid="pdp-stock-badge"
+            >
+              <i className="pdp-stock-dot" aria-hidden="true" />
+              {stockLabel}
             </span>
           </div>
 
           <h1 className="pdp-title">{product.name}</h1>
 
-          <div className="pdp-rating-row">
-            {details.reviewCount > 0 && details.rating !== null ? (
-              <>
-                <Stars value={details.rating} size={14} />
-                <strong>{details.rating.toFixed(1)}</strong>
-                <span className="pdp-muted">
-                  ({details.reviewCount} {details.reviewCount === 1 ? "review" : "reviews"})
-                </span>
-              </>
-            ) : (
-              <>
-                <Stars value={0} size={14} />
-                <span className="pdp-muted">New · 0 verified reviews</span>
-              </>
-            )}
-          </div>
+          {details.reviewCount > 0 && details.rating !== null && (
+            <div className="pdp-rating-row">
+              <Stars value={details.rating} size={13} />
+              <strong>{details.rating.toFixed(1)}</strong>
+              <span className="pdp-muted">
+                ({details.reviewCount} verified {details.reviewCount === 1 ? "review" : "reviews"})
+              </span>
+            </div>
+          )}
 
-          <div className="pdp-stats" aria-label="Product stats">
-            <span className="pdp-stat">
-              <Eye size={13} strokeWidth={2.2} aria-hidden="true" />
-              {details.useRealStats ? liveViews : details.views} views
-            </span>
-            <span className="pdp-stat">
-              <ShoppingBag size={13} strokeWidth={2.2} aria-hidden="true" />
-              {details.sold} sold
-            </span>
-            <span
-              className={`pdp-stat stock ${
-                outOfStock ? "out" : lowStock ? "low" : "in"
-              }`}
-              data-testid="pdp-stock-badge"
-            >
-              <i className="pdp-stock-dot" aria-hidden="true" />
-              {outOfStock ? "Out of Stock" : `In Stock (${stock})`}
-            </span>
+          {/* Compact 3-Item Flat Spec Strip */}
+          <div className="pdp-spec-strip" data-testid="pdp-spec-strip" aria-label="Product specifications">
+            <div className="pdp-spec-cell">
+              <span className="pdp-spec-label">
+                <PackageCheck size={12} strokeWidth={2.2} aria-hidden="true" />
+                Delivery
+              </span>
+              <strong className="pdp-spec-val">{details.deliveryTypeLabel}</strong>
+            </div>
+            <div className="pdp-spec-cell">
+              <span className="pdp-spec-label">
+                <Globe size={12} strokeWidth={2.2} aria-hidden="true" />
+                Region
+              </span>
+              <strong className="pdp-spec-val">{details.region}</strong>
+            </div>
+            <div className="pdp-spec-cell">
+              <span className="pdp-spec-label">
+                <Clock size={12} strokeWidth={2.2} aria-hidden="true" />
+                Speed
+              </span>
+              <strong className="pdp-spec-val">{details.deliveryTime}</strong>
+            </div>
           </div>
 
           <div className="pdp-price-bar">
@@ -546,41 +553,36 @@ export default function ProductDetailPage({
               {selectedPkg && (
                 <span className="pdp-selected-pill">
                   {selectedPkg.label}
-                  {selectedPkg.tag ? ` · ${selectedPkg.tag}` : ""}
+                  {selectedPkg.tag && !/^standard$/i.test(selectedPkg.tag) ? ` · ${selectedPkg.tag}` : ""}
                 </span>
               )}
             </div>
             <button type="button" className="pdp-wallet-chip" onClick={onOpenWallet}>
-              <span>Wallet:</span>
+              <span>Wallet</span>
               <b>{formatEtb(walletBalance)}</b>
             </button>
           </div>
         </section>
 
-        {/* 3. Package / Tier Selection & Account Verification */}
+        {/* 3. Package Selector & Smart Requirement Input */}
         <form className="pdp-card" onSubmit={handleCheckout} id="pdp-buy-form">
-          {outOfStock && (
+          {productOutOfStock && (
             <p className="note warn">
-              <strong>Out of Stock.</strong> This item is currently unavailable—check back soon.
+              <strong>Out of Stock.</strong> This item is currently unavailable — check back soon.
             </p>
           )}
 
           <div className="pdp-section-head">
-            <h2>Choose package</h2>
+            <h2>Select package</h2>
             <span className="pdp-section-meta">
-              {selectedPkg ? (
-                <>
-                  <strong className="pdp-active-label">{selectedPkg.label}</strong>
-                  {" · "}
-                </>
-              ) : null}
-              {product.packages.length} {product.packages.length === 1 ? "option" : "options"}
+              {orderedPackages.length} {orderedPackages.length === 1 ? "option" : "options"}
             </span>
           </div>
 
           <div className="packages" role="radiogroup" aria-label="Packages">
             {orderedPackages.map((pkg) => {
-              const on = String(pkg.id) === String(selectedPkg?.id);
+              const pkgOos = isPackageOutOfStock(pkg, productOutOfStock);
+              const on = !pkgOos && String(pkg.id) === String(selectedPkg?.id);
               return (
                 <button
                   key={pkg.id}
@@ -588,9 +590,10 @@ export default function ProductDetailPage({
                   role="radio"
                   aria-checked={on}
                   data-selected={on ? "true" : "false"}
-                  disabled={outOfStock}
-                  className={`package ${on ? "on" : ""}`}
+                  disabled={pkgOos}
+                  className={`package ${on ? "on" : ""} ${pkgOos ? "is-oos" : ""}`}
                   onClick={() => {
+                    if (pkgOos) return;
                     setSelectedPkgId(pkg.id);
                     setLocalError("");
                   }}
@@ -598,7 +601,11 @@ export default function ProductDetailPage({
                   <span className="radio" aria-hidden="true" />
                   <span className="package-main">
                     <span className="package-name">{pkg.label}</span>
-                    {pkg.tag && <span className="pdp-pkg-badge">{pkg.tag}</span>}
+                    {pkgOos ? (
+                      <span className="pdp-pkg-badge oos">Out of Stock</span>
+                    ) : pkg.tag && !/^standard$/i.test(pkg.tag) ? (
+                      <span className="pdp-pkg-badge">{pkg.tag}</span>
+                    ) : null}
                   </span>
                   <span className="package-price">{formatEtb(pkg.priceEtb)}</span>
                 </button>
@@ -610,20 +617,21 @@ export default function ProductDetailPage({
             <div className="pdp-sdk-callout" data-testid="pdp-sdk-callout">
               <div className="pdp-sdk-callout-head">
                 <KeyRound size={15} aria-hidden="true" />
-                <strong>Redeem cleanly after checkout</strong>
+                <strong>Redeem via /redeem after checkout</strong>
               </div>
               <p>
-                No Google password or 2FA code needed here. Place your order with your ETB wallet — once approved, your unique <strong>SDK Activation Code</strong> and secure <code>/redeem</code> portal link will unlock in your <strong>Orders</strong> tab.
+                No password or 2FA code needed here. After checkout and approval, your activation code and <code>/redeem</code> link appear in your <strong>Orders</strong> tab.
               </p>
             </div>
           ) : !needsId ? (
-            <p className="note ok pdp-instant-note">
-              <strong>Fast digital delivery.</strong> Once approved, your redeem code appears right inside your Orders tab.
-            </p>
+            <div className="pdp-code-note" data-testid="pdp-code-note">
+              <Info size={14} strokeWidth={2.2} aria-hidden="true" />
+              <span>Code appears in your Orders tab right after checkout.</span>
+            </div>
           ) : (
             <div className="field pdp-id-field">
               <label className="label" htmlFor="pdp-target-account">
-                {product.inputLabel || "Player / Account ID"}
+                {product.inputLabel || (product.inputType === "email" ? "Account Email" : "Player ID (UID)")}
               </label>
               <div className="id-row">
                 <input
@@ -632,7 +640,10 @@ export default function ProductDetailPage({
                   type={product.inputType === "email" ? "email" : "text"}
                   className="input"
                   disabled={outOfStock}
-                  placeholder={product.inputPlaceholder || "Enter your ID"}
+                  placeholder={
+                    product.inputPlaceholder ||
+                    (product.inputType === "email" ? "you@example.com" : "e.g. 5123456789")
+                  }
                   value={targetAccount}
                   onChange={(e) => {
                     setTargetAccount(e.target.value);
@@ -650,11 +661,14 @@ export default function ProductDetailPage({
                   {verifying ? "Checking…" : "Verify"}
                 </button>
               </div>
+              <p className="pdp-input-hint" data-testid="pdp-input-hint">
+                {details.inputHint}
+              </p>
 
               {verifying && (
                 <div className="verify-status loading" role="status">
                   <Loader2 size={14} className="spin" />
-                  <span>Looking up account nickname…</span>
+                  <span>Verifying account…</span>
                 </div>
               )}
 
@@ -690,107 +704,67 @@ export default function ProductDetailPage({
           {localError && <p className="note warn">{localError}</p>}
         </form>
 
-        {/* 4. Collapsible Accordion Sections */}
+        {/* 4. Collapsible How It Works, About, & Important Notes */}
         <section className="pdp-accordions" aria-label="Product information">
+          <div className={`pdp-acc ${openSections.howItWorks ? "open" : ""}`}>
+            <button
+              type="button"
+              className="pdp-acc-head"
+              aria-expanded={openSections.howItWorks}
+              onClick={() => toggleSection("howItWorks")}
+              data-testid="pdp-acc-how"
+            >
+              <span>How It Works</span>
+              <ChevronDown size={17} className="pdp-acc-chev" aria-hidden="true" />
+            </button>
+            {openSections.howItWorks && (
+              <div className="pdp-acc-body">
+                <ol className="pdp-step-list" data-testid="pdp-how-steps">
+                  {details.steps.map((step, idx) => (
+                    <li key={idx}>{renderTextWithLinks(step)}</li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </div>
+
           <div className={`pdp-acc ${openSections.about ? "open" : ""}`}>
             <button
               type="button"
               className="pdp-acc-head"
               aria-expanded={openSections.about}
               onClick={() => toggleSection("about")}
+              data-testid="pdp-acc-about"
             >
-              <span>About this product</span>
+              <span>Product Details</span>
               <ChevronDown size={17} className="pdp-acc-chev" aria-hidden="true" />
             </button>
             {openSections.about && (
               <div className="pdp-acc-body">
                 <FormattedDescription text={details.overview} productName={product.name} />
+              </div>
+            )}
+          </div>
 
-                <ul className="pdp-spec-list">
-                  {details.specs.map((spec) => (
-                    <li key={spec.label}>
-                      <span>{spec.label}</span>
-                      <strong>{spec.value}</strong>
-                    </li>
+          <div className={`pdp-acc ${openSections.notes ? "open" : ""}`}>
+            <button
+              type="button"
+              className="pdp-acc-head"
+              aria-expanded={openSections.notes}
+              onClick={() => toggleSection("notes")}
+              data-testid="pdp-acc-notes"
+            >
+              <span>Important Notes &amp; Refund Policy</span>
+              <ChevronDown size={17} className="pdp-acc-chev" aria-hidden="true" />
+            </button>
+            {openSections.notes && (
+              <div className="pdp-acc-body">
+                <ul className="pdp-bullets" data-testid="pdp-important-notes">
+                  {details.importantNotes.map((note, idx) => (
+                    <li key={idx}>{renderTextWithLinks(note)}</li>
                   ))}
-                </ul>
-
-                {!parsedDesc.hasSteps && details.steps?.length > 0 && (
-                  <>
-                    <h3 className="pdp-subhead">How to activate / redeem</h3>
-                    <ol className="pdp-step-list">
-                      {details.steps.map((step, idx) => (
-                        <li key={idx}>{step}</li>
-                      ))}
-                    </ol>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className={`pdp-acc ${openSections.delivery ? "open" : ""}`}>
-            <button
-              type="button"
-              className="pdp-acc-head"
-              aria-expanded={openSections.delivery}
-              onClick={() => toggleSection("delivery")}
-            >
-              <span>Delivery</span>
-              <ChevronDown size={17} className="pdp-acc-chev" aria-hidden="true" />
-            </button>
-            {openSections.delivery && (
-              <div className="pdp-acc-body">
-                <ul className="pdp-bullets">
                   <li>
-                    <strong>
-                      {isSdkRedeemProduct
-                        ? "SDK code & secure redemption portal:"
-                        : isInstant
-                        ? "Verified digital delivery:"
-                        : "Fast verified fulfillment:"}
-                    </strong>{" "}
-                    {isSdkRedeemProduct
-                      ? "After your order is approved, your unique SDK Activation Code unlocks in your Orders tab with a one-tap link to our secure /redeem portal."
-                      : isInstant
-                      ? "Once approved, your digital gift card or game pass code appears directly inside your Orders tab."
-                      : "Once you verify your Player ID or email and your order is approved, your top-up or activation completes within minutes."}
-                  </li>
-                  <li>
-                    <strong>Live order tracking:</strong> Follow every stage (<em>Order placed → Payment received → Delivered</em>) directly in the <strong>Orders</strong> tab.
-                  </li>
-                  <li>
-                    <strong>{isSdkRedeemProduct ? "Zero-retention security:" : "Safe & password-free:"}</strong>{" "}
-                    {isSdkRedeemProduct
-                      ? "Account details submitted on /redeem are encrypted in transit and permanently deleted the moment activation finishes or fails."
-                      : "BirrDrop never asks for your game or bank password. Only your verified Player ID or account email is needed."}
-                  </li>
-                </ul>
-              </div>
-            )}
-          </div>
-
-          <div className={`pdp-acc ${openSections.refund ? "open" : ""}`}>
-            <button
-              type="button"
-              className="pdp-acc-head"
-              aria-expanded={openSections.refund}
-              onClick={() => toggleSection("refund")}
-            >
-              <span>Refund policy</span>
-              <ChevronDown size={17} className="pdp-acc-chev" aria-hidden="true" />
-            </button>
-            {openSections.refund && (
-              <div className="pdp-acc-body">
-                <ul className="pdp-bullets">
-                  <li>
-                    <strong>Digital goods terms:</strong> Once an instant redeem code is revealed or a UID top-up has been successfully credited, the order is final and non-refundable.
-                  </li>
-                  <li>
-                    <strong>Failed or cancelled fulfillment:</strong> If BirrDrop cannot fulfill a pending order, 100% of your ETB payment is automatically refunded straight back to your BirrDrop wallet.
-                  </li>
-                  <li>
-                    <strong>Warranty &amp; replacements:</strong> Covered by our <strong>{details.warranty}</strong>. If a delivered key or subscription stops working within the warranty window, message Support on Telegram with your Order ID for a fast replacement.
+                    <strong>Warranty:</strong> {details.warranty}. For order issues, contact BirrDrop Support on Telegram with your Order ID.
                   </li>
                 </ul>
               </div>
@@ -798,27 +772,21 @@ export default function ProductDetailPage({
           </div>
         </section>
 
-        {/* 5. Customer Reviews Section */}
-        <section className="pdp-reviews" ref={reviewsRef} aria-label="Customer reviews">
-          <div className="pdp-reviews-head">
-            <div>
-              <h2>Reviews</h2>
-              <p className="pdp-reviews-note">Only verified BirrDrop buyers can leave reviews.</p>
+        {/* 5. Real Verified Reviews Only */}
+        {details.reviews.length > 0 && (
+          <section className="pdp-reviews" ref={reviewsRef} aria-label="Customer reviews">
+            <div className="pdp-reviews-head">
+              <div>
+                <h2>Verified Buyer Reviews</h2>
+                <p className="pdp-reviews-note">Only verified BirrDrop buyers can leave reviews.</p>
+              </div>
+              <div className="pdp-score-box">
+                <strong className="pdp-score-num">{details.rating.toFixed(1)}</strong>
+                <Stars value={details.rating} size={12} />
+                <span>{details.reviewCount} verified</span>
+              </div>
             </div>
-            <div className="pdp-score-box">
-              <strong className="pdp-score-num">
-                {details.reviewCount > 0 && details.rating !== null ? details.rating.toFixed(1) : "—"}
-              </strong>
-              <Stars value={details.reviewCount > 0 && details.rating !== null ? details.rating : 0} size={12} />
-              <span>{details.reviewCount} verified</span>
-            </div>
-          </div>
 
-          {details.reviews.length === 0 ? (
-            <div className="pdp-review-empty">
-              No verified reviews yet. Complete an order to share the first verified buyer review.
-            </div>
-          ) : (
             <ul className="pdp-review-list">
               {details.reviews.map((rev) => (
                 <li key={rev.id} className="pdp-review-card">
@@ -846,14 +814,14 @@ export default function ProductDetailPage({
                 </li>
               ))}
             </ul>
-          )}
-        </section>
+          </section>
+        )}
       </div>
 
       {/* 6. Sticky Bottom Action Bar pinned above BottomNav */}
       <div className="pdp-sticky-bar" role="region" aria-label="Purchase summary">
         <div className="pdp-sticky-price">
-          <span>Total price</span>
+          <span>Total</span>
           <strong data-testid="pdp-total-price">{formatEtb(priceEtb)}</strong>
         </div>
 

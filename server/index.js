@@ -1444,6 +1444,64 @@ function validateSafeImageField(rawVal, fieldLabel = "Image") {
   return { value: rawImg };
 }
 
+const CANONICAL_DELIVERY_LABELS = {
+  uid_topup: "UID Top-Up",
+  redeem_code: "Instant Code",
+  subscription: "Subscription Activation",
+  manual: "Manual Delivery"
+};
+
+function resolveDeliveryModeAndLabel(rawDeliveryType, { requiresId, category }) {
+  const raw = String(rawDeliveryType || "").trim();
+  const lower = raw.toLowerCase();
+
+  if (lower === "uid_topup" || lower === "uid top-up" || lower === "direct uid top-up") {
+    return { deliveryMode: "uid_topup", deliveryType: CANONICAL_DELIVERY_LABELS.uid_topup };
+  }
+  if (lower === "redeem_code" || lower === "instant code" || lower === "digital redeem code") {
+    return { deliveryMode: "redeem_code", deliveryType: CANONICAL_DELIVERY_LABELS.redeem_code };
+  }
+  if (
+    lower === "subscription" ||
+    lower === "subscription activation" ||
+    lower === "account activation" ||
+    lower === "account invite" ||
+    lower === "automated activation"
+  ) {
+    return {
+      deliveryMode: "subscription",
+      deliveryType:
+        lower === "subscription" ? CANONICAL_DELIVERY_LABELS.subscription : raw || CANONICAL_DELIVERY_LABELS.subscription
+    };
+  }
+  if (lower === "manual" || lower === "manual delivery") {
+    return { deliveryMode: "manual", deliveryType: CANONICAL_DELIVERY_LABELS.manual };
+  }
+
+  if (!requiresId) {
+    return { deliveryMode: "redeem_code", deliveryType: raw || CANONICAL_DELIVERY_LABELS.redeem_code };
+  }
+  if (category === "Subscriptions") {
+    return { deliveryMode: "subscription", deliveryType: raw || CANONICAL_DELIVERY_LABELS.subscription };
+  }
+  return { deliveryMode: "uid_topup", deliveryType: raw || CANONICAL_DELIVERY_LABELS.uid_topup };
+}
+
+function normalizeHowItWorks(rawVal, existingVal = null) {
+  if (rawVal === undefined) {
+    return Array.isArray(existingVal) && existingVal.length > 0 ? existingVal : null;
+  }
+  if (rawVal === null) return null;
+  const lines = Array.isArray(rawVal)
+    ? rawVal
+    : String(rawVal).replace(/\r\n/g, "\n").split("\n");
+  const cleaned = lines
+    .map((line) => String(line || "").replace(/^\s*(?:\d+[.)]\s*|[•\-*]\s*)/, "").trim().slice(0, 240))
+    .filter(Boolean)
+    .slice(0, 10);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 function normalizeProductPayload(body, existing = null) {
   const name = String(body.name ?? existing?.name ?? "").trim();
   if (!name) return { error: "Product title is required." };
@@ -1485,13 +1543,31 @@ function normalizeProductPayload(body, existing = null) {
     !requiresId
       ? "Instant Code"
       : category === "Subscriptions"
-      ? "Account Activation"
+      ? "Subscription Activation"
       : "UID Top-Up";
-  const deliveryType = String(body.deliveryType ?? existing?.deliveryType ?? defaultDelivery).trim() || defaultDelivery;
+  const resolvedDelivery = resolveDeliveryModeAndLabel(
+    body.deliveryType ?? existing?.deliveryType ?? defaultDelivery,
+    { requiresId, category }
+  );
+  const deliveryType = resolvedDelivery.deliveryType;
+  const deliveryMode =
+    body.deliveryMode && CANONICAL_DELIVERY_LABELS[String(body.deliveryMode).trim()]
+      ? String(body.deliveryMode).trim()
+      : resolvedDelivery.deliveryMode;
 
   const description =
-    String(body.description ?? existing?.description ?? "").trim() ||
+    String(body.description ?? existing?.description ?? "").trim().slice(0, 4000) ||
     `${name} delivered via ${deliveryType.toLowerCase()}.`;
+
+  const deliveryTimeRaw =
+    body.deliveryTime !== undefined ? String(body.deliveryTime || "").trim() : existing?.deliveryTime ?? "";
+  const deliveryTime = deliveryTimeRaw ? deliveryTimeRaw.slice(0, 60) : null;
+
+  const howItWorks = normalizeHowItWorks(body.howItWorks, existing?.howItWorks ?? null);
+
+  const importantNotesRaw =
+    body.importantNotes !== undefined ? String(body.importantNotes || "").trim() : existing?.importantNotes ?? "";
+  const importantNotes = importantNotesRaw ? importantNotesRaw.slice(0, 1000) : null;
 
   const slug = existing?.id || slugify(name);
 
@@ -1631,11 +1707,18 @@ function normalizeProductPayload(body, existing = null) {
     return { error: "FazerCards Category ID is required when fulfillment type is auto_fazercards." };
   }
 
-  const rawRegion = body.region !== undefined ? String(body.region || "").trim() : existing?.region ?? "";
+  const hasExplicitRegion = body.region !== undefined && String(body.region || "").trim().length > 0;
+  const rawRegion =
+    body.region !== undefined ? String(body.region || "").trim().slice(0, 40) : existing?.region ?? "";
+  const adminRegionOverride =
+    body.region !== undefined
+      ? hasExplicitRegion
+      : Boolean(existing?.adminRegionOverride);
   const regionCheck = evaluateRegionCompatibility({
     name,
     category_id: fazercardsCategoryId || existing?.id || "",
     region: rawRegion,
+    adminRegionOverride,
     description
   });
   if (!regionCheck.allowed) {
@@ -1646,7 +1729,8 @@ function normalizeProductPayload(body, existing = null) {
     data: {
       name,
       category,
-      region: regionCheck.region,
+      region: hasExplicitRegion ? rawRegion : regionCheck.region,
+      adminRegionOverride,
       productType: body.productType ?? existing?.productType ?? null,
       fulfillmentType,
       cheaptoolsVariantId,
@@ -1662,6 +1746,10 @@ function normalizeProductPayload(body, existing = null) {
       fazercardsFieldKey: fulfillmentType === "auto_fazercards" ? fazercardsFieldKey : existing?.fazercardsFieldKey ?? null,
       badge: String(body.badge ?? existing?.badge ?? (deliveryType === "Instant Code" ? "Instant" : "Top-Up")).trim(),
       deliveryType,
+      deliveryMode,
+      deliveryTime,
+      howItWorks,
+      importantNotes,
       requiresId,
       inputType,
       inputLabel,

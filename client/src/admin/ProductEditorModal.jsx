@@ -1,10 +1,18 @@
 import { useRef, useState } from "react";
 import { Upload, X } from "lucide-react";
 import Art from "../components/Art.jsx";
+import { inferDeliveryMode } from "../utils/productDetails.js";
 
 const DEFAULT_CATEGORIES = ["Games & Passes", "Game Currencies", "Game Passes", "Subscriptions"];
-const DELIVERY_TYPES = ["UID Top-Up", "Instant Code", "Account Invite", "Account Activation"];
+const DELIVERY_TYPE_OPTIONS = [
+  { value: "uid_topup", label: "Direct UID Top-Up (uid_topup)" },
+  { value: "redeem_code", label: "Digital Redeem Code (redeem_code)" },
+  { value: "subscription", label: "Subscription Activation (subscription)" },
+  { value: "manual", label: "Manual Delivery (manual)" }
+];
 const BADGE_PRESETS = ["Popular", "Auto", "New", "Instant", "Top-Up", "Best Value"];
+const SPEED_PRESETS = ["Instant", "5–15 mins", "10–30 mins", "Within 1 hour"];
+const REGION_PRESETS = ["Global", "MENA", "Ethiopia", "US", "TR", "BH", "BY", "KW"];
 
 /**
  * Resize and compress a local image file to a lightweight JPEG data URL
@@ -68,7 +76,11 @@ export default function ProductEditorModal({
   const [name, setName] = useState(product?.name || "");
   const [category, setCategory] = useState(product?.category || categoryOptions[0] || "Game Currencies");
   const [badge, setBadge] = useState(product?.badge || "");
-  const [deliveryType, setDeliveryType] = useState(product?.deliveryType || "UID Top-Up");
+  const [deliveryType, setDeliveryType] = useState(() =>
+    product ? inferDeliveryMode(product) : "uid_topup"
+  );
+  const [region, setRegion] = useState(product?.region || "");
+  const [deliveryTime, setDeliveryTime] = useState(product?.deliveryTime || "");
   const [fulfillmentType, setFulfillmentType] = useState(
     product?.fulfillmentType === "auto_cheaptools"
       ? "auto_cheaptools"
@@ -95,6 +107,10 @@ export default function ProductEditorModal({
     product?.sortOrder !== undefined && product?.sortOrder !== null ? String(product.sortOrder) : ""
   );
   const [description, setDescription] = useState(product?.description || "");
+  const [howItWorksText, setHowItWorksText] = useState(() =>
+    Array.isArray(product?.howItWorks) ? product.howItWorks.join("\n") : ""
+  );
+  const [importantNotes, setImportantNotes] = useState(product?.importantNotes || "");
   const [imageUrl, setImageUrl] = useState(product?.imageUrl || "");
   const [bannerImage, setBannerImage] = useState(product?.bannerImage || "");
   const [processingImage, setProcessingImage] = useState(false);
@@ -197,14 +213,14 @@ export default function ProductEditorModal({
   const handleToggleRequiresId = (checked) => {
     setRequiresId(checked);
     if (!checked) {
-      if (deliveryType === "UID Top-Up") setDeliveryType("Instant Code");
+      if (deliveryType === "uid_topup") setDeliveryType("redeem_code");
     } else {
       const nextType = category === "Subscriptions" ? "email" : "uid";
       setInputType(nextType);
       setInputLabel(nextType === "email" ? "Account Email" : "Player ID (UID)");
       setInputPlaceholder(nextType === "email" ? "you@example.com" : "e.g. 5123456789");
-      if (deliveryType === "Instant Code") {
-        setDeliveryType(category === "Subscriptions" ? "Account Activation" : "UID Top-Up");
+      if (deliveryType === "redeem_code") {
+        setDeliveryType(category === "Subscriptions" ? "subscription" : "uid_topup");
       }
     }
   };
@@ -313,12 +329,23 @@ export default function ProductEditorModal({
       });
     }
 
+    const cleanedHowItWorks = howItWorksText
+      .replace(/\r\n/g, "\n")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+
     try {
       await onSave({
         name: trimmedName,
         category,
-        badge: badge.trim() || (deliveryType === "Instant Code" ? "Instant" : "Top-Up"),
+        badge: badge.trim() || (deliveryType === "redeem_code" ? "Instant" : "Top-Up"),
         deliveryType,
+        deliveryMode: deliveryType,
+        region: region.trim(),
+        deliveryTime: deliveryTime.trim(),
+        howItWorks: cleanedHowItWorks,
+        importantNotes: importantNotes.trim(),
         fulfillmentType,
         cheaptoolsVariantId: fulfillmentType === "auto_cheaptools" ? parsedCheaptoolsVariant : null,
         cheaptoolsProductId:
@@ -557,12 +584,52 @@ export default function ProductEditorModal({
                 value={deliveryType}
                 onChange={(e) => setDeliveryType(e.target.value)}
               >
-                {DELIVERY_TYPES.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
+                {DELIVERY_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="field">
+              <label className="label" htmlFor="prod-region">
+                Region
+              </label>
+              <input
+                id="prod-region"
+                type="text"
+                list="adm-region-presets"
+                className="input"
+                placeholder="e.g. Global, MENA, US, TR"
+                value={region}
+                onChange={(e) => setRegion(e.target.value)}
+              />
+              <datalist id="adm-region-presets">
+                {REGION_PRESETS.map((r) => (
+                  <option key={r} value={r} />
+                ))}
+              </datalist>
+            </div>
+
+            <div className="field">
+              <label className="label" htmlFor="prod-delivery-time">
+                Estimated speed
+              </label>
+              <input
+                id="prod-delivery-time"
+                type="text"
+                list="adm-speed-presets"
+                className="input"
+                placeholder="e.g. Instant or 5–15 mins"
+                value={deliveryTime}
+                onChange={(e) => setDeliveryTime(e.target.value)}
+              />
+              <datalist id="adm-speed-presets">
+                {SPEED_PRESETS.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
             </div>
 
             <div className="field">
@@ -621,15 +688,43 @@ export default function ProductEditorModal({
 
           <div className="field">
             <label className="label" htmlFor="prod-desc">
-              Description
+              Description (Product Summary)
             </label>
             <textarea
               id="prod-desc"
-              rows={5}
+              rows={4}
               className="input adm-textarea"
-              placeholder="Multi-line product overview, benefits, and activation steps"
+              placeholder="Short, clear product overview shown on the Product Detail Page"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
+            />
+          </div>
+
+          <div className="field">
+            <label className="label" htmlFor="prod-how-it-works">
+              How It Works (optional — one step per line)
+            </label>
+            <textarea
+              id="prod-how-it-works"
+              rows={4}
+              className="input adm-textarea"
+              placeholder={"Leave blank to auto-generate smart steps for this product type.\nSelect your package above\nEnter your Player ID and verify\nComplete checkout with your ETB wallet"}
+              value={howItWorksText}
+              onChange={(e) => setHowItWorksText(e.target.value)}
+            />
+          </div>
+
+          <div className="field">
+            <label className="label" htmlFor="prod-important-notes">
+              Important Notes &amp; Requirements (optional)
+            </label>
+            <textarea
+              id="prod-important-notes"
+              rows={3}
+              className="input adm-textarea"
+              placeholder="Optional warranty, region, or account requirements (one note per line)"
+              value={importantNotes}
+              onChange={(e) => setImportantNotes(e.target.value)}
             />
           </div>
 
@@ -648,11 +743,11 @@ export default function ProductEditorModal({
                     setFulfillmentType(next);
                     if (next === "auto_cheaptools") {
                       setRequiresId(false);
-                      setDeliveryType("Instant Code");
+                      setDeliveryType("redeem_code");
                     } else if (next === "auto_fazercards") {
                       const isTopup = fazercardsKind !== "gift_card";
                       setRequiresId(isTopup);
-                      setDeliveryType(isTopup ? "UID Top-Up" : "Instant Code");
+                      setDeliveryType(isTopup ? "uid_topup" : "redeem_code");
                     }
                   }}
                 >
@@ -694,7 +789,7 @@ export default function ProductEditorModal({
                       const nextKind = e.target.value;
                       setFazercardsKind(nextKind);
                       setRequiresId(nextKind === "topup");
-                      setDeliveryType(nextKind === "topup" ? "UID Top-Up" : "Instant Code");
+                      setDeliveryType(nextKind === "topup" ? "uid_topup" : "redeem_code");
                     }}
                   >
                     <option value="topup">Game Top-Up (Player UID)</option>

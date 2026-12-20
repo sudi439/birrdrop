@@ -253,6 +253,11 @@ export function evaluateRegionCompatibility(item = {}) {
   ).trim();
   const noteOrDesc = String(item.note || item.description || "").trim();
 
+  // 0. Explicit Admin-curated region override saved in /#/admin -> Products
+  if (item.adminRegionOverride === true && rawRegion) {
+    return { allowed: true, region: rawRegion, reason: null };
+  }
+
   // 1. Explicit structured region / country field
   if (rawRegion) {
     const res = classifyRegionToken(rawRegion);

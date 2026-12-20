@@ -1,295 +1,252 @@
-// Enriched product details, specs, redemption steps, policies, and verified buyer reviews
-// for the BirrDrop full-page product detail view.
+// Product-specific specs, smart fallbacks, description formatting, and real DB stats
+// for the BirrDrop Product Detail Page (PDP). Zero fake reviews or placeholder filler.
 
-/**
- * Single fallback config flag for placeholder/seed reviews.
- * - Real verified buyer reviews from the database (`product.stats.reviews` / `product.reviews`)
- *   are ALWAYS pulled first.
- * - Whenever a product has >= 1 real verified review, seed reviews are automatically hidden.
- * - Keep `false` in production so products with no verified buyer reviews show a clean
- *   "No verified reviews yet" state instead of hardcoded mock reviews.
- */
-export const ENABLE_FALLBACK_SEED_REVIEWS = false;
-
-const PRODUCT_META = {
-  "pubg-uc": {
-    views: "2.4k",
-    sold: "680+",
-    rating: 4.9,
-    reviewCount: 94,
-    warranty: "Guaranteed UC credit",
-    region: "Global Server (Non-KR/JP)",
-    deliveryTime: "5 – 15 minutes",
-    overview:
-      "Instant-verified PUBG Mobile UC credited straight to your Character ID. No account password required — simply verify your nickname before checkout and track delivery live in your Orders tab.",
-    steps: [
-      "Select your desired UC package above.",
-      "Enter your PUBG Mobile Player ID (UID) and tap Verify to confirm your in-game nickname.",
-      "Complete checkout using your BirrDrop ETB wallet — UC arrives directly in your in-game mailbox."
-    ],
-    reviews: [
-      {
-        id: "r-pubg-1",
-        author: "Dawit M.",
-        date: "2 days ago",
-        rating: 5,
-        comment: "Verified my PUBG nickname right away and got my 660 UC in under 6 minutes after paying with Telebirr. Smooth."
-      },
-      {
-        id: "r-pubg-2",
-        author: "Bereket A.",
-        date: "5 days ago",
-        rating: 5,
-        comment: "Best ETB rates I have used so far. Ordered 325 UC for Royale Pass and tracked it live until delivered."
-      },
-      {
-        id: "r-pubg-3",
-        author: "Yonas K.",
-        date: "1 week ago",
-        rating: 5,
-        comment: "No login needed, just my UID. Fast and reliable every time."
-      }
-    ]
-  },
-  "ff-diamonds": {
-    views: "1.9k",
-    sold: "510+",
-    rating: 4.9,
-    reviewCount: 72,
-    warranty: "Guaranteed Diamond credit",
-    region: "MEA / Global",
-    deliveryTime: "5 – 15 minutes",
-    overview:
-      "Fast Free Fire Diamonds sent directly to your Garena Player UID. Safe top-up with nickname verification before you pay in Ethiopian Birr.",
-    steps: [
-      "Choose your Diamonds bundle above.",
-      "Type your Free Fire Player UID and tap Verify to confirm your account name.",
-      "Tap Buy now — Diamonds are credited straight to your account while you track order status live."
-    ],
-    reviews: [
-      {
-        id: "r-ff-1",
-        author: "Kaleb S.",
-        date: "3 days ago",
-        rating: 5,
-        comment: "310 Diamonds landed in my account super fast. Loved seeing my player name confirmed before paying."
-      },
-      {
-        id: "r-ff-2",
-        author: "Samuel T.",
-        date: "1 week ago",
-        rating: 5,
-        comment: "Paid with CBE transfer to my wallet and bought immediately. Zero hassle."
-      }
-    ]
-  },
-  "xbox-gpu": {
-    views: "1.5k",
-    sold: "290+",
-    rating: 5.0,
-    reviewCount: 53,
-    warranty: "Full 30-day key guarantee",
-    region: "Global Key",
-    deliveryTime: "Instant (automated)",
-    overview:
-      "Unlock hundreds of console, PC, and cloud games plus EA Play and online multiplayer for 1 full month. Your 25-character digital redeem code appears instantly after checkout.",
-    steps: [
-      "Complete checkout with your BirrDrop ETB wallet.",
-      "Copy your 25-character code immediately from your Orders tab.",
-      "Redeem at redeem.microsoft.com or directly inside the Xbox Store on console or PC."
-    ],
-    reviews: [
-      {
-        id: "r-xb-1",
-        author: "Natnael G.",
-        date: "1 day ago",
-        rating: 5,
-        comment: "Code popped up right after clicking Buy now. Redeemed on my Series S without any issue."
-      },
-      {
-        id: "r-xb-2",
-        author: "Hana D.",
-        date: "6 days ago",
-        rating: 5,
-        comment: "Instant code delivery and fair ETB pricing. Much easier than hunting for USD cards."
-      }
-    ]
-  },
-  "psn-10": {
-    views: "1.3k",
-    sold: "240+",
-    rating: 5.0,
-    reviewCount: 41,
-    warranty: "Unused official key guarantee",
-    region: "United States (US PSN)",
-    deliveryTime: "Instant (automated)",
-    overview:
-      "Official $10 PlayStation Store digital voucher for US-region PSN accounts. Top up your PlayStation Wallet instantly for games, DLC, or PS Plus.",
-    steps: [
-      "Purchase using your BirrDrop ETB balance.",
-      "Copy your 12-digit PSN voucher code from your Orders tab.",
-      "Open PlayStation Store → Redeem Codes on PS4, PS5, or store.playstation.com and enter the code."
-    ],
-    reviews: [
-      {
-        id: "r-psn-1",
-        author: "Elias B.",
-        date: "4 days ago",
-        rating: 5,
-        comment: "Worked instantly on my US PS5 account. Received the code in 2 seconds."
-      },
-      {
-        id: "r-psn-2",
-        author: "Robel H.",
-        date: "2 weeks ago",
-        rating: 5,
-        comment: "Clean, instant, and legit code. Will definitely buy again."
-      }
-    ]
-  },
-  "steam-10": {
-    views: "1.6k",
-    sold: "310+",
-    rating: 4.9,
-    reviewCount: 48,
-    warranty: "Unused official key guarantee",
-    region: "USD Steam Wallet",
-    deliveryTime: "Instant (automated)",
-    overview:
-      "Add $10 directly to your Steam Wallet for PC games, in-game items, and seasonal sales. Delivered automatically as a ready-to-redeem digital key.",
-    steps: [
-      "Tap Buy now with your ETB wallet balance.",
-      "Copy your digital Steam Wallet key straight from your Orders tab.",
-      "In Steam, go to Games → Redeem a Steam Wallet Code and paste your key."
-    ],
-    reviews: [
-      {
-        id: "r-stm-1",
-        author: "Abel W.",
-        date: "3 days ago",
-        rating: 5,
-        comment: "Instant Steam key delivery right in the Orders tab. Redeemed smoothly for the weekend sale."
-      },
-      {
-        id: "r-stm-2",
-        author: "Mikiyas F.",
-        date: "1 week ago",
-        rating: 5,
-        comment: "Super convenient paying in Birr with Telebirr."
-      }
-    ]
-  },
-  "canva-pro": {
-    views: "2.1k",
-    sold: "430+",
-    rating: 5.0,
-    reviewCount: 64,
-    warranty: "Full 30-day access warranty",
-    region: "Worldwide (Personal Email)",
-    deliveryTime: "5 – 20 minutes",
-    overview:
-      "Full Canva Pro access activated on your own personal Canva account via official Team Invite — keep all your designs private while unlocking premium templates, Magic Resize, and Brand Kits.",
-    steps: [
-      "Enter the email address linked to your Canva account and tap Verify.",
-      "Complete checkout with your ETB wallet.",
-      "Accept the Canva Pro team invitation emailed to you (usually within 5–20 minutes)."
-    ],
-    reviews: [
-      {
-        id: "r-cv-1",
-        author: "Sara M.",
-        date: "2 days ago",
-        rating: 5,
-        comment: "Got the Canva Pro invite on my personal email in 10 minutes. All Pro templates unlocked right away!"
-      },
-      {
-        id: "r-cv-2",
-        author: "Tigist A.",
-        date: "1 week ago",
-        rating: 5,
-        comment: "Amazing value in ETB for designers in Ethiopia. Works smoothly all month."
-      }
-    ]
-  },
-  "gemini-pro-3m": {
-    useRealStats: true,
-    warranty: "Full 3-month activation guarantee",
-    region: "Global Google Account",
-    deliveryTime: "Automated (3 – 12 minutes)",
-    overview:
-      "3 full months of Google Gemini Pro + 2 TB Google One cloud storage activated automatically on your own Google account. Track your live queue position and ETA in real time — your password and 2FA credentials are permanently deleted the moment activation finishes or fails.",
-    steps: [
-      "Ensure 2-Step Verification (2FA) is enabled on your Google account and that no active Google One plan or payment profile is attached.",
-      "Enter your Google email, password, and either your Base32 Authenticator Secret Key or two distinct 8-digit backup codes above.",
-      "Tap Buy Now — track live queue position & ETA in your Orders tab. If anything fails, your 850 ETB payment is refunded automatically."
-    ],
-    reviews: []
-  },
-  "chatgpt-plus": {
-    views: "2.8k",
-    sold: "590+",
-    rating: 4.9,
-    reviewCount: 86,
-    warranty: "Full 30-day uptime warranty",
-    region: "Worldwide",
-    deliveryTime: "10 – 25 minutes",
-    overview:
-      "Priority access to ChatGPT Plus with faster responses, file uploads, data analysis, and image generation. Activated on your email with full 30-day support.",
-    steps: [
-      "Enter your email address and tap Verify.",
-      "Place your order using your BirrDrop wallet balance.",
-      "Check your Orders tab and email inbox for your activation confirmation and login/workspace note."
-    ],
-    reviews: [
-      {
-        id: "r-gpt-1",
-        author: "Meron K.",
-        date: "1 day ago",
-        rating: 5,
-        comment: "Activated fast and admin sent a clear note right in my Orders page. Worth every birr."
-      },
-      {
-        id: "r-gpt-2",
-        author: "Nahom Z.",
-        date: "5 days ago",
-        rating: 5,
-        comment: "Reliable for coding and university projects. Zero downtime so far."
-      }
-    ]
-  },
-  "netflix-4k": {
-    views: "2.3k",
-    sold: "470+",
-    rating: 4.9,
-    reviewCount: 79,
-    warranty: "Full 30-day replacement warranty",
-    region: "Worldwide (Works in Ethiopia)",
-    deliveryTime: "10 – 25 minutes",
-    overview:
-      "Enjoy Ultra HD 4K HDR streaming on your own private, PIN-locked Netflix profile for 1 full month — works on Smart TV, phone, tablet, and laptop.",
-    steps: [
-      "Enter your email address and verify it above.",
-      "Complete checkout with your BirrDrop ETB wallet.",
-      "Receive your private profile login & PIN directly in your Orders tab and email."
-    ],
-    reviews: [
-      {
-        id: "r-nf-1",
-        author: "Biniyam L.",
-        date: "2 days ago",
-        rating: 5,
-        comment: "Private PIN-locked 4K profile delivered cleanly in 12 minutes. Streams crystal clear on my TV."
-      },
-      {
-        id: "r-nf-2",
-        author: "Rahel T.",
-        date: "6 days ago",
-        rating: 5,
-        comment: "Third month renewing through BirrDrop. Always fast and responsive support."
-      }
-    ]
-  }
+export const DELIVERY_MODE_LABELS = {
+  uid_topup: "Direct UID Top-Up",
+  redeem_code: "Digital Redeem Code",
+  subscription: "Subscription Activation",
+  manual: "Manual Delivery"
 };
+
+export function inferDeliveryMode(product = {}) {
+  const explicitMode = String(product.deliveryMode || "").trim().toLowerCase();
+  if (DELIVERY_MODE_LABELS[explicitMode]) return explicitMode;
+
+  const rawType = String(product.deliveryType || "").trim().toLowerCase();
+  if (rawType === "uid_topup" || rawType.includes("uid") || rawType.includes("top-up") || rawType.includes("topup")) {
+    return "uid_topup";
+  }
+  if (rawType === "redeem_code") return "redeem_code";
+  if (rawType === "manual" || rawType === "manual delivery") return "manual";
+  if (
+    rawType === "subscription" ||
+    rawType.includes("activation") ||
+    rawType.includes("invite") ||
+    rawType.includes("subscription")
+  ) {
+    return "subscription";
+  }
+
+  const name = String(product.name || "");
+  const isSdk =
+    product.productType === "gemini-3m" ||
+    product.id === "gemini-pro-3m" ||
+    product.inputType === "gemini_account" ||
+    /\b(sdk|cdk)\b/i.test(name);
+  if (isSdk) return "subscription";
+
+  if (product.fazercardsKind === "topup") return "uid_topup";
+  if (product.fazercardsKind === "gift_card") return "redeem_code";
+
+  const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
+  if (needsId) {
+    return product.inputType === "email" || product.category === "Subscriptions"
+      ? "subscription"
+      : "uid_topup";
+  }
+
+  if (rawType.includes("instant") || rawType.includes("code")) {
+    if (
+      product.category === "Subscriptions" &&
+      /\b(account|slot|invite|plan|pro|plus|premium|team|business|starter|hobby|ultra)\b/i.test(name) &&
+      !/\b(coupon|voucher|gift|redeem\s*link|key|code|pin|api|token)\b/i.test(name)
+    ) {
+      return "subscription";
+    }
+    return "redeem_code";
+  }
+
+  return product.category === "Subscriptions" ? "subscription" : "redeem_code";
+}
+
+function inferRegion(product = {}) {
+  const explicit = String(product.region || "").trim();
+  if (explicit) return explicit;
+
+  const name = String(product.name || "");
+  const match = name.match(/\(([^)]+)\)/);
+  if (match) {
+    const inside = match[1].trim();
+    if (/^(global|mena|bh|by|kw|us|eu|tr|ethiopia)/i.test(inside)) {
+      return inside.replace(/\s*region$/i, "").trim();
+    }
+  }
+  return "Global";
+}
+
+function inferDeliveryTime(product = {}, mode = "redeem_code") {
+  const explicit = String(product.deliveryTime || "").trim();
+  if (explicit) return explicit;
+
+  const name = String(product.name || "");
+  if (/\bmanual\b/i.test(name) || mode === "manual") return "5–15 mins";
+  if (mode === "redeem_code") return "Instant";
+  if (product.fulfillmentType === "auto_cheaptools") return "Instant";
+  if (mode === "uid_topup") return "5–15 mins";
+  return "5–15 mins";
+}
+
+function inferInputHint(product = {}, mode = "uid_topup") {
+  const name = String(product.name || "").toLowerCase();
+  if (product.inputType === "email" || (mode === "subscription" && product.inputType !== "uid")) {
+    return "Enter the exact email address where you want activation or invite sent.";
+  }
+  if (name.includes("pubg")) {
+    return "Find your Character ID in PUBG Mobile under Profile (top-left avatar).";
+  }
+  if (name.includes("free fire")) {
+    return "Find your Player UID in Free Fire under your top-left Profile banner.";
+  }
+  if (name.includes("mobile legends") || name.includes("mlbb")) {
+    return "Find your User ID & Zone ID in MLBB under Profile (e.g. 12345678 (1234)).";
+  }
+  if (name.includes("genshin")) {
+    return "Find your 9-digit UID in the bottom-right corner of the game screen.";
+  }
+  if (name.includes("blood strike")) {
+    return "Find your Player ID in Blood Strike under Profile (top-left corner).";
+  }
+  if (name.includes("8 ball")) {
+    return "Find your Unique ID in 8 Ball Pool under Profile (top-left).";
+  }
+  return "Find your Player ID (UID) in-game under Profile.";
+}
+
+function inferRedeemPlatform(product = {}) {
+  const name = String(product.name || "").toLowerCase();
+  if (name.includes("steam")) return "Steam (Games → Redeem a Steam Wallet Code)";
+  if (name.includes("roblox")) return "roblox.com/redeem";
+  if (name.includes("xbox")) return "redeem.microsoft.com or the Xbox Store";
+  if (name.includes("valorant")) return "the Valorant in-game Store → Prepaid Cards & Codes";
+  if (name.includes("minecraft")) return "minecraft.net/redeem or the Microsoft Store";
+  if (name.includes("pubg")) return "Midasbuy (midasbuy.com)";
+  if (name.includes("free fire")) return "Garena Top-Up Center (shop.garena.sg)";
+  if (name.includes("ea sports") || name.includes("fc 26")) return "the EA App or ea.com/redeem";
+  if (name.includes("razer")) return "gold.razer.com";
+  if (name.includes("spotify")) return "spotify.com/redeem";
+  if (name.includes("adobe")) return "redeem.adobe.com";
+  if (name.includes("discord")) return "Discord User Settings → Gift Inventory";
+  if (name.includes("microsoft") || name.includes("windows")) return "account.microsoft.com/billing/redeem";
+  return "the official platform or app";
+}
+
+function inferDefaultHowItWorks(product = {}, mode = "redeem_code", isSdkRedeem = false) {
+  if (isSdkRedeem) {
+    return [
+      "Choose your plan above and complete checkout with your BirrDrop ETB wallet.",
+      "Once approved, your unique activation code unlocks inside your Orders tab.",
+      "Open the secure /redeem portal link from your order to complete activation cleanly.",
+      "Track live activation progress directly in your Orders tab."
+    ];
+  }
+
+  if (mode === "uid_topup") {
+    const label = product.inputLabel || "Player ID (UID)";
+    return [
+      "Select the top-up package you want above.",
+      `Enter your ${label} and tap Verify to confirm your account before paying.`,
+      "Complete checkout with your BirrDrop ETB wallet — no account password required.",
+      "Once approved, credits are delivered directly to your in-game account."
+    ];
+  }
+
+  if (mode === "redeem_code") {
+    const platform = inferRedeemPlatform(product);
+    return [
+      "Select your desired package above and check out with your BirrDrop ETB wallet.",
+      "Once approved, your digital code or credential appears in your Orders tab.",
+      `Tap Copy and redeem it on ${platform}.`
+    ];
+  }
+
+  if (mode === "subscription") {
+    const needsEmail = Boolean(product.requiresId && product.inputType === "email");
+    return needsEmail
+      ? [
+          "Choose your subscription plan above and enter your account email.",
+          "Complete checkout using your BirrDrop ETB wallet.",
+          "Your invite or activation details arrive in your Orders tab and email once approved."
+        ]
+      : [
+          "Choose your subscription plan above and complete checkout with your ETB wallet.",
+          "Once approved, your activation link, voucher, or account details appear in your Orders tab.",
+          "Follow the included activation note right inside your order details."
+        ];
+  }
+
+  return [
+    "Choose your package above and fill in any required account details.",
+    "Complete checkout using your BirrDrop ETB wallet.",
+    "Track live fulfillment status in your Orders tab until delivered."
+  ];
+}
+
+function inferWarrantyLabel(product = {}) {
+  const name = String(product.name || "");
+  if (product.hasWarranty && Number(product.warrantyDurationDays) > 0) {
+    return `${product.warrantyDurationDays}-day warranty`;
+  }
+  if (/\(\s*nw\s*\)|\bnw\b|non[- ]?warr/i.test(name)) {
+    return "No warranty (NW)";
+  }
+  if (/\(\s*fw\s*\)|\bfw\b|full\s+warr/i.test(name)) {
+    return "Full-duration warranty";
+  }
+  const wDays = name.match(/w(\d+)d/i);
+  if (wDays) {
+    return `${wDays[1]}-day warranty`;
+  }
+  return "BirrDrop delivery guarantee";
+}
+
+function inferDefaultImportantNotes(product = {}, mode = "redeem_code", region = "Global", warranty = "") {
+  const notes = [];
+  const name = String(product.name || "");
+
+  if (/\(\s*nw\s*\)|\bnw\b|non[- ]?warr/i.test(name)) {
+    notes.push("No warranty (NW) item — please verify the plan terms before ordering.");
+  } else if (product.hasWarranty && Number(product.warrantyDurationDays) > 0) {
+    notes.push(`Covered by a ${product.warrantyDurationDays}-day replacement warranty if the delivered access stops working.`);
+  } else if (warranty && warranty !== "BirrDrop delivery guarantee") {
+    notes.push(`Coverage: ${warranty}.`);
+  }
+
+  if (/^(global|worldwide)/i.test(region)) {
+    notes.push("Region: Global — compatible with accounts in Ethiopia.");
+  } else {
+    notes.push(`Region-specific (${region}) — confirm your account region matches before checkout.`);
+  }
+
+  if (mode === "uid_topup") {
+    notes.push("Double-check your Player ID before paying. Completed UID top-ups cannot be reversed.");
+  } else if (mode === "redeem_code") {
+    notes.push("Digital codes are final once revealed. If fulfillment fails before delivery, 100% of your ETB is refunded to your wallet.");
+  } else {
+    notes.push("If BirrDrop cannot fulfill your order, 100% of your ETB payment is automatically refunded to your wallet.");
+  }
+
+  return notes;
+}
+
+function inferDefaultOverview(product = {}, mode = "redeem_code", region = "Global", speed = "Instant") {
+  const raw = String(product.description || "").trim();
+  const isGenericBoilerplate =
+    !raw ||
+    /^.+\s+delivered\s+via\s+.+\.?$/i.test(raw) ||
+    /^.+\s+—\s+automated\s+fazercards\s+delivery/i.test(raw);
+  if (!isGenericBoilerplate) return raw;
+
+  if (mode === "uid_topup") {
+    return `${product.name} direct UID top-up (${region}). Enter your Player ID, verify your nickname, and receive credits straight to your account (${speed}) with no password needed.`;
+  }
+  if (mode === "redeem_code") {
+    return `${product.name} digital redeem code (${region}). Delivered directly to your BirrDrop Orders tab (${speed}) ready to copy and redeem.`;
+  }
+  if (mode === "subscription") {
+    return `${product.name} (${region}) delivered cleanly in Ethiopian Birr with live status tracking in your BirrDrop Orders tab (${speed}).`;
+  }
+  return `${product.name} (${region}) fulfilled directly through BirrDrop with live order tracking (${speed}).`;
+}
 
 const SECTION_HEADING_EXACT = new Set([
   "activation instructions",
@@ -326,9 +283,8 @@ function isCalloutLine(line) {
 }
 
 /**
- * Turn raw multi-line (or imported supplier) descriptions into structured
- * headings, bullet lists, numbered steps, callouts, and paragraphs so the
- * "About this product" card is clean and easy to scan on mobile.
+ * Turn raw multi-line descriptions into structured headings, bullet lists,
+ * numbered steps, key-value specs, callouts, and paragraphs.
  */
 export function parseDescriptionBlocks(rawText, productName = "") {
   const text = String(rawText || "").replace(/\r\n/g, "\n").trim();
@@ -337,7 +293,6 @@ export function parseDescriptionBlocks(rawText, productName = "") {
   const rawLines = text.split("\n").map((l) => l.trim());
   const normalizedName = String(productName || "").trim().toLowerCase();
 
-  // Drop leading empty lines or a first line that merely repeats the product title
   let start = 0;
   while (start < rawLines.length && !rawLines[start]) start++;
   if (
@@ -360,7 +315,6 @@ export function parseDescriptionBlocks(rawText, productName = "") {
       continue;
     }
 
-    // Bullet list items (•, -, *)
     if (/^[•\-*]\s+/.test(line)) {
       const items = [];
       while (i < rawLines.length && /^[•\-*]\s+/.test(rawLines[i])) {
@@ -371,7 +325,6 @@ export function parseDescriptionBlocks(rawText, productName = "") {
       continue;
     }
 
-    // Numbered steps (1., 2), or emoji keycaps 1️⃣, 2️⃣)
     if (/^(\d+[.)]|[1-9]\uFE0F?\u20E3)\s+/.test(line)) {
       const items = [];
       while (i < rawLines.length && /^(\d+[.)]|[1-9]\uFE0F?\u20E3)\s+/.test(rawLines[i])) {
@@ -383,14 +336,12 @@ export function parseDescriptionBlocks(rawText, productName = "") {
       continue;
     }
 
-    // Important / warning / warranty callouts (unless it's a heading like "⚠️ IMPORTANT:")
     if (isCalloutLine(line) && !line.trim().endsWith(":")) {
       blocks.push({ type: "callout", text: line.replace(/^⚠️?\s*/, "").trim() });
       i++;
       continue;
     }
 
-    // Section heading
     if (isHeadingLine(line)) {
       const cleanHeading = line.replace(/:$/, "").trim();
       const isWarnHeading = /^⚠️?\s*important/i.test(cleanHeading) || /^only for new/i.test(cleanHeading);
@@ -399,7 +350,6 @@ export function parseDescriptionBlocks(rawText, productName = "") {
       continue;
     }
 
-    // Key: Value single-line spec (e.g. "Quota: 50M tokens", "Validity: 2 days")
     const kvMatch = line.match(/^([A-Za-z][A-Za-z0-9 /&-]{1,26}):\s+(.+)$/);
     if (kvMatch && !/^https?$/i.test(kvMatch[1])) {
       const pairs = [];
@@ -413,7 +363,6 @@ export function parseDescriptionBlocks(rawText, productName = "") {
       continue;
     }
 
-    // Regular paragraph
     blocks.push({ type: "paragraph", text: line });
     i++;
   }
@@ -455,154 +404,74 @@ function normalizeRealReviews(product) {
     }));
 }
 
-function resolveStatsAndReviews(product, seedMeta = null, defaultSeedReviews = []) {
-  const liveStats = product?.stats || null;
-  const liveViews = Number(liveStats?.views ?? 0);
-  const liveSold = Number(liveStats?.sold ?? 0);
-  const realReviews = normalizeRealReviews(product);
+export function getProductDetails(product = {}) {
+  const deliveryMode = inferDeliveryMode(product);
+  const deliveryTypeLabel = DELIVERY_MODE_LABELS[deliveryMode] || "Digital Delivery";
+  const region = inferRegion(product);
+  const deliveryTime = inferDeliveryTime(product, deliveryMode);
+  const warranty = inferWarrantyLabel(product);
+  const isSdkRedeem = Boolean(
+    product.productType === "gemini-3m" ||
+      product.id === "gemini-pro-3m" ||
+      product.inputType === "gemini_account" ||
+      /\b(sdk|cdk)\b/i.test(`${product.name || ""} ${product.description || ""}`)
+  );
 
-  // 1. Always prioritize real verified reviews from the database first.
-  if (realReviews.length > 0) {
-    const avg =
-      typeof liveStats?.rating === "number"
+  const customSteps = Array.isArray(product.howItWorks)
+    ? product.howItWorks.map((s) => String(s || "").trim()).filter(Boolean)
+    : [];
+  const steps =
+    customSteps.length > 0
+      ? customSteps
+      : inferDefaultHowItWorks(product, deliveryMode, isSdkRedeem);
+
+  const customNotes = String(product.importantNotes || "").trim();
+  const noteLines = customNotes
+    ? customNotes
+        .replace(/\r\n/g, "\n")
+        .split("\n")
+        .map((l) => l.replace(/^[•\-*]\s*/, "").trim())
+        .filter(Boolean)
+    : inferDefaultImportantNotes(product, deliveryMode, region, warranty);
+
+  const overview = inferDefaultOverview(product, deliveryMode, region, deliveryTime);
+  const inputHint = inferInputHint(product, deliveryMode);
+
+  const liveStats = product?.stats || null;
+  const realReviews = normalizeRealReviews(product);
+  const avgRating =
+    realReviews.length > 0
+      ? typeof liveStats?.rating === "number"
         ? liveStats.rating
         : Number(
             (
               realReviews.reduce((sum, r) => sum + Number(r.rating || 5), 0) /
               realReviews.length
             ).toFixed(1)
-          );
-    return {
-      useRealStats: true,
-      views: String(liveViews),
-      sold: String(liveSold),
-      rating: avg,
-      reviewCount: Number(liveStats?.reviewCount ?? realReviews.length),
-      reviews: realReviews,
-      usingFallbackSeedReviews: false
-    };
-  }
+          )
+      : null;
 
-  // 2. If no real reviews exist yet, only use isolated seed reviews when the config flag is enabled.
-  const seedReviews = Array.isArray(seedMeta?.reviews) && seedMeta.reviews.length > 0
-    ? seedMeta.reviews
-    : defaultSeedReviews;
-
-  if (ENABLE_FALLBACK_SEED_REVIEWS && !seedMeta?.useRealStats && seedReviews.length > 0) {
-    return {
-      useRealStats: false,
-      views: seedMeta?.views || String(liveViews),
-      sold: seedMeta?.sold || String(liveSold),
-      rating: seedMeta?.rating ?? 5.0,
-      reviewCount: seedMeta?.reviewCount ?? seedReviews.length,
-      reviews: seedReviews,
-      usingFallbackSeedReviews: true
-    };
-  }
-
-  // 3. Default honest live state (no fake/mock reviews shown).
   return {
+    deliveryMode,
+    deliveryTypeLabel,
+    region,
+    deliveryTime,
+    warranty,
+    inputHint,
+    overview,
+    steps,
+    hasCustomSteps: customSteps.length > 0,
+    importantNotes: noteLines,
     useRealStats: true,
-    views: String(liveViews),
-    sold: String(liveSold),
-    rating: null,
-    reviewCount: 0,
-    reviews: [],
-    usingFallbackSeedReviews: false
-  };
-}
-
-export function getProductDetails(product) {
-  const known = PRODUCT_META[product.id];
-  const isInstant = product.deliveryType === "Instant Code";
-  const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
-
-  if (known) {
-    const statsBlock = resolveStatsAndReviews(product, known, []);
-    return {
-      ...known,
-      ...statsBlock,
-      specs: [
-        { label: "Delivery format", value: product.deliveryType || "Digital Delivery" },
-        { label: "Region", value: product.region || known.region },
-        { label: "Warranty", value: known.warranty },
-        { label: "Estimated time", value: known.deliveryTime }
-      ]
-    };
-  }
-
-  if (product.fulfillmentType === "auto_cheaptools" || product.cheaptoolsVariantId) {
-    const statsBlock = resolveStatsAndReviews(product, { useRealStats: true }, []);
-    return {
-      ...statsBlock,
-      warranty: "Verified digital delivery",
-      region: product.region || "Global",
-      deliveryTime: "Instant (automated)",
-      overview:
-        product.description ||
-        `${product.name} — instant automated delivery straight to your BirrDrop Orders tab.`,
-      specs: [
-        { label: "Delivery format", value: product.deliveryType || "Instant Code" },
-        { label: "Fulfillment", value: "Automated Instant Delivery" },
-        { label: "Estimated time", value: "Instant (seconds)" }
-      ],
-      steps: [
-        "Complete checkout with your BirrDrop ETB wallet.",
-        "Your delivered code or credential appears immediately in your Orders tab.",
-        "Tap Copy to use or redeem your credential right away."
-      ]
-    };
-  }
-
-  const fallbackSeedReviews = [
-    {
-      id: `r-${product.id}-1`,
-      author: "Yared T.",
-      date: "3 days ago",
-      rating: 5,
-      comment: "Fast delivery and super easy checkout using my BirrDrop ETB wallet."
-    },
-    {
-      id: `r-${product.id}-2`,
-      author: "Selamawit G.",
-      date: "1 week ago",
-      rating: 5,
-      comment: needsId
-        ? "Account verification worked cleanly and my order was fulfilled right on time."
-        : "Got my code right away in the Orders tab with zero waiting."
-    }
-  ];
-
-  const statsBlock = resolveStatsAndReviews(
-    product,
-    { views: "840", sold: "120+", rating: 5.0, reviewCount: 18, reviews: fallbackSeedReviews },
-    fallbackSeedReviews
-  );
-
-  return {
-    ...statsBlock,
-    warranty: "Full BirrDrop delivery guarantee",
-    region: product.region || "Global / Ethiopia supported",
-    deliveryTime: isInstant ? "Instant (automated)" : "5 – 20 minutes",
-    overview:
-      product.description ||
-      `${product.name} delivered quickly in Ethiopian Birr with verified checkout and live order tracking.`,
+    views: String(Number(liveStats?.views ?? 0)),
+    sold: String(Number(liveStats?.sold ?? 0)),
+    rating: avgRating,
+    reviewCount: Number(liveStats?.reviewCount ?? realReviews.length),
+    reviews: realReviews,
     specs: [
-      { label: "Delivery format", value: product.deliveryType || "Digital Delivery" },
-      { label: "Region", value: product.region || "Global / Ethiopia supported" },
-      { label: "Warranty", value: "Full delivery guarantee" },
-      { label: "Estimated time", value: isInstant ? "Instant (automated)" : "5 – 20 minutes" }
-    ],
-    steps: isInstant
-      ? [
-          "Select your package above and complete checkout with your ETB wallet.",
-          "Your digital redeem code appears automatically in your Orders tab.",
-          "Copy and redeem the code inside the target store or app."
-        ]
-      : [
-          "Select your package above.",
-          `Enter your ${product.inputLabel || "Account ID"} and tap Verify before buying.`,
-          "Track live progress (Placed → Processing → Delivered) directly in your Orders tab."
-        ]
+      { label: "Delivery", value: deliveryTypeLabel },
+      { label: "Region", value: region },
+      { label: "Speed", value: deliveryTime }
+    ]
   };
 }

@@ -468,3 +468,38 @@ test("8. Automatic supplier imports are blocked without manualConfirm and sync-c
   const afterCount = (await loadDb({ bypassCache: true })).products.length;
   assert.equal(afterCount, beforeCount, "No products may be added automatically");
 });
+
+test("9. Admin product PDP fields (deliveryMode, region, deliveryTime, howItWorks, importantNotes) persist cleanly", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+  const putRes = await api("/api/admin/products/manual-test-prod", {
+    method: "PUT",
+    headers: adminHeaders,
+    body: {
+      name: "Manual Test Product",
+      category: "Subscriptions",
+      deliveryType: "subscription",
+      region: "US",
+      deliveryTime: "5–15 mins",
+      description: "Custom subscription summary.",
+      howItWorks: ["Pick your plan", "Enter email", "Receive invite"],
+      importantNotes: "Requires US-compatible account.",
+      stock: 8,
+      packages: [{ id: "manual-pkg-1", label: "1 Month", priceEtb: 450, active: true }]
+    }
+  });
+  assert.equal(putRes.status, 200, JSON.stringify(putRes.data));
+  assert.equal(putRes.data.product.deliveryMode, "subscription");
+  assert.equal(putRes.data.product.region, "US");
+  assert.equal(putRes.data.product.deliveryTime, "5–15 mins");
+  assert.deepEqual(putRes.data.product.howItWorks, ["Pick your plan", "Enter email", "Receive invite"]);
+  assert.equal(putRes.data.product.importantNotes, "Requires US-compatible account.");
+
+  // Confirm storefront /api/products immediately exposes the updated product & PDP fields
+  const catRes = await api("/api/products");
+  assert.equal(catRes.status, 200);
+  const live = catRes.data.products.find((p) => p.id === "manual-test-prod");
+  assert.ok(live, "Admin-updated product must stay visible on storefront");
+  assert.equal(live.region, "US");
+  assert.equal(live.deliveryTime, "5–15 mins");
+  assert.deepEqual(live.howItWorks, ["Pick your plan", "Enter email", "Receive invite"]);
+});

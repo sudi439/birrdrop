@@ -2968,6 +2968,52 @@ ul {
   font-variant-numeric: tabular-nums;
 }
 
+/* compact 3-item flat spec strip */
+
+.pdp-spec-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.pdp-spec-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  min-width: 0;
+}
+
+.pdp-spec-cell + .pdp-spec-cell {
+  border-left: 1px solid var(--line);
+}
+
+.pdp-spec-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.pdp-spec-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 /* package & input card */
 
 .pdp-card {
@@ -3024,6 +3070,44 @@ ul {
 .pdp-card .package.on {
   background: rgba(255, 77, 46, 0.1);
   border-color: var(--accent);
+}
+
+.pdp-card .package.is-oos {
+  opacity: 0.52;
+  cursor: not-allowed;
+  background: var(--paper);
+  border-color: var(--line);
+}
+
+.pdp-pkg-badge.oos {
+  background: rgba(255, 77, 46, 0.12);
+  color: var(--accent);
+  border: 1px solid rgba(255, 77, 46, 0.25);
+}
+
+.pdp-input-hint {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.pdp-code-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.pdp-code-note svg {
+  color: var(--ink);
+  flex-shrink: 0;
 }
 
 :root[data-theme="light"] .pdp-card .package.on {
