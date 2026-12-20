@@ -22,6 +22,7 @@ import {
   X
 } from "lucide-react";
 import { brandFor } from "../utils/brand.js";
+import { parseDeliveredCredentials } from "../utils/credentials.js";
 import { DEFAULT_GEMINI_CDK_REDEEM_URL, detectAutoRedeemUrl } from "../utils/productDetails.js";
 import { copyText, formatEtb } from "../utils/telegram.js";
 
@@ -272,7 +273,15 @@ function isOrderSdkRedeem(order) {
   );
 }
 
-function getHowToUseBullets(order, isSdk) {
+function getHowToUseBullets(order, isSdk, hasCredentials = false) {
+  if (hasCredentials) {
+    return [
+      `Plan included: ${order.packageLabel || order.productName}.`,
+      "Use the one-tap Copy buttons above to paste your login email and password cleanly.",
+      "Do not change the account password or profile settings on shared plans so your warranty stays valid.",
+      "Keep your Order ID handy if you ever need BirrDrop Telegram support."
+    ];
+  }
   if (isSdk) {
     return [
       `Plan included: ${order.packageLabel || order.productName} (1 verified digital activation).`,
@@ -340,6 +349,7 @@ export default function OrderHistory({
 }) {
   const [selectedOrderId, setSelectedOrderId] = useState(null);
   const [revealedIds, setRevealedIds] = useState(() => new Set());
+  const [hiddenPasswordIds, setHiddenPasswordIds] = useState(() => new Set());
   const [copiedKey, setCopiedKey] = useState(null);
   const [filter, setFilter] = useState("all");
 
@@ -358,8 +368,17 @@ export default function OrderHistory({
       setCopiedKey(key);
       window.setTimeout(() => {
         setCopiedKey((prev) => (prev === key ? null : prev));
-      }, 1800);
+      }, 1500);
     }
+  };
+
+  const togglePasswordHidden = (orderId) => {
+    setHiddenPasswordIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(orderId)) next.delete(orderId);
+      else next.add(orderId);
+      return next;
+    });
   };
 
   const toggleReveal = (orderId) => {
@@ -403,6 +422,8 @@ export default function OrderHistory({
     const tracker = getYeneSteps(activeOrder);
     const caption = getTrackingCaption(activeOrder);
     const digitalCode = getOrderDigitalCode(activeOrder);
+    const parsedCredentials = parseDeliveredCredentials(activeOrder);
+    const isPasswordHidden = hiddenPasswordIds.has(activeOrder.id);
     const isSdk = isOrderSdkRedeem(activeOrder);
     const isRevealed = revealedIds.has(activeOrder.id);
     const matchedProduct = productById.get(activeOrder.productId) || null;
@@ -414,7 +435,7 @@ export default function OrderHistory({
     const redeemHref = digitalCode
       ? `/redeem?code=${encodeURIComponent(digitalCode)}`
       : "/redeem";
-    const howToBullets = getHowToUseBullets(activeOrder, isSdk);
+    const howToBullets = getHowToUseBullets(activeOrder, isSdk, Boolean(parsedCredentials));
     const supportText = encodeURIComponent(
       `Hi BirrDrop Support, I need help with order ${activeOrder.id} (${activeOrder.productName}).`
     );
@@ -695,7 +716,7 @@ export default function OrderHistory({
                 <p className="note warn">
                   This order was refunded ({formatEtb(activeOrder.priceEtb)} returned to wallet).
                 </p>
-              ) : activeOrder.status !== "Delivered" && !digitalCode ? (
+              ) : activeOrder.status !== "Delivered" && !digitalCode && !parsedCredentials ? (
                 <div className="od-pending-lock">
                   <Clock size={15} aria-hidden="true" />
                   <div>
@@ -707,7 +728,270 @@ export default function OrderHistory({
                 </div>
               ) : (
                 <>
-                  {digitalCode ? (
+                  {parsedCredentials ? (
+                    <div className="od-cred-card" data-testid="od-credentials-card">
+                      <div className="od-cred-head">
+                        <span className="od-code-label">
+                          <KeyRound size={12} aria-hidden="true" />
+                          <span>Account Credentials</span>
+                        </span>
+                      </div>
+
+                      <div className="od-cred-rows">
+                        {/* Email / Login Row */}
+                        <div className="od-cred-row" data-testid="od-cred-row-email">
+                          <div className="od-cred-field">
+                            <span className="od-cred-label">{parsedCredentials.emailLabel}</span>
+                            <code className="od-cred-value" data-testid="od-cred-email">
+                              {parsedCredentials.email}
+                            </code>
+                          </div>
+                          <div className="od-cred-row-actions">
+                            <button
+                              type="button"
+                              className={`od-cred-copy-btn ${
+                                copiedKey === `cred-email:${activeOrder.id}` ? "copied" : ""
+                              }`}
+                              onClick={() =>
+                                copyValue(`cred-email:${activeOrder.id}`, parsedCredentials.email)
+                              }
+                              data-testid="od-cred-copy-email"
+                            >
+                              {copiedKey === `cred-email:${activeOrder.id}` ? (
+                                <>
+                                  <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={12} aria-hidden="true" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Password Row */}
+                        <div className="od-cred-row" data-testid="od-cred-row-password">
+                          <div className="od-cred-field">
+                            <span className="od-cred-label">PASSWORD</span>
+                            <code
+                              className={`od-cred-value ${isPasswordHidden ? "masked" : ""}`}
+                              data-testid="od-cred-password"
+                            >
+                              {isPasswordHidden ? "••••••••••••" : parsedCredentials.password}
+                            </code>
+                          </div>
+                          <div className="od-cred-row-actions">
+                            <button
+                              type="button"
+                              className="od-cred-icon-btn"
+                              onClick={() => togglePasswordHidden(activeOrder.id)}
+                              aria-label={isPasswordHidden ? "Show password" : "Hide password"}
+                              title={isPasswordHidden ? "Show password" : "Hide password"}
+                              data-testid="od-cred-toggle-password"
+                            >
+                              {isPasswordHidden ? (
+                                <Eye size={13} aria-hidden="true" />
+                              ) : (
+                                <EyeOff size={13} aria-hidden="true" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className={`od-cred-copy-btn ${
+                                copiedKey === `cred-pass:${activeOrder.id}` ? "copied" : ""
+                              }`}
+                              onClick={() =>
+                                copyValue(`cred-pass:${activeOrder.id}`, parsedCredentials.password)
+                              }
+                              data-testid="od-cred-copy-password"
+                            >
+                              {copiedKey === `cred-pass:${activeOrder.id}` ? (
+                                <>
+                                  <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={12} aria-hidden="true" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Optional Profile Row */}
+                        {parsedCredentials.profile && (
+                          <div className="od-cred-row" data-testid="od-cred-row-profile">
+                            <div className="od-cred-field">
+                              <span className="od-cred-label">PROFILE</span>
+                              <code className="od-cred-value" data-testid="od-cred-profile">
+                                {parsedCredentials.profile}
+                              </code>
+                            </div>
+                            <div className="od-cred-row-actions">
+                              <button
+                                type="button"
+                                className={`od-cred-copy-btn ${
+                                  copiedKey === `cred-profile:${activeOrder.id}` ? "copied" : ""
+                                }`}
+                                onClick={() =>
+                                  copyValue(
+                                    `cred-profile:${activeOrder.id}`,
+                                    parsedCredentials.profile
+                                  )
+                                }
+                                data-testid="od-cred-copy-profile"
+                              >
+                                {copiedKey === `cred-profile:${activeOrder.id}` ? (
+                                  <>
+                                    <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={12} aria-hidden="true" />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Optional PIN Row */}
+                        {parsedCredentials.pin && (
+                          <div className="od-cred-row" data-testid="od-cred-row-pin">
+                            <div className="od-cred-field">
+                              <span className="od-cred-label">PIN</span>
+                              <code className="od-cred-value" data-testid="od-cred-pin">
+                                {parsedCredentials.pin}
+                              </code>
+                            </div>
+                            <div className="od-cred-row-actions">
+                              <button
+                                type="button"
+                                className={`od-cred-copy-btn ${
+                                  copiedKey === `cred-pin:${activeOrder.id}` ? "copied" : ""
+                                }`}
+                                onClick={() =>
+                                  copyValue(`cred-pin:${activeOrder.id}`, parsedCredentials.pin)
+                                }
+                                data-testid="od-cred-copy-pin"
+                              >
+                                {copiedKey === `cred-pin:${activeOrder.id}` ? (
+                                  <>
+                                    <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={12} aria-hidden="true" />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Optional 2FA / OTP Row */}
+                        {parsedCredentials.twoFactor && (
+                          <div className="od-cred-row" data-testid="od-cred-row-2fa">
+                            <div className="od-cred-field">
+                              <span className="od-cred-label">2FA / CODE</span>
+                              <code className="od-cred-value" data-testid="od-cred-2fa">
+                                {parsedCredentials.twoFactor}
+                              </code>
+                            </div>
+                            <div className="od-cred-row-actions">
+                              <button
+                                type="button"
+                                className={`od-cred-copy-btn ${
+                                  copiedKey === `cred-2fa:${activeOrder.id}` ? "copied" : ""
+                                }`}
+                                onClick={() =>
+                                  copyValue(
+                                    `cred-2fa:${activeOrder.id}`,
+                                    parsedCredentials.twoFactor
+                                  )
+                                }
+                                data-testid="od-cred-copy-2fa"
+                              >
+                                {copiedKey === `cred-2fa:${activeOrder.id}` ? (
+                                  <>
+                                    <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={12} aria-hidden="true" />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Optional Note Row */}
+                        {parsedCredentials.note && (
+                          <div className="od-cred-row od-cred-row-note" data-testid="od-cred-row-note">
+                            <div className="od-cred-field">
+                              <span className="od-cred-label">NOTE</span>
+                              <p className="od-cred-note" data-testid="od-cred-note">
+                                {parsedCredentials.note}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="od-code-actions od-cred-actions">
+                        <button
+                          type="button"
+                          className="od-copy-action-btn"
+                          onClick={() =>
+                            copyValue(`cred-all:${activeOrder.id}`, parsedCredentials.copyAllText)
+                          }
+                          data-testid="od-cred-copy-all"
+                        >
+                          {copiedKey === `cred-all:${activeOrder.id}` ? (
+                            <Check size={13} />
+                          ) : (
+                            <Copy size={13} />
+                          )}
+                          <span>
+                            {copiedKey === `cred-all:${activeOrder.id}` ? "Copied All" : "Copy All"}
+                          </span>
+                        </button>
+
+                        {externalRedeemUrl && (
+                          <button
+                            type="button"
+                            className="od-redeem-web-btn"
+                            onClick={() => openRedeemWebsite(externalRedeemUrl)}
+                            data-testid="od-redeem-website-btn"
+                          >
+                            <span>Open Website</span>
+                            <ArrowUpRight size={14} strokeWidth={2.4} aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+
+                      {externalRedeemUrl && (
+                        <div className="od-redeem-meta">
+                          <span className="od-redeem-domain" data-testid="od-redeem-domain">
+                            <Globe size={11} strokeWidth={2.2} aria-hidden="true" />
+                            <span>{externalRedeemDomain}</span>
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ) : digitalCode ? (
                     <div className="od-code-block">
                       <span className="od-code-label">
                         <KeyRound size={12} aria-hidden="true" />
@@ -926,7 +1210,8 @@ export default function OrderHistory({
             const meta = STATUS_META[order.status] || { label: order.status, tone: "wait" };
             const matchedProduct = productById.get(order.productId) || null;
             const hasDigitalItem =
-              Boolean(getOrderDigitalCode(order)) && order.status === "Delivered";
+              Boolean(getOrderDigitalCode(order) || parseDeliveredCredentials(order)) &&
+              order.status === "Delivered";
             const statusKey =
               order.status === "Delivered"
                 ? "delivered"

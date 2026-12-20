@@ -5462,6 +5462,177 @@ ul {
   color: var(--muted);
 }
 
+/* Account Credentials Card (flat dark-mode ops style) */
+.od-cred-card {
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: none;
+  min-width: 0;
+}
+
+:root[data-theme="dark"] .od-cred-card {
+  background: #14151b;
+  border-color: #2e323e;
+}
+
+.od-cred-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.od-cred-rows {
+  display: flex;
+  flex-direction: column;
+  border-radius: 6px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  min-width: 0;
+}
+
+:root[data-theme="dark"] .od-cred-rows {
+  background: #121214;
+  border-color: #24262f;
+}
+
+.od-cred-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.od-cred-row + .od-cred-row {
+  border-top: 1px solid var(--line);
+}
+
+:root[data-theme="dark"] .od-cred-row + .od-cred-row {
+  border-top-color: #22242c;
+}
+
+.od-cred-row-note {
+  align-items: flex-start;
+}
+
+.od-cred-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.od-cred-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  line-height: 1.2;
+}
+
+.od-cred-value {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.od-cred-value.masked {
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.od-cred-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.od-cred-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.od-cred-copy-btn,
+.od-cred-icon-btn {
+  height: 32px;
+  border-radius: 6px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+:root[data-theme="dark"] .od-cred-copy-btn,
+:root[data-theme="dark"] .od-cred-icon-btn {
+  background: #1a1c22;
+  border-color: #2e323e;
+  color: #f3f4f6;
+}
+
+.od-cred-copy-btn {
+  padding: 0 10px;
+  min-width: 68px;
+}
+
+.od-cred-icon-btn {
+  width: 32px;
+  padding: 0;
+}
+
+.od-cred-copy-btn:hover,
+.od-cred-icon-btn:hover {
+  border-color: var(--ink);
+}
+
+:root[data-theme="dark"] .od-cred-copy-btn:hover,
+:root[data-theme="dark"] .od-cred-icon-btn:hover {
+  border-color: #4b5263;
+  background: #22252e;
+}
+
+.od-cred-copy-btn.copied {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.12);
+  color: #16a34a;
+}
+
+:root[data-theme="dark"] .od-cred-copy-btn.copied {
+  border-color: rgba(34, 197, 94, 0.4);
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+}
+
+.od-cred-actions {
+  margin-top: 2px;
+}
+
 .od-list-foot-actions {
   display: inline-flex;
   align-items: center;
