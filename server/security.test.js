@@ -503,3 +503,94 @@ test("9. Admin product PDP fields (deliveryMode, region, deliveryTime, howItWork
   assert.equal(live.deliveryTime, "5–15 mins");
   assert.deepEqual(live.howItWorks, ["Pick your plan", "Enter email", "Receive invite"]);
 });
+
+test("10. Product redeemUrl validates https://, defaults Gemini CDK orders to serviceactivation.id, and reflects Admin updates on orders", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+
+  // Non-https URLs must be rejected with 400
+  for (const badUrl of ["http://example.com/redeem", "javascript:alert(1)", "not-a-url"]) {
+    const badRes = await api("/api/admin/products/manual-test-prod", {
+      method: "PUT",
+      headers: adminHeaders,
+      body: {
+        name: "Manual Test Product",
+        category: "Subscriptions",
+        redeemUrl: badUrl,
+        stock: 8,
+        packages: [{ id: "manual-pkg-1", label: "1 Month", priceEtb: 450, active: true }]
+      }
+    });
+    assert.equal(badRes.status, 400, `Expected 400 for invalid redeemUrl ${badUrl}`);
+  }
+
+  // Valid https:// URL saves cleanly on Netflix / custom product
+  const okRes = await api("/api/admin/products/manual-test-prod", {
+    method: "PUT",
+    headers: adminHeaders,
+    body: {
+      name: "Manual Test Product",
+      category: "Subscriptions",
+      redeemUrl: "https://www.netflix.com/redeem",
+      stock: 8,
+      packages: [{ id: "manual-pkg-1", label: "1 Month", priceEtb: 450, active: true }]
+    }
+  });
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.data.product.redeemUrl, "https://www.netflix.com/redeem");
+
+  // Seed a Gemini CDK delivered order (no custom redeemUrl) and a manual-test-prod delivered order
+  const authRes = await api("/api/auth/telegram", {
+    method: "POST",
+    body: { user: { id: 9300, first_name: "RedeemBuyer", username: "redeem_buyer" } }
+  });
+  const sessionHeader = { "X-Buyer-Session": authRes.data.sessionToken };
+
+  await mutateDb((db) => {
+    db.products.push({
+      id: "cdk-gemini-pro-3m-test",
+      name: "CDK Gemini Pro 3M",
+      category: "Subscriptions",
+      region: "Global",
+      deliveryType: "Instant Code",
+      requiresId: false,
+      inputType: "none",
+      stock: 10,
+      visible: true,
+      packages: [{ id: "gem-pkg-1", label: "3 Months", priceEtb: 620, active: true }]
+    });
+    db.orders.unshift(
+      {
+        id: "ORD-GEM-9300",
+        telegramId: "9300",
+        productId: "cdk-gemini-pro-3m-test",
+        productName: "CDK Gemini Pro 3M",
+        packageId: "gem-pkg-1",
+        packageLabel: "3 Months",
+        priceEtb: 620,
+        status: "Delivered",
+        voucherCode: "G3M-TEST-1234",
+        createdAt: new Date().toISOString()
+      },
+      {
+        id: "ORD-NF-9300",
+        telegramId: "9300",
+        productId: "manual-test-prod",
+        productName: "Manual Test Product",
+        packageId: "manual-pkg-1",
+        packageLabel: "1 Month",
+        priceEtb: 450,
+        status: "Delivered",
+        voucherCode: "NF-CODE-9999",
+        createdAt: new Date().toISOString()
+      }
+    );
+    return { save: true };
+  });
+
+  const ordersRes = await api("/api/orders/9300", { headers: sessionHeader });
+  assert.equal(ordersRes.status, 200);
+  const gemOrder = ordersRes.data.orders.find((o) => o.id === "ORD-GEM-9300");
+  const nfOrder = ordersRes.data.orders.find((o) => o.id === "ORD-NF-9300");
+  assert.equal(gemOrder.redeemUrl, "https://redeem.serviceactivation.id/");
+  assert.equal(nfOrder.redeemUrl, "https://www.netflix.com/redeem");
+});

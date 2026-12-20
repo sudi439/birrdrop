@@ -9,6 +9,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Globe,
   HelpCircle,
   KeyRound,
   Loader2,
@@ -22,6 +23,55 @@ import {
 } from "lucide-react";
 import { brandFor } from "../utils/brand.js";
 import { copyText, formatEtb } from "../utils/telegram.js";
+
+const DEFAULT_GEMINI_CDK_REDEEM_URL = "https://redeem.serviceactivation.id/";
+
+function isGeminiCdkOrder(order, matchedProduct = null) {
+  if (!order) return false;
+  if (matchedProduct?.productType === "gemini-3m" || order.productType === "gemini-3m") return true;
+  if (matchedProduct?.id === "gemini-pro-3m" || order.productId === "gemini-pro-3m") return true;
+  const text = `${matchedProduct?.name || ""} ${order.productName || ""} ${order.packageLabel || ""}`;
+  return /\b(?:cdk|sdk)\b.*\bgemini\b|\bgemini\b.*\b(?:cdk|sdk)\b|\bgemini[- ]?(?:ai[- ]?)?pro[- ]?3\s*m/i.test(
+    text
+  );
+}
+
+function resolveEffectiveRedeemUrl(order, matchedProduct = null) {
+  const fromProduct =
+    matchedProduct &&
+    typeof matchedProduct.redeemUrl === "string" &&
+    /^https:\/\//i.test(matchedProduct.redeemUrl.trim())
+      ? matchedProduct.redeemUrl.trim()
+      : null;
+  const fromOrder =
+    order &&
+    typeof order.redeemUrl === "string" &&
+    /^https:\/\//i.test(order.redeemUrl.trim())
+      ? order.redeemUrl.trim()
+      : null;
+  if (fromProduct) return fromProduct;
+  if (fromOrder) return fromOrder;
+  if (isGeminiCdkOrder(order, matchedProduct)) return DEFAULT_GEMINI_CDK_REDEEM_URL;
+  return null;
+}
+
+function extractRedeemDomain(url) {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname.replace(/^www\./i, "");
+  } catch {
+    return String(url).replace(/^https?:\/\//i, "").split("/")[0];
+  }
+}
+
+function openRedeemWebsite(url) {
+  if (!url || !/^https:\/\//i.test(url)) return;
+  if (typeof window !== "undefined" && typeof window.Telegram?.WebApp?.openLink === "function") {
+    window.Telegram.WebApp.openLink(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
 
 const isOpenStatus = (status) =>
   status === "pending_approval" ||
@@ -355,6 +405,11 @@ export default function OrderHistory({
     const isSdk = isOrderSdkRedeem(activeOrder);
     const isRevealed = revealedIds.has(activeOrder.id);
     const matchedProduct = productById.get(activeOrder.productId) || null;
+    const externalRedeemUrl =
+      activeOrder.status === "Delivered"
+        ? resolveEffectiveRedeemUrl(activeOrder, matchedProduct)
+        : null;
+    const externalRedeemDomain = extractRedeemDomain(externalRedeemUrl);
     const redeemHref = digitalCode
       ? `/redeem?code=${encodeURIComponent(digitalCode)}`
       : "/redeem";
@@ -655,33 +710,78 @@ export default function OrderHistory({
                     <div className="od-code-block">
                       <span className="od-code-label">
                         <KeyRound size={12} aria-hidden="true" />
-                        <span>{isSdk ? "SDK Activation Code" : "Digital Key / Code"}</span>
+                        <span>{isSdk ? "Activation Code / CDK" : "Digital Key / Code"}</span>
                       </span>
-                      <div className="od-code-row">
+                      <div className="od-code-value-box">
                         <code data-testid="od-revealed-code">{digitalCode}</code>
+                      </div>
+                      <div className="od-code-actions">
                         <button
                           type="button"
-                          className="btn-small solid od-copy-btn"
+                          className={`od-copy-action-btn ${externalRedeemUrl ? "" : "primary"}`}
                           onClick={() => copyValue(`code:${activeOrder.id}`, digitalCode)}
                           data-testid="od-copy-code-btn"
                         >
-                          {copiedCode ? <Check size={12} /> : <Copy size={12} />}
-                          <span>{copiedCode ? "Copied" : "Copy"}</span>
+                          {copiedCode ? <Check size={13} /> : <Copy size={13} />}
+                          <span>{copiedCode ? "Copied" : "Copy Code"}</span>
                         </button>
+
+                        {externalRedeemUrl && (
+                          <button
+                            type="button"
+                            className="od-redeem-web-btn"
+                            onClick={() => openRedeemWebsite(externalRedeemUrl)}
+                            data-testid="od-redeem-website-btn"
+                          >
+                            <span>Redeem on Website</span>
+                            <ArrowUpRight size={14} strokeWidth={2.4} aria-hidden="true" />
+                          </button>
+                        )}
                       </div>
+
+                      {externalRedeemUrl && (
+                        <div className="od-redeem-meta">
+                          <span className="od-redeem-domain" data-testid="od-redeem-domain">
+                            <Globe size={11} strokeWidth={2.2} aria-hidden="true" />
+                            <span>{externalRedeemDomain}</span>
+                          </span>
+                          <p className="od-redeem-hint" data-testid="od-redeem-hint">
+                            Copy your code above, then tap Redeem on Website to activate.
+                          </p>
+                        </div>
+                      )}
                     </div>
                   ) : (
-                    <p className="note ok">
-                      Delivered directly to{" "}
-                      <strong>
-                        {activeOrder.targetAccount}
-                        {activeOrder.verifiedNickname ? ` (${activeOrder.verifiedNickname})` : ""}
-                      </strong>
-                      . No manual code needed.
-                    </p>
+                    <>
+                      <p className="note ok">
+                        Delivered directly to{" "}
+                        <strong>
+                          {activeOrder.targetAccount}
+                          {activeOrder.verifiedNickname ? ` (${activeOrder.verifiedNickname})` : ""}
+                        </strong>
+                        . No manual code needed.
+                      </p>
+                      {externalRedeemUrl && (
+                        <div className="od-redeem-standalone">
+                          <button
+                            type="button"
+                            className="od-redeem-web-btn full"
+                            onClick={() => openRedeemWebsite(externalRedeemUrl)}
+                            data-testid="od-redeem-website-btn"
+                          >
+                            <span>Redeem on Website</span>
+                            <ArrowUpRight size={14} strokeWidth={2.4} aria-hidden="true" />
+                          </button>
+                          <span className="od-redeem-domain" data-testid="od-redeem-domain">
+                            <Globe size={11} strokeWidth={2.2} aria-hidden="true" />
+                            <span>{externalRedeemDomain}</span>
+                          </span>
+                        </div>
+                      )}
+                    </>
                   )}
 
-                  {isSdk && (
+                  {isSdk && !externalRedeemUrl && (
                     <a
                       href={redeemHref}
                       className="od-redeem-cta"
@@ -826,6 +926,10 @@ export default function OrderHistory({
             const matchedProduct = productById.get(order.productId) || null;
             const hasDigitalItem =
               Boolean(getOrderDigitalCode(order)) && order.status === "Delivered";
+            const orderRedeemUrl =
+              order.status === "Delivered"
+                ? resolveEffectiveRedeemUrl(order, matchedProduct)
+                : null;
             const statusKey =
               order.status === "Delivered"
                 ? "delivered"
@@ -865,17 +969,34 @@ export default function OrderHistory({
                     <span className="od-list-id" title={order.id}>
                       {shortOrderId(order.id)}
                     </span>
-                    <button
-                      type="button"
-                      className="od-view-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedOrderId(order.id);
-                      }}
-                    >
-                      <span>{actionLabel}</span>
-                      <ChevronRight size={13} strokeWidth={2.6} aria-hidden="true" />
-                    </button>
+                    <div className="od-list-foot-actions">
+                      {orderRedeemUrl && (
+                        <button
+                          type="button"
+                          className="od-list-redeem-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openRedeemWebsite(orderRedeemUrl);
+                          }}
+                          title={`Redeem on ${extractRedeemDomain(orderRedeemUrl)}`}
+                          data-testid={`order-list-redeem-${order.id}`}
+                        >
+                          <span>Redeem</span>
+                          <ArrowUpRight size={12} strokeWidth={2.4} aria-hidden="true" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="od-view-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedOrderId(order.id);
+                        }}
+                      >
+                        <span>{actionLabel}</span>
+                        <ChevronRight size={13} strokeWidth={2.6} aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
                 </article>
               </li>

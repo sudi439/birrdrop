@@ -111,6 +111,7 @@ export default function ProductEditorModal({
     Array.isArray(product?.howItWorks) ? product.howItWorks.join("\n") : ""
   );
   const [importantNotes, setImportantNotes] = useState(product?.importantNotes || "");
+  const [redeemUrl, setRedeemUrl] = useState(product?.redeemUrl || "");
   const [imageUrl, setImageUrl] = useState(product?.imageUrl || "");
   const [bannerImage, setBannerImage] = useState(product?.bannerImage || "");
   const [processingImage, setProcessingImage] = useState(false);
@@ -329,6 +330,12 @@ export default function ProductEditorModal({
       });
     }
 
+    const trimmedRedeemUrl = redeemUrl.trim();
+    if (trimmedRedeemUrl && !/^https:\/\//i.test(trimmedRedeemUrl)) {
+      setError("Redemption Website URL must start with https://");
+      return;
+    }
+
     const cleanedHowItWorks = howItWorksText
       .replace(/\r\n/g, "\n")
       .split("\n")
@@ -346,6 +353,7 @@ export default function ProductEditorModal({
         deliveryTime: deliveryTime.trim(),
         howItWorks: cleanedHowItWorks,
         importantNotes: importantNotes.trim(),
+        redeemUrl: trimmedRedeemUrl,
         fulfillmentType,
         cheaptoolsVariantId: fulfillmentType === "auto_cheaptools" ? parsedCheaptoolsVariant : null,
         cheaptoolsProductId:
@@ -712,6 +720,26 @@ export default function ProductEditorModal({
               value={howItWorksText}
               onChange={(e) => setHowItWorksText(e.target.value)}
             />
+          </div>
+
+          <div className="field">
+            <label className="label" htmlFor="prod-redeem-url">
+              Redemption Website URL (optional)
+            </label>
+            <input
+              id="prod-redeem-url"
+              type="url"
+              className="input"
+              placeholder="https://redeem.serviceactivation.id/"
+              value={redeemUrl}
+              onChange={(e) => {
+                setRedeemUrl(e.target.value);
+                setError("");
+              }}
+            />
+            <small className="adm-sub" style={{ display: "block", marginTop: 4 }}>
+              Must start with <code>https://</code>. Shown as a &ldquo;Redeem on Website&rdquo; button on delivered orders (Gemini CDK products default to <code>https://redeem.serviceactivation.id/</code>).
+            </small>
           </div>
 
           <div className="field">
