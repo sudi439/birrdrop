@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -882,6 +883,100 @@ export function mutateDb(mutator) {
   const next = writeChain.then(run, run);
   writeChain = next.catch(() => {});
   return next;
+}
+
+const localLocks = new Map();
+
+/**
+ * Acquire a distributed atomic lock (Upstash Redis `SET key token NX EX ttlSeconds`,
+ * with a deterministic in-process lock fallback when Upstash Redis is not configured)
+ * to prevent concurrent double-spend and double-credit race conditions across requests
+ * and serverless instances.
+ *
+ * Returns `{ locked: true, value }` when the lock was acquired and `fn()` ran,
+ * or `{ locked: false }` if another operation already holds the lock.
+ */
+export async function withRedisLock(lockKey, ttlSecondsOrFn = 15, maybeFn) {
+  const ttlSeconds =
+    typeof ttlSecondsOrFn === "function"
+      ? 15
+      : Math.max(1, Math.min(120, Math.floor(Number(ttlSecondsOrFn) || 15)));
+  const fn = typeof ttlSecondsOrFn === "function" ? ttlSecondsOrFn : maybeFn;
+  if (typeof fn !== "function") {
+    throw new Error("withRedisLock requires a callback function.");
+  }
+
+  const key = String(lockKey || "").trim();
+  if (!key) {
+    throw new Error("withRedisLock requires a non-empty lockKey.");
+  }
+
+  const token = crypto.randomBytes(16).toString("hex");
+  const upstash = getUpstashConfig();
+
+  if (upstash) {
+    let acquired = false;
+    try {
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["SET", key, token, "NX", "EX", String(ttlSeconds)])
+      });
+      const json = await res.json().catch(() => ({}));
+      acquired = res.ok && json?.result === "OK";
+    } catch (err) {
+      console.error("[db] Redis lock acquisition error:", err?.message || err);
+      return { locked: false, unavailable: true };
+    }
+
+    if (!acquired) {
+      return { locked: false };
+    }
+
+    try {
+      const value = await fn();
+      return { locked: true, value };
+    } finally {
+      try {
+        await fetch(upstash.url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${upstash.token}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify([
+            "EVAL",
+            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+            "1",
+            key,
+            token
+          ])
+        });
+      } catch {
+        // TTL will expire automatically if release fails transiently
+      }
+    }
+  }
+
+  // Deterministic in-process lock fallback (local dev & unit tests without Redis)
+  const now = Date.now();
+  const existing = localLocks.get(key);
+  if (existing && existing.expiresAt > now) {
+    return { locked: false };
+  }
+  localLocks.set(key, { token, expiresAt: now + ttlSeconds * 1000 });
+  try {
+    const value = await fn();
+    return { locked: true, value };
+  } finally {
+    const current = localLocks.get(key);
+    if (current && current.token === token) {
+      localLocks.delete(key);
+    }
+  }
 }
 
 /**

@@ -1350,7 +1350,14 @@ export async function handleFazerCardsCatalog(req, res, { isAdminRequest } = {})
 export async function handleOrderFulfill(
   req,
   res,
-  { isAdminRequest, resolveRequestTelegramUser, upsertUser, hasBotToken } = {}
+  {
+    isAdminRequest,
+    resolveRequestTelegramUser,
+    upsertUser,
+    hasBotToken,
+    withRedisLock,
+    assertNoClientFinancialOverrides
+  } = {}
 ) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
@@ -1531,17 +1538,32 @@ export async function handleOrderFulfill(
   }
 
   // Mode 2: Atomic buyer checkout + automated FazerCards fulfillment
+  if (assertNoClientFinancialOverrides) {
+    const overrideCheck = assertNoClientFinancialOverrides(body, { forbidAmount: true });
+    if (!overrideCheck.ok) {
+      return res.status(403).json({ ok: false, error: overrideCheck.error });
+    }
+  }
+
   const {
     telegramId: bodyTelegramId,
     user: bodyUser,
     productId,
     packageId,
+    quantity,
     targetAccount = "",
     verifiedNickname = ""
   } = body;
 
-  let resolvedTelegramId = String(bodyTelegramId || "").trim();
-  let authUser = bodyUser || null;
+  if (quantity !== undefined) {
+    const qNum = Number(quantity);
+    if (typeof quantity === "boolean" || !Number.isInteger(qNum) || qNum !== 1) {
+      return res.status(400).json({ ok: false, error: "Order quantity must be 1." });
+    }
+  }
+
+  let resolvedTelegramId = "";
+  let authUser = null;
   let authVerified = false;
   if (resolveRequestTelegramUser) {
     const auth = resolveRequestTelegramUser(req, bodyUser, bodyTelegramId);
@@ -1550,157 +1572,179 @@ export async function handleOrderFulfill(
     }
     authUser = auth.user;
     authVerified = Boolean(auth.verified);
-    resolvedTelegramId = hasBotToken && hasBotToken()
-      ? String(auth.user.id)
-      : String(bodyTelegramId || auth.user?.id || "");
+    resolvedTelegramId = String(auth.user.id);
+  } else {
+    return res.status(401).json({ ok: false, error: "Authentication is required." });
   }
 
   if (!resolvedTelegramId || !productId || !packageId) {
     return res.status(400).json({ ok: false, error: "telegramId, productId, and packageId are required." });
   }
 
-  const created = await mutateDb((db) => {
-    let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
-    if (!user && upsertUser && (bodyUser || authVerified)) {
-      user = upsertUser(db, {
-        ...(bodyUser || {}),
-        ...(authVerified ? authUser : {}),
-        id: resolvedTelegramId
-      }).user;
-    }
-    if (!user) {
-      return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
-    }
+  const runCheckout = () =>
+    mutateDb((db) => {
+      let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
+      if (!user && upsertUser && authVerified) {
+        user = upsertUser(db, {
+          ...authUser,
+          id: resolvedTelegramId
+        }).user;
+      }
+      if (!user) {
+        return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
+      }
 
-    const product = db.products.find((p) => p.id === productId);
-    if (!product) return { save: false, status: 404, error: "Product not found." };
+      const product = db.products.find((p) => p.id === productId);
+      if (!product) return { save: false, status: 404, error: "Product not found." };
 
-    // Strict server-side regional compatibility check (parity across FazerCards & CheapTools)
-    const regionCheck = evaluateRegionCompatibility(product);
-    if (!regionCheck.allowed) {
-      metric("orders.region_blocked", 1, {
-        vendor: product.fulfillmentType || "unknown",
-        region: regionCheck.region
+      // Strict server-side regional compatibility check (parity across FazerCards & CheapTools)
+      const regionCheck = evaluateRegionCompatibility(product);
+      if (!regionCheck.allowed) {
+        metric("orders.region_blocked", 1, {
+          vendor: product.fulfillmentType || "unknown",
+          region: regionCheck.region
+        });
+        return { save: false, status: 403, error: regionCheck.reason };
+      }
+
+      const isAutoCheapTools =
+        product.fulfillmentType === "auto_cheaptools" &&
+        Number.isFinite(Number(product.cheaptoolsVariantId)) &&
+        Number(product.cheaptoolsVariantId) > 0;
+
+      if ((product.stock ?? 0) <= 0 || product.supplierInStock === false) {
+        return { save: false, status: 400, error: "This item is currently out of stock." };
+      }
+
+      const pkg = product.packages.find((p) => p.id === packageId);
+      if (!pkg) return { save: false, status: 404, error: "Selected package not found." };
+      if (pkg.active === false) {
+        return { save: false, status: 400, error: "Selected package is currently unavailable." };
+      }
+      const serverPriceEtb = Number(pkg.priceEtb);
+      if (!Number.isFinite(serverPriceEtb) || serverPriceEtb <= 0) {
+        return { save: false, status: 400, error: "Product pricing is invalid. Please contact support." };
+      }
+
+      const mapping = resolveFazerCardsMapping(product, pkg);
+      if (!isAutoCheapTools && !mapping.enabled) {
+        return {
+          save: false,
+          status: 400,
+          error: "This package is not configured for automated FazerCards or CheapTools fulfillment."
+        };
+      }
+
+      const trimmedTarget = String(targetAccount || "").trim();
+      if (!isAutoCheapTools && mapping.kind === "topup" && !trimmedTarget) {
+        return {
+          save: false,
+          status: 400,
+          error: `${product.inputLabel || "Player ID (UID)"} is required.`
+        };
+      }
+
+      const currentBalance = Number(user.walletBalance);
+      if (!Number.isFinite(currentBalance) || currentBalance < serverPriceEtb) {
+        return {
+          save: false,
+          status: 400,
+          error: `Insufficient wallet balance. Need ${serverPriceEtb.toLocaleString()} ETB, have ${Math.max(0, Number.isFinite(currentBalance) ? currentBalance : 0).toLocaleString()} ETB.`
+        };
+      }
+
+      // Atomic wallet deduction + stock decrement
+      user.walletBalance = Number((currentBalance - serverPriceEtb).toFixed(2));
+      product.stock = Math.max(0, (product.stock ?? 0) - 1);
+
+      const nowIso = new Date().toISOString();
+      const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
+      const cleanNick = String(verifiedNickname || "").trim().slice(0, 80);
+      const order = {
+        id: `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        telegramId: String(user.telegramId),
+        buyerName,
+        buyerUsername: user.username || "",
+        productId: product.id,
+        productName: product.name,
+        category: product.category,
+        region: regionCheck.region,
+        packageId: pkg.id,
+        packageLabel: pkg.label,
+        priceEtb: serverPriceEtb,
+        deliveryType:
+          product.deliveryType ||
+          (isAutoCheapTools || mapping.kind === "gift_card" ? "Instant Code" : "UID Top-Up"),
+        fulfillmentType: isAutoCheapTools ? "auto_cheaptools" : "auto_fazercards",
+        targetAccount:
+          !isAutoCheapTools && mapping.kind === "topup"
+            ? trimmedTarget
+            : "Instant Digital Delivery",
+        verifiedNickname:
+          !isAutoCheapTools && mapping.kind === "topup" && cleanNick ? cleanNick : null,
+        status: "Processing",
+        voucherCode: null,
+        walletRefunded: false,
+        createdAt: nowIso,
+        processingAt: nowIso,
+        fulfilledAt: null,
+        ...(isAutoCheapTools
+          ? {
+              cheaptools: {
+                variantId: Number(product.cheaptoolsVariantId),
+                productId: product.cheaptoolsProductId ? Number(product.cheaptoolsProductId) : null,
+                quantity: 1,
+                status: "processing",
+                orderId: null,
+                deliveredCode: null,
+                error: null,
+                message: null,
+                updatedAt: nowIso
+              }
+            }
+          : {
+              fazercards: {
+                kind: mapping.kind,
+                categoryId: mapping.categoryId,
+                cardId: mapping.cardId,
+                fieldKey: mapping.fieldKey,
+                idempotencyKey: null,
+                orderId: null,
+                status: "submitting",
+                error: null,
+                updatedAt: nowIso
+              }
+            })
+      };
+      if (order.fazercards) {
+        order.fazercards.idempotencyKey = order.id;
+      }
+      db.orders.unshift(order);
+
+      return {
+        save: true,
+        vendor: isAutoCheapTools ? "cheaptools" : "fazercards",
+        orderId: order.id,
+        cheaptoolsVariantId: isAutoCheapTools ? Number(product.cheaptoolsVariantId) : null,
+        mapping: !isAutoCheapTools ? mapping : null,
+        targetAccount: trimmedTarget,
+        productStock: product.stock
+      };
+    });
+
+  let created;
+  if (withRedisLock) {
+    const lockRes = await withRedisLock(`birrdrop:lock:wallet:${resolvedTelegramId}`, 15, runCheckout);
+    if (!lockRes.locked) {
+      return res.status(409).json({
+        ok: false,
+        error: "Another wallet transaction is already in progress. Please wait a moment and try again."
       });
-      return { save: false, status: 403, error: regionCheck.reason };
     }
-
-    const isAutoCheapTools =
-      product.fulfillmentType === "auto_cheaptools" &&
-      Number.isFinite(Number(product.cheaptoolsVariantId)) &&
-      Number(product.cheaptoolsVariantId) > 0;
-
-    if ((product.stock ?? 0) <= 0 || product.supplierInStock === false) {
-      return { save: false, status: 400, error: "This item is currently out of stock." };
-    }
-
-    const pkg = product.packages.find((p) => p.id === packageId);
-    if (!pkg) return { save: false, status: 404, error: "Selected package not found." };
-
-    const mapping = resolveFazerCardsMapping(product, pkg);
-    if (!isAutoCheapTools && !mapping.enabled) {
-      return {
-        save: false,
-        status: 400,
-        error: "This package is not configured for automated FazerCards or CheapTools fulfillment."
-      };
-    }
-
-    const trimmedTarget = String(targetAccount || "").trim();
-    if (!isAutoCheapTools && mapping.kind === "topup" && !trimmedTarget) {
-      return {
-        save: false,
-        status: 400,
-        error: `${product.inputLabel || "Player ID (UID)"} is required.`
-      };
-    }
-
-    if (user.walletBalance < pkg.priceEtb) {
-      return {
-        save: false,
-        status: 400,
-        error: `Insufficient wallet balance. Need ${pkg.priceEtb.toLocaleString()} ETB, have ${user.walletBalance.toLocaleString()} ETB.`
-      };
-    }
-
-    // Atomic wallet deduction + stock decrement
-    user.walletBalance = Number((user.walletBalance - pkg.priceEtb).toFixed(2));
-    product.stock = Math.max(0, (product.stock ?? 0) - 1);
-
-    const nowIso = new Date().toISOString();
-    const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
-    const cleanNick = String(verifiedNickname || "").trim().slice(0, 80);
-    const order = {
-      id: `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`,
-      telegramId: String(user.telegramId),
-      buyerName,
-      buyerUsername: user.username || "",
-      productId: product.id,
-      productName: product.name,
-      category: product.category,
-      region: regionCheck.region,
-      packageId: pkg.id,
-      packageLabel: pkg.label,
-      priceEtb: pkg.priceEtb,
-      deliveryType:
-        product.deliveryType ||
-        (isAutoCheapTools || mapping.kind === "gift_card" ? "Instant Code" : "UID Top-Up"),
-      fulfillmentType: isAutoCheapTools ? "auto_cheaptools" : "auto_fazercards",
-      targetAccount:
-        !isAutoCheapTools && mapping.kind === "topup"
-          ? trimmedTarget
-          : "Instant Digital Delivery",
-      verifiedNickname:
-        !isAutoCheapTools && mapping.kind === "topup" && cleanNick ? cleanNick : null,
-      status: "Processing",
-      voucherCode: null,
-      walletRefunded: false,
-      createdAt: nowIso,
-      processingAt: nowIso,
-      fulfilledAt: null,
-      ...(isAutoCheapTools
-        ? {
-            cheaptools: {
-              variantId: Number(product.cheaptoolsVariantId),
-              productId: product.cheaptoolsProductId ? Number(product.cheaptoolsProductId) : null,
-              quantity: 1,
-              status: "processing",
-              orderId: null,
-              deliveredCode: null,
-              error: null,
-              message: null,
-              updatedAt: nowIso
-            }
-          }
-        : {
-            fazercards: {
-              kind: mapping.kind,
-              categoryId: mapping.categoryId,
-              cardId: mapping.cardId,
-              fieldKey: mapping.fieldKey,
-              idempotencyKey: null,
-              orderId: null,
-              status: "submitting",
-              error: null,
-              updatedAt: nowIso
-            }
-          })
-    };
-    if (order.fazercards) {
-      order.fazercards.idempotencyKey = order.id;
-    }
-    db.orders.unshift(order);
-
-    return {
-      save: true,
-      vendor: isAutoCheapTools ? "cheaptools" : "fazercards",
-      orderId: order.id,
-      cheaptoolsVariantId: isAutoCheapTools ? Number(product.cheaptoolsVariantId) : null,
-      mapping: !isAutoCheapTools ? mapping : null,
-      targetAccount: trimmedTarget,
-      productStock: product.stock
-    };
-  });
+    created = lockRes.value;
+  } else {
+    created = await runCheckout();
+  }
 
   if (created.error) {
     return res.status(created.status || 400).json({ ok: false, error: created.error });
@@ -2538,7 +2582,16 @@ export async function syncAllFazerCardsOrderStatuses() {
  */
 export function registerFazerCardsRoutes(
   app,
-  { wrap, requireAdmin, isAdminRequest, resolveRequestTelegramUser, upsertUser, hasBotToken }
+  {
+    wrap,
+    requireAdmin,
+    isAdminRequest,
+    resolveRequestTelegramUser,
+    upsertUser,
+    hasBotToken,
+    withRedisLock,
+    assertNoClientFinancialOverrides
+  }
 ) {
   app.get(
     "/api/fazercards/catalog",
@@ -2750,7 +2803,9 @@ export function registerFazerCardsRoutes(
         isAdminRequest,
         resolveRequestTelegramUser,
         upsertUser,
-        hasBotToken
+        hasBotToken,
+        withRedisLock,
+        assertNoClientFinancialOverrides
       })
     )
   );

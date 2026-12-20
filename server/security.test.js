@@ -1,0 +1,416 @@
+import test, { before, after } from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// Isolate test environment completely from local server/db.json and external Redis/Blob.
+process.env.VERCEL = "1";
+process.env.BIRRDROP_DISABLE_LISTEN = "1";
+process.env.ADMIN_TOKEN = "test-admin-token-9f8e7d6c";
+delete process.env.UPSTASH_REDIS_REST_URL;
+delete process.env.UPSTASH_REDIS_REST_TOKEN;
+delete process.env.KV_REST_API_URL;
+delete process.env.KV_REST_API_TOKEN;
+delete process.env.BLOB_READ_WRITE_TOKEN;
+delete process.env.TELEGRAM_BOT_TOKEN;
+delete process.env.BOT_TOKEN;
+
+const TMP_DB_PATH = path.join(os.tmpdir(), "birrdrop-db.json");
+try {
+  fs.unlinkSync(TMP_DB_PATH);
+} catch {
+  // ignore if absent
+}
+
+const { default: app } = await import("./index.js");
+const { loadDb, mutateDb } = await import("./db.js");
+
+let server;
+let baseUrl;
+
+function signTelegramInitData(userObj, botToken, authDate = Math.floor(Date.now() / 1000)) {
+  const params = new URLSearchParams();
+  params.set("auth_date", String(authDate));
+  params.set("query_id", "AAHdF6IQAAAAAN0XohDhrOrc");
+  params.set("user", JSON.stringify(userObj));
+
+  const pairs = [];
+  for (const [k, v] of params.entries()) {
+    pairs.push(`${k}=${v}`);
+  }
+  pairs.sort();
+  const secretKey = crypto.createHmac("sha256", "WebAppData").update(botToken).digest();
+  const hash = crypto.createHmac("sha256", secretKey).update(pairs.join("\n")).digest("hex");
+  params.set("hash", hash);
+  return params.toString();
+}
+
+async function api(pathname, { method = "GET", headers = {}, body } = {}) {
+  const res = await fetch(`${baseUrl}${pathname}`, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...headers
+    },
+    ...(body !== undefined ? { body: typeof body === "string" ? body : JSON.stringify(body) } : {})
+  });
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, data };
+}
+
+before(async () => {
+  await new Promise((resolve) => {
+    server = app.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      baseUrl = `http://127.0.0.1:${addr.port}`;
+      resolve();
+    });
+  });
+});
+
+after(async () => {
+  if (server) {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  try {
+    fs.unlinkSync(TMP_DB_PATH);
+  } catch {
+    // ignore
+  }
+});
+
+test("1. All /api/admin/* routes reject unauthenticated and wrong-token requests with 401", async () => {
+  const adminEndpoints = [
+    ["GET", "/api/admin/snapshot"],
+    ["GET", "/api/admin/categories"],
+    ["GET", "/api/admin/storefront-filters"],
+    ["PUT", "/api/admin/settings/payment-accounts"],
+    ["POST", "/api/admin/deposits/DEP-FAKE/approve"],
+    ["POST", "/api/admin/deposits/DEP-FAKE/reject"],
+    ["POST", "/api/admin/orders/ORD-FAKE/refund"],
+    ["POST", "/api/admin/products"],
+    ["POST", "/api/admin/agent"],
+    ["POST", "/api/admin/agent/confirm"],
+    ["GET", "/api/admin/users"]
+  ];
+
+  for (const [method, pathname] of adminEndpoints) {
+    const noAuth = await api(pathname, {
+      method,
+      body: method === "GET" ? undefined : {}
+    });
+    assert.equal(noAuth.status, 401, `${method} ${pathname} must return 401 without token`);
+
+    const badAuth = await api(pathname, {
+      method,
+      headers: { Authorization: "Bearer wrong-token" },
+      body: method === "GET" ? undefined : {}
+    });
+    assert.equal(badAuth.status, 401, `${method} ${pathname} must return 401 with invalid token`);
+  }
+
+  const valid = await api("/api/admin/snapshot", {
+    headers: { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` }
+  });
+  assert.equal(valid.status, 200);
+});
+
+test("2. Buyer financial overrides (price: 1, balance: 999999) are rejected with 403", async () => {
+  delete process.env.TELEGRAM_BOT_TOKEN;
+  delete process.env.BOT_TOKEN;
+
+  // Attempt to inject walletBalance during auth
+  const authSpoof1 = await api("/api/auth/telegram", {
+    method: "POST",
+    body: { balance: 999999, user: { id: 7001, first_name: "Attacker" } }
+  });
+  assert.equal(authSpoof1.status, 403);
+
+  const authSpoof2 = await api("/api/auth/telegram", {
+    method: "POST",
+    body: { user: { id: 7001, first_name: "Attacker", walletBalance: 999999 } }
+  });
+  assert.equal(authSpoof2.status, 403);
+
+  // Legitimate bootstrap gets signed session token and 0 balance
+  const authOk = await api("/api/auth/telegram", {
+    method: "POST",
+    body: { user: { id: 7001, first_name: "Buyer7001", username: "buyer7001" } }
+  });
+  assert.equal(authOk.status, 200);
+  assert.equal(authOk.data.user.walletBalance, 0);
+  assert.ok(authOk.data.sessionToken, "Expected signed sessionToken");
+  const sessionHeader = { "X-Buyer-Session": authOk.data.sessionToken };
+
+  const db = await loadDb({ bypassCache: true });
+  const product = db.products.find((p) => p.packages && p.packages.length > 0 && (p.stock ?? 0) > 0);
+  assert.ok(product, "Expected at least one seeded in-stock product");
+  const pkg = product.packages[0];
+
+  // Attempt price / total / balance overrides in POST /api/orders
+  for (const extra of [{ price: 1 }, { priceEtb: 1 }, { total: 1 }, { balance: 999999 }, { walletBalance: 999999 }]) {
+    const res = await api("/api/orders", {
+      method: "POST",
+      headers: sessionHeader,
+      body: {
+        telegramId: "7001",
+        productId: product.id,
+        packageId: pkg.id,
+        targetAccount: "123456789",
+        ...extra
+      }
+    });
+    assert.equal(res.status, 403, `Expected 403 for override ${JSON.stringify(extra)}`);
+  }
+
+  // Attempt balance override in POST /api/deposits
+  const depSpoof = await api("/api/deposits", {
+    method: "POST",
+    headers: sessionHeader,
+    body: {
+      telegramId: "7001",
+      amount: 500,
+      walletBalance: 999999,
+      method: "Telebirr",
+      referenceId: "TB-OVERRIDE-1"
+    }
+  });
+  assert.equal(depSpoof.status, 403);
+
+  // Confirm wallet is still 0
+  const freshDb = await loadDb({ bypassCache: true });
+  const user = freshDb.users.find((u) => String(u.telegramId) === "7001");
+  assert.equal(user.walletBalance, 0);
+});
+
+test("3. Negative, zero, NaN, and invalid deposit amounts & checkout quantities return 400", async () => {
+  delete process.env.TELEGRAM_BOT_TOKEN;
+  const authOk = await api("/api/auth/telegram", {
+    method: "POST",
+    body: { user: { id: 7002, first_name: "Buyer7002" } }
+  });
+  const sessionHeader = { "X-Buyer-Session": authOk.data.sessionToken };
+
+  for (const badAmount of [-500, -1, 0, "NaN", "Infinity", null, true, 100_000_000]) {
+    const res = await api("/api/deposits", {
+      method: "POST",
+      headers: sessionHeader,
+      body: {
+        telegramId: "7002",
+        amount: badAmount,
+        method: "Telebirr",
+        referenceId: "TB-BAD-AMT"
+      }
+    });
+    assert.equal(res.status, 400, `Expected 400 for deposit amount ${String(badAmount)}`);
+  }
+
+  const db = await loadDb({ bypassCache: true });
+  const product = db.products.find((p) => p.packages?.length > 0 && (p.stock ?? 0) > 0);
+  const pkg = product.packages[0];
+
+  for (const badQty of [-1, 0, 2, 1.5, "NaN", true]) {
+    const res = await api("/api/orders", {
+      method: "POST",
+      headers: sessionHeader,
+      body: {
+        telegramId: "7002",
+        productId: product.id,
+        packageId: pkg.id,
+        quantity: badQty,
+        targetAccount: "123456789"
+      }
+    });
+    assert.equal(res.status, 400, `Expected 400 for order quantity ${String(badQty)}`);
+  }
+});
+
+test("4. Telegram initData HMAC verification & signed session block identity spoofing", async () => {
+  const TEST_BOT_TOKEN = "987654321:TEST_TELEGRAM_BOT_SECRET_TOKEN";
+  process.env.TELEGRAM_BOT_TOKEN = TEST_BOT_TOKEN;
+
+  try {
+    const user9001 = { id: 9001, first_name: "RealUser", username: "real_9001" };
+    const validInitData = signTelegramInitData(user9001, TEST_BOT_TOKEN);
+
+    // Valid HMAC succeeds
+    const authRes = await api("/api/auth/telegram", {
+      method: "POST",
+      headers: { "X-Telegram-Init-Data": validInitData },
+      body: { initData: validInitData }
+    });
+    assert.equal(authRes.status, 200);
+    assert.equal(authRes.data.authMode, "hmac");
+    assert.equal(String(authRes.data.user.telegramId), "9001");
+
+    // Tampered hash fails with 401
+    const tamperedInitData = validInitData.replace(/hash=[0-9a-f]{64}/, `hash=${"a".repeat(64)}`);
+    const tamperedRes = await api("/api/auth/telegram", {
+      method: "POST",
+      body: { initData: tamperedInitData }
+    });
+    assert.equal(tamperedRes.status, 401);
+
+    // Expired auth_date (>24h ago) fails with 401
+    const expiredInitData = signTelegramInitData(
+      user9001,
+      TEST_BOT_TOKEN,
+      Math.floor(Date.now() / 1000) - 90000
+    );
+    const expiredRes = await api("/api/auth/telegram", {
+      method: "POST",
+      body: { initData: expiredInitData }
+    });
+    assert.equal(expiredRes.status, 401);
+
+    // Unauthenticated order attempt fails with 401
+    const unauthOrder = await api("/api/orders", {
+      method: "POST",
+      body: { telegramId: "9001", productId: "pubg-uc", packageId: "pubg-60" }
+    });
+    assert.equal(unauthOrder.status, 401);
+
+    // Cross-user spoofing (authenticated as 9001, requesting 7001's orders or spending 7001's wallet) returns 403
+    const crossOrders = await api("/api/orders/7001", {
+      headers: { "X-Telegram-Init-Data": validInitData }
+    });
+    assert.equal(crossOrders.status, 403);
+
+    const crossSpend = await api("/api/orders", {
+      method: "POST",
+      headers: { "X-Telegram-Init-Data": validInitData },
+      body: { telegramId: "7001", productId: "pubg-uc", packageId: "pubg-60", targetAccount: "555" }
+    });
+    assert.equal(crossSpend.status, 403);
+
+    // Tampered X-Buyer-Session fails with 401
+    const fakeSession = `${Buffer.from(JSON.stringify({ id: "9001", verified: true, exp: 9999999999 })).toString("base64url")}.${"b".repeat(64)}`;
+    const badSessRes = await api("/api/orders/9001", {
+      headers: { "X-Buyer-Session": fakeSession }
+    });
+    assert.equal(badSessRes.status, 401);
+  } finally {
+    delete process.env.TELEGRAM_BOT_TOKEN;
+  }
+});
+
+test("5. Concurrent double-spend checkout lock allows only 1 order and never produces negative balance", async () => {
+  const TEST_BOT_TOKEN = "987654321:TEST_TELEGRAM_BOT_SECRET_TOKEN";
+  process.env.TELEGRAM_BOT_TOKEN = TEST_BOT_TOKEN;
+
+  try {
+    const buyer = { id: 9100, first_name: "RaceBuyer", username: "race_buyer" };
+    const initData = signTelegramInitData(buyer, TEST_BOT_TOKEN);
+
+    const authRes = await api("/api/auth/telegram", {
+      method: "POST",
+      headers: { "X-Telegram-Init-Data": initData },
+      body: { initData }
+    });
+    assert.equal(authRes.status, 200);
+
+    // Seed a deterministic in-stock product priced at 500 ETB and give buyer exactly 500 ETB
+    await mutateDb((db) => {
+      db.products.unshift({
+        id: "sec-test-item",
+        name: "Security Test Pass",
+        category: "Game Passes",
+        region: "Global",
+        deliveryType: "Instant Code",
+        requiresId: false,
+        inputType: "none",
+        stock: 10,
+        visible: true,
+        packages: [{ id: "sec-pkg-500", label: "500 ETB Pack", priceEtb: 500, active: true }]
+      });
+      const u = db.users.find((x) => String(x.telegramId) === "9100");
+      u.walletBalance = 500;
+      return { save: true };
+    });
+
+    // Fire 3 concurrent checkout requests simultaneously for a 500 ETB item when balance is 500 ETB
+    const responses = await Promise.all([
+      api("/api/orders", {
+        method: "POST",
+        headers: { "X-Telegram-Init-Data": initData },
+        body: { productId: "sec-test-item", packageId: "sec-pkg-500" }
+      }),
+      api("/api/orders", {
+        method: "POST",
+        headers: { "X-Telegram-Init-Data": initData },
+        body: { productId: "sec-test-item", packageId: "sec-pkg-500" }
+      }),
+      api("/api/orders", {
+        method: "POST",
+        headers: { "X-Telegram-Init-Data": initData },
+        body: { productId: "sec-test-item", packageId: "sec-pkg-500" }
+      })
+    ]);
+
+    const succeeded = responses.filter((r) => r.status === 201);
+    const rejected = responses.filter((r) => r.status === 409 || r.status === 400);
+    assert.equal(succeeded.length, 1, `Expected exactly 1 order to succeed, got ${succeeded.length}`);
+    assert.equal(rejected.length, 2, "Expected the other 2 concurrent orders to be rejected");
+    assert.equal(succeeded[0].data.order.priceEtb, 500);
+
+    const freshDb = await loadDb({ bypassCache: true });
+    const u = freshDb.users.find((x) => String(x.telegramId) === "9100");
+    assert.equal(u.walletBalance, 0, "Wallet balance must be 0 and never negative");
+    const matchingOrders = freshDb.orders.filter((o) => String(o.telegramId) === "9100" && o.productId === "sec-test-item");
+    assert.equal(matchingOrders.length, 1);
+  } finally {
+    delete process.env.TELEGRAM_BOT_TOKEN;
+  }
+});
+
+test("6. Concurrent double-credit deposit approval lock credits wallet exactly once", async () => {
+  await mutateDb((db) => {
+    db.users.push({
+      telegramId: "9200",
+      firstName: "DepositUser",
+      lastName: "",
+      username: "dep_user",
+      walletBalance: 0,
+      createdAt: new Date().toISOString()
+    });
+    db.deposits.unshift({
+      id: "DEP-RACE-9200",
+      telegramId: "9200",
+      buyerName: "DepositUser",
+      amount: 1000,
+      method: "Telebirr",
+      referenceId: "TB-RACE-9200",
+      status: "pending_review",
+      createdAt: new Date().toISOString()
+    });
+    return { save: true };
+  });
+
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+  const results = await Promise.all([
+    api("/api/admin/deposits/DEP-RACE-9200/approve", { method: "POST", headers: adminHeaders }),
+    api("/api/admin/deposits/DEP-RACE-9200/approve", { method: "POST", headers: adminHeaders }),
+    api("/api/admin/deposits/DEP-RACE-9200/approve", { method: "POST", headers: adminHeaders })
+  ]);
+
+  const approved = results.filter((r) => r.status === 200);
+  const blocked = results.filter((r) => r.status === 409 || r.status === 400);
+  assert.equal(approved.length, 1, `Expected exactly 1 approval, got ${approved.length}`);
+  assert.equal(blocked.length, 2);
+
+  const freshDb = await loadDb({ bypassCache: true });
+  const u = freshDb.users.find((x) => String(x.telegramId) === "9200");
+  assert.equal(u.walletBalance, 1000, "Wallet must be credited exactly once (1000 ETB)");
+});
+
+test("7. Malformed JSON returns sanitized 400 without stack trace or env leakage", async () => {
+  const res = await api("/api/auth/telegram", {
+    method: "POST",
+    body: "{ invalid json"
+  });
+  assert.equal(res.status, 400);
+  assert.equal(res.data.error, "Invalid JSON request body.");
+  assert.equal(res.data.stack, undefined);
+});

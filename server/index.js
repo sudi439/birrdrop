@@ -16,7 +16,8 @@ import {
   mutateDb,
   normalizeStorefrontFilter,
   saveReceiptProofRecord,
-  setCategoriesInDb
+  setCategoriesInDb,
+  withRedisLock
 } from "./db.js";
 import { lookupAccount } from "./lookup.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
@@ -42,13 +43,106 @@ dotenv.config();
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
-const BOT_TOKEN = (process.env.BOT_TOKEN || "").trim();
+function getBotToken() {
+  return String(process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || "").trim();
+}
 // Admin routes are always protected. Without ADMIN_TOKEN we generate a random
 // one at startup (printed to the console) instead of leaving them open.
 const ADMIN_TOKEN_GENERATED = !(process.env.ADMIN_TOKEN || "").trim();
-const ADMIN_TOKEN = ADMIN_TOKEN_GENERATED
-  ? crypto.randomBytes(12).toString("hex")
-  : process.env.ADMIN_TOKEN.trim();
+const FALLBACK_ADMIN_TOKEN = crypto.randomBytes(12).toString("hex");
+function getAdminToken() {
+  return (process.env.ADMIN_TOKEN || "").trim() || FALLBACK_ADMIN_TOKEN;
+}
+function getSessionSecret() {
+  return String(process.env.SESSION_SECRET || getBotToken() || getAdminToken()).trim();
+}
+
+function isAdminRequest(req) {
+  const header = req.get("authorization") || "";
+  const given = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!given) return false;
+  // Hash both sides so the comparison is constant-time and length-safe.
+  const a = crypto.createHash("sha256").update(given).digest();
+  const b = crypto.createHash("sha256").update(getAdminToken()).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function requireAdmin(req, res, next) {
+  if (!isAdminRequest(req)) {
+    return res.status(401).json({ error: "Admin token required." });
+  }
+  next();
+}
+
+const FORBIDDEN_CLIENT_FINANCIAL_KEYS = new Set([
+  "balance",
+  "walletbalance",
+  "wallet_balance",
+  "credit",
+  "credits",
+  "price",
+  "priceetb",
+  "price_etb",
+  "total",
+  "totaletb",
+  "total_etb",
+  "cost",
+  "costetb",
+  "unitprice",
+  "unit_price",
+  "discount",
+  "refund",
+  "walletrefunded"
+]);
+
+/**
+ * Reject client-supplied wallet balance or price override fields so balances and
+ * checkout totals remain 100% server-authoritative.
+ */
+function assertNoClientFinancialOverrides(body, { forbidAmount = true } = {}) {
+  if (!body || typeof body !== "object") return { ok: true };
+
+  const inspectObject = (obj, prefix = "") => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    for (const [key, value] of Object.entries(obj)) {
+      if (value === undefined) continue;
+      const lower = String(key).toLowerCase();
+      if (FORBIDDEN_CLIENT_FINANCIAL_KEYS.has(lower)) {
+        return prefix ? `${prefix}.${key}` : key;
+      }
+      if (forbidAmount && lower === "amount") {
+        return prefix ? `${prefix}.${key}` : key;
+      }
+    }
+    return null;
+  };
+
+  const topHit = inspectObject(body);
+  if (topHit) {
+    return {
+      ok: false,
+      field: topHit,
+      error: `Client-supplied financial field "${topHit}" is not allowed.`
+    };
+  }
+  if (body.user && typeof body.user === "object") {
+    const userHit = inspectObject(body.user, "user");
+    if (userHit) {
+      return {
+        ok: false,
+        field: userHit,
+        error: `Client-supplied financial field "${userHit}" is not allowed.`
+      };
+    }
+  }
+  return { ok: true };
+}
+
+function isStrictPositiveFiniteNumber(val, { max = 10_000_000 } = {}) {
+  if (typeof val === "boolean" || val === null || val === undefined || val === "") return false;
+  const num = Number(val);
+  return Number.isFinite(num) && num > 0 && num <= max;
+}
 
 const CATEGORIES = ["All", "Game Currencies", "Game Passes", "Subscriptions"];
 const isOpenOrderStatus = (status) =>
@@ -77,8 +171,11 @@ app.use("/api", (_req, res, next) => {
   next();
 });
 
+const TELEGRAM_INITDATA_MAX_AGE_SECONDS = 24 * 60 * 60; // 24h
+const BUYER_SESSION_TTL_SECONDS = 24 * 60 * 60; // 24h
+
 /**
- * Verify Telegram WebApp initData HMAC-SHA256 signature using BOT_TOKEN.
+ * Verify Telegram WebApp initData HMAC-SHA256 signature using TELEGRAM_BOT_TOKEN / BOT_TOKEN.
  */
 function verifyTelegramInitData(initData, botToken) {
   if (!initData || !botToken) return { valid: false, user: null };
@@ -103,16 +200,91 @@ function verifyTelegramInitData(initData, botToken) {
     return { valid: false, user: null };
   }
 
+  const authDateRaw = params.get("auth_date");
+  if (authDateRaw !== null) {
+    const authDate = Number(authDateRaw);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (
+      !Number.isInteger(authDate) ||
+      authDate <= 0 ||
+      nowSec - authDate > TELEGRAM_INITDATA_MAX_AGE_SECONDS ||
+      authDate - nowSec > 300
+    ) {
+      return { valid: false, user: null, error: "Expired Telegram session. Please reopen the Mini App." };
+    }
+  }
+
   let user = null;
   const userRaw = params.get("user");
   if (userRaw) {
     try {
-      user = JSON.parse(userRaw);
+      const parsed = JSON.parse(userRaw);
+      if (parsed && (typeof parsed.id === "number" || typeof parsed.id === "string") && String(parsed.id).trim()) {
+        user = {
+          id: String(parsed.id).trim(),
+          first_name: String(parsed.first_name || "Buyer").slice(0, 80),
+          last_name: String(parsed.last_name || "").slice(0, 80),
+          username: String(parsed.username || "").slice(0, 80)
+        };
+      }
     } catch {
       user = null;
     }
   }
-  return { valid: true, user };
+  return { valid: Boolean(user), user };
+}
+
+function issueBuyerSessionToken(user, verified = false) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const payload = {
+    id: String(user.id).trim(),
+    first_name: String(user.first_name || user.firstName || "Buyer").slice(0, 80),
+    last_name: String(user.last_name || user.lastName || "").slice(0, 80),
+    username: String(user.username || "").slice(0, 80),
+    verified: Boolean(verified),
+    iat: nowSec,
+    exp: nowSec + BUYER_SESSION_TTL_SECONDS
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", getSessionSecret()).update(encoded).digest("hex");
+  return `${encoded}.${sig}`;
+}
+
+function verifyBuyerSessionToken(token) {
+  const raw = String(token || "").trim();
+  const dot = raw.indexOf(".");
+  if (dot <= 0) return { valid: false };
+  const encoded = raw.slice(0, dot);
+  const sig = raw.slice(dot + 1);
+  if (!/^[0-9a-f]{64}$/i.test(sig)) return { valid: false };
+
+  const expected = crypto.createHmac("sha256", getSessionSecret()).update(encoded).digest("hex");
+  const a = Buffer.from(sig, "hex");
+  const b = Buffer.from(expected, "hex");
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { valid: false };
+  }
+
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!payload || !String(payload.id || "").trim()) return { valid: false };
+    if (!Number.isFinite(Number(payload.exp)) || nowSec > Number(payload.exp)) {
+      return { valid: false, expired: true };
+    }
+    return {
+      valid: true,
+      verified: Boolean(payload.verified),
+      user: {
+        id: String(payload.id).trim(),
+        first_name: String(payload.first_name || "Buyer").slice(0, 80),
+        last_name: String(payload.last_name || "").slice(0, 80),
+        username: String(payload.username || "").slice(0, 80)
+      }
+    };
+  } catch {
+    return { valid: false };
+  }
 }
 
 /**
@@ -204,35 +376,95 @@ function parseUnverifiedInitDataUser(initData) {
   }
 }
 
-function resolveRequestTelegramUser(req, bodyUser = null, fallbackTelegramId = null) {
+function resolveRequestTelegramUser(
+  req,
+  bodyUser = null,
+  fallbackTelegramId = null,
+  { allowWebBootstrap = false } = {}
+) {
   const initData = String(req.body?.initData || req.get("x-telegram-init-data") || "").trim();
+  const sessionToken = String(req.get("x-buyer-session") || "").trim();
+  const botToken = getBotToken();
+  const claimedId =
+    fallbackTelegramId !== null && fallbackTelegramId !== undefined && String(fallbackTelegramId).trim()
+      ? String(fallbackTelegramId).trim()
+      : null;
 
-  if (BOT_TOKEN) {
-    if (!initData) {
-      return { error: "Telegram initData is required when BOT_TOKEN is configured.", status: 401 };
+  if (botToken) {
+    if (initData) {
+      const verification = verifyTelegramInitData(initData, botToken);
+      if (!verification.valid || !verification.user) {
+        return {
+          error: verification.error || "Invalid Telegram initData signature.",
+          status: 401
+        };
+      }
+      if (claimedId && claimedId !== String(verification.user.id)) {
+        return { error: "Authenticated Telegram user mismatch.", status: 403 };
+      }
+      return { user: verification.user, verified: true };
     }
-    const verification = verifyTelegramInitData(initData, BOT_TOKEN);
-    if (!verification.valid || !verification.user) {
-      return { error: "Invalid Telegram initData signature.", status: 401 };
+
+    if (sessionToken) {
+      const session = verifyBuyerSessionToken(sessionToken);
+      if (!session.valid || !session.user) {
+        return { error: "Invalid or expired buyer session token.", status: 401 };
+      }
+      if (!session.verified) {
+        return { error: "Telegram Mini App authentication is required.", status: 401 };
+      }
+      if (claimedId && claimedId !== String(session.user.id)) {
+        return { error: "Authenticated session user mismatch.", status: 403 };
+      }
+      return { user: session.user, verified: true, fromSession: true };
     }
-    return { user: verification.user, verified: true };
+
+    return { error: "Telegram initData is required.", status: 401 };
+  }
+
+  // Web-only / dev fallback when TELEGRAM_BOT_TOKEN is not configured:
+  // Always verify signed X-Buyer-Session header when present and NEVER allow raw telegramId spoofing.
+  if (sessionToken) {
+    const session = verifyBuyerSessionToken(sessionToken);
+    if (!session.valid || !session.user) {
+      return { error: "Invalid or expired buyer session token.", status: 401 };
+    }
+    if (claimedId && claimedId !== String(session.user.id)) {
+      return { error: "Session user mismatch.", status: 403 };
+    }
+    return { user: session.user, verified: Boolean(session.verified), fromSession: true };
+  }
+
+  if (!allowWebBootstrap) {
+    return {
+      error: "Signed buyer session token is required. Please refresh your session.",
+      status: 401
+    };
   }
 
   const fromInitData = parseUnverifiedInitDataUser(initData);
   const candidate =
     (bodyUser && bodyUser.id !== undefined && bodyUser) ||
     fromInitData ||
-    (fallbackTelegramId
-      ? { id: String(fallbackTelegramId), first_name: "Buyer", last_name: "", username: "" }
+    (claimedId
+      ? { id: claimedId, first_name: "Buyer", last_name: "", username: "" }
       : { id: 1001, first_name: "Sudais", last_name: "", username: "sudais_et" });
 
-  return { user: candidate, verified: false };
+  return {
+    user: {
+      id: String(candidate.id).trim(),
+      first_name: String(candidate.first_name || "Buyer").slice(0, 80),
+      last_name: String(candidate.last_name || "").slice(0, 80),
+      username: String(candidate.username || "").slice(0, 80)
+    },
+    verified: false
+  };
 }
 
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
-    mode: BOT_TOKEN ? "verified" : "dev",
+    mode: getBotToken() ? "verified" : "dev",
     storage: getStorageStatus().mode
   });
 });
@@ -240,7 +472,12 @@ app.get("/api/health", (_req, res) => {
 app.post(
   "/api/auth/telegram",
   wrap(async (req, res) => {
-    const auth = resolveRequestTelegramUser(req, req.body?.user);
+    const guard = assertNoClientFinancialOverrides(req.body, { forbidAmount: true });
+    if (!guard.ok) {
+      return res.status(403).json({ error: guard.error });
+    }
+
+    const auth = resolveRequestTelegramUser(req, req.body?.user, null, { allowWebBootstrap: true });
     if (auth.error) {
       return res.status(auth.status).json({ error: auth.error });
     }
@@ -265,11 +502,14 @@ app.post(
       user = result.user;
     }
 
+    const sessionToken = issueBuyerSessionToken(resolvedUser, auth.verified);
+
     return res.json({
       user,
       orders: getUserOrders(db, user.telegramId),
       deposits: getUserDeposits(db, user.telegramId),
-      authMode: BOT_TOKEN ? "hmac" : "dev-bypass"
+      sessionToken,
+      authMode: getBotToken() ? "hmac" : "signed-session"
     });
   })
 );
@@ -311,9 +551,10 @@ function setNoStoreHeaders(res) {
   res.set("Expires", "0");
 }
 
-app.use("/api/admin", (_req, res, next) => {
+// Defense-in-depth: EVERY /api/admin/* route requires valid ADMIN_TOKEN and no-store caching.
+app.use("/api/admin", (req, res, next) => {
   setNoStoreHeaders(res);
-  next();
+  return requireAdmin(req, res, next);
 });
 
 app.get(
@@ -466,170 +707,212 @@ app.post(
   "/api/orders",
   wrap(async (req, res) => {
     const startedAt = performance.now();
-    const { telegramId: bodyTelegramId, user: bodyUser, productId, packageId, targetAccount = "", verifiedNickname = "" } = req.body || {};
+    const overrideCheck = assertNoClientFinancialOverrides(req.body, { forbidAmount: true });
+    if (!overrideCheck.ok) {
+      metric("orders.created", 1, { outcome: "rejected" });
+      return res.status(403).json({ error: overrideCheck.error });
+    }
+
+    const {
+      telegramId: bodyTelegramId,
+      user: bodyUser,
+      productId,
+      packageId,
+      quantity,
+      targetAccount = "",
+      verifiedNickname = ""
+    } = req.body || {};
+
+    if (quantity !== undefined) {
+      const qNum = Number(quantity);
+      if (typeof quantity === "boolean" || !Number.isInteger(qNum) || qNum !== 1) {
+        metric("orders.created", 1, { outcome: "rejected" });
+        return res.status(400).json({ error: "Order quantity must be 1." });
+      }
+    }
+
     const auth = resolveRequestTelegramUser(req, bodyUser, bodyTelegramId);
     if (auth.error) {
       return res.status(auth.status).json({ error: auth.error });
     }
-    const resolvedTelegramId = BOT_TOKEN ? String(auth.user.id) : String(bodyTelegramId || auth.user?.id || "");
+    const resolvedTelegramId = String(auth.user.id);
     if (!resolvedTelegramId || !productId || !packageId) {
       metric("orders.created", 1, { outcome: "rejected" });
       return res.status(400).json({ error: "telegramId, productId, and packageId are required." });
     }
 
-    const result = await mutateDb((db) => {
-      let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
-      if (!user && (bodyUser || auth.verified)) {
-        user = upsertUser(db, { ...(bodyUser || {}), ...(auth.verified ? auth.user : {}), id: resolvedTelegramId }).user;
-      }
-      if (!user) {
-        return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
-      }
+    const lockRes = await withRedisLock(`birrdrop:lock:wallet:${resolvedTelegramId}`, 15, () =>
+      mutateDb((db) => {
+        let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
+        if (!user && auth.verified) {
+          user = upsertUser(db, { ...auth.user, id: resolvedTelegramId }).user;
+        }
+        if (!user) {
+          return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
+        }
 
-      const product = db.products.find((p) => p.id === productId);
-      if (!product) {
-        return { save: false, status: 404, error: "Product not found." };
-      }
+        const product = db.products.find((p) => p.id === productId);
+        if (!product) {
+          return { save: false, status: 404, error: "Product not found." };
+        }
 
-      // Strict server-side regional compatibility check across all vendors
-      const regionCheck = evaluateRegionCompatibility(product);
-      if (!regionCheck.allowed) {
-        metric("orders.region_blocked", 1, {
-          vendor: product.fulfillmentType || "manual",
-          region: regionCheck.region
-        });
-        return { save: false, status: 403, error: regionCheck.reason };
-      }
+        // Strict server-side regional compatibility check across all vendors
+        const regionCheck = evaluateRegionCompatibility(product);
+        if (!regionCheck.allowed) {
+          metric("orders.region_blocked", 1, {
+            vendor: product.fulfillmentType || "manual",
+            region: regionCheck.region
+          });
+          return { save: false, status: 403, error: regionCheck.reason };
+        }
 
-      const isSdkActivationProduct =
-        product.productType === "gemini-3m" ||
-        product.id === "gemini-pro-3m" ||
-        product.inputType === "gemini_account" ||
-        /\b(cdk|sdk|gemini\s*(?:ai\s*)?pro|google\s+ai\s+pro)\b/i.test(product.name || "");
+        const isSdkActivationProduct =
+          product.productType === "gemini-3m" ||
+          product.id === "gemini-pro-3m" ||
+          product.inputType === "gemini_account" ||
+          /\b(cdk|sdk|gemini\s*(?:ai\s*)?pro|google\s+ai\s+pro)\b/i.test(product.name || "");
 
-      if ((product.stock ?? 0) <= 0 || product.supplierInStock === false) {
-        return { save: false, status: 400, error: "This item is currently out of stock." };
-      }
+        if ((product.stock ?? 0) <= 0 || product.supplierInStock === false) {
+          return { save: false, status: 400, error: "This item is currently out of stock." };
+        }
 
-      const pkg = product.packages.find((item) => item.id === packageId);
-      if (!pkg) {
-        return { save: false, status: 404, error: "Selected package not found." };
-      }
+        const pkg = product.packages.find((item) => item.id === packageId);
+        if (!pkg) {
+          return { save: false, status: 404, error: "Selected package not found." };
+        }
+        if (pkg.active === false) {
+          return { save: false, status: 400, error: "Selected package is currently unavailable." };
+        }
+        const serverPriceEtb = Number(pkg.priceEtb);
+        if (!isStrictPositiveFiniteNumber(serverPriceEtb)) {
+          return { save: false, status: 400, error: "Product pricing is invalid. Please contact support." };
+        }
 
-      // SDK/Gemini products no longer collect inline credentials at checkout — customers redeem post-purchase at /redeem
-      const needsId = isSdkActivationProduct
-        ? false
-        : Boolean(product.requiresId ?? product.inputType !== "none");
-      const trimmedTarget = String(targetAccount || "").trim();
-      if (needsId && !trimmedTarget) {
-        return { save: false, status: 400, error: `${product.inputLabel || "Account ID"} is required.` };
-      }
+        // SDK/Gemini products no longer collect inline credentials at checkout — customers redeem post-purchase at /redeem
+        const needsId = isSdkActivationProduct
+          ? false
+          : Boolean(product.requiresId ?? product.inputType !== "none");
+        const trimmedTarget = String(targetAccount || "").trim();
+        if (needsId && !trimmedTarget) {
+          return { save: false, status: 400, error: `${product.inputLabel || "Account ID"} is required.` };
+        }
 
-      if (user.walletBalance < pkg.priceEtb) {
-        return {
-          save: false,
-          status: 400,
-          error: `Insufficient wallet balance. Need ${pkg.priceEtb.toLocaleString()} ETB, have ${user.walletBalance.toLocaleString()} ETB.`
+        const currentBalance = Number(user.walletBalance);
+        if (!Number.isFinite(currentBalance) || currentBalance < serverPriceEtb) {
+          return {
+            save: false,
+            status: 400,
+            error: `Insufficient wallet balance. Need ${serverPriceEtb.toLocaleString()} ETB, have ${Math.max(0, Number.isFinite(currentBalance) ? currentBalance : 0).toLocaleString()} ETB.`
+          };
+        }
+
+        // Atomic balance deduction + stock decrement + order insertion before saving.
+        // Mandatory Admin Approval Gate: EVERY new order enters `pending_approval` and NEVER
+        // auto-dispatches to CheapTools or external suppliers until approved by an admin.
+        user.walletBalance = Number((currentBalance - serverPriceEtb).toFixed(2));
+        product.stock = Math.max(0, (product.stock ?? 0) - 1);
+        const isAutoCheapTools =
+          product.fulfillmentType === "auto_cheaptools" &&
+          Number.isFinite(Number(product.cheaptoolsVariantId)) &&
+          Number(product.cheaptoolsVariantId) > 0;
+        const fazercardsMap = resolveFazerCardsMapping(product, pkg);
+        const isAutoFazerCards = !isAutoCheapTools && fazercardsMap.enabled;
+        const cleanNick = String(verifiedNickname || "").trim().slice(0, 80);
+        const requestedEmail = String(req.body?.customerEmail || req.body?.customer_email || "").trim() || null;
+        const wholesaleUsd =
+          Number.isFinite(Number(pkg.wholesaleUsd)) && Number(pkg.wholesaleUsd) > 0
+            ? Number(pkg.wholesaleUsd)
+            : null;
+        const nowIso = new Date().toISOString();
+        const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
+        const order = {
+          id: `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+          telegramId: String(user.telegramId),
+          buyerName,
+          buyerUsername: user.username || "",
+          productId: product.id,
+          productName: product.name,
+          category: product.category,
+          packageId: pkg.id,
+          packageLabel: pkg.label,
+          priceEtb: serverPriceEtb,
+          wholesaleUsd,
+          deliveryType: product.deliveryType,
+          fulfillmentType: isAutoCheapTools
+            ? "auto_cheaptools"
+            : isAutoFazerCards
+            ? "auto_fazercards"
+            : product.fulfillmentType || "manual",
+          targetAccount: !needsId ? "Instant Digital Delivery" : trimmedTarget,
+          customerEmail: requestedEmail,
+          verifiedNickname: needsId && cleanNick ? cleanNick : null,
+          status: "pending_approval",
+          voucherCode: null,
+          sdkCode: null,
+          redemptionRequired: isSdkActivationProduct,
+          cheaptoolsOrderId: null,
+          walletRefunded: false,
+          createdAt: nowIso,
+          approvedAt: null,
+          processingAt: null,
+          fulfilledAt: null,
+          note: "Payment held safely — awaiting admin approval before dispatch.",
+          ...(isAutoCheapTools
+            ? {
+                cheaptools: {
+                  variantId: Number(product.cheaptoolsVariantId),
+                  productId: product.cheaptoolsProductId ? Number(product.cheaptoolsProductId) : null,
+                  quantity: 1,
+                  costUsd: wholesaleUsd,
+                  status: "pending",
+                  orderId: null,
+                  deliveredCode: null,
+                  error: null,
+                  message: null,
+                  dispatchedAt: null,
+                  updatedAt: nowIso
+                }
+              }
+            : {}),
+          ...(isAutoFazerCards
+            ? {
+                fazercards: {
+                  kind: fazercardsMap.kind,
+                  categoryId: fazercardsMap.categoryId,
+                  cardId: fazercardsMap.cardId,
+                  fieldKey: fazercardsMap.fieldKey,
+                  idempotencyKey: null,
+                  orderId: null,
+                  status: "pending_approval",
+                  error: null,
+                  updatedAt: nowIso
+                }
+              }
+            : {})
         };
-      }
+        if (isAutoFazerCards && order.fazercards) {
+          order.fazercards.idempotencyKey = order.id;
+        }
 
-      // Atomic balance deduction + stock decrement + order insertion before saving.
-      // Mandatory Admin Approval Gate: EVERY new order enters `pending_approval` and NEVER
-      // auto-dispatches to CheapTools or external suppliers until approved by an admin.
-      user.walletBalance = Number((user.walletBalance - pkg.priceEtb).toFixed(2));
-      product.stock = Math.max(0, (product.stock ?? 0) - 1);
-      const isAutoCheapTools =
-        product.fulfillmentType === "auto_cheaptools" &&
-        Number.isFinite(Number(product.cheaptoolsVariantId)) &&
-        Number(product.cheaptoolsVariantId) > 0;
-      const fazercardsMap = resolveFazerCardsMapping(product, pkg);
-      const isAutoFazerCards = !isAutoCheapTools && fazercardsMap.enabled;
-      const cleanNick = String(verifiedNickname || "").trim().slice(0, 80);
-      const requestedEmail = String(req.body?.customerEmail || req.body?.customer_email || "").trim() || null;
-      const wholesaleUsd =
-        Number.isFinite(Number(pkg.wholesaleUsd)) && Number(pkg.wholesaleUsd) > 0
-          ? Number(pkg.wholesaleUsd)
-          : null;
-      const nowIso = new Date().toISOString();
-      const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
-      const order = {
-        id: `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`,
-        telegramId: String(user.telegramId),
-        buyerName,
-        buyerUsername: user.username || "",
-        productId: product.id,
-        productName: product.name,
-        category: product.category,
-        packageId: pkg.id,
-        packageLabel: pkg.label,
-        priceEtb: pkg.priceEtb,
-        wholesaleUsd,
-        deliveryType: product.deliveryType,
-        fulfillmentType: isAutoCheapTools
-          ? "auto_cheaptools"
-          : isAutoFazerCards
-          ? "auto_fazercards"
-          : product.fulfillmentType || "manual",
-        targetAccount: !needsId ? "Instant Digital Delivery" : trimmedTarget,
-        customerEmail: requestedEmail,
-        verifiedNickname: needsId && cleanNick ? cleanNick : null,
-        status: "pending_approval",
-        voucherCode: null,
-        sdkCode: null,
-        redemptionRequired: isSdkActivationProduct,
-        cheaptoolsOrderId: null,
-        walletRefunded: false,
-        createdAt: nowIso,
-        approvedAt: null,
-        processingAt: null,
-        fulfilledAt: null,
-        note: "Payment held safely — awaiting admin approval before dispatch.",
-        ...(isAutoCheapTools
-          ? {
-              cheaptools: {
-                variantId: Number(product.cheaptoolsVariantId),
-                productId: product.cheaptoolsProductId ? Number(product.cheaptoolsProductId) : null,
-                quantity: 1,
-                costUsd: wholesaleUsd,
-                status: "pending",
-                orderId: null,
-                deliveredCode: null,
-                error: null,
-                message: null,
-                dispatchedAt: null,
-                updatedAt: nowIso
-              }
-            }
-          : {}),
-        ...(isAutoFazerCards
-          ? {
-              fazercards: {
-                kind: fazercardsMap.kind,
-                categoryId: fazercardsMap.categoryId,
-                cardId: fazercardsMap.cardId,
-                fieldKey: fazercardsMap.fieldKey,
-                idempotencyKey: null,
-                orderId: null,
-                status: "pending_approval",
-                error: null,
-                updatedAt: nowIso
-              }
-            }
-          : {})
-      };
-      if (isAutoFazerCards && order.fazercards) {
-        order.fazercards.idempotencyKey = order.id;
-      }
+        db.orders.unshift(order);
+        return {
+          save: true,
+          status: 201,
+          fulfillmentType: order.fulfillmentType,
+          body: { order, walletBalance: user.walletBalance, productStock: product.stock }
+        };
+      })
+    );
 
-      db.orders.unshift(order);
-      return {
-        save: true,
-        status: 201,
-        fulfillmentType: order.fulfillmentType,
-        body: { order, walletBalance: user.walletBalance, productStock: product.stock }
-      };
-    });
+    if (!lockRes.locked) {
+      metric("orders.created", 1, { outcome: "lock_conflict" });
+      metric("orders.duration_ms", performance.now() - startedAt);
+      return res.status(409).json({
+        error: "Another wallet transaction is already in progress. Please wait a moment and try again."
+      });
+    }
 
+    const result = lockRes.value;
     if (result.error) {
       metric("orders.created", 1, { outcome: "rejected" });
       metric("orders.duration_ms", performance.now() - startedAt);
@@ -648,12 +931,9 @@ app.post(
 app.get(
   "/api/orders/:telegramId",
   wrap(async (req, res) => {
-    let targetId = String(req.params.telegramId);
-    if (BOT_TOKEN) {
-      const auth = resolveRequestTelegramUser(req);
-      if (auth.error) return res.status(auth.status).json({ error: auth.error });
-      targetId = String(auth.user.id);
-    }
+    const auth = resolveRequestTelegramUser(req, null, req.params.telegramId);
+    if (auth.error) return res.status(auth.status).json({ error: auth.error });
+    const targetId = String(auth.user.id);
     const db = await loadDb();
     res.json({ orders: getUserOrders(db, targetId) });
   })
@@ -715,6 +995,11 @@ app.post(
   "/api/deposits",
   wrap(async (req, res) => {
     const startedAt = performance.now();
+    const overrideCheck = assertNoClientFinancialOverrides(req.body, { forbidAmount: false });
+    if (!overrideCheck.ok) {
+      return res.status(403).json({ error: overrideCheck.error });
+    }
+
     const {
       telegramId: bodyTelegramId,
       user: bodyUser,
@@ -729,7 +1014,10 @@ app.post(
     if (auth.error) {
       return res.status(auth.status).json({ error: auth.error });
     }
-    const resolvedTelegramId = BOT_TOKEN ? String(auth.user.id) : String(bodyTelegramId || auth.user?.id || "");
+    const resolvedTelegramId = String(auth.user.id);
+    if (!isStrictPositiveFiniteNumber(amount, { max: 10_000_000 })) {
+      return res.status(400).json({ error: "Deposit amount must be a positive number up to 10,000,000 ETB." });
+    }
     const numericAmount = Number(amount);
     const roundedAmount = Math.round(numericAmount);
     const cleanRef = String(referenceId || "").trim();
@@ -928,12 +1216,9 @@ app.get(
 app.get(
   "/api/deposits/:telegramId",
   wrap(async (req, res) => {
-    let targetId = String(req.params.telegramId);
-    if (BOT_TOKEN) {
-      const auth = resolveRequestTelegramUser(req);
-      if (auth.error) return res.status(auth.status).json({ error: auth.error });
-      targetId = String(auth.user.id);
-    }
+    const auth = resolveRequestTelegramUser(req, null, req.params.telegramId);
+    if (auth.error) return res.status(auth.status).json({ error: auth.error });
+    const targetId = String(auth.user.id);
     const db = await loadDb();
     res.json({ deposits: getUserDeposits(db, targetId) });
   })
@@ -942,23 +1227,6 @@ app.get(
 /* ------------------------------------------------------------------ */
 /* Admin                                                               */
 /* ------------------------------------------------------------------ */
-
-function isAdminRequest(req) {
-  const header = req.get("authorization") || "";
-  const given = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  if (!given) return false;
-  // Hash both sides so the comparison is constant-time and length-safe.
-  const a = crypto.createHash("sha256").update(given).digest();
-  const b = crypto.createHash("sha256").update(ADMIN_TOKEN).digest();
-  return crypto.timingSafeEqual(a, b);
-}
-
-function requireAdmin(req, res, next) {
-  if (!isAdminRequest(req)) {
-    return res.status(401).json({ error: "Admin token required." });
-  }
-  next();
-}
 
 function buyerMeta(db, record) {
   const telegramId = String(record.telegramId || "");
@@ -2035,26 +2303,41 @@ app.post(
   "/api/admin/deposits/:id/approve",
   requireAdmin,
   wrap(async (req, res) => {
-    const result = await mutateDb((db) => {
-      const deposit = db.deposits.find((d) => d.id === req.params.id);
-      if (!deposit) {
-        return { save: false, status: 404, error: "Deposit request not found." };
-      }
-      if (!isPendingDepositStatus(deposit.status)) {
-        return { save: false, status: 400, error: `Deposit is already ${deposit.status}.` };
-      }
+    const depositId = String(req.params.id || "").trim();
+    const lockRes = await withRedisLock(`birrdrop:lock:deposit:${depositId}`, 15, () =>
+      mutateDb((db) => {
+        const deposit = db.deposits.find((d) => d.id === depositId);
+        if (!deposit) {
+          return { save: false, status: 404, error: "Deposit request not found." };
+        }
+        if (!isPendingDepositStatus(deposit.status)) {
+          return { save: false, status: 400, error: `Deposit is already ${deposit.status}.` };
+        }
+        const creditAmount = Number(deposit.amount);
+        if (!isStrictPositiveFiniteNumber(creditAmount, { max: 10_000_000 })) {
+          return { save: false, status: 400, error: "Invalid deposit amount." };
+        }
 
-      const user = db.users.find((u) => String(u.telegramId) === String(deposit.telegramId));
-      if (!user) {
-        return { save: false, status: 404, error: "Associated user not found." };
-      }
+        const user = db.users.find((u) => String(u.telegramId) === String(deposit.telegramId));
+        if (!user) {
+          return { save: false, status: 404, error: "Associated user not found." };
+        }
 
-      deposit.status = "approved";
-      deposit.approvedAt = new Date().toISOString();
-      user.walletBalance = Number((user.walletBalance + deposit.amount).toFixed(2));
-      return { save: true, deposit, walletBalance: user.walletBalance };
-    });
+        deposit.status = "approved";
+        deposit.approvedAt = new Date().toISOString();
+        const prevBalance = Number.isFinite(Number(user.walletBalance)) ? Number(user.walletBalance) : 0;
+        user.walletBalance = Number((prevBalance + creditAmount).toFixed(2));
+        return { save: true, deposit, walletBalance: user.walletBalance };
+      })
+    );
 
+    if (!lockRes.locked) {
+      return res.status(409).json({
+        error: "This deposit is already being processed. Please wait a moment and refresh."
+      });
+    }
+
+    const result = lockRes.value;
     if (result.error) {
       return res.status(result.status).json({ error: result.error });
     }
@@ -2067,20 +2350,30 @@ app.post(
   "/api/admin/deposits/:id/reject",
   requireAdmin,
   wrap(async (req, res) => {
-    const result = await mutateDb((db) => {
-      const deposit = db.deposits.find((d) => d.id === req.params.id);
-      if (!deposit) {
-        return { save: false, status: 404, error: "Deposit request not found." };
-      }
-      if (!isPendingDepositStatus(deposit.status)) {
-        return { save: false, status: 400, error: `Deposit is already ${deposit.status}.` };
-      }
+    const depositId = String(req.params.id || "").trim();
+    const lockRes = await withRedisLock(`birrdrop:lock:deposit:${depositId}`, 15, () =>
+      mutateDb((db) => {
+        const deposit = db.deposits.find((d) => d.id === depositId);
+        if (!deposit) {
+          return { save: false, status: 404, error: "Deposit request not found." };
+        }
+        if (!isPendingDepositStatus(deposit.status)) {
+          return { save: false, status: 400, error: `Deposit is already ${deposit.status}.` };
+        }
 
-      deposit.status = "rejected";
-      deposit.rejectedAt = new Date().toISOString();
-      return { save: true, deposit };
-    });
+        deposit.status = "rejected";
+        deposit.rejectedAt = new Date().toISOString();
+        return { save: true, deposit };
+      })
+    );
 
+    if (!lockRes.locked) {
+      return res.status(409).json({
+        error: "This deposit is already being processed. Please wait a moment and refresh."
+      });
+    }
+
+    const result = lockRes.value;
     if (result.error) {
       return res.status(result.status).json({ error: result.error });
     }
@@ -2264,39 +2557,53 @@ app.post(
   "/api/admin/orders/:id/reject",
   requireAdmin,
   wrap(async (req, res) => {
-    const result = await mutateDb((db) => {
-      const order = db.orders.find((o) => o.id === req.params.id);
-      if (!order) return { save: false, status: 404, error: "Order not found." };
-      if (order.status === "Refunded" || order.walletRefunded) {
-        return { save: false, status: 400, error: "Order has already been rejected/refunded." };
-      }
-      if (order.status === "Delivered") {
-        return { save: false, status: 400, error: "Delivered orders cannot be rejected." };
-      }
+    const orderId = String(req.params.id || "").trim();
+    const lockRes = await withRedisLock(`birrdrop:lock:order-refund:${orderId}`, 15, () =>
+      mutateDb((db) => {
+        const order = db.orders.find((o) => o.id === orderId);
+        if (!order) return { save: false, status: 404, error: "Order not found." };
+        if (order.status === "Refunded" || order.walletRefunded) {
+          return { save: false, status: 400, error: "Order has already been rejected/refunded." };
+        }
+        if (order.status === "Delivered") {
+          return { save: false, status: 400, error: "Delivered orders cannot be rejected." };
+        }
 
-      const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
-      if (!user) return { save: false, status: 404, error: "Associated user not found." };
+        const refundAmount = Number(order.priceEtb);
+        if (!isStrictPositiveFiniteNumber(refundAmount)) {
+          return { save: false, status: 400, error: "Invalid order refund amount." };
+        }
 
-      user.walletBalance = Number((user.walletBalance + order.priceEtb).toFixed(2));
-      const product = db.products.find((p) => p.id === order.productId);
-      if (product) {
-        product.stock = (product.stock ?? 0) + 1;
-      }
+        const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
+        if (!user) return { save: false, status: 404, error: "Associated user not found." };
 
-      const nowIso = new Date().toISOString();
-      order.status = "Refunded";
-      order.walletRefunded = true;
-      order.rejectedAt = nowIso;
-      order.refundedAt = nowIso;
-      if (order.cheaptools) {
-        order.cheaptools.status = "refunded";
-        order.cheaptools.updatedAt = nowIso;
-      }
-      const reason = String((req.body || {}).note || (req.body || {}).reason || "").trim();
-      order.note = reason ? `Rejected & refunded: ${reason.slice(0, 260)}` : "Order rejected by admin — full ETB balance refunded.";
-      return { save: true, order, walletBalance: user.walletBalance };
-    });
+        const prevBalance = Number.isFinite(Number(user.walletBalance)) ? Number(user.walletBalance) : 0;
+        user.walletBalance = Number((prevBalance + refundAmount).toFixed(2));
+        const product = db.products.find((p) => p.id === order.productId);
+        if (product) {
+          product.stock = (product.stock ?? 0) + 1;
+        }
 
+        const nowIso = new Date().toISOString();
+        order.status = "Refunded";
+        order.walletRefunded = true;
+        order.rejectedAt = nowIso;
+        order.refundedAt = nowIso;
+        if (order.cheaptools) {
+          order.cheaptools.status = "refunded";
+          order.cheaptools.updatedAt = nowIso;
+        }
+        const reason = String((req.body || {}).note || (req.body || {}).reason || "").trim();
+        order.note = reason ? `Rejected & refunded: ${reason.slice(0, 260)}` : "Order rejected by admin — full ETB balance refunded.";
+        return { save: true, order, walletBalance: user.walletBalance };
+      })
+    );
+
+    if (!lockRes.locked) {
+      return res.status(409).json({ error: "Order refund is already in progress. Please wait." });
+    }
+
+    const result = lockRes.value;
     if (result.error) {
       return res.status(result.status).json({ error: result.error });
     }
@@ -2367,39 +2674,52 @@ app.post(
   "/api/admin/orders/:id/refund",
   requireAdmin,
   wrap(async (req, res) => {
-    const result = await mutateDb((db) => {
-      const order = db.orders.find((o) => o.id === req.params.id);
-      if (!order) {
-        return { save: false, status: 404, error: "Order not found." };
-      }
-      if (order.status === "Refunded" || order.walletRefunded) {
-        return { save: false, status: 400, error: "Order has already been refunded." };
-      }
-      const failedSupplierUndelivered =
-        !order.voucherCode &&
-        Boolean(order.cheaptools?.error || order.fazercards?.error);
-      if (!isOpenOrderStatus(order.status) && !failedSupplierUndelivered) {
-        return { save: false, status: 400, error: `Only open or failed-supplier orders can be refunded (this one is ${order.status}).` };
-      }
+    const orderId = String(req.params.id || "").trim();
+    const lockRes = await withRedisLock(`birrdrop:lock:order-refund:${orderId}`, 15, () =>
+      mutateDb((db) => {
+        const order = db.orders.find((o) => o.id === orderId);
+        if (!order) {
+          return { save: false, status: 404, error: "Order not found." };
+        }
+        if (order.status === "Refunded" || order.walletRefunded) {
+          return { save: false, status: 400, error: "Order has already been refunded." };
+        }
+        const failedSupplierUndelivered =
+          !order.voucherCode &&
+          Boolean(order.cheaptools?.error || order.fazercards?.error);
+        if (!isOpenOrderStatus(order.status) && !failedSupplierUndelivered) {
+          return { save: false, status: 400, error: `Only open or failed-supplier orders can be refunded (this one is ${order.status}).` };
+        }
+        const refundAmount = Number(order.priceEtb);
+        if (!isStrictPositiveFiniteNumber(refundAmount)) {
+          return { save: false, status: 400, error: "Invalid order refund amount." };
+        }
 
-      const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
-      if (!user) {
-        return { save: false, status: 404, error: "Associated user not found." };
-      }
+        const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
+        if (!user) {
+          return { save: false, status: 404, error: "Associated user not found." };
+        }
 
-      user.walletBalance = Number((user.walletBalance + order.priceEtb).toFixed(2));
-      const product = db.products.find((p) => p.id === order.productId);
-      if (product) {
-        product.stock = (product.stock ?? 0) + 1;
-      }
-      order.status = "Refunded";
-      order.walletRefunded = true;
-      order.refundedAt = new Date().toISOString();
-      const note = String((req.body || {}).note || "").trim();
-      if (note) order.note = note.slice(0, 300);
-      return { save: true, order, walletBalance: user.walletBalance };
-    });
+        const prevBalance = Number.isFinite(Number(user.walletBalance)) ? Number(user.walletBalance) : 0;
+        user.walletBalance = Number((prevBalance + refundAmount).toFixed(2));
+        const product = db.products.find((p) => p.id === order.productId);
+        if (product) {
+          product.stock = (product.stock ?? 0) + 1;
+        }
+        order.status = "Refunded";
+        order.walletRefunded = true;
+        order.refundedAt = new Date().toISOString();
+        const note = String((req.body || {}).note || "").trim();
+        if (note) order.note = note.slice(0, 300);
+        return { save: true, order, walletBalance: user.walletBalance };
+      })
+    );
 
+    if (!lockRes.locked) {
+      return res.status(409).json({ error: "Order refund is already in progress. Please wait." });
+    }
+
+    const result = lockRes.value;
     if (result.error) {
       return res.status(result.status).json({ error: result.error });
     }
@@ -2475,37 +2795,50 @@ app.post(
       return res.status(400).json({ ok: false, error: "referenceId or depositId is required." });
     }
 
-    const result = await mutateDb((db) => {
-      const deposit = db.deposits.find(
-        (d) =>
-          (depositId && d.id === depositId) ||
-          (referenceId && String(d.referenceId).trim().toLowerCase() === referenceId.toLowerCase())
-      );
-      if (!deposit) return { save: false, status: 404, error: "Matching deposit request not found." };
-      if (deposit.status === "approved") {
-        return { save: false, status: 200, alreadyApproved: true, deposit };
-      }
-      if (!isPendingDepositStatus(deposit.status)) {
-        return { save: false, status: 400, error: `Deposit is already ${deposit.status}.` };
-      }
-      if (paidAmount !== null && Number.isFinite(paidAmount) && Math.round(paidAmount) < deposit.amount) {
-        return { save: false, status: 400, error: "Confirmed payment amount is less than requested deposit." };
-      }
-      if (!["confirmed", "approved", "completed", "success", "paid"].includes(status)) {
-        deposit.status = "rejected";
-        deposit.rejectedAt = new Date().toISOString();
-        return { save: true, status: 200, deposit };
-      }
-      const user = db.users.find((u) => String(u.telegramId) === String(deposit.telegramId));
-      if (!user) return { save: false, status: 404, error: "Associated user not found." };
+    const lockTarget = depositId || referenceId.toLowerCase();
+    const lockRes = await withRedisLock(`birrdrop:lock:deposit:${lockTarget}`, 15, () =>
+      mutateDb((db) => {
+        const deposit = db.deposits.find(
+          (d) =>
+            (depositId && d.id === depositId) ||
+            (referenceId && String(d.referenceId).trim().toLowerCase() === referenceId.toLowerCase())
+        );
+        if (!deposit) return { save: false, status: 404, error: "Matching deposit request not found." };
+        if (deposit.status === "approved") {
+          return { save: false, status: 200, alreadyApproved: true, deposit };
+        }
+        if (!isPendingDepositStatus(deposit.status)) {
+          return { save: false, status: 400, error: `Deposit is already ${deposit.status}.` };
+        }
+        const creditAmount = Number(deposit.amount);
+        if (!isStrictPositiveFiniteNumber(creditAmount, { max: 10_000_000 })) {
+          return { save: false, status: 400, error: "Invalid deposit amount." };
+        }
+        if (paidAmount !== null && (!Number.isFinite(paidAmount) || Math.round(paidAmount) < creditAmount)) {
+          return { save: false, status: 400, error: "Confirmed payment amount is less than requested deposit." };
+        }
+        if (!["confirmed", "approved", "completed", "success", "paid"].includes(status)) {
+          deposit.status = "rejected";
+          deposit.rejectedAt = new Date().toISOString();
+          return { save: true, status: 200, deposit };
+        }
+        const user = db.users.find((u) => String(u.telegramId) === String(deposit.telegramId));
+        if (!user) return { save: false, status: 404, error: "Associated user not found." };
 
-      deposit.status = "approved";
-      deposit.approvedAt = new Date().toISOString();
-      deposit.verifiedBy = "payment_webhook";
-      user.walletBalance = Number((user.walletBalance + deposit.amount).toFixed(2));
-      return { save: true, status: 200, deposit, walletBalance: user.walletBalance };
-    });
+        deposit.status = "approved";
+        deposit.approvedAt = new Date().toISOString();
+        deposit.verifiedBy = "payment_webhook";
+        const prevBalance = Number.isFinite(Number(user.walletBalance)) ? Number(user.walletBalance) : 0;
+        user.walletBalance = Number((prevBalance + creditAmount).toFixed(2));
+        return { save: true, status: 200, deposit, walletBalance: user.walletBalance };
+      })
+    );
 
+    if (!lockRes.locked) {
+      return res.status(409).json({ ok: false, error: "Deposit confirmation is already in progress." });
+    }
+
+    const result = lockRes.value;
     if (result.error) {
       return res.status(result.status).json({ ok: false, error: result.error });
     }
@@ -2534,7 +2867,9 @@ registerGeminiRoutes(app, {
   isAdminRequest,
   resolveRequestTelegramUser,
   upsertUser,
-  hasBotToken: () => Boolean(BOT_TOKEN)
+  hasBotToken: () => Boolean(getBotToken()),
+  withRedisLock,
+  assertNoClientFinancialOverrides
 });
 
 registerCheapToolsRoutes(app, {
@@ -2553,25 +2888,38 @@ registerFazerCardsRoutes(app, {
   isAdminRequest,
   resolveRequestTelegramUser,
   upsertUser,
-  hasBotToken: () => Boolean(BOT_TOKEN)
+  hasBotToken: () => Boolean(getBotToken()),
+  withRedisLock,
+  assertNoClientFinancialOverrides
 });
 
 registerAdminAgentRoutes(app, {
   wrap,
   requireAdmin,
-  signingSecret: ADMIN_TOKEN
+  signingSecret: getAdminToken()
 });
 
 app.use((err, _req, res, _next) => {
-  console.error("API error:", err);
-  res.status(500).json({ error: err?.message || "Internal server error." });
+  if (err && (err.type === "entity.parse.failed" || (err instanceof SyntaxError && err.status === 400))) {
+    return res.status(400).json({ error: "Invalid JSON request body." });
+  }
+  if (err && err.type === "entity.too.large") {
+    return res.status(413).json({ error: "Request payload is too large." });
+  }
+  // Never expose stack traces, raw internal error messages, or environment variables in API responses.
+  const safeMsg = String(err?.message || "Unhandled error").replace(
+    /(Bearer\s+[A-Za-z0-9._-]+|vk_live_[A-Za-z0-9_-]+|AIza[0-9A-Za-z_-]{20,}|[0-9]{8,}:[A-Za-z0-9_-]{20,})/g,
+    "[REDACTED]"
+  );
+  console.error("API error:", safeMsg);
+  return res.status(500).json({ error: "Internal server error." });
 });
 
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && !process.env.BIRRDROP_DISABLE_LISTEN) {
   app.listen(PORT, () => {
     console.log(`BirrDrop API running on http://localhost:${PORT}`);
     if (ADMIN_TOKEN_GENERATED) {
-      console.log(`ADMIN_TOKEN is not set. Temporary admin token for this run: ${ADMIN_TOKEN}`);
+      console.log(`ADMIN_TOKEN is not set. Temporary admin token for this run: ${getAdminToken()}`);
     } else {
       console.log("Admin page: /#/admin (token from ADMIN_TOKEN)");
     }

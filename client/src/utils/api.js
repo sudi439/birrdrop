@@ -1,8 +1,33 @@
 const API_BASE = "/api";
+const SESSION_STORAGE_KEY = "birrdrop_buyer_session";
 let telegramInitData = "";
+let buyerSessionToken = "";
+
+try {
+  if (typeof window !== "undefined" && window.sessionStorage) {
+    buyerSessionToken = String(window.sessionStorage.getItem(SESSION_STORAGE_KEY) || "");
+  }
+} catch {
+  buyerSessionToken = "";
+}
 
 export function setTelegramInitData(initData) {
   telegramInitData = String(initData || "");
+}
+
+export function setBuyerSessionToken(token) {
+  buyerSessionToken = String(token || "");
+  try {
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      if (buyerSessionToken) {
+        window.sessionStorage.setItem(SESSION_STORAGE_KEY, buyerSessionToken);
+      } else {
+        window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // ignore storage restrictions
+  }
 }
 
 async function request(path, options = {}) {
@@ -12,22 +37,43 @@ async function request(path, options = {}) {
     headers: {
       "Content-Type": "application/json",
       ...(telegramInitData ? { "X-Telegram-Init-Data": telegramInitData } : {}),
+      ...(buyerSessionToken ? { "X-Buyer-Session": buyerSessionToken } : {}),
       ...(options.headers || {})
     }
   });
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && path !== "/auth/telegram") {
+      setBuyerSessionToken("");
+    }
     throw new Error(data.error || `Request failed (${res.status})`);
   }
   return data;
 }
 
-export function authTelegram(payload) {
-  return request("/auth/telegram", {
-    method: "POST",
-    body: JSON.stringify(payload)
-  });
+export async function authTelegram(payload) {
+  let data;
+  try {
+    data = await request("/auth/telegram", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    });
+  } catch (err) {
+    if (buyerSessionToken) {
+      setBuyerSessionToken("");
+      data = await request("/auth/telegram", {
+        method: "POST",
+        body: JSON.stringify(payload)
+      });
+    } else {
+      throw err;
+    }
+  }
+  if (data && typeof data.sessionToken === "string" && data.sessionToken) {
+    setBuyerSessionToken(data.sessionToken);
+  }
+  return data;
 }
 
 export function fetchProducts(category = "All", query = "") {

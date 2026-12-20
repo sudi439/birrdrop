@@ -754,7 +754,19 @@ function advanceSimulatedOrder(db, order) {
   return true;
 }
 
-export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, resolveRequestTelegramUser, upsertUser, hasBotToken }) {
+export function registerGeminiRoutes(
+  app,
+  {
+    wrap,
+    requireAdmin,
+    isAdminRequest,
+    resolveRequestTelegramUser,
+    upsertUser,
+    hasBotToken,
+    withRedisLock,
+    assertNoClientFinancialOverrides
+  }
+) {
   /**
    * 1. Public Storefront Availability Check (maintenance + active CDK uses > 0, or Admin Simulation Mode).
    * Never exposes any raw CDK string.
@@ -842,6 +854,13 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
       const startedAt = performance.now();
       const body = req.body || {};
 
+      if (assertNoClientFinancialOverrides) {
+        const overrideCheck = assertNoClientFinancialOverrides(body, { forbidAmount: true });
+        if (!overrideCheck.ok) {
+          return res.status(403).json({ error: overrideCheck.error });
+        }
+      }
+
       // Idempotent retry path for an existing order stuck in submission_outcome_unknown / rate_limited
       if (body.orderId && !body.email) {
         const isAdmin = Boolean(isAdminRequest && isAdminRequest(req));
@@ -850,15 +869,13 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
           if (retryAuth.error) {
             return res.status(retryAuth.status).json({ error: retryAuth.error });
           }
-          const requesterId = hasBotToken()
-            ? String(retryAuth.user.id)
-            : String(body.telegramId || retryAuth.user?.id || "");
+          const requesterId = String(retryAuth.user.id);
           const dbCheck = await loadDb();
           const target = dbCheck.orders.find((o) => o.id === String(body.orderId));
           if (!target || !target.gemini) {
             return res.status(404).json({ error: "Gemini order not found." });
           }
-          if (requesterId && String(target.telegramId) !== requesterId) {
+          if (String(target.telegramId) !== requesterId) {
             return res.status(403).json({ error: "You can only retry your own order." });
           }
         }
@@ -872,9 +889,7 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
       if (auth.error) {
         return res.status(auth.status).json({ error: auth.error });
       }
-      const resolvedTelegramId = hasBotToken()
-        ? String(auth.user.id)
-        : String(body.telegramId || auth.user?.id || "");
+      const resolvedTelegramId = String(auth.user.id);
 
       const validated = validateGeminiInputs(body);
       if (validated.error) {
@@ -887,6 +902,11 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
         return res.status(400).json({ error: "telegramId and packageId are required." });
       }
 
+      const runWithWalletLock = async (fn) => {
+        if (!withRedisLock) return { locked: true, value: await fn() };
+        return withRedisLock(`birrdrop:lock:wallet:${resolvedTelegramId}`, 15, fn);
+      };
+
       // Pre-flight check: Simulation Mode OR live maintenance & active CDK
       const preDb = await loadDb();
       const simCfg = getGeminiConfig(preDb);
@@ -898,91 +918,105 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
           });
         }
 
-        const simCreate = await mutateDb((db) => {
-          const cfg = getGeminiConfig(db);
-          if (!cfg.simulationMode || cfg.simulatedUses <= 0) {
-            return { save: false, status: 503, error: "Simulation mode unavailable." };
-          }
-          let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
-          if (!user && (body.user || auth.verified)) {
-            user = upsertUser(db, { ...(body.user || {}), ...(auth.verified ? auth.user : {}), id: resolvedTelegramId }).user;
-          }
-          if (!user) {
-            return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
-          }
-          const product = db.products.find((p) => p.id === productId);
-          if (!product) {
-            return { save: false, status: 404, error: "Product not found." };
-          }
-          const pkg = product.packages.find((item) => item.id === packageId);
-          if (!pkg) {
-            return { save: false, status: 404, error: "Selected package not found." };
-          }
-          if (user.walletBalance < pkg.priceEtb) {
-            return {
-              save: false,
-              status: 400,
-              error: `Insufficient wallet balance. Need ${pkg.priceEtb.toLocaleString()} ETB, have ${user.walletBalance.toLocaleString()} ETB.`
-            };
-          }
-
-          user.walletBalance = Number((user.walletBalance - pkg.priceEtb).toFixed(2));
-          db.geminiConfig.simulatedUses = Math.max(0, cfg.simulatedUses - 1);
-
-          const nowIso = new Date().toISOString();
-          const orderId = `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`;
-          const taskId = `sim_tsk_${crypto.randomBytes(4).toString("hex")}`;
-          const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
-
-          const order = {
-            id: orderId,
-            idempotencyKey: `birrdrop-order-${orderId}`,
-            telegramId: String(user.telegramId),
-            buyerName,
-            buyerUsername: user.username || "",
-            productId: product.id,
-            productName: product.name,
-            category: product.category,
-            productType: "gemini-3m",
-            packageId: pkg.id,
-            packageLabel: pkg.label,
-            priceEtb: pkg.priceEtb,
-            deliveryType: "Automated Activation (Test)",
-            targetAccount: validated.data.email,
-            verifiedNickname: null,
-            status: "Pending Fulfillment",
-            voucherCode: null,
-            createdAt: nowIso,
-            fulfilledAt: null,
-            gemini: {
-              cdk_id: "cdk_simulation",
-              task_id: taskId,
-              status: "pending",
-              simulated: true,
-              sim_outcome: cfg.simulatedOutcome,
-              sim_started_at: Date.now(),
-              queue_position: 3,
-              queue_total: 8,
-              eta_min_minutes: 1,
-              eta_max_minutes: 2,
-              error_code: null,
-              error_message: null,
-              retry_after_ts: null,
-              email: validated.data.email,
-              verification_method: validated.data.verification_method,
-              updated_at: nowIso,
-              credentials: validated.data
+        const simLock = await runWithWalletLock(() =>
+          mutateDb((db) => {
+            const cfg = getGeminiConfig(db);
+            if (!cfg.simulationMode || cfg.simulatedUses <= 0) {
+              return { save: false, status: 503, error: "Simulation mode unavailable." };
             }
-          };
+            let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
+            if (!user && auth.verified) {
+              user = upsertUser(db, { ...auth.user, id: resolvedTelegramId }).user;
+            }
+            if (!user) {
+              return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
+            }
+            const product = db.products.find((p) => p.id === productId);
+            if (!product) {
+              return { save: false, status: 404, error: "Product not found." };
+            }
+            const pkg = product.packages.find((item) => item.id === packageId);
+            if (!pkg) {
+              return { save: false, status: 404, error: "Selected package not found." };
+            }
+            const serverPriceEtb = Number(pkg.priceEtb);
+            if (!Number.isFinite(serverPriceEtb) || serverPriceEtb <= 0) {
+              return { save: false, status: 400, error: "Product pricing is invalid." };
+            }
+            const currentBalance = Number(user.walletBalance);
+            if (!Number.isFinite(currentBalance) || currentBalance < serverPriceEtb) {
+              return {
+                save: false,
+                status: 400,
+                error: `Insufficient wallet balance. Need ${serverPriceEtb.toLocaleString()} ETB, have ${Math.max(0, Number.isFinite(currentBalance) ? currentBalance : 0).toLocaleString()} ETB.`
+              };
+            }
 
-          db.orders.unshift(order);
-          return {
-            save: true,
-            order: sanitizeOrder(order),
-            walletBalance: user.walletBalance,
-            productStock: db.geminiConfig.simulatedUses
-          };
-        });
+            user.walletBalance = Number((currentBalance - serverPriceEtb).toFixed(2));
+            db.geminiConfig.simulatedUses = Math.max(0, cfg.simulatedUses - 1);
+
+            const nowIso = new Date().toISOString();
+            const orderId = `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`;
+            const taskId = `sim_tsk_${crypto.randomBytes(4).toString("hex")}`;
+            const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
+
+            const order = {
+              id: orderId,
+              idempotencyKey: `birrdrop-order-${orderId}`,
+              telegramId: String(user.telegramId),
+              buyerName,
+              buyerUsername: user.username || "",
+              productId: product.id,
+              productName: product.name,
+              category: product.category,
+              productType: "gemini-3m",
+              packageId: pkg.id,
+              packageLabel: pkg.label,
+              priceEtb: serverPriceEtb,
+              deliveryType: "Automated Activation (Test)",
+              targetAccount: validated.data.email,
+              verifiedNickname: null,
+              status: "Pending Fulfillment",
+              voucherCode: null,
+              createdAt: nowIso,
+              fulfilledAt: null,
+              gemini: {
+                cdk_id: "cdk_simulation",
+                task_id: taskId,
+                status: "pending",
+                simulated: true,
+                sim_outcome: cfg.simulatedOutcome,
+                sim_started_at: Date.now(),
+                queue_position: 3,
+                queue_total: 8,
+                eta_min_minutes: 1,
+                eta_max_minutes: 2,
+                error_code: null,
+                error_message: null,
+                retry_after_ts: null,
+                email: validated.data.email,
+                verification_method: validated.data.verification_method,
+                updated_at: nowIso,
+                credentials: validated.data
+              }
+            };
+
+            db.orders.unshift(order);
+            return {
+              save: true,
+              order: sanitizeOrder(order),
+              walletBalance: user.walletBalance,
+              productStock: db.geminiConfig.simulatedUses
+            };
+          })
+        );
+
+        if (!simLock.locked) {
+          return res.status(409).json({
+            error: "Another wallet transaction is already in progress. Please wait a moment and try again."
+          });
+        }
+        const simCreate = simLock.value;
 
         if (simCreate.error) {
           metric("gemini.task_submitted", 1, { outcome: "rejected" });
@@ -1015,93 +1049,107 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
       }
 
       // Atomically deduct wallet balance, decrement product stock, and persist pending order
-      const createRes = await mutateDb((db) => {
-        ensureEnvCdk(db);
-        const cdkRec = pickActiveCdk(db);
-        if (!cdkRec) {
-          return { save: false, status: 503, error: "No active reseller activation keys available." };
-        }
-
-        let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
-        if (!user && (body.user || auth.verified)) {
-          user = upsertUser(db, { ...(body.user || {}), ...(auth.verified ? auth.user : {}), id: resolvedTelegramId }).user;
-        }
-        if (!user) {
-          return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
-        }
-
-        const product = db.products.find((p) => p.id === productId);
-        if (!product) {
-          return { save: false, status: 404, error: "Product not found." };
-        }
-        if ((product.stock ?? 0) <= 0) {
-          return { save: false, status: 400, error: "This item is currently out of stock." };
-        }
-        const pkg = product.packages.find((item) => item.id === packageId);
-        if (!pkg) {
-          return { save: false, status: 404, error: "Selected package not found." };
-        }
-        if (user.walletBalance < pkg.priceEtb) {
-          return {
-            save: false,
-            status: 400,
-            error: `Insufficient wallet balance. Need ${pkg.priceEtb.toLocaleString()} ETB, have ${user.walletBalance.toLocaleString()} ETB.`
-          };
-        }
-
-        user.walletBalance = Number((user.walletBalance - pkg.priceEtb).toFixed(2));
-        product.stock = Math.max(0, (product.stock ?? 0) - 1);
-
-        const nowIso = new Date().toISOString();
-        const orderId = `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`;
-        const idempotencyKey = `birrdrop-order-${orderId}`;
-        const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
-
-        const order = {
-          id: orderId,
-          idempotencyKey,
-          telegramId: String(user.telegramId),
-          buyerName,
-          buyerUsername: user.username || "",
-          productId: product.id,
-          productName: product.name,
-          category: product.category,
-          productType: "gemini-3m",
-          packageId: pkg.id,
-          packageLabel: pkg.label,
-          priceEtb: pkg.priceEtb,
-          deliveryType: product.deliveryType || "Automated Activation",
-          targetAccount: validated.data.email,
-          verifiedNickname: null,
-          status: "Pending Fulfillment",
-          voucherCode: null,
-          createdAt: nowIso,
-          fulfilledAt: null,
-          gemini: {
-            cdk_id: cdkRec.id,
-            task_id: null,
-            status: "submitting",
-            queue_position: null,
-            queue_total: null,
-            eta_min_minutes: null,
-            eta_max_minutes: null,
-            error_code: null,
-            error_message: null,
-            retry_after_ts: null,
-            email: validated.data.email,
-            verification_method: validated.data.verification_method,
-            updated_at: nowIso,
-            credentials: validated.data
+      const createLock = await runWithWalletLock(() =>
+        mutateDb((db) => {
+          ensureEnvCdk(db);
+          const cdkRec = pickActiveCdk(db);
+          if (!cdkRec) {
+            return { save: false, status: 503, error: "No active reseller activation keys available." };
           }
-        };
 
-        db.orders.unshift(order);
-        return {
-          save: true,
-          orderId,
-          productStock: product.stock
-        };
-      });
+          let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
+          if (!user && auth.verified) {
+            user = upsertUser(db, { ...auth.user, id: resolvedTelegramId }).user;
+          }
+          if (!user) {
+            return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
+          }
+
+          const product = db.products.find((p) => p.id === productId);
+          if (!product) {
+            return { save: false, status: 404, error: "Product not found." };
+          }
+          if ((product.stock ?? 0) <= 0) {
+            return { save: false, status: 400, error: "This item is currently out of stock." };
+          }
+          const pkg = product.packages.find((item) => item.id === packageId);
+          if (!pkg) {
+            return { save: false, status: 404, error: "Selected package not found." };
+          }
+          const serverPriceEtb = Number(pkg.priceEtb);
+          if (!Number.isFinite(serverPriceEtb) || serverPriceEtb <= 0) {
+            return { save: false, status: 400, error: "Product pricing is invalid." };
+          }
+          const currentBalance = Number(user.walletBalance);
+          if (!Number.isFinite(currentBalance) || currentBalance < serverPriceEtb) {
+            return {
+              save: false,
+              status: 400,
+              error: `Insufficient wallet balance. Need ${serverPriceEtb.toLocaleString()} ETB, have ${Math.max(0, Number.isFinite(currentBalance) ? currentBalance : 0).toLocaleString()} ETB.`
+            };
+          }
+
+          user.walletBalance = Number((currentBalance - serverPriceEtb).toFixed(2));
+          product.stock = Math.max(0, (product.stock ?? 0) - 1);
+
+          const nowIso = new Date().toISOString();
+          const orderId = `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`;
+          const idempotencyKey = `birrdrop-order-${orderId}`;
+          const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
+
+          const order = {
+            id: orderId,
+            idempotencyKey,
+            telegramId: String(user.telegramId),
+            buyerName,
+            buyerUsername: user.username || "",
+            productId: product.id,
+            productName: product.name,
+            category: product.category,
+            productType: "gemini-3m",
+            packageId: pkg.id,
+            packageLabel: pkg.label,
+            priceEtb: serverPriceEtb,
+            deliveryType: product.deliveryType || "Automated Activation",
+            targetAccount: validated.data.email,
+            verifiedNickname: null,
+            status: "Pending Fulfillment",
+            voucherCode: null,
+            createdAt: nowIso,
+            fulfilledAt: null,
+            gemini: {
+              cdk_id: cdkRec.id,
+              task_id: null,
+              status: "submitting",
+              queue_position: null,
+              queue_total: null,
+              eta_min_minutes: null,
+              eta_max_minutes: null,
+              error_code: null,
+              error_message: null,
+              retry_after_ts: null,
+              email: validated.data.email,
+              verification_method: validated.data.verification_method,
+              updated_at: nowIso,
+              credentials: validated.data
+            }
+          };
+
+          db.orders.unshift(order);
+          return {
+            save: true,
+            orderId,
+            productStock: product.stock
+          };
+        })
+      );
+
+      if (!createLock.locked) {
+        return res.status(409).json({
+          error: "Another wallet transaction is already in progress. Please wait a moment and try again."
+        });
+      }
+      const createRes = createLock.value;
 
       if (createRes.error) {
         metric("gemini.task_submitted", 1, { outcome: "rejected" });
@@ -1155,9 +1203,7 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
         if (auth.error) {
           return res.status(auth.status).json({ error: auth.error });
         }
-        scopedTelegramId = hasBotToken()
-          ? String(auth.user.id)
-          : String(body.telegramId || auth.user?.id || "");
+        scopedTelegramId = String(auth.user.id);
       }
 
       const dbInitial = await loadDb();
@@ -1290,9 +1336,7 @@ export function registerGeminiRoutes(app, { wrap, requireAdmin, isAdminRequest, 
       if (auth.error) {
         return res.status(auth.status).json({ error: auth.error });
       }
-      const requesterId = hasBotToken()
-        ? String(auth.user.id)
-        : String(body.telegramId || auth.user?.id || "");
+      const requesterId = String(auth.user.id);
 
       const dbRead = await loadDb();
       const order = dbRead.orders.find((o) => o.id === orderId);
