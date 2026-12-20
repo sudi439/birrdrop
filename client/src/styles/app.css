@@ -180,27 +180,41 @@ ul {
 
 .wordmark {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
+  gap: 0.3em;
   font-family: var(--font-display);
   font-weight: 800;
-  font-size: 26px;
+  font-size: 25px;
   letter-spacing: -0.03em;
   line-height: 1;
+}
+
+.wordmark-mark {
+  display: inline-block;
+  width: 0.88em;
+  height: 1.04em;
+  flex-shrink: 0;
+}
+
+.wordmark-text {
+  display: inline-flex;
+  align-items: baseline;
 }
 
 .wordmark-tail {
   display: inline-flex;
   align-items: baseline;
-  color: var(--accent);
+  color: inherit;
 }
 
 .wordmark-drop {
   display: inline-block;
-  width: 0.6em;
-  height: 0.66em;
+  width: 0.62em;
+  height: 0.68em;
   margin: 0 -0.015em;
   vertical-align: -0.04em;
   flex-shrink: 0;
+  color: var(--accent, #ff4d2e);
 }
 
 .topbar .wordmark {
@@ -208,7 +222,11 @@ ul {
 }
 
 .topbar .wordmark-tail {
-  color: var(--header-gold);
+  color: var(--header-text);
+}
+
+.topbar .wordmark-drop {
+  color: var(--accent, #ff4d2e);
 }
 
 .topbar-actions {
@@ -229,7 +247,7 @@ ul {
 }
 
 .topbar.topbar--compact .wordmark {
-  font-size: 23px;
+  font-size: 21px;
   flex-shrink: 1;
   min-width: 0;
 }
@@ -329,7 +347,7 @@ ul {
   }
 
   .topbar.topbar--compact .wordmark {
-    font-size: 21px;
+    font-size: 19px;
   }
 
   .topbar.topbar--compact .topbar-actions {
@@ -2597,7 +2615,11 @@ ul {
 }
 
 .pdp-top .wordmark-tail {
-  color: var(--header-gold);
+  color: var(--header-text);
+}
+
+.pdp-top .wordmark-drop {
+  color: var(--accent, #ff4d2e);
 }
 
 .pdp-back {
