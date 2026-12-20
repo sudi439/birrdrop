@@ -77,6 +77,8 @@ export const adminApi = {
   orders: () => call("/orders"),
   users: () => call("/users"),
   products: () => call("/products"),
+  exportSourcePrices: (supplier = "all") =>
+    call(`/products/source-prices?supplier=${encodeURIComponent(supplier || "all")}`),
   createProduct: (payload) => post("/products", payload),
   updateProduct: (id, payload) => put(`/products/${encodeURIComponent(id)}`, payload),
   duplicateProduct: (id) => post(`/products/${encodeURIComponent(id)}/duplicate`),

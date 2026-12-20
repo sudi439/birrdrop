@@ -5264,3 +5264,72 @@
     max-width: none;
   }
 }
+
+/* Products Source Prices PDF Export Control */
+.adm-export-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--paper);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.adm-export-select {
+  height: 32px;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-right: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.adm-export-select:focus {
+  outline: none;
+  color: var(--ink);
+}
+
+.adm-export-select option {
+  background: #14151b;
+  color: #f3f4f6;
+}
+
+.adm-export-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: none;
+}
+
+.adm-export-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.05);
+  color: #ffffff;
+}
+
+@media (max-width: 640px) {
+  .adm-export-group {
+    width: 100%;
+  }
+
+  .adm-export-select {
+    flex: 0 0 auto;
+  }
+
+  .adm-export-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

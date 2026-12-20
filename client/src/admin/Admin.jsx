@@ -6,6 +6,7 @@ import {
   Copy,
   CreditCard,
   Eye,
+  FileDown,
   Image as ImageIcon,
   Landmark,
   LayoutDashboard,
@@ -23,6 +24,7 @@ import {
   X
 } from "lucide-react";
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
+import { downloadSourcePricesPdf } from "./exportSourcePricesPdf.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import CategoriesPanel from "./CategoriesPanel.jsx";
 import StorefrontFiltersPanel from "./StorefrontFiltersPanel.jsx";
@@ -402,6 +404,8 @@ export default function Admin() {
   const [storefrontFilters, setStorefrontFilters] = useState([]);
   const [productSearch, setProductSearch] = useState("");
   const [productCategoryFilter, setProductCategoryFilter] = useState("all");
+  const [exportSupplier, setExportSupplier] = useState("all");
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [users, setUsers] = useState([]);
   const [paymentAccounts, setPaymentAccounts] = useState({
     telebirr: { accountName: "", phoneNumber: "" },
@@ -730,6 +734,20 @@ export default function Admin() {
       () => adminApi.updateProduct(p.id, { visible: nextVisible }),
       `${p.name} is now ${nextVisible ? "visible" : "hidden"} in store.`
     );
+  };
+
+  const handleExportSourcePricesPdf = async () => {
+    setExportingPdf(true);
+    try {
+      const report = await adminApi.exportSourcePrices(exportSupplier);
+      const { filename, totalProducts, totalRows } = await downloadSourcePricesPdf(report);
+      flash(`Exported ${filename} (${totalProducts} products · ${totalRows} rows).`);
+    } catch (err) {
+      if (err.status === 401) signOut();
+      else flash(err.message || "Failed to export Source Prices PDF.", true);
+    } finally {
+      setExportingPdf(false);
+    }
   };
 
   const handleFiltersUpdated = useCallback((nextFilters) => {
@@ -1644,6 +1662,35 @@ export default function Admin() {
                   </option>
                 ))}
               </select>
+              <div className="adm-export-group" data-testid="admin-source-prices-export">
+                <select
+                  className="adm-export-select"
+                  value={exportSupplier}
+                  onChange={(e) => setExportSupplier(e.target.value)}
+                  disabled={exportingPdf}
+                  aria-label="Export supplier filter"
+                  data-testid="admin-export-supplier-select"
+                >
+                  <option value="all">All Suppliers</option>
+                  <option value="cheaptools">CheapTools Only</option>
+                  <option value="fazercards">FazerCards Only</option>
+                  <option value="manual">Manual / Gemini</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn-small adm-export-btn"
+                  disabled={exportingPdf || products.length === 0}
+                  onClick={handleExportSourcePricesPdf}
+                  data-testid="admin-export-pdf-btn"
+                >
+                  {exportingPdf ? (
+                    <Loader2 size={13} className="spin" aria-hidden="true" />
+                  ) : (
+                    <FileDown size={13} aria-hidden="true" />
+                  )}
+                  <span>{exportingPdf ? "Exporting…" : "Export Source Prices (PDF)"}</span>
+                </button>
+              </div>
             </div>
           </div>
         <div className="adm-table-wrap">

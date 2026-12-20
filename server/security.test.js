@@ -876,3 +876,46 @@ test("12. Single source of truth availableStock matches 1-to-1 between Storefron
     42
   );
 });
+
+test("13. Admin source-prices export endpoint enforces auth, groups by supplier, computes margins, and returns live stock", async () => {
+  const unauthRes = await api("/api/admin/products/source-prices");
+  assert.equal(unauthRes.status, 401);
+
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+  await mutateDb((db) => {
+    const ct = db.products.find((p) => p.id === "stock-cheaptools-one");
+    if (ct && ct.packages?.[0]) ct.packages[0].wholesaleUsd = 4.5;
+    const fc = db.products.find((p) => p.id === "stock-pubg-multi");
+    if (fc && fc.packages?.[0]) fc.packages[0].wholesaleUsd = 0.85;
+    return { save: true };
+  });
+
+  const allRes = await api("/api/admin/products/source-prices?supplier=all", { headers: adminHeaders });
+  assert.equal(allRes.status, 200);
+  assert.ok(allRes.data.summary.totalProducts >= 4);
+  assert.ok(Array.isArray(allRes.data.groups));
+
+  // Verify CheapTools-only filter
+  const ctRes = await api("/api/admin/products/source-prices?supplier=cheaptools", { headers: adminHeaders });
+  assert.equal(ctRes.status, 200);
+  assert.equal(ctRes.data.groups.length, 1);
+  assert.equal(ctRes.data.groups[0].key, "cheaptools");
+  const ctRow = ctRes.data.groups[0].rows.find((r) => r.productId === "stock-cheaptools-one");
+  assert.ok(ctRow);
+  assert.equal(ctRow.wholesaleUsd, 4.5);
+  assert.equal(ctRow.retailEtb, 1200);
+  assert.equal(ctRow.costEtb, 900); // 4.5 * 200
+  assert.equal(ctRow.marginEtb, 300); // 1200 - 900
+  assert.equal(ctRow.marginPct, 33.3);
+  assert.equal(ctRow.stock, 51);
+
+  // Verify FazerCards-only filter
+  const fcRes = await api("/api/admin/products/source-prices?supplier=fazercards", { headers: adminHeaders });
+  assert.equal(fcRes.status, 200);
+  assert.equal(fcRes.data.groups.length, 1);
+  assert.equal(fcRes.data.groups[0].key, "fazercards");
+
+  // Ensure no secrets leaked in JSON payload
+  const raw = JSON.stringify(allRes.data);
+  assert.ok(!raw.includes("webhookSecret") && !raw.includes(process.env.ADMIN_TOKEN));
+});

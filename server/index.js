@@ -2305,6 +2305,134 @@ app.get(
   })
 );
 
+function classifyProductSupplier(product) {
+  if (product?.fulfillmentType === "auto_cheaptools" || Number(product?.cheaptoolsVariantId) > 0) {
+    return { key: "cheaptools", label: "CheapTools" };
+  }
+  if (product?.fulfillmentType === "auto_fazercards" || String(product?.fazercardsCategoryId || "").trim()) {
+    return { key: "fazercards", label: "FazerCards" };
+  }
+  return { key: "manual", label: "Manual / Gemini" };
+}
+
+app.get(
+  "/api/admin/products/source-prices",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const rawFilter = String(req.query?.supplier || "all").trim().toLowerCase();
+    const supplierFilter = ["all", "cheaptools", "fazercards", "manual"].includes(rawFilter)
+      ? rawFilter
+      : "all";
+
+    const db = await loadDb({ bypassCache: true });
+    const fazercardsRate =
+      Number(db.fazercardsConfig?.exchangeRateEtb) > 0
+        ? Number(db.fazercardsConfig.exchangeRateEtb)
+        : 200;
+    const cheaptoolsRate =
+      Number(db.cheaptoolsConfig?.exchangeRateEtb) > 0
+        ? Number(db.cheaptoolsConfig.exchangeRateEtb)
+        : fazercardsRate;
+
+    const groupDefs = [
+      { key: "cheaptools", label: "CheapTools" },
+      { key: "fazercards", label: "FazerCards" },
+      { key: "manual", label: "Manual / Gemini" }
+    ];
+    const groupMap = new Map(
+      groupDefs.map((g) => [g.key, { key: g.key, label: g.label, productCount: 0, rowCount: 0, rows: [] }])
+    );
+
+    let totalProducts = 0;
+    let activeProducts = 0;
+    let outOfStockProducts = 0;
+    let totalRows = 0;
+
+    for (const rawProd of db.products || []) {
+      const supplier = classifyProductSupplier(rawProd);
+      if (supplierFilter !== "all" && supplier.key !== supplierFilter) continue;
+
+      const prod = decorateProductWithStock(rawProd, db);
+      totalProducts++;
+      if (prod.availableStock > 0) activeProducts++;
+      else outOfStockProducts++;
+
+      const rate = supplier.key === "cheaptools" ? cheaptoolsRate : fazercardsRate;
+      const group = groupMap.get(supplier.key);
+      group.productCount++;
+
+      const pkgs = Array.isArray(prod.packages) && prod.packages.length > 0 ? prod.packages : [null];
+      const multiPkg = pkgs.length > 1;
+
+      for (const pkg of pkgs) {
+        const rawUsd = pkg?.wholesaleUsd ?? prod.wholesaleUsd;
+        const parsedUsd = Number(rawUsd);
+        const wholesaleUsd = Number.isFinite(parsedUsd) && parsedUsd > 0 ? parsedUsd : null;
+
+        const retailEtb = pkg ? Math.round(Number(pkg.priceEtb || 0)) : 0;
+        const costEtb = wholesaleUsd !== null ? Math.round(wholesaleUsd * rate) : null;
+        const marginEtb = costEtb !== null ? Math.round(retailEtb - costEtb) : null;
+        const marginPct =
+          costEtb !== null && costEtb > 0
+            ? Number((((retailEtb - costEtb) / costEtb) * 100).toFixed(1))
+            : null;
+
+        const pkgStock = pkg
+          ? Math.max(0, Math.floor(Number(pkg.stock ?? prod.availableStock) || 0))
+          : prod.availableStock;
+
+        const pkgLabel = pkg?.label ? String(pkg.label).trim() : "";
+        const displayName =
+          multiPkg && pkgLabel && pkgLabel.toLowerCase() !== String(prod.name || "").trim().toLowerCase()
+            ? `${prod.name} — ${pkgLabel}`
+            : prod.name;
+
+        group.rows.push({
+          productId: prod.id,
+          productName: prod.name,
+          packageLabel: pkgLabel || null,
+          displayName,
+          category: prod.category || "",
+          supplierKey: supplier.key,
+          supplierLabel: supplier.label,
+          wholesaleUsd,
+          retailEtb,
+          exchangeRateEtb: rate,
+          costEtb,
+          marginEtb,
+          marginPct,
+          stock: pkgStock,
+          availableStock: prod.availableStock,
+          inStock: pkgStock > 0,
+          visible: prod.visible !== false
+        });
+        group.rowCount++;
+        totalRows++;
+      }
+    }
+
+    const groups = groupDefs
+      .map((g) => groupMap.get(g.key))
+      .filter((g) => g.rows.length > 0);
+
+    return res.json({
+      generatedAt: new Date().toISOString(),
+      supplierFilter,
+      summary: {
+        totalProducts,
+        activeProducts,
+        outOfStockProducts,
+        totalRows,
+        exchangeRates: {
+          cheaptools: cheaptoolsRate,
+          fazercards: fazercardsRate
+        }
+      },
+      groups
+    });
+  })
+);
+
 app.post(
   "/api/admin/products",
   requireAdmin,
