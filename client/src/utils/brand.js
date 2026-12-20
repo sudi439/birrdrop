@@ -1,15 +1,16 @@
-// Hand-picked marks, tile colours and 800x600 WebP artwork per product.
-// All assets live in client/public/images/products/*.webp.
+// Hand-picked marks, tile colours and artwork per product.
+// Game artwork lives in client/public/images/games/*.webp;
+// AI & Subscription official full-color vector logos live in client/public/images/brands/*.svg.
 const BRAND = {
   "pubg-uc": { mark: "UC", badge: "PUBG", bg: "#141414", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp", bannerImage: "/images/games/banners/pubg-mobile.webp" },
   "ff-diamonds": { mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.webp" },
   "xbox-gpu": { mark: "XB", badge: "XBOX", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/xbox-gpu.webp" },
   "psn-10": { mark: "PS", badge: "PSN", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/psn-10.webp" },
   "steam-10": { mark: "ST", badge: "STEAM", bg: "#141414", fg: "#f3ede2", image: "/images/games/steam-wallet.webp", bannerImage: "/images/games/banners/steam-wallet.webp" },
-  "canva-pro": { mark: "Cv", badge: "CANVA", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/canva-pro.webp" },
-  "gemini-pro-3m": { mark: "Gm", badge: "GEMINI", bg: "#14161d", fg: "#ffffff", image: "/images/products/gemini-pro.webp" },
-  "chatgpt-plus": { mark: "GP", badge: "CHATGPT", bg: "#14161d", fg: "#ffffff", image: "/images/products/chatgpt.webp" },
-  "netflix-4k": { mark: "N", badge: "NETFLIX", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/netflix-4k.webp" }
+  "canva-pro": { mark: "Cv", badge: "CANVA", bg: "#151920", fg: "#fbf8f1", image: "/images/brands/canva.svg", isBrandLogo: true },
+  "gemini-pro-3m": { mark: "Gm", badge: "GEMINI", bg: "#161820", fg: "#ffffff", image: "/images/brands/gemini.svg", isBrandLogo: true },
+  "chatgpt-plus": { mark: "GP", badge: "OPENAI", bg: "#151b19", fg: "#ffffff", image: "/images/brands/openai.svg", isBrandLogo: true },
+  "netflix-4k": { mark: "N", badge: "NETFLIX", bg: "#1c1415", fg: "#fbf8f1", image: "/images/brands/netflix.svg", isBrandLogo: true }
 };
 
 const KEYWORD_BRANDS = [
@@ -25,73 +26,89 @@ const KEYWORD_BRANDS = [
   { match: /\b(ea\s*sports|fc\s*2[456])\b/i, mark: "FC", badge: "EA FC 26", bg: "#141414", fg: "#ffffff", image: "/images/games/ea-fc-26.webp", bannerImage: "/images/games/banners/ea-fc-26.webp" },
   { match: /\bminecraft\b/i, mark: "MC", badge: "MINECRAFT", bg: "#141414", fg: "#ffffff", image: "/images/games/minecraft.webp", bannerImage: "/images/games/banners/minecraft.webp" },
 
-  // AI Models & Platforms (Lobe Icons + Custom)
-  { match: /\b(gemini|google\s*ai|google\s*one)\b/i, mark: "Gm", badge: "GEMINI", bg: "#14161d", fg: "#ffffff", image: "/images/products/gemini-pro.webp" },
-  { match: /\bcodex\b/i, mark: ">_", badge: "CODEX", bg: "#14161d", fg: "#ffffff", image: "/images/products/codex-api.webp" },
-  { match: /\b(chatgpt|openai|sora)\b/i, mark: "GP", badge: "OPENAI", bg: "#14161d", fg: "#ffffff", image: "/images/products/chatgpt.webp" },
-  { match: /\bclaude\b/i, mark: "CL", badge: "CLAUDE", bg: "#14161d", fg: "#ffffff", image: "/images/products/claude-ai.webp" },
+  // AI Models & Platforms — crisp full-color SVGs in /images/brands/
+  { match: /\b(gemini|google\s*ai|google\s*one|veo\s*3|veo3)\b/i, mark: "Gm", badge: "GEMINI", bg: "#161820", fg: "#ffffff", image: "/images/brands/gemini.svg", isBrandLogo: true },
+  { match: /\bgithub\s*copilot\b|\bcopilot\b/i, mark: "CP", badge: "COPILOT", bg: "#18181b", fg: "#ffffff", image: "/images/brands/github-copilot.svg", isBrandLogo: true },
+  { match: /\bcodex\b/i, mark: ">_", badge: "OPENAI", bg: "#151b19", fg: "#ffffff", image: "/images/brands/openai.svg", isBrandLogo: true },
+  { match: /\b(chat\s*gpt|openai|sora|gpt[\s-]?[345o])\b/i, mark: "GP", badge: "OPENAI", bg: "#151b19", fg: "#ffffff", image: "/images/brands/openai.svg", isBrandLogo: true },
+  { match: /\b(claude|anthropic)\b/i, mark: "CL", badge: "CLAUDE", bg: "#1c1715", fg: "#ffffff", image: "/images/brands/claude.svg", isBrandLogo: true },
+  { match: /\bperplexity\b/i, mark: "PX", badge: "PERPLEXITY", bg: "#141b1d", fg: "#ffffff", image: "/images/brands/perplexity.svg", isBrandLogo: true },
+  { match: /\bdeepseek\b/i, mark: "DS", badge: "DEEPSEEK", bg: "#151822", fg: "#ffffff", image: "/images/brands/deepseek.svg", isBrandLogo: true },
+  { match: /\b(grok|supergrok|xai)\b/i, mark: "GK", badge: "GROK", bg: "#18181b", fg: "#ffffff", image: "/images/brands/grok.svg", isBrandLogo: true },
+  { match: /\bcursor\b/i, mark: "CR", badge: "CURSOR", bg: "#18181b", fg: "#ffffff", image: "/images/brands/cursor.svg", isBrandLogo: true },
+  { match: /\bmidjourney\b/i, mark: "MJ", badge: "MIDJOURNEY", bg: "#161922", fg: "#ffffff", image: "/images/brands/midjourney.svg", isBrandLogo: true },
+  { match: /\b(elevenlabs|elevenreader)\b/i, mark: "11", badge: "ELEVENLABS", bg: "#18181b", fg: "#ffffff", image: "/images/brands/elevenlabs.svg", isBrandLogo: true },
+  { match: /\bmanus\b/i, mark: "MN", badge: "MANUS", bg: "#18181b", fg: "#ffffff", image: "/images/brands/manus.svg", isBrandLogo: true },
+  { match: /\bheygen\b/i, mark: "HG", badge: "HEYGEN", bg: "#171722", fg: "#ffffff", image: "/images/brands/heygen.svg", isBrandLogo: true },
+  { match: /\bn8n\b/i, mark: "n8n", badge: "N8N", bg: "#1c1518", fg: "#ffffff", image: "/images/brands/n8n.svg", isBrandLogo: true },
+  { match: /\bmuse\b/i, mark: "MS", badge: "MUSE AI", bg: "#1b1620", fg: "#ffffff", image: "/images/brands/muse.svg", isBrandLogo: true },
+  { match: /\bwispr\s*flow\b/i, mark: "WF", badge: "WISPR", bg: "#18181b", fg: "#ffffff", image: "/images/brands/wispr-flow.svg", isBrandLogo: true },
+  { match: /\bgranola\b/i, mark: "GN", badge: "GRANOLA", bg: "#151c17", fg: "#ffffff", image: "/images/brands/granola.svg", isBrandLogo: true },
   { match: /\bkimi\b/i, mark: "KM", badge: "KIMI", bg: "#14161d", fg: "#ffffff", image: "/images/products/kimi-ai.webp" },
-  { match: /\bdeepseek\b/i, mark: "DS", badge: "DEEPSEEK", bg: "#14161d", fg: "#ffffff", image: "/images/products/deepseek-ai.webp" },
-  { match: /\b(grok|supergrok|xai)\b/i, mark: "GK", badge: "GROK", bg: "#14161d", fg: "#ffffff", image: "/images/products/grok-ai.webp" },
   { match: /\bqwen\b/i, mark: "QW", badge: "QWEN", bg: "#14161d", fg: "#ffffff", image: "/images/products/qwen-ai.webp" },
-  { match: /\bmuse\b/i, mark: "MS", badge: "MUSE AI", bg: "#14161d", fg: "#ffffff", image: "/images/products/muse-ai.webp" },
-  { match: /\b(elevenlabs|elevenreader)\b/i, mark: "11", badge: "ELEVENLABS", bg: "#14161d", fg: "#ffffff", image: "/images/products/elevenlabs.webp" },
   { match: /\bminimax\b/i, mark: "MM", badge: "MINIMAX", bg: "#14161d", fg: "#ffffff", image: "/images/products/minimax-ai.webp" },
   { match: /\bsuno\b/i, mark: "SN", badge: "SUNO", bg: "#14161d", fg: "#ffffff", image: "/images/products/suno-ai.webp" },
   { match: /\bkling\b/i, mark: "KL", badge: "KLING AI", bg: "#14161d", fg: "#ffffff", image: "/images/products/kling-ai.webp" },
   { match: /\bmeta\s*ai\b/i, mark: "MA", badge: "META AI", bg: "#14161d", fg: "#ffffff", image: "/images/products/meta-ai.webp" },
   { match: /\barize\b/i, mark: "AZ", badge: "ARIZE", bg: "#14161d", fg: "#ffffff", image: "/images/products/arize-ai.webp" },
 
-  // Streaming, Creative & Video
-  { match: /\bcanva\b/i, mark: "Cv", badge: "CANVA", bg: "#14161d", fg: "#ffffff", image: "/images/products/canva-pro.webp" },
-  { match: /\bcapcut\b/i, mark: "CC", badge: "CAPCUT", bg: "#14161d", fg: "#f8fafc", image: "/images/products/capcut-pro.webp" },
-  { match: /\bnetflix\b/i, mark: "N", badge: "NETFLIX", bg: "#14161d", fg: "#ffffff", image: "/images/products/netflix-4k.webp" },
-  { match: /\bspotify\b/i, mark: "SP", badge: "SPOTIFY", bg: "#14161d", fg: "#ffffff", image: "/images/products/spotify-premium.webp" },
-  { match: /\b(prime\s*video|amazon\s*prime)\b/i, mark: "PV", badge: "PRIME", bg: "#14161d", fg: "#ffffff", image: "/images/products/prime-video.webp" },
-  { match: /\bapple\s*music\b/i, mark: "AM", badge: "APPLE MUSIC", bg: "#14161d", fg: "#ffffff", image: "/images/products/apple-music.webp" },
+  // Streaming, Creative & Video — crisp full-color SVGs in /images/brands/
+  { match: /\bnetflix\b/i, mark: "N", badge: "NETFLIX", bg: "#1c1415", fg: "#ffffff", image: "/images/brands/netflix.svg", isBrandLogo: true },
+  { match: /\bspotify\b/i, mark: "SP", badge: "SPOTIFY", bg: "#141b16", fg: "#ffffff", image: "/images/brands/spotify.svg", isBrandLogo: true },
+  { match: /\byoutube\b/i, mark: "YT", badge: "YOUTUBE", bg: "#1d1415", fg: "#ffffff", image: "/images/brands/youtube.svg", isBrandLogo: true },
+  { match: /\b(prime\s*video|amazon\s*prime)\b/i, mark: "PV", badge: "PRIME", bg: "#141920", fg: "#ffffff", image: "/images/brands/prime-video.svg", isBrandLogo: true },
+  { match: /\bcanva\b/i, mark: "Cv", badge: "CANVA", bg: "#151920", fg: "#ffffff", image: "/images/brands/canva.svg", isBrandLogo: true },
+  { match: /\bcapcut\b/i, mark: "CC", badge: "CAPCUT", bg: "#18181b", fg: "#f8fafc", image: "/images/brands/capcut.svg", isBrandLogo: true },
+  { match: /\bcrunchyroll\b/i, mark: "CR", badge: "CRUNCHYROLL", bg: "#1c1714", fg: "#ffffff", image: "/images/brands/crunchyroll.svg", isBrandLogo: true },
+  { match: /\bapple\s*music\b/i, mark: "AM", badge: "APPLE MUSIC", bg: "#1c1417", fg: "#ffffff", image: "/images/brands/apple-music.svg", isBrandLogo: true },
 
-  // VPN Services
-  { match: /\bsurfshark\b/i, mark: "SS", badge: "SURFSHARK", bg: "#14161d", fg: "#ffffff", image: "/images/products/surfshark-vpn.webp" },
-  { match: /\bexpressvpn\b/i, mark: "EX", badge: "EXPRESSVPN", bg: "#14161d", fg: "#ffffff", image: "/images/products/expressvpn.webp" },
-  { match: /\bproton\s*vpn\b/i, mark: "PV", badge: "PROTON VPN", bg: "#14161d", fg: "#ffffff", image: "/images/products/proton-vpn.webp" },
-  { match: /\bnordvpn\b/i, mark: "NV", badge: "NORDVPN", bg: "#14161d", fg: "#ffffff", image: "/images/products/nordvpn.webp" },
+  // VPN Services — crisp full-color SVGs in /images/brands/
+  { match: /\bexpress\s*vpn\b/i, mark: "EX", badge: "EXPRESSVPN", bg: "#1c1516", fg: "#ffffff", image: "/images/brands/expressvpn.svg", isBrandLogo: true },
+  { match: /\bnord\s*vpn\b/i, mark: "NV", badge: "NORDVPN", bg: "#141822", fg: "#ffffff", image: "/images/brands/nordvpn.svg", isBrandLogo: true },
+  { match: /\bsurf\s*shark\b/i, mark: "SS", badge: "SURFSHARK", bg: "#141a1c", fg: "#ffffff", image: "/images/brands/surfshark.svg", isBrandLogo: true },
+  { match: /\bproton\b/i, mark: "PR", badge: "PROTON", bg: "#181622", fg: "#ffffff", image: "/images/brands/proton.svg", isBrandLogo: true },
   { match: /\bhma\b/i, mark: "HM", badge: "HMA VPN", bg: "#14161d", fg: "#ffffff", image: "/images/products/hma-vpn.webp" },
   { match: /\bv2ray\b/i, mark: "V2", badge: "V2RAY", bg: "#14161d", fg: "#ffffff", image: "/images/products/v2ray-vpn.webp" },
 
-  // Productivity, Work & Social
-  { match: /\bzoom\b/i, mark: "ZM", badge: "ZOOM", bg: "#14161d", fg: "#ffffff", image: "/images/products/zoom-pro.webp" },
-  { match: /\bnotion\b/i, mark: "NT", badge: "NOTION", bg: "#14161d", fg: "#ffffff", image: "/images/products/notion.webp" },
-  { match: /\b(microsoft|office|365|windows|copilot)\b/i, mark: "MS", badge: "MICROSOFT", bg: "#14161d", fg: "#ffffff", image: "/images/products/microsoft-365.webp" },
-  { match: /\b(discord|nitro)\b/i, mark: "DC", badge: "DISCORD", bg: "#14161d", fg: "#ffffff", image: "/images/products/discord-nitro.webp" },
-  { match: /\blinkedin\b/i, mark: "in", badge: "LINKEDIN", bg: "#14161d", fg: "#ffffff", image: "/images/products/linkedin-premium.webp" },
-  { match: /\bgrammarly\b/i, mark: "GR", badge: "GRAMMARLY", bg: "#14161d", fg: "#ffffff", image: "/images/products/grammarly.webp" },
+  // Productivity, Work & Social — crisp full-color SVGs in /images/brands/
+  { match: /\b(discord|nitro)\b/i, mark: "DC", badge: "DISCORD", bg: "#161722", fg: "#ffffff", image: "/images/brands/discord.svg", isBrandLogo: true },
+  { match: /\btelegram\b/i, mark: "TG", badge: "TELEGRAM", bg: "#141a20", fg: "#ffffff", image: "/images/brands/telegram.svg", isBrandLogo: true },
+  { match: /\bduolingo\b/i, mark: "DL", badge: "DUOLINGO", bg: "#151c14", fg: "#ffffff", image: "/images/brands/duolingo.svg", isBrandLogo: true },
+  { match: /\bgrammarly\b/i, mark: "GR", badge: "GRAMMARLY", bg: "#141b19", fg: "#ffffff", image: "/images/brands/grammarly.svg", isBrandLogo: true },
+  { match: /\bgmail\b/i, mark: "GM", badge: "GMAIL", bg: "#1b1616", fg: "#ffffff", image: "/images/brands/gmail.svg", isBrandLogo: true },
+  { match: /\bzoom\b/i, mark: "ZM", badge: "ZOOM", bg: "#141922", fg: "#ffffff", image: "/images/brands/zoom.svg", isBrandLogo: true },
+  { match: /\bnotion\b/i, mark: "NT", badge: "NOTION", bg: "#18181b", fg: "#ffffff", image: "/images/brands/notion.svg", isBrandLogo: true },
+  { match: /\b(microsoft|office|365|windows)\b/i, mark: "MS", badge: "MICROSOFT", bg: "#16181e", fg: "#ffffff", image: "/images/brands/microsoft.svg", isBrandLogo: true },
+  { match: /\blinkedin\b/i, mark: "in", badge: "LINKEDIN", bg: "#141922", fg: "#ffffff", image: "/images/brands/linkedin.svg", isBrandLogo: true },
+  { match: /\bilovepdf\b/i, mark: "IP", badge: "ILOVEPDF", bg: "#1c1515", fg: "#ffffff", image: "/images/brands/ilovepdf.svg", isBrandLogo: true },
   { match: /\breadwise\b/i, mark: "RW", badge: "READWISE", bg: "#14161d", fg: "#ffffff", image: "/images/products/readwise.webp" },
   { match: /\bairtable\b/i, mark: "AT", badge: "AIRTABLE", bg: "#14161d", fg: "#ffffff", image: "/images/products/airtable.webp" },
   { match: /\bintercom\b/i, mark: "IC", badge: "INTERCOM", bg: "#14161d", fg: "#ffffff", image: "/images/products/intercom.webp" },
   { match: /\bcustomer\.?io\b/i, mark: "CI", badge: "CUSTOMER.IO", bg: "#14161d", fg: "#ffffff", image: "/images/products/customerio.webp" },
-  { match: /\bilovepdf\b/i, mark: "IP", badge: "ILOVEPDF", bg: "#14161d", fg: "#ffffff", image: "/images/products/ilovepdf.webp" },
   { match: /\bpdf2go\b/i, mark: "P2", badge: "PDF2GO", bg: "#14161d", fg: "#ffffff", image: "/images/products/pdf2go.webp" },
 
   // Design & Developer Tools
-  { match: /\badobe\b/i, mark: "AD", badge: "ADOBE", bg: "#14161d", fg: "#ffffff", image: "/images/products/adobe-creative.webp" },
-  { match: /\b(autodesk|autocad)\b/i, mark: "AD", badge: "AUTODESK", bg: "#14161d", fg: "#ffffff", image: "/images/products/autodesk.webp" },
+  { match: /\badobe\b/i, mark: "AD", badge: "ADOBE", bg: "#1d1414", fg: "#ffffff", image: "/images/brands/adobe.svg", isBrandLogo: true },
+  { match: /\b(autodesk|autocad)\b/i, mark: "AD", badge: "AUTODESK", bg: "#14191e", fg: "#ffffff", image: "/images/brands/autodesk.svg", isBrandLogo: true },
+  { match: /\bfigma\b/i, mark: "FG", badge: "FIGMA", bg: "#18181b", fg: "#ffffff", image: "/images/brands/figma.svg", isBrandLogo: true },
+  { match: /\bjetbrains\b/i, mark: "JB", badge: "JETBRAINS", bg: "#18181b", fg: "#ffffff", image: "/images/brands/jetbrains.svg", isBrandLogo: true },
+  { match: /\blinear\b/i, mark: "LN", badge: "LINEAR", bg: "#161722", fg: "#ffffff", image: "/images/brands/linear.svg", isBrandLogo: true },
+  { match: /\bframer\b/i, mark: "FR", badge: "FRAMER", bg: "#18181b", fg: "#ffffff", image: "/images/brands/framer.svg", isBrandLogo: true },
+  { match: /\bbolt\b/i, mark: "BT", badge: "BOLT", bg: "#141922", fg: "#ffffff", image: "/images/brands/bolt.svg", isBrandLogo: true },
+  { match: /\brailway\b/i, mark: "RW", badge: "RAILWAY", bg: "#18181b", fg: "#ffffff", image: "/images/brands/railway.svg", isBrandLogo: true },
+  { match: /\bpicsart\b/i, mark: "PA", badge: "PICSART", bg: "#1b1620", fg: "#ffffff", image: "/images/brands/picsart.svg", isBrandLogo: true },
+  { match: /\bjam\b/i, mark: "JM", badge: "JAM", bg: "#1c1518", fg: "#ffffff", image: "/images/brands/jam.svg", isBrandLogo: true },
   { match: /\bsolidworks\b/i, mark: "SW", badge: "SOLIDWORKS", bg: "#14161d", fg: "#ffffff", image: "/images/products/solidworks.webp" },
-  { match: /\bfigma\b/i, mark: "FG", badge: "FIGMA", bg: "#14161d", fg: "#ffffff", image: "/images/products/figma-pro.webp" },
-  { match: /\bjetbrains\b/i, mark: "JB", badge: "JETBRAINS", bg: "#14161d", fg: "#ffffff", image: "/images/products/jetbrains.webp" },
-  { match: /\blinear\b/i, mark: "LN", badge: "LINEAR", bg: "#14161d", fg: "#ffffff", image: "/images/products/linear.webp" },
-  { match: /\bframer\b/i, mark: "FR", badge: "FRAMER", bg: "#14161d", fg: "#ffffff", image: "/images/products/framer-pro.webp" },
-  { match: /\bbolt\b/i, mark: "BT", badge: "BOLT", bg: "#14161d", fg: "#ffffff", image: "/images/products/bolt-new.webp" },
   { match: /\bmobbin\b/i, mark: "MB", badge: "MOBBIN", bg: "#14161d", fg: "#ffffff", image: "/images/products/mobbin.webp" },
   { match: /\bunity\b/i, mark: "UN", badge: "UNITY", bg: "#14161d", fg: "#ffffff", image: "/images/products/unity.webp" },
-  { match: /\bpicsart\b/i, mark: "PA", badge: "PICSART", bg: "#14161d", fg: "#ffffff", image: "/images/products/picsart-pro.webp" },
   { match: /\bsupercut\b/i, mark: "SC", badge: "SUPERCUT", bg: "#14161d", fg: "#ffffff", image: "/images/products/supercut-pro.webp" },
   { match: /\bmagic\s*patterns\b/i, mark: "MP", badge: "MAGIC", bg: "#14161d", fg: "#ffffff", image: "/images/products/magic-patterns.webp" },
   { match: /\bwarp\b/i, mark: "WP", badge: "WARP", bg: "#14161d", fg: "#ffffff", image: "/images/products/warp-dev.webp" },
 
   // Learning & Courses
-  { match: /\bcoursera\b/i, mark: "CR", badge: "COURSERA", bg: "#14161d", fg: "#ffffff", image: "/images/products/coursera.webp" },
-  { match: /\budemy\b/i, mark: "UD", badge: "UDEMY", bg: "#14161d", fg: "#ffffff", image: "/images/products/udemy.webp" },
-  { match: /\bedx\b/i, mark: "eX", badge: "EDX", bg: "#14161d", fg: "#ffffff", image: "/images/products/edx.webp" },
+  { match: /\bcoursera\b/i, mark: "CR", badge: "COURSERA", bg: "#141822", fg: "#ffffff", image: "/images/brands/coursera.svg", isBrandLogo: true },
+  { match: /\budemy\b/i, mark: "UD", badge: "UDEMY", bg: "#191522", fg: "#ffffff", image: "/images/brands/udemy.svg", isBrandLogo: true },
+  { match: /\bedx\b/i, mark: "eX", badge: "EDX", bg: "#141b1c", fg: "#ffffff", image: "/images/brands/edx.svg", isBrandLogo: true },
   { match: /\bquizlet\b/i, mark: "QZ", badge: "QUIZLET", bg: "#14161d", fg: "#ffffff", image: "/images/products/quizlet-plus.webp" },
   { match: /\bwordwall\b/i, mark: "WW", badge: "WORDWALL", bg: "#14161d", fg: "#ffffff", image: "/images/products/wordwall-pro.webp" },
   { match: /\bwaking\s*up\b/i, mark: "WU", badge: "WAKING UP", bg: "#14161d", fg: "#ffffff", image: "/images/products/waking-up.webp" }
@@ -118,21 +135,26 @@ function toSquarePath(imgPath) {
   return imgPath.replace(/\.webp$/, "-square.webp");
 }
 
-export function brandFor(product) {
-  const known = BRAND[product.id];
+export function brandFor(product = {}) {
+  const customImage = product?.imageUrl ? String(product.imageUrl).trim() : null;
+  const customBanner = product?.bannerImage ? String(product.bannerImage).trim() : null;
+
+  const known = BRAND[product?.id];
   if (known) {
-    const image = product.imageUrl || known.image;
-    const squareImage = product.imageUrl || toSquarePath(known.image);
-    const bannerImage = product.bannerImage || (!product.imageUrl ? known.bannerImage || null : null);
-    return { ...known, image, squareImage, bannerImage };
+    const image = customImage || known.image;
+    const squareImage = customImage || toSquarePath(known.image);
+    const bannerImage = customBanner || (!customImage ? known.bannerImage || null : null);
+    const isBrandLogo = !customImage && Boolean(known.isBrandLogo);
+    return { ...known, image, squareImage, bannerImage, isBrandLogo };
   }
 
-  const name = String(product.name || "");
-  const matched = KEYWORD_BRANDS.find((b) => b.match.test(name));
+  const hay = `${product?.name || ""} ${product?.slug || ""} ${product?.id || ""}`;
+  const matched = KEYWORD_BRANDS.find((b) => b.match.test(hay));
   if (matched) {
-    const image = product.imageUrl || matched.image || null;
-    const squareImage = product.imageUrl || toSquarePath(matched.image);
-    const bannerImage = product.bannerImage || (!product.imageUrl ? matched.bannerImage || null : null);
+    const image = customImage || matched.image || null;
+    const squareImage = customImage || toSquarePath(matched.image);
+    const bannerImage = customBanner || (!customImage ? matched.bannerImage || null : null);
+    const isBrandLogo = !customImage && Boolean(matched.isBrandLogo);
     return {
       mark: matched.mark,
       badge: matched.badge,
@@ -140,10 +162,12 @@ export function brandFor(product) {
       fg: matched.fg,
       image,
       squareImage,
-      bannerImage
+      bannerImage,
+      isBrandLogo
     };
   }
 
+  const name = String(product?.name || "");
   const words = name.replace(/[^a-zA-Z0-9\s]/g, " ").trim().split(/\s+/).filter(Boolean);
   const mark = (words.slice(0, 2).map((w) => w[0]).join("") || "BD").toUpperCase();
   const badge = (words[0] || "PRO").slice(0, 10).toUpperCase();
@@ -154,9 +178,10 @@ export function brandFor(product) {
     badge,
     bg: tone.bg,
     fg: tone.fg,
-    image: product.imageUrl || null,
-    squareImage: product.imageUrl || null,
-    bannerImage: product.bannerImage || null
+    image: customImage || null,
+    squareImage: customImage || null,
+    bannerImage: customBanner || null,
+    isBrandLogo: false
   };
 }
 

@@ -73,13 +73,23 @@ export default function Art({ product, className = "", showBadge = false, childr
   }, [brand.image]);
 
   return (
-    <span className={`art ${className}`} style={{ background: brand.bg, color: brand.fg }}>
+    <span
+      className={`art ${brand.isBrandLogo ? "art-logo" : ""} ${className}`}
+      style={{ background: brand.bg, color: brand.fg }}
+    >
       {!brand.image || failed ? (
         <b className="art-mark" aria-hidden="true">
           {brand.mark}
         </b>
       ) : (
-        <img src={brand.image} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
+        <img
+          src={brand.image}
+          alt=""
+          className={brand.isBrandLogo ? "art-logo-img" : undefined}
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed(true)}
+        />
       )}
       {showBadge && brand.badge && (
         <span className="brand-pill">

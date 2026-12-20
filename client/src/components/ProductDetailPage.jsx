@@ -460,22 +460,29 @@ export default function ProductDetailPage({
         {/* 2. Product Hero + Core 3-Item Spec Strip */}
         <section className="pdp-hero" aria-label="Product overview">
           <div className="pdp-image-stage">
-            <div
-              className="pdp-image-box"
-              style={{ "--brand-bg": brand.bg }}
-              data-testid="pdp-hero-banner"
-            >
-              {(() => {
-                const usingBanner = Boolean(brand.bannerImage && !bannerFailed);
-                const heroSrc = usingBanner
-                  ? brand.bannerImage
-                  : brand.image || brand.squareImage;
-                if (heroSrc && !imgFailed) {
-                  return (
+            {(() => {
+              const usingBanner = Boolean(brand.bannerImage && !bannerFailed);
+              const isCenteredLogo = !usingBanner && Boolean(brand.isBrandLogo);
+              const heroSrc = usingBanner
+                ? brand.bannerImage
+                : brand.image || brand.squareImage;
+              return (
+                <div
+                  className={`pdp-image-box ${isCenteredLogo ? "pdp-image-box-logo" : ""}`}
+                  style={{ "--brand-bg": brand.bg }}
+                  data-testid="pdp-hero-banner"
+                >
+                  {heroSrc && !imgFailed ? (
                     <img
                       src={heroSrc}
                       alt={product.name}
-                      className={`pdp-image ${usingBanner ? "pdp-image-banner" : "pdp-image-fallback"}`}
+                      className={`pdp-image ${
+                        isCenteredLogo
+                          ? "pdp-image-logo"
+                          : usingBanner
+                          ? "pdp-image-banner"
+                          : "pdp-image-fallback"
+                      }`}
                       onError={() => {
                         if (usingBanner) {
                           setBannerFailed(true);
@@ -484,17 +491,19 @@ export default function ProductDetailPage({
                         }
                       }}
                     />
-                  );
-                }
-                return (
-                  <span className="pdp-image-mark" style={{ background: brand.bg, color: brand.fg }}>
-                    {brand.mark}
-                  </span>
-                );
-              })()}
-              <span className="pdp-image-fade" aria-hidden="true" />
-              {productOutOfStock && <span className="oos-stamp">Out of Stock</span>}
-            </div>
+                  ) : (
+                    <span className="pdp-image-mark" style={{ background: brand.bg, color: brand.fg }}>
+                      {brand.mark}
+                    </span>
+                  )}
+                  {isCenteredLogo && brand.badge && (
+                    <span className="brand-pill pdp-logo-pill">{brand.badge}</span>
+                  )}
+                  {!isCenteredLogo && <span className="pdp-image-fade" aria-hidden="true" />}
+                  {productOutOfStock && <span className="oos-stamp">Out of Stock</span>}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="pdp-meta-head">
