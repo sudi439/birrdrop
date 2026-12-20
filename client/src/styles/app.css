@@ -181,7 +181,7 @@ ul {
 .wordmark {
   display: inline-flex;
   align-items: center;
-  gap: 0.3em;
+  gap: 0.34em;
   font-family: var(--font-display);
   font-weight: 800;
   font-size: 25px;
@@ -190,10 +190,17 @@ ul {
 }
 
 .wordmark-mark {
-  display: inline-block;
-  width: 0.88em;
-  height: 1.04em;
+  display: block;
+  width: 1.24em;
+  height: 1.24em;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   flex-shrink: 0;
+}
+
+:root[data-theme="light"] .wordmark-mark {
+  border-color: rgba(17, 18, 20, 0.12);
 }
 
 .wordmark-text {
