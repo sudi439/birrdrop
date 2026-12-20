@@ -2644,6 +2644,13 @@ export function registerFazerCardsRoutes(
     requireAdmin,
     wrap(async (req, res) => {
       const body = req.body || {};
+      if (body.manualConfirm !== true) {
+        return res.status(403).json({
+          ok: false,
+          error:
+            "Automatic FazerCards imports are disabled. Products can only be imported manually from the Admin panel."
+        });
+      }
       const out = await bulkImportFazerCardsCatalog({
         rate: body.rate ?? null,
         marginPct: body.marginPct ?? null,
@@ -2659,38 +2666,16 @@ export function registerFazerCardsRoutes(
     })
   );
 
+  // Strictly read-only w.r.t. adding new items: ONLY updates metadata on already-imported
+  // FazerCards products and NEVER auto-imports new products into the storefront catalog.
   app.post(
     "/api/admin/fazercards/sync-curated",
     requireAdmin,
     wrap(async (req, res) => {
       const startedAt = performance.now();
       const body = req.body || {};
-      const offset = Math.max(0, Number(body.offset ?? 0) || 0);
-      const limit = Math.min(40, Math.max(1, Number(body.limit ?? 25) || 25));
-      const chunkSlugs = CURATED_GAME_SLUGS.slice(offset, offset + limit);
-
-      let importResult = { status: 200, body: { ok: true, importedCount: 0, updatedExisting: 0 } };
-      if (chunkSlugs.length > 0) {
-        importResult = await bulkImportFazerCardsCatalog({
-          rate: body.rate ?? null,
-          marginPct: body.marginPct ?? null,
-          markupMode: body.markupMode ?? null,
-          markupValue: body.markupValue ?? null,
-          categoryIds: chunkSlugs,
-          kind: "all",
-          includeOutOfStock: true,
-          offset: 0,
-          limit: chunkSlugs.length
-        });
-        if (importResult.status >= 400) {
-          metric("fazercards.curated_synced", 1, { outcome: "error" });
-          metric("fazercards.curated_sync_duration_ms", performance.now() - startedAt);
-          return res.status(importResult.status).json(importResult.body);
-        }
-      }
-
-      // Normalize display titles/region/tier on curated game products & optionally prune uncurated FazerCards games
       const pruneOthers = Boolean(body.pruneOthers);
+
       const normalized = await mutateDb((db) => {
         let renamedCount = 0;
         let prunedCount = 0;
@@ -2740,19 +2725,15 @@ export function registerFazerCardsRoutes(
         };
       });
 
-      const nextOffset = offset + chunkSlugs.length;
-      const hasMore = nextOffset < CURATED_GAME_SLUGS.length;
       metric("fazercards.curated_synced", 1, { outcome: "success" });
       metric("fazercards.curated_sync_duration_ms", performance.now() - startedAt);
 
       return res.json({
         ok: true,
-        totalCuratedSlugs: CURATED_GAME_SLUGS.length,
-        processedSlugs: chunkSlugs,
-        nextOffset,
-        hasMore,
-        importedCount: importResult.body?.importedCount || 0,
-        updatedExisting: importResult.body?.updatedExisting || 0,
+        autoImportDisabled: true,
+        importedCount: 0,
+        updatedExisting: normalized.renamedCount,
+        hasMore: false,
         ...normalized
       });
     })
@@ -2946,7 +2927,14 @@ export function registerFazerCardsRoutes(
   app.post(
     "/api/admin/fazercards/import-popular",
     requireAdmin,
-    wrap(async (_req, res) => {
+    wrap(async (req, res) => {
+      if (req.body?.manualConfirm !== true) {
+        return res.status(403).json({
+          ok: false,
+          error:
+            "Automatic FazerCards imports are disabled. Products can only be imported manually from the Admin panel."
+        });
+      }
       const out = await importPopularFazerCardsCatalog();
       return res.status(out.status).json(out.body);
     })
@@ -2957,6 +2945,13 @@ export function registerFazerCardsRoutes(
     requireAdmin,
     wrap(async (req, res) => {
       const body = req.body || {};
+      if (body.manualConfirm !== true) {
+        return res.status(403).json({
+          ok: false,
+          error:
+            "Automatic FazerCards imports are disabled. Products can only be imported manually from the Admin panel."
+        });
+      }
       const targetProductId = String(body.productId || "").trim();
       const categoryId = String(body.category_id || "").trim();
       const categoryName = String(body.name || categoryId).trim();

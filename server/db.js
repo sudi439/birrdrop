@@ -2,23 +2,14 @@ import crypto from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { createRequire } from "module";
 import { fileURLToPath } from "url";
 import { get, put } from "@vercel/blob";
 import { metric } from "@vercel/functions";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const require = createRequire(import.meta.url);
-let BUNDLED_CATALOG_SEED = null;
-try {
-  const loaded = require("./catalogSeed.json");
-  if (Array.isArray(loaded) && loaded.length > 0) {
-    BUNDLED_CATALOG_SEED = loaded;
-  }
-} catch {
-  BUNDLED_CATALOG_SEED = null;
-}
+// Automatic product seeding/importing is strictly disabled.
+// Products are ONLY added when the admin explicitly adds or imports them in /#/admin.
 // Local development persists to server/db.json; Vercel persists to Upstash Redis / Vercel Blob
 // with an automatic in-memory TTL cache and /tmp fallback if Blob quota is suspended.
 const DB_PATH = process.env.VERCEL
@@ -104,38 +95,7 @@ export function getStorageStatus() {
   };
 }
 
-const DEFAULT_STOCK_BY_ID = {
-  "pubg-uc": 25,
-  "ff-diamonds": 18,
-  "xbox-gpu": 12,
-  "steam-10": 15,
-  "canva-pro": 20,
-  "chatgpt-plus": 10,
-  "netflix-4k": 14,
-  "gemini-pro-3m": 20
-};
-
-const GEMINI_PRO_PRODUCT = {
-  id: "gemini-pro-3m",
-  name: "Gemini Pro 3 Months",
-  category: "Subscriptions",
-  region: "Global",
-  badge: "AI Pro",
-  deliveryType: "Automated Activation",
-  productType: "gemini-3m",
-  requiresId: true,
-  inputType: "gemini_account",
-  inputLabel: "Google Account",
-  inputPlaceholder: "you@gmail.com",
-  stock: 20,
-  accent: "#ff3b30",
-  voucherPrefix: null,
-  description:
-    "3 Months of Google AI Pro (Gemini Advanced + 2TB Google One) activated directly on your Google account.",
-  packages: [
-    { id: "gemini-3m-plan", label: "Gemini Pro (3 Months)", priceEtb: 850, tag: "Best Value" }
-  ]
-};
+const DEFAULT_STOCK_BY_ID = {};
 
 export function getDefaultPaymentAccounts() {
   return {
@@ -369,146 +329,15 @@ const SEED_DATA = {
   },
   productViews: {},
   reviews: [],
-  migrations: { geminiPrice850: true, geminiSeededV1: true, prostoreRemoved: true, cheaptoolsSeededV1: true },
-  products: BUNDLED_CATALOG_SEED || [
-    {
-      id: "pubg-uc",
-      name: "PUBG Mobile UC",
-      category: "Game Currencies",
-      region: "Global",
-      badge: "Popular",
-      deliveryType: "UID Top-Up",
-      requiresId: true,
-      inputType: "uid",
-      inputLabel: "Player ID (UID)",
-      inputPlaceholder: "e.g. 5123456789",
-      stock: 25,
-      accent: "#f59e0b",
-      voucherPrefix: null,
-      description: "Direct UC top-up to your PUBG Mobile Global account via Player ID.",
-      packages: [
-        { id: "pubg-60", label: "60 UC", priceEtb: 220, tag: "Starter" },
-        { id: "pubg-325", label: "325 UC", priceEtb: 1000, tag: "Best Value" },
-        { id: "pubg-660", label: "660 UC", priceEtb: 1950, tag: "Royale Pass" }
-      ]
-    },
-    {
-      id: "ff-diamonds",
-      name: "Free Fire Diamonds",
-      category: "Game Currencies",
-      region: "MENA",
-      badge: "Fast",
-      deliveryType: "UID Top-Up",
-      requiresId: true,
-      inputType: "uid",
-      inputLabel: "Player ID (UID)",
-      inputPlaceholder: "e.g. 2481920341",
-      stock: 18,
-      accent: "#ef4444",
-      voucherPrefix: null,
-      description: "Fast Free Fire Diamonds credited directly to your Player UID.",
-      packages: [
-        { id: "ff-100", label: "100 Diamonds", priceEtb: 190, tag: "Starter" },
-        { id: "ff-310", label: "310 Diamonds", priceEtb: 550, tag: "Popular" }
-      ]
-    },
-    {
-      id: "xbox-gpu",
-      name: "Xbox Game Pass Ultimate",
-      category: "Game Passes",
-      region: "Global",
-      badge: "Instant",
-      deliveryType: "Instant Code",
-      requiresId: false,
-      inputType: "none",
-      inputLabel: null,
-      inputPlaceholder: null,
-      stock: 12,
-      accent: "#10b981",
-      voucherPrefix: "XBOX",
-      description: "1-Month Global digital redeem code delivered instantly in your Orders tab.",
-      packages: [
-        { id: "xbox-1m", label: "Xbox Game Pass Ultimate 1 Month", priceEtb: 1850, tag: "Global Key" }
-      ]
-    },
-    {
-      id: "steam-10",
-      name: "Steam Wallet Global",
-      category: "Game Passes",
-      region: "Global",
-      badge: "Instant",
-      deliveryType: "Instant Code",
-      requiresId: false,
-      inputType: "none",
-      inputLabel: null,
-      inputPlaceholder: null,
-      stock: 15,
-      accent: "#6366f1",
-      voucherPrefix: "STM",
-      description: "Steam Global Wallet digital gift code with instant order delivery.",
-      packages: [
-        { id: "steam-10-usd", label: "Steam $10 Global Wallet", priceEtb: 2100, tag: "Global Key" }
-      ]
-    },
-    {
-      id: "canva-pro",
-      name: "Canva Pro",
-      category: "Subscriptions",
-      region: "Global",
-      badge: "Team Invite",
-      deliveryType: "Account Invite",
-      requiresId: true,
-      inputType: "email",
-      inputLabel: "Account Email",
-      inputPlaceholder: "you@example.com",
-      stock: 20,
-      accent: "#06b6d4",
-      voucherPrefix: null,
-      description: "Canva Pro invitation sent straight to your personal Canva email.",
-      packages: [
-        { id: "canva-1m", label: "Canva Pro 1 Month", priceEtb: 450, tag: "Pro Access" }
-      ]
-    },
-    {
-      id: "chatgpt-plus",
-      name: "ChatGPT Plus",
-      category: "Subscriptions",
-      region: "Global",
-      badge: "AI Pro",
-      deliveryType: "Account Activation",
-      requiresId: true,
-      inputType: "email",
-      inputLabel: "Account Email",
-      inputPlaceholder: "you@example.com",
-      stock: 10,
-      accent: "#14b8a6",
-      voucherPrefix: null,
-      description: "ChatGPT Plus shared or private workspace activation via email.",
-      packages: [
-        { id: "gpt-1m", label: "ChatGPT Plus Shared/Private (1 Month)", priceEtb: 1200, tag: "Monthly" }
-      ]
-    },
-    {
-      id: "netflix-4k",
-      name: "Netflix 4K",
-      category: "Subscriptions",
-      region: "Global",
-      badge: "UHD",
-      deliveryType: "Account Activation",
-      requiresId: true,
-      inputType: "email",
-      inputLabel: "Account Email",
-      inputPlaceholder: "you@example.com",
-      stock: 14,
-      accent: "#e11d48",
-      voucherPrefix: null,
-      description: "Private PIN-locked 4K UHD profile credentials sent to your email.",
-      packages: [
-        { id: "nf-1m", label: "Netflix 4K 1 Profile (1 Month)", priceEtb: 650, tag: "4K HDR" }
-      ]
-    },
-    GEMINI_PRO_PRODUCT
-  ]
+  migrations: {
+    geminiPrice850: true,
+    geminiSeededV1: true,
+    prostoreRemoved: true,
+    cheaptoolsSeededV1: true,
+    autoImportDisabled: true
+  },
+  // Strictly empty by default: never auto-seed or auto-import products on startup.
+  products: []
 };
 
 function normalizeDb(db) {
@@ -629,7 +458,7 @@ function normalizeDb(db) {
     migrated = true;
   }
   if (!Array.isArray(db.products)) {
-    db.products = structuredClone(SEED_DATA.products);
+    db.products = [];
     migrated = true;
   }
 
@@ -642,40 +471,13 @@ function normalizeDb(db) {
     migrated = true;
   }
 
-  if (!db.migrations.geminiSeededV1) {
-    if (!db.products.some((p) => p.id === "gemini-pro-3m")) {
-      db.products.push(structuredClone(GEMINI_PRO_PRODUCT));
-    }
+  // Automatic catalog seeding (Gemini / CheapTools / bundled seeds) is permanently disabled.
+  // Mark legacy seed flags completed so no products are ever inserted automatically.
+  if (!db.migrations.geminiSeededV1 || !db.migrations.cheaptoolsSeededV1 || !db.migrations.autoImportDisabled) {
     db.migrations.geminiSeededV1 = true;
-    migrated = true;
-  }
-  if (!db.migrations.geminiPrice850) {
-    const geminiProd = db.products.find((p) => p.id === "gemini-pro-3m");
-    const plan = geminiProd?.packages?.find((pkg) => pkg.id === "gemini-3m-plan");
-    if (plan && plan.priceEtb === 1450) {
-      plan.priceEtb = 850;
-    }
     db.migrations.geminiPrice850 = true;
-    migrated = true;
-  }
-  if (!db.migrations.cheaptoolsSeededV1 && Array.isArray(BUNDLED_CATALOG_SEED)) {
-    const existingIds = new Set(db.products.map((p) => p.id));
-    const existingVariants = new Set(
-      db.products
-        .map((p) => Number(p.cheaptoolsVariantId))
-        .filter((n) => Number.isFinite(n) && n > 0)
-    );
-    for (const item of BUNDLED_CATALOG_SEED) {
-      if (item.fulfillmentType !== "auto_cheaptools") continue;
-      const vid = Number(item.cheaptoolsVariantId);
-      if (existingIds.has(item.id) || (Number.isFinite(vid) && existingVariants.has(vid))) {
-        continue;
-      }
-      db.products.push(structuredClone(item));
-      existingIds.add(item.id);
-      if (Number.isFinite(vid) && vid > 0) existingVariants.add(vid);
-    }
     db.migrations.cheaptoolsSeededV1 = true;
+    db.migrations.autoImportDisabled = true;
     migrated = true;
   }
 
@@ -1116,7 +918,10 @@ export async function loadReceiptProofRecord(depositId, proof) {
  * and merge existing users, ETB balances, orders, deposits, and non-ProStore Ethiopia-compatible
  * products into the active store (Upstash Redis). Does NOT delete or mutate the Blob store.
  */
-export async function migrateLegacyBlobToCurrentStore({ forceLocal = false } = {}) {
+export async function migrateLegacyBlobToCurrentStore({
+  forceLocal = false,
+  includeProducts = false
+} = {}) {
   const startedAt = performance.now();
   if (!hasBlobToken()) {
     return {
@@ -1254,35 +1059,37 @@ export async function migrateLegacyBlobToCurrentStore({ forceLocal = false } = {
       db.deposits.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
     }
 
-    // 4. Merge non-ProStore, Ethiopia-compatible products (preserving existing Redis products)
-    const prodIds = new Set(db.products.map((p) => String(p.id)));
-    const ctVariantIds = new Set(
-      db.products
-        .map((p) => Number(p.cheaptoolsVariantId))
-        .filter((n) => Number.isFinite(n) && n > 0)
-    );
-    for (const lp of Array.isArray(legacyDb.products) ? legacyDb.products : []) {
-      if (!lp || !lp.id) continue;
-      if (lp.fulfillmentType === "auto_prostore" || lp.prostoreProductId) {
-        summary.prostoreSkipped++;
-        continue;
+    // 4. Only merge products if explicitly requested (never auto-import products during migration)
+    if (includeProducts) {
+      const prodIds = new Set(db.products.map((p) => String(p.id)));
+      const ctVariantIds = new Set(
+        db.products
+          .map((p) => Number(p.cheaptoolsVariantId))
+          .filter((n) => Number.isFinite(n) && n > 0)
+      );
+      for (const lp of Array.isArray(legacyDb.products) ? legacyDb.products : []) {
+        if (!lp || !lp.id) continue;
+        if (lp.fulfillmentType === "auto_prostore" || lp.prostoreProductId) {
+          summary.prostoreSkipped++;
+          continue;
+        }
+        const regionCheck = evaluateRegionCompatibility(lp);
+        if (!regionCheck.allowed) {
+          summary.regionSkipped++;
+          continue;
+        }
+        const vid = Number(lp.cheaptoolsVariantId);
+        if (prodIds.has(String(lp.id)) || (Number.isFinite(vid) && vid > 0 && ctVariantIds.has(vid))) {
+          continue;
+        }
+        const cleanProd = structuredClone(lp);
+        delete cleanProd.prostoreProductId;
+        cleanProd.region = cleanProd.region || regionCheck.region || "Global";
+        db.products.push(cleanProd);
+        prodIds.add(String(cleanProd.id));
+        if (Number.isFinite(vid) && vid > 0) ctVariantIds.add(vid);
+        summary.productsAdded++;
       }
-      const regionCheck = evaluateRegionCompatibility(lp);
-      if (!regionCheck.allowed) {
-        summary.regionSkipped++;
-        continue;
-      }
-      const vid = Number(lp.cheaptoolsVariantId);
-      if (prodIds.has(String(lp.id)) || (Number.isFinite(vid) && vid > 0 && ctVariantIds.has(vid))) {
-        continue;
-      }
-      const cleanProd = structuredClone(lp);
-      delete cleanProd.prostoreProductId;
-      cleanProd.region = cleanProd.region || regionCheck.region || "Global";
-      db.products.push(cleanProd);
-      prodIds.add(String(cleanProd.id));
-      if (Number.isFinite(vid) && vid > 0) ctVariantIds.add(vid);
-      summary.productsAdded++;
     }
 
     // 5. Merge reseller_cdks, reviews, productViews, and vendor config

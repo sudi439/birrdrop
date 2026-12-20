@@ -114,7 +114,8 @@ export const adminApi = {
   cheaptoolsSync: (payload = {}) =>
     callRoot("/cheaptools/sync", { method: "POST", body: JSON.stringify(payload) }),
   cheaptoolsSaveConfig: (payload = {}) => post("/cheaptools/config", payload),
-  cheaptoolsImportAvailable: (payload = {}) => post("/cheaptools/import-available", payload),
+  cheaptoolsImportAvailable: (payload = {}) =>
+    post("/cheaptools/import-available", { ...payload, manualConfirm: true }),
   cheaptoolsRemoveSelected: (variantIds = []) => post("/cheaptools/remove-selected", { variantIds }),
   cheaptoolsRemoveAll: () => post("/cheaptools/remove-all", {}),
   cheaptoolsOrderStatus: (publicId, orderId = "") =>
@@ -138,9 +139,11 @@ export const adminApi = {
   fazercardsSyncAllOrders: () =>
     callRoot("/fazercards/orders/sync-all", { method: "POST", body: "{}" }),
   fazercardsSaveConfig: (payload) => post("/fazercards/config", payload),
-  fazercardsMapProduct: (payload) => post("/fazercards/map-product", payload),
-  fazercardsImportPopular: () => post("/fazercards/import-popular", {}),
-  fazercardsImportAll: (payload = {}) => post("/fazercards/import-all", payload),
+  fazercardsMapProduct: (payload) =>
+    post("/fazercards/map-product", { ...(payload || {}), manualConfirm: true }),
+  fazercardsImportPopular: () => post("/fazercards/import-popular", { manualConfirm: true }),
+  fazercardsImportAll: (payload = {}) =>
+    post("/fazercards/import-all", { ...payload, manualConfirm: true }),
   fazercardsRemoveSelected: (categoryIds = []) =>
     post("/fazercards/remove-selected", { categoryIds }),
   fazercardsRemoveAll: () => post("/fazercards/remove-all", {}),

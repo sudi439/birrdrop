@@ -81,6 +81,29 @@ after(async () => {
   }
 });
 
+test("0. Fresh DB never auto-seeds or auto-imports products on startup", async () => {
+  const freshDb = await loadDb({ bypassCache: true });
+  assert.equal(freshDb.products.length, 0, "Fresh DB must start with 0 products (no auto-seeding)");
+  assert.equal(freshDb.migrations?.autoImportDisabled, true);
+
+  // Seed one explicit manual test product for subsequent security tests
+  await mutateDb((db) => {
+    db.products.push({
+      id: "manual-test-prod",
+      name: "Manual Test Product",
+      category: "Game Passes",
+      region: "Global",
+      deliveryType: "Instant Code",
+      requiresId: false,
+      inputType: "none",
+      stock: 10,
+      visible: true,
+      packages: [{ id: "manual-pkg-1", label: "Standard Pack", priceEtb: 250, active: true }]
+    });
+    return { save: true };
+  });
+});
+
 test("1. All /api/admin/* routes reject unauthenticated and wrong-token requests with 401", async () => {
   const adminEndpoints = [
     ["GET", "/api/admin/snapshot"],
@@ -413,4 +436,35 @@ test("7. Malformed JSON returns sanitized 400 without stack trace or env leakage
   assert.equal(res.status, 400);
   assert.equal(res.data.error, "Invalid JSON request body.");
   assert.equal(res.data.stack, undefined);
+});
+
+test("8. Automatic supplier imports are blocked without manualConfirm and sync-curated never adds items", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+  const beforeCount = (await loadDb({ bypassCache: true })).products.length;
+
+  for (const pathname of [
+    "/api/admin/cheaptools/import-available",
+    "/api/admin/fazercards/import-all",
+    "/api/admin/fazercards/import-popular",
+    "/api/admin/fazercards/map-product"
+  ]) {
+    const res = await api(pathname, {
+      method: "POST",
+      headers: adminHeaders,
+      body: {}
+    });
+    assert.equal(res.status, 403, `${pathname} must reject calls without manualConfirm: true`);
+  }
+
+  const syncCurated = await api("/api/admin/fazercards/sync-curated", {
+    method: "POST",
+    headers: adminHeaders,
+    body: {}
+  });
+  assert.equal(syncCurated.status, 200);
+  assert.equal(syncCurated.data.autoImportDisabled, true);
+  assert.equal(syncCurated.data.importedCount, 0);
+
+  const afterCount = (await loadDb({ bypassCache: true })).products.length;
+  assert.equal(afterCount, beforeCount, "No products may be added automatically");
 });

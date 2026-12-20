@@ -1498,6 +1498,13 @@ export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
     requireAdmin,
     wrap(async (req, res) => {
       const body = req.body || {};
+      if (body.manualConfirm !== true) {
+        return res.status(403).json({
+          ok: false,
+          error:
+            "Automatic CheapTools imports are disabled. Products can only be imported manually from the Admin panel."
+        });
+      }
       const out = await bulkImportAvailableCheapToolsProducts({
         rate: body.rate ?? null,
         marginPct: body.marginPct ?? null,
