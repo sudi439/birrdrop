@@ -145,6 +145,73 @@ function cleanTitle(raw) {
     .trim();
 }
 
+function decodeHtmlEntities(str) {
+  return String(str || "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_m, num) => String.fromCodePoint(parseInt(num, 10)));
+}
+
+export function isTruncatedDescription(text) {
+  const clean = String(text || "").trim();
+  if (!clean) return true;
+  const withoutWarranty = clean.replace(/\n•\s*Warranty:[^\n]*$/i, "").trim();
+  return /(?:\.{3}|…)\s*$/.test(withoutWarranty);
+}
+
+/**
+ * Fetch the full, untruncated product overview text from the CheapTools product page
+ * (since CheapTools' `/api/v1/products` list endpoint only returns a 90-char truncated `subtitle`).
+ */
+export async function fetchCheapToolsFullDescription(slug, { timeoutMs = 10000 } = {}) {
+  const cleanSlug = String(slug || "").trim();
+  if (!cleanSlug) return null;
+
+  const baseOrigin = getCheapToolsBaseUrl().replace(/\/api\/v\d+.*$/i, "");
+  const url = `${baseOrigin}/products/${encodeURIComponent(cleanSlug)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        Accept: "text/html",
+        "User-Agent": "BirrDrop-Reseller/1.0"
+      },
+      signal: controller.signal
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const match = html.match(
+      /<div[^>]*class="[^"]*pdp-overview-text[^"]*"[^>]*>([\s\S]*?)<\/div>/i
+    );
+    if (!match || !match[1]) return null;
+
+    const raw = match[1]
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/p>/gi, "\n")
+      .replace(/<\/li>/gi, "\n")
+      .replace(/<li[^>]*>/gi, "- ")
+      .replace(/<[^>]+>/g, "");
+    const decoded = decodeHtmlEntities(raw)
+      .replace(/\r\n/g, "\n")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    return decoded || null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function flattenCheapToolsProducts(rawProducts = []) {
   const flat = [];
   for (const prod of rawProducts) {
@@ -908,7 +975,10 @@ function suggestEtbPrice(usdPrice, rate = 200, marginPct = 25, markupMode = "per
   return Math.max(1, Math.ceil(baseEtb * (1 + marginPct / 100)));
 }
 
-export async function syncImportedCheapToolsStockAndPrices({ recalculatePrices = false } = {}) {
+export async function syncImportedCheapToolsStockAndPrices({
+  recalculatePrices = false,
+  refreshDescriptions = false
+} = {}) {
   const startedAt = performance.now();
   const catalogRes = await fetchCheapToolsCatalog();
   if (catalogRes.status !== 200 || !catalogRes.body?.ok) {
@@ -927,6 +997,34 @@ export async function syncImportedCheapToolsStockAndPrices({ recalculatePrices =
     byVariant.set(Number(item.variant_id), item);
   }
 
+  // Pre-fetch full untruncated descriptions ONLY for already-existing products whose
+  // stored description is currently truncated with "..." (or when refreshDescriptions=true).
+  // Never imports or adds any new products.
+  const preDb = await loadDb({ bypassCache: true });
+  const slugsToFetch = new Set();
+  for (const prod of preDb.products || []) {
+    if (prod.fulfillmentType !== "auto_cheaptools" && !prod.cheaptoolsVariantId) continue;
+    const vid = Number(prod.cheaptoolsVariantId);
+    const live = byVariant.get(vid);
+    if (!live?.slug) continue;
+    if (refreshDescriptions || isTruncatedDescription(prod.description)) {
+      slugsToFetch.add(live.slug);
+    }
+  }
+
+  const fullDescBySlug = new Map();
+  const slugList = [...slugsToFetch];
+  let cursor = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(6, slugList.length) }, async () => {
+      while (cursor < slugList.length) {
+        const slug = slugList[cursor++];
+        const full = await fetchCheapToolsFullDescription(slug);
+        if (full) fullDescBySlug.set(slug, full);
+      }
+    })
+  );
+
   const result = await mutateDb((db) => {
     const pricing = normalizePricingConfig(db.cheaptoolsConfig || {}, db.fazercardsConfig || {});
     let totalImported = 0;
@@ -934,6 +1032,7 @@ export async function syncImportedCheapToolsStockAndPrices({ recalculatePrices =
     let backInStockCount = 0;
     let newlyOutOfStockCount = 0;
     let wholesaleUpdatedCount = 0;
+    let descriptionsUpdatedCount = 0;
     let missingFromSupplierCount = 0;
 
     for (const prod of db.products) {
@@ -984,7 +1083,22 @@ export async function syncImportedCheapToolsStockAndPrices({ recalculatePrices =
       if (wasInStock && !isInStock) newlyOutOfStockCount++;
       if (!wasInStock && isInStock) backInStockCount++;
 
-      // Never overwrite prod.imageUrl, prod.description, or prod.name!
+      // Never overwrite prod.imageUrl or prod.name!
+      // Only replace truncated "..." supplier descriptions (or when explicitly refreshing descriptions).
+      const fetchedFull = live.slug ? fullDescBySlug.get(live.slug) : null;
+      if (fetchedFull && (refreshDescriptions || isTruncatedDescription(prod.description))) {
+        const warrantyLine =
+          live.has_warranty && live.warranty_duration_days > 0 && !/warranty/i.test(fetchedFull)
+            ? `\n• Warranty: ${live.warranty_duration_days} days included`
+            : "";
+        const nextDesc = `${fetchedFull}${warrantyLine}`;
+        if (prod.description !== nextDesc) {
+          prod.description = nextDesc;
+          descriptionsUpdatedCount++;
+          changed = true;
+        }
+      }
+
       if (prod.packages?.[0]) {
         const pkg = prod.packages[0];
         if (Number(pkg.wholesaleUsd) !== Number(live.price_usd)) {
@@ -1020,6 +1134,7 @@ export async function syncImportedCheapToolsStockAndPrices({ recalculatePrices =
       backInStockCount,
       newlyOutOfStockCount,
       wholesaleUpdatedCount,
+      descriptionsUpdatedCount,
       missingFromSupplierCount
     };
   });
@@ -1076,6 +1191,26 @@ export async function bulkImportAvailableCheapToolsProducts({
     }
     return item.in_stock === true && Number(item.available_count || 0) > 0;
   });
+
+  // Pre-fetch full untruncated descriptions for any manual import targets with truncated subtitles
+  const importFullDescBySlug = new Map();
+  const importSlugs = [
+    ...new Set(
+      targetItems
+        .filter((item) => item?.slug && isTruncatedDescription(item.description))
+        .map((item) => item.slug)
+    )
+  ];
+  let impCursor = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(6, importSlugs.length) }, async () => {
+      while (impCursor < importSlugs.length) {
+        const slug = importSlugs[impCursor++];
+        const full = await fetchCheapToolsFullDescription(slug);
+        if (full) importFullDescBySlug.set(slug, full);
+      }
+    })
+  );
 
   const result = await mutateDb((db) => {
     const pricing = normalizePricingConfig(
@@ -1156,8 +1291,12 @@ export async function bulkImportAvailableCheapToolsProducts({
       if (usedIds.has(id)) id = `${id}-${crypto.randomInt(10, 99)}`;
       usedIds.add(id);
 
+      const baseDescription =
+        (item.slug && importFullDescBySlug.get(item.slug)) ||
+        item.description ||
+        `${title} — instant automated digital delivery to your BirrDrop Orders tab.`;
       const warrantyNote =
-        item.has_warranty && item.warranty_duration_days > 0
+        item.has_warranty && item.warranty_duration_days > 0 && !/warranty/i.test(baseDescription)
           ? `\n• Warranty: ${item.warranty_duration_days} days included`
           : "";
 
@@ -1183,9 +1322,7 @@ export async function bulkImportAvailableCheapToolsProducts({
         accent: "#ff3b30",
         voucherPrefix: null,
         imageUrl: null,
-        description:
-          (item.description || `${title} — instant automated digital delivery to your BirrDrop Orders tab.`) +
-          warrantyNote,
+        description: `${baseDescription}${warrantyNote}`,
         packages: [
           {
             id: `${id}-ct-${vid}`,
@@ -1463,7 +1600,8 @@ export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
     requireAdmin,
     wrap(async (req, res) => {
       const out = await syncImportedCheapToolsStockAndPrices({
-        recalculatePrices: Boolean(req.body?.recalculatePrices)
+        recalculatePrices: Boolean(req.body?.recalculatePrices),
+        refreshDescriptions: Boolean(req.body?.refreshDescriptions)
       });
       return res.status(out.status).json(out.body);
     })

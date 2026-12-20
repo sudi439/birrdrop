@@ -1496,9 +1496,9 @@ function normalizeHowItWorks(rawVal, existingVal = null) {
     ? rawVal
     : String(rawVal).replace(/\r\n/g, "\n").split("\n");
   const cleaned = lines
-    .map((line) => String(line || "").replace(/^\s*(?:\d+[.)]\s*|[•\-*]\s*)/, "").trim().slice(0, 240))
+    .map((line) => String(line || "").replace(/^\s*(?:\d+[.)]\s*|[•\-*]\s*)/, "").trim())
     .filter(Boolean)
-    .slice(0, 10);
+    .slice(0, 15);
   return cleaned.length > 0 ? cleaned : null;
 }
 
@@ -1556,18 +1556,18 @@ function normalizeProductPayload(body, existing = null) {
       : resolvedDelivery.deliveryMode;
 
   const description =
-    String(body.description ?? existing?.description ?? "").trim().slice(0, 4000) ||
+    String(body.description ?? existing?.description ?? "").trim() ||
     `${name} delivered via ${deliveryType.toLowerCase()}.`;
 
   const deliveryTimeRaw =
     body.deliveryTime !== undefined ? String(body.deliveryTime || "").trim() : existing?.deliveryTime ?? "";
-  const deliveryTime = deliveryTimeRaw ? deliveryTimeRaw.slice(0, 60) : null;
+  const deliveryTime = deliveryTimeRaw ? deliveryTimeRaw.slice(0, 80) : null;
 
   const howItWorks = normalizeHowItWorks(body.howItWorks, existing?.howItWorks ?? null);
 
   const importantNotesRaw =
     body.importantNotes !== undefined ? String(body.importantNotes || "").trim() : existing?.importantNotes ?? "";
-  const importantNotes = importantNotesRaw ? importantNotesRaw.slice(0, 1000) : null;
+  const importantNotes = importantNotesRaw || null;
 
   const slug = existing?.id || slugify(name);
 
