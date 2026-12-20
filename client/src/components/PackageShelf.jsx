@@ -1,4 +1,4 @@
-import { ArrowRight, Star } from "lucide-react";
+import { ArrowLeft, ArrowRight, Star } from "lucide-react";
 import { getProductDetails } from "../utils/productDetails.js";
 import Art from "./Art.jsx";
 
@@ -10,32 +10,61 @@ function shortLabel(pkgLabel, productName) {
   return pkgLabel;
 }
 
-// Horizontal shelf of unified fixed-size package cards. Tapping a card opens
-// the product detail view with that package already selected.
+// Package shelf supporting both horizontal carousel previews (default `All` overview)
+// and full responsive vertical grids (when a filter pill, category, or "See all" is active).
 export default function PackageShelf({
   title,
+  count = null,
   hint,
   actionLabel = "",
   onAction = null,
+  backLabel = "Back",
+  onBack = null,
+  hideHeader = false,
+  layout = "carousel",
   items,
   onSelect
 }) {
   if (!items.length) return null;
 
-  return (
-    <section className="shelf" aria-label={title} data-testid={`shelf-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>
-      <div className="section-head">
-        <h2>{title}</h2>
-        {actionLabel && onAction ? (
-          <button type="button" className="section-head-btn" onClick={onAction}>
-            {actionLabel}
-          </button>
-        ) : (
-          hint && <span>{hint}</span>
-        )}
-      </div>
+  const isGrid = layout === "grid";
 
-      <ul className="shelf-track">
+  return (
+    <section
+      className={`shelf ${isGrid ? "shelf-expanded" : ""}`}
+      aria-label={title}
+      data-testid={`shelf-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+      data-layout={isGrid ? "grid" : "carousel"}
+    >
+      {!hideHeader && (
+        <div className="section-head">
+          <h2 className="section-head-title">
+            <span>{title}</span>
+            {typeof count === "number" && (
+              <span className="section-head-count">({count})</span>
+            )}
+          </h2>
+          {onBack ? (
+            <button
+              type="button"
+              className="section-head-back"
+              onClick={onBack}
+              data-testid="shelf-back-btn"
+            >
+              <ArrowLeft size={13} strokeWidth={2.4} aria-hidden="true" />
+              <span>{backLabel}</span>
+            </button>
+          ) : actionLabel && onAction ? (
+            <button type="button" className="section-head-btn" onClick={onAction}>
+              {actionLabel}
+            </button>
+          ) : (
+            hint && <span>{hint}</span>
+          )}
+        </div>
+      )}
+
+      <ul className={isGrid ? "shelf-grid" : "shelf-track"}>
         {items.map(({ product, pkg }) => {
           const stock = Number(product.stock ?? 0);
           const outOfStock = stock <= 0 || product.supplierInStock === false;

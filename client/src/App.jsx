@@ -499,18 +499,28 @@ export default function App() {
     setFocusReviews(false);
   };
 
-  const handleHeroPick = (category) => {
-    setSearchQuery("");
-    setActiveFilterId(null);
-    setActiveCategory(category);
+  const scrollToCatalog = () => {
     window.requestAnimationFrame(() => {
       catalogRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
   };
 
+  const handleHeroPick = (category) => {
+    setSearchQuery("");
+    setActiveFilterId(null);
+    setActiveCategory(category);
+    scrollToCatalog();
+  };
+
   const handleSelectCategory = (category) => {
     setActiveFilterId(null);
     setActiveCategory(category);
+  };
+
+  const handleBackToAll = () => {
+    setActiveFilterId(null);
+    setActiveCategory("All");
+    scrollToCatalog();
   };
 
   const handleSelectFilter = (filter) => {
@@ -519,7 +529,11 @@ export default function App() {
       return;
     }
     setActiveCategory("All");
-    setActiveFilterId((prev) => (prev === filter.id ? null : filter.id));
+    setActiveFilterId((prev) => {
+      const next = prev === filter.id ? null : filter.id;
+      if (next) scrollToCatalog();
+      return next;
+    });
   };
 
   const filteredBySearch = useMemo(() => {
@@ -579,6 +593,59 @@ export default function App() {
     () => buildGroupedRows(filteredBySearch, searchQuery.trim() ? "All" : activeCategory),
     [filteredBySearch, activeCategory, searchQuery]
   );
+
+  // Deduplicate grouped category rows to 1 representative card per product so
+  // expanded vertical grids show every matching product cleanly without repeating packages.
+  const flattenRowsToProductCards = (rows) => {
+    if (!Array.isArray(rows) || !rows.length) return [];
+    const seenProd = new Set();
+    const out = [];
+    for (const row of rows) {
+      for (const item of row.items || []) {
+        const prod = item?.product;
+        if (!prod || seenProd.has(prod.id)) continue;
+        seenProd.add(prod.id);
+        const preferredPkg =
+          prod.packages?.find((k) => k.popular && k.active !== false) ||
+          prod.packages?.find((k) => k.active !== false) ||
+          item.pkg;
+        out.push({ product: prod, pkg: preferredPkg || item.pkg });
+      }
+    }
+    return out;
+  };
+
+  const expandedFilterItems = useMemo(() => {
+    if (!activeFilter) return [];
+    if (activeFilterGroupedRows) {
+      return flattenRowsToProductCards(activeFilterGroupedRows);
+    }
+    return activeFilterItems;
+  }, [activeFilter, activeFilterGroupedRows, activeFilterItems]);
+
+  const expandedCategoryItems = useMemo(
+    () => flattenRowsToProductCards(groupedRows),
+    [groupedRows]
+  );
+
+  const searchGridItems = useMemo(() => {
+    if (!searchQuery.trim()) return [];
+    const seenPkg = new Set();
+    const out = [];
+    for (const row of groupedRows) {
+      for (const item of row.items || []) {
+        const key = `${item.product?.id}:${item.pkg?.id}`;
+        if (!item.product || !item.pkg || seenPkg.has(key)) continue;
+        seenPkg.add(key);
+        out.push(item);
+      }
+    }
+    return out;
+  }, [groupedRows, searchQuery]);
+
+  const activeCategoryDisplayTitle =
+    activeCategory === "Subscriptions" ? "AI & Subscriptions" : activeCategory;
+
   const isSearching = Boolean(searchQuery.trim());
   const showAllHighlights =
     activeCategory === "All" && !activeFilter && !isSearching && !loadingProducts;
@@ -725,21 +792,6 @@ export default function App() {
                 />
               </div>
 
-              {!isSearching && !activeFilter && activeCategory !== "All" && (
-                <div className="search-banner">
-                  <span>
-                    Category: <strong>{activeCategory}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    className="btn-small"
-                    onClick={() => handleSelectCategory("All")}
-                  >
-                    All categories
-                  </button>
-                </div>
-              )}
-
               {isSearching && (
                 <div className="search-banner">
                   <span>
@@ -761,35 +813,24 @@ export default function App() {
               {loadingProducts ? (
                 <p className="empty">Loading catalog…</p>
               ) : activeFilter && !isSearching ? (
-                activeFilterGroupedRows ? (
-                  activeFilterGroupedRows.length === 0 ? (
-                    <div className="empty">
-                      <strong>No items in &ldquo;{activeFilter.label}&rdquo;</strong>
-                      Try another filter or browse all products.
-                    </div>
-                  ) : (
-                    activeFilterGroupedRows.map((row) => (
-                      <PackageShelf
-                        key={row.key}
-                        title={row.title}
-                        hint={`${row.items.length} ${row.items.length === 1 ? "item" : "items"}`}
-                        items={row.items}
-                        onSelect={openProduct}
-                      />
-                    ))
-                  )
-                ) : activeFilterItems.length === 0 ? (
+                expandedFilterItems.length === 0 ? (
                   <div className="empty">
                     <strong>No items in &ldquo;{activeFilter.label}&rdquo;</strong>
                     Try another filter or browse all products.
+                    <div style={{ marginTop: 12 }}>
+                      <button type="button" className="btn-small" onClick={handleBackToAll}>
+                        ← Back
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <PackageShelf
+                    layout="grid"
                     title={activeFilter.label}
-                    hint={`${activeFilterItems.length} ${activeFilterItems.length === 1 ? "item" : "items"}`}
-                    actionLabel="All items"
-                    onAction={() => setActiveFilterId(null)}
-                    items={activeFilterItems}
+                    count={expandedFilterItems.length}
+                    backLabel="Back"
+                    onBack={handleBackToAll}
+                    items={expandedFilterItems}
                     onSelect={openProduct}
                   />
                 )
@@ -798,14 +839,13 @@ export default function App() {
                   {homeShelfCollections.map(({ filter, items }) => (
                     <PackageShelf
                       key={filter.id}
+                      layout="carousel"
                       title={filter.label}
                       actionLabel="See all"
                       onAction={() => {
                         setActiveCategory("All");
                         setActiveFilterId(filter.id);
-                        window.requestAnimationFrame(() => {
-                          catalogRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-                        });
+                        scrollToCatalog();
                       }}
                       items={items}
                       onSelect={openProduct}
@@ -818,6 +858,7 @@ export default function App() {
                         return (
                           <PackageShelf
                             key={cat}
+                            layout="carousel"
                             title="Games & Passes"
                             actionLabel="See all"
                             onAction={() => handleHeroPick("Games & Passes")}
@@ -830,6 +871,7 @@ export default function App() {
                         return (
                           <PackageShelf
                             key={cat}
+                            layout="carousel"
                             title="AI & Subscriptions"
                             actionLabel="See all"
                             onAction={() => handleHeroPick("Subscriptions")}
@@ -850,6 +892,7 @@ export default function App() {
                       return (
                         <PackageShelf
                           key={cat}
+                          layout="carousel"
                           title={cat}
                           actionLabel="See all"
                           onAction={() => handleHeroPick(cat)}
@@ -859,21 +902,41 @@ export default function App() {
                       );
                     })}
                 </>
-              ) : groupedRows.length === 0 ? (
-                <div className="empty">
-                  <strong>Nothing found</strong>
-                  Try a different word or switch category.
-                </div>
-              ) : (
-                groupedRows.map((row) => (
+              ) : isSearching ? (
+                searchGridItems.length === 0 ? (
+                  <div className="empty">
+                    <strong>Nothing found</strong>
+                    Try a different word or switch category.
+                  </div>
+                ) : (
                   <PackageShelf
-                    key={row.key}
-                    title={row.title}
-                    hint={`${row.items.length} ${row.items.length === 1 ? "item" : "items"}`}
-                    items={row.items}
+                    layout="grid"
+                    title="Search results"
+                    hideHeader
+                    items={searchGridItems}
                     onSelect={openProduct}
                   />
-                ))
+                )
+              ) : expandedCategoryItems.length === 0 ? (
+                <div className="empty">
+                  <strong>No items in &ldquo;{activeCategoryDisplayTitle}&rdquo;</strong>
+                  Try another category or browse all products.
+                  <div style={{ marginTop: 12 }}>
+                    <button type="button" className="btn-small" onClick={handleBackToAll}>
+                      ← Back
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <PackageShelf
+                  layout="grid"
+                  title={activeCategoryDisplayTitle}
+                  count={expandedCategoryItems.length}
+                  backLabel="Back"
+                  onBack={handleBackToAll}
+                  items={expandedCategoryItems}
+                  onSelect={openProduct}
+                />
               )}
             </>
           ) : activeTab === "wallet" ? (

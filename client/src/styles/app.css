@@ -803,7 +803,7 @@ ul {
 
 .section-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
   margin: 16px 0 8px;
@@ -823,16 +823,51 @@ ul {
   font-variant-numeric: tabular-nums;
 }
 
-.section-head-btn {
+.section-head-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+
+.section-head-title > span:first-child {
+  font-size: inherit;
+  color: inherit;
+  font-weight: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.section-head-count {
+  font-size: 13px !important;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.section-head-btn,
+.section-head-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding: 5px 10px;
   border-radius: 6px;
   border: 1px solid var(--line-strong);
   background: var(--card);
-  color: var(--accent);
   font-size: 12px;
   font-weight: 700;
   line-height: 1.2;
-  transition: background 0.14s ease, border-color 0.14s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: none;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.section-head-btn {
+  color: var(--accent);
 }
 
 .section-head-btn:hover {
@@ -840,7 +875,20 @@ ul {
   background: var(--accent-soft);
 }
 
+.section-head-back {
+  color: var(--ink);
+}
+
+.section-head-back:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 /* ---------- package shelves ---------- */
+
+.shelf-expanded {
+  container-type: inline-size;
+}
 
 .shelf-track {
   display: flex;
@@ -862,6 +910,42 @@ ul {
   width: 156px;
   max-width: 156px;
   scroll-snap-align: start;
+}
+
+.shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 2px 0 8px;
+}
+
+.shelf-grid li {
+  min-width: 0;
+  display: flex;
+}
+
+.shelf-grid .pkg {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  height: 100%;
+  min-height: 204px;
+  max-height: none;
+}
+
+@container (min-width: 640px) {
+  .shelf-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@container (min-width: 920px) {
+  .shelf-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
 }
 
 .pkg {
