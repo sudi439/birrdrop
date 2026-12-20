@@ -22,9 +22,8 @@ import {
   X
 } from "lucide-react";
 import { brandFor } from "../utils/brand.js";
+import { DEFAULT_GEMINI_CDK_REDEEM_URL, detectAutoRedeemUrl } from "../utils/productDetails.js";
 import { copyText, formatEtb } from "../utils/telegram.js";
-
-const DEFAULT_GEMINI_CDK_REDEEM_URL = "https://redeem.serviceactivation.id/";
 
 function isGeminiCdkOrder(order, matchedProduct = null) {
   if (!order) return false;
@@ -43,16 +42,18 @@ function resolveEffectiveRedeemUrl(order, matchedProduct = null) {
     /^https:\/\//i.test(matchedProduct.redeemUrl.trim())
       ? matchedProduct.redeemUrl.trim()
       : null;
-  const fromOrder =
-    order &&
-    typeof order.redeemUrl === "string" &&
-    /^https:\/\//i.test(order.redeemUrl.trim())
-      ? order.redeemUrl.trim()
-      : null;
   if (fromProduct) return fromProduct;
-  if (fromOrder) return fromOrder;
+
+  if (order && typeof order.redeemUrl === "string" && /^https:\/\//i.test(order.redeemUrl.trim())) {
+    return order.redeemUrl.trim();
+  }
+  // If the server explicitly resolved redeemUrl to null (e.g., direct UID top-up), respect it
+  if (order && Object.prototype.hasOwnProperty.call(order, "redeemUrl") && order.redeemUrl === null) {
+    return null;
+  }
+
   if (isGeminiCdkOrder(order, matchedProduct)) return DEFAULT_GEMINI_CDK_REDEEM_URL;
-  return null;
+  return detectAutoRedeemUrl(matchedProduct);
 }
 
 function extractRedeemDomain(url) {

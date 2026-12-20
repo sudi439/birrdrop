@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Upload, X } from "lucide-react";
 import Art from "../components/Art.jsx";
-import { inferDeliveryMode } from "../utils/productDetails.js";
+import { detectAutoRedeemUrl, inferDeliveryMode } from "../utils/productDetails.js";
 
 const DEFAULT_CATEGORIES = ["Games & Passes", "Game Currencies", "Game Passes", "Subscriptions"];
 const DELIVERY_TYPE_OPTIONS = [
@@ -155,6 +155,26 @@ export default function ProductEditorModal({
 
   const isUploadedDataUrl = imageUrl.startsWith("data:image/");
   const isBannerDataUrl = bannerImage.startsWith("data:image/");
+  const liveDetectedRedeemUrl =
+    detectAutoRedeemUrl({
+      ...(product || {}),
+      name,
+      category,
+      deliveryMode: deliveryType,
+      deliveryType,
+      description,
+      howItWorks: howItWorksText
+        .replace(/\r\n/g, "\n")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean),
+      importantNotes,
+      requiresId,
+      inputType: requiresId ? inputType : "none",
+      fazercardsKind: fulfillmentType === "auto_fazercards" ? fazercardsKind : null
+    }) ||
+    product?.detectedRedeemUrl ||
+    null;
   const previewProduct = {
     id: product?.id || "new-product",
     name: name.trim() || product?.name || "New",
@@ -724,13 +744,13 @@ export default function ProductEditorModal({
 
           <div className="field">
             <label className="label" htmlFor="prod-redeem-url">
-              Redemption Website URL (optional)
+              Redemption Website URL (optional override)
             </label>
             <input
               id="prod-redeem-url"
               type="url"
               className="input"
-              placeholder="https://redeem.serviceactivation.id/"
+              placeholder={liveDetectedRedeemUrl || "https://redeem.serviceactivation.id/"}
               value={redeemUrl}
               onChange={(e) => {
                 setRedeemUrl(e.target.value);
@@ -738,7 +758,26 @@ export default function ProductEditorModal({
               }}
             />
             <small className="adm-sub" style={{ display: "block", marginTop: 4 }}>
-              Must start with <code>https://</code>. Shown as a &ldquo;Redeem on Website&rdquo; button on delivered orders (Gemini CDK products default to <code>https://redeem.serviceactivation.id/</code>).
+              {redeemUrl.trim() ? (
+                <>
+                  Manual override active (must start with <code>https://</code>). Clear this field to fall back to{" "}
+                  {liveDetectedRedeemUrl ? (
+                    <>
+                      auto-detected <code>{liveDetectedRedeemUrl}</code>.
+                    </>
+                  ) : (
+                    "no redemption link."
+                  )}
+                </>
+              ) : liveDetectedRedeemUrl ? (
+                <>
+                  Auto-detected: <code>{liveDetectedRedeemUrl}</code> — leave blank to use automatically, or enter a custom <code>https://</code> URL to override.
+                </>
+              ) : (
+                <>
+                  No redemption URL auto-detected for this product. Leave blank for direct top-ups, or enter an <code>https://</code> URL to show a &ldquo;Redeem on Website&rdquo; button on delivered orders.
+                </>
+              )}
             </small>
           </div>
 

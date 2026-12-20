@@ -35,6 +35,11 @@ import {
 } from "./fazercards.js";
 import { isLinksEtConfigured, normalizeReference, verifyDepositWithLinksEt } from "./linksEt.js";
 import { isGeminiAgentConfigured, registerAdminAgentRoutes } from "./adminAgent.js";
+import {
+  detectAutoRedeemUrlForProduct,
+  resolveRedeemUrl,
+  validateSafeRedeemUrl
+} from "./redeemUrl.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../.env.local") });
@@ -332,54 +337,6 @@ function upsertUser(db, tgUser) {
   return { user, changed };
 }
 
-const DEFAULT_GEMINI_CDK_REDEEM_URL = "https://redeem.serviceactivation.id/";
-
-function isGeminiCdkOrderOrProduct(order = null, product = null) {
-  if (product?.productType === "gemini-3m" || order?.productType === "gemini-3m") return true;
-  if (product?.id === "gemini-pro-3m" || order?.productId === "gemini-pro-3m") return true;
-  if (product?.inputType === "gemini_account") return true;
-  const text = `${product?.name || ""} ${order?.productName || ""} ${order?.packageLabel || ""}`;
-  return /\b(?:cdk|sdk)\b.*\bgemini\b|\bgemini\b.*\b(?:cdk|sdk)\b|\bgemini[- ]?(?:ai[- ]?)?pro[- ]?3\s*m/i.test(
-    text
-  );
-}
-
-function validateSafeRedeemUrl(rawVal) {
-  if (rawVal === undefined) return { unchanged: true };
-  const raw = rawVal === null ? "" : String(rawVal).trim();
-  if (!raw) return { value: null };
-  if (raw.length > 500) {
-    return { error: "Redemption Website URL is too long (max 500 characters)." };
-  }
-  if (!/^https:\/\//i.test(raw)) {
-    return { error: "Redemption Website URL must start with https://" };
-  }
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== "https:" || !parsed.hostname) {
-      return { error: "Enter a valid https:// Redemption Website URL." };
-    }
-    return { value: parsed.href };
-  } catch {
-    return { error: "Enter a valid https:// Redemption Website URL." };
-  }
-}
-
-function resolveOrderRedeemUrl(order, product = null) {
-  const fromProduct =
-    product && typeof product.redeemUrl === "string" && /^https:\/\//i.test(product.redeemUrl.trim())
-      ? product.redeemUrl.trim()
-      : null;
-  const fromOrder =
-    order && typeof order.redeemUrl === "string" && /^https:\/\//i.test(order.redeemUrl.trim())
-      ? order.redeemUrl.trim()
-      : null;
-  if (fromProduct) return fromProduct;
-  if (fromOrder) return fromOrder;
-  if (isGeminiCdkOrderOrProduct(order, product)) return DEFAULT_GEMINI_CDK_REDEEM_URL;
-  return null;
-}
-
 const getUserOrders = (db, telegramId) => {
   const productById = new Map((db.products || []).map((p) => [p.id, p]));
   return db.orders
@@ -389,7 +346,7 @@ const getUserOrders = (db, telegramId) => {
       const prod = productById.get(o.productId) || null;
       return {
         ...sanitized,
-        redeemUrl: resolveOrderRedeemUrl(sanitized, prod)
+        redeemUrl: resolveRedeemUrl(sanitized, prod)
       };
     })
     .sort(newestFirst);
@@ -907,7 +864,8 @@ app.post(
           voucherCode: null,
           sdkCode: null,
           redemptionRequired: isSdkActivationProduct,
-          redeemUrl: resolveOrderRedeemUrl({ productId: product.id, productName: product.name, packageLabel: pkg.label }, product),
+          redeemUrl: product.redeemUrl || null,
+          supplierRedeemUrl: product.supplierRedeemUrl || null,
           cheaptoolsOrderId: null,
           walletRefunded: false,
           createdAt: nowIso,
@@ -957,7 +915,14 @@ app.post(
           save: true,
           status: 201,
           fulfillmentType: order.fulfillmentType,
-          body: { order, walletBalance: user.walletBalance, productStock: product.stock }
+          body: {
+            order: {
+              ...order,
+              redeemUrl: resolveRedeemUrl(order, product)
+            },
+            walletBalance: user.walletBalance,
+            productStock: product.stock
+          }
         };
       })
     );
@@ -1359,7 +1324,7 @@ function buildAdminOrders(db) {
       const prod = productById.get(o.productId) || null;
       return {
         ...sanitized,
-        redeemUrl: resolveOrderRedeemUrl(sanitized, prod),
+        redeemUrl: resolveRedeemUrl(sanitized, prod),
         ...buyerMeta(db, o)
       };
     })
@@ -1392,7 +1357,10 @@ function buildAdminSnapshot(db) {
     storefrontFilters,
     deposits: buildAdminDeposits(db),
     orders: buildAdminOrders(db),
-    products: db.products,
+    products: (db.products || []).map((p) => ({
+      ...p,
+      detectedRedeemUrl: detectAutoRedeemUrlForProduct(p)
+    })),
     categories: categoriesList.map((c) => c.name),
     users: buildAdminUsers(db)
   };
@@ -1824,6 +1792,7 @@ function normalizeProductPayload(body, existing = null) {
       howItWorks,
       importantNotes,
       redeemUrl,
+      supplierRedeemUrl: existing?.supplierRedeemUrl ?? null,
       requiresId,
       inputType,
       inputLabel,

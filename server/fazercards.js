@@ -9,6 +9,7 @@ import {
   isGameCategory
 } from "./gamesCurated.js";
 import { executeCheapToolsFulfillmentForOrder } from "./cheaptools.js";
+import { extractSupplierRedeemUrl } from "./redeemUrl.js";
 
 const DEFAULT_FAZERCARDS_BASE = "https://reseller.fazercards.com/api/v2";
 const CATALOG_CACHE_TTL_MS = 3 * 60 * 1000;
@@ -216,6 +217,8 @@ export async function fetchCategoryOffers(kind, categoryId, config, { forceRefre
       const stockRaw = raw.stock;
       const hasStockField = stockRaw !== undefined && stockRaw !== null;
       const stock = hasStockField ? Math.max(0, Math.floor(Number(stockRaw))) : null;
+      const supplierRedeemUrl =
+        extractSupplierRedeemUrl(raw) || extractSupplierRedeemUrl(rawData) || null;
       return {
         category_id: cleanCat,
         card_id: cardId,
@@ -227,7 +230,8 @@ export async function fetchCategoryOffers(kind, categoryId, config, { forceRefre
         stock,
         inStock: hasStockField ? stock > 0 : true,
         min_order_quantity: raw.min_order_quantity ?? 1,
-        max_order_quantity: raw.max_order_quantity ?? 10
+        max_order_quantity: raw.max_order_quantity ?? 10,
+        ...(supplierRedeemUrl ? { supplierRedeemUrl } : {})
       };
     })
     .filter(Boolean);
@@ -988,6 +992,8 @@ export function interpretFazerCardsOrderResponse(apiRes) {
   const deliveredCode = extractDeliveredCode(
     supplierOrder?.payload ?? data.payload ?? supplierOrder?.codes ?? data.codes ?? null
   );
+  const supplierRedeemUrl =
+    extractSupplierRedeemUrl(supplierOrder) || extractSupplierRedeemUrl(data) || null;
   const errorMessage =
     String(data.error || data.message || data.detail || "").trim() || null;
   const errorCode = String(data.code || "").trim() || null;
@@ -999,6 +1005,7 @@ export function interpretFazerCardsOrderResponse(apiRes) {
         supplierOrderId,
         supplierStatus: rawStatus || "completed",
         deliveredCode,
+        redeemUrl: supplierRedeemUrl,
         error: null,
         errorCode: null,
         httpStatus: apiRes.status
@@ -1010,6 +1017,7 @@ export function interpretFazerCardsOrderResponse(apiRes) {
         supplierOrderId,
         supplierStatus: rawStatus || "failed",
         deliveredCode: null,
+        redeemUrl: null,
         error: errorMessage || "FazerCards order failed.",
         errorCode: errorCode || "supplier_failed",
         httpStatus: apiRes.status
@@ -1020,6 +1028,7 @@ export function interpretFazerCardsOrderResponse(apiRes) {
       supplierOrderId,
       supplierStatus: rawStatus || "processing",
       deliveredCode: null,
+      redeemUrl: supplierRedeemUrl,
       error: null,
       errorCode: null,
       httpStatus: apiRes.status
@@ -1043,11 +1052,18 @@ export function interpretFazerCardsOrderResponse(apiRes) {
  */
 export function applyFazerCardsOutcome(db, order, interpreted, { source = "submit" } = {}) {
   const nowIso = new Date().toISOString();
+  const resolvedSupplierRedeemUrl =
+    interpreted.redeemUrl || order.fazercards?.redeemUrl || order.supplierRedeemUrl || null;
+  if (resolvedSupplierRedeemUrl) {
+    order.supplierRedeemUrl = resolvedSupplierRedeemUrl;
+  }
+
   order.fulfillmentType = "auto_fazercards";
   order.fazercards = {
     ...(order.fazercards || {}),
     orderId: interpreted.supplierOrderId || order.fazercards?.orderId || null,
     status: interpreted.supplierStatus || order.fazercards?.status || "processing",
+    redeemUrl: resolvedSupplierRedeemUrl,
     error: interpreted.error || null,
     errorCode: interpreted.errorCode || null,
     httpStatus: interpreted.httpStatus || order.fazercards?.httpStatus || null,
@@ -1855,13 +1871,17 @@ export async function handleFazerCardsWebhook(req, res) {
 
   // If completed, pull full order details from FazerCards to retrieve any delivered voucher codes/PINs
   let deliveredCode = extractDeliveredCode(data.payload ?? data.codes ?? null);
+  let webhookRedeemUrl = extractSupplierRedeemUrl(data) || null;
   let errorDetail = String(data.error || data.reason || data.message || "").trim() || null;
-  if (classified === "delivered" && !deliveredCode && supplierOrderId && getFazerCardsApiKey()) {
+  if (classified === "delivered" && (!deliveredCode || !webhookRedeemUrl) && supplierOrderId && getFazerCardsApiKey()) {
     const fullOrderRes = await getFazerCardsOrder(supplierOrderId).catch(() => null);
     if (fullOrderRes?.ok) {
       const fullInterpreted = interpretFazerCardsOrderResponse(fullOrderRes);
-      if (fullInterpreted.deliveredCode) {
+      if (!deliveredCode && fullInterpreted.deliveredCode) {
         deliveredCode = fullInterpreted.deliveredCode;
+      }
+      if (!webhookRedeemUrl && fullInterpreted.redeemUrl) {
+        webhookRedeemUrl = fullInterpreted.redeemUrl;
       }
     }
   }
@@ -1898,6 +1918,7 @@ export async function handleFazerCardsWebhook(req, res) {
       supplierOrderId: supplierOrderId || order.fazercards?.orderId || null,
       supplierStatus: rawStatus || classified,
       deliveredCode,
+      redeemUrl: webhookRedeemUrl,
       error: classified === "failed" ? errorDetail || "FazerCards reported order failure." : null,
       errorCode: classified === "failed" ? "webhook_failed" : null,
       httpStatus: 200

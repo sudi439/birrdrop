@@ -475,3 +475,132 @@ export function getProductDetails(product = {}) {
     ]
   };
 }
+
+export const DEFAULT_GEMINI_CDK_REDEEM_URL = "https://redeem.serviceactivation.id/";
+
+const IGNORED_REDEEM_EXT_RE = /\.(?:png|jpe?g|webp|svg|gif|ico|bmp|avif|tiff?|mp4|webm|mp3|wav|woff2?)$/i;
+const IGNORED_REDEEM_HOSTS = new Set([
+  "birrdrop.vercel.app",
+  "birrdrop.com",
+  "www.birrdrop.com",
+  "birrdrop.app",
+  "www.birrdrop.app",
+  "localhost",
+  "127.0.0.1",
+  "cheaptools.shop",
+  "www.cheaptools.shop",
+  "fazercards.com",
+  "www.fazercards.com",
+  "reseller.fazercards.com",
+  "t.me",
+  "telegram.me",
+  "telegram.org"
+]);
+const NON_REDEEM_PATH_RE = /\/(?:docs?|documentation|help|faq|support|privacy|terms|tos|status|blog)(?:\/|$)/i;
+const REDEEM_PATH_HINT_RE = /(?:redeem|activate|activation|portal|claim|topup|voucher|code|gift)/i;
+
+function normalizeAutoRedeemCandidate(raw) {
+  if (typeof raw !== "string") return null;
+  let cleaned = raw.trim();
+  while (cleaned.length > 8 && /[.,;:!?'"`>\]}]+$/.test(cleaned)) {
+    cleaned = cleaned.replace(/[.,;:!?'"`>\]}]+$/, "");
+  }
+  while (cleaned.endsWith(")")) {
+    const opens = (cleaned.match(/\(/g) || []).length;
+    const closes = (cleaned.match(/\)/g) || []).length;
+    if (closes > opens) cleaned = cleaned.slice(0, -1);
+    else break;
+  }
+  if (!cleaned || cleaned.length > 500 || !/^https:\/\//i.test(cleaned)) return null;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== "https:" || !parsed.hostname || !parsed.hostname.includes(".")) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      IGNORED_REDEEM_HOSTS.has(host) ||
+      host.endsWith(".birrdrop.app") ||
+      host.endsWith(".birrdrop.com") ||
+      host.endsWith(".birrdrop.vercel.app")
+    ) {
+      return null;
+    }
+    if (IGNORED_REDEEM_EXT_RE.test(parsed.pathname || "")) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export function detectAutoRedeemUrl(product = null) {
+  if (!product || typeof product !== "object") return null;
+
+  // Tier 2: Gemini CDK Default
+  const hay = `${product.name || ""}`;
+  if (
+    product.productType === "gemini-3m" ||
+    product.id === "gemini-pro-3m" ||
+    product.inputType === "gemini_account" ||
+    /\b(?:cdk|sdk)\b.*\bgemini\b|\bgemini\b.*\b(?:cdk|sdk)\b|\bgemini[- ]?(?:ai[- ]?)?pro[- ]?3\s*m/i.test(hay)
+  ) {
+    return DEFAULT_GEMINI_CDK_REDEEM_URL;
+  }
+
+  // Tier 3: Supplier API payload URL
+  const fromSupplier = normalizeAutoRedeemCandidate(product.supplierRedeemUrl);
+  if (fromSupplier) return fromSupplier;
+
+  // Direct UID top-ups do not require external website redemption
+  if (inferDeliveryMode(product) === "uid_topup") return null;
+
+  // Tier 4: Scan instructions, howItWorks, description, importantNotes
+  const sources = [
+    product.instructions,
+    product.howItWorks,
+    product.description,
+    product.importantNotes
+  ];
+  const candidates = [];
+  const seen = new Set();
+  const urlRe = /https:\/\/[^\s<>"'`\u200B-\u200F\uFEFF]+/gi;
+
+  const scan = (val) => {
+    if (!val) return;
+    if (Array.isArray(val)) {
+      for (const item of val) scan(item);
+      return;
+    }
+    if (typeof val !== "string") return;
+    let m;
+    urlRe.lastIndex = 0;
+    while ((m = urlRe.exec(val)) !== null) {
+      const normalized = normalizeAutoRedeemCandidate(m[0]);
+      if (normalized && !seen.has(normalized)) {
+        seen.add(normalized);
+        candidates.push(normalized);
+      }
+    }
+  };
+  for (const s of sources) scan(s);
+
+  if (!candidates.length) return null;
+  if (candidates.length === 1) return candidates[0];
+
+  const explicit = candidates.find((u) => {
+    try {
+      const p = new URL(u);
+      return REDEEM_PATH_HINT_RE.test(p.hostname + p.pathname) && !NON_REDEEM_PATH_RE.test(p.pathname);
+    } catch {
+      return false;
+    }
+  });
+  if (explicit) return explicit;
+
+  const nonDocs = candidates.find((u) => {
+    try {
+      return !NON_REDEEM_PATH_RE.test(new URL(u).pathname);
+    } catch {
+      return true;
+    }
+  });
+  return nonDocs || candidates[0];
+}

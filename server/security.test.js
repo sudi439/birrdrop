@@ -594,3 +594,160 @@ test("10. Product redeemUrl validates https://, defaults Gemini CDK orders to se
   assert.equal(gemOrder.redeemUrl, "https://redeem.serviceactivation.id/");
   assert.equal(nfOrder.redeemUrl, "https://www.netflix.com/redeem");
 });
+
+test("11. Automatic redeemUrl extraction covers supplier payloads, descriptions (ignoring images & birrdrop), and returns null for direct UID top-ups", async () => {
+  const { resolveRedeemUrl, detectAutoRedeemUrlForProduct } = await import("./redeemUrl.js");
+  const { interpretCheapToolsResponse } = await import("./cheaptools.js");
+  const { interpretFazerCardsOrderResponse } = await import("./fazercards.js");
+
+  // Case A: Supplier API payload URL extraction (CheapTools + FazerCards)
+  const ctInterpreted = interpretCheapToolsResponse({
+    ok: true,
+    status: 200,
+    data: {
+      success: true,
+      data: {
+        order_id: "CT-991",
+        status: "fulfilled",
+        activation_url: "https://portal.cheapnetpass.com/redeem",
+        deliveries: [{ delivered_code: "CNP-ABCD-1234" }]
+      }
+    }
+  });
+  assert.equal(ctInterpreted.redeemUrl, "https://portal.cheapnetpass.com/redeem");
+
+  const fcInterpreted = interpretFazerCardsOrderResponse({
+    ok: true,
+    status: 200,
+    data: {
+      ok: true,
+      order: {
+        id: "FC-992",
+        status: "completed",
+        payload: {
+          code: "NF-PIN-7788",
+          redeem_url: "https://www.netflix.com/redeem"
+        }
+      }
+    }
+  });
+  assert.equal(fcInterpreted.redeemUrl, "https://www.netflix.com/redeem");
+
+  // Case B: Description extraction ignores image URLs and BirrDrop's own domain, prefers primary portal over /docs
+  const apiGatewayProd = {
+    id: "claude-api-gw-test",
+    name: "100$ API Claude 30D (FW)",
+    category: "Subscriptions",
+    deliveryMode: "redeem_code",
+    deliveryType: "Instant Code",
+    requiresId: false,
+    inputType: "none",
+    stock: 15,
+    visible: true,
+    description:
+      "Banner: https://cdn.example.com/claude.png\nShop: https://birrdrop.vercel.app/\n1. Register at https://www.fableaiapi.com\n2. Read docs at https://www.fableaiapi.com/docs",
+    packages: [{ id: "api-gw-1", label: "30 Days", priceEtb: 4800, active: true }]
+  };
+  assert.equal(detectAutoRedeemUrlForProduct(apiGatewayProd), "https://www.fableaiapi.com/");
+
+  // Case C: Direct UID Top-Up (PUBG / Free Fire) returns null (no redemption website button)
+  const pubgUidProd = {
+    id: "pubg-uc-uid-test",
+    name: "PUBG Mobile UC",
+    category: "Game Currencies",
+    deliveryMode: "uid_topup",
+    deliveryType: "UID Top-Up",
+    fazercardsKind: "topup",
+    requiresId: true,
+    inputType: "uid",
+    stock: 50,
+    visible: true,
+    description: "Direct PUBG UC top-up. See https://example.com/guide.png for UID screenshot.",
+    packages: [{ id: "pubg-60", label: "60 UC", priceEtb: 250, active: true }]
+  };
+  assert.equal(detectAutoRedeemUrlForProduct(pubgUidProd), null);
+  assert.equal(
+    resolveRedeemUrl(
+      {
+        id: "ORD-PUBG-9301",
+        productId: "pubg-uc-uid-test",
+        productName: "PUBG Mobile UC",
+        deliveryType: "UID Top-Up",
+        status: "Delivered",
+        fazercards: { kind: "topup" }
+      },
+      pubgUidProd
+    ),
+    null
+  );
+
+  // Case D: End-to-end API verification on /api/orders/:telegramId & /api/admin/snapshot
+  const authRes = await api("/api/auth/telegram", {
+    method: "POST",
+    body: { user: { id: 9301, first_name: "AutoRedeemBuyer", username: "auto_redeem" } }
+  });
+  const sessionHeader = { "X-Buyer-Session": authRes.data.sessionToken };
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+
+  await mutateDb((db) => {
+    db.products.push(apiGatewayProd, pubgUidProd);
+    db.orders.unshift(
+      {
+        id: "ORD-API-9301",
+        telegramId: "9301",
+        productId: "claude-api-gw-test",
+        productName: "100$ API Claude 30D (FW)",
+        packageId: "api-gw-1",
+        packageLabel: "30 Days",
+        priceEtb: 4800,
+        status: "Delivered",
+        voucherCode: "SK-LIVE-CLAUDE-123",
+        createdAt: new Date().toISOString()
+      },
+      {
+        id: "ORD-SUPPLIER-9301",
+        telegramId: "9301",
+        productId: "claude-api-gw-test",
+        productName: "100$ API Claude 30D (FW)",
+        packageId: "api-gw-1",
+        packageLabel: "30 Days",
+        priceEtb: 4800,
+        status: "Delivered",
+        voucherCode: "CNP-ABCD-1234",
+        supplierRedeemUrl: "https://portal.cheapnetpass.com/redeem",
+        createdAt: new Date().toISOString()
+      },
+      {
+        id: "ORD-PUBG-9301",
+        telegramId: "9301",
+        productId: "pubg-uc-uid-test",
+        productName: "PUBG Mobile UC",
+        packageId: "pubg-60",
+        packageLabel: "60 UC",
+        priceEtb: 250,
+        deliveryType: "UID Top-Up",
+        status: "Delivered",
+        fazercards: { kind: "topup" },
+        createdAt: new Date().toISOString()
+      }
+    );
+    return { save: true };
+  });
+
+  const ordersRes = await api("/api/orders/9301", { headers: sessionHeader });
+  assert.equal(ordersRes.status, 200);
+  const apiOrder = ordersRes.data.orders.find((o) => o.id === "ORD-API-9301");
+  const supplierOrder = ordersRes.data.orders.find((o) => o.id === "ORD-SUPPLIER-9301");
+  const pubgOrder = ordersRes.data.orders.find((o) => o.id === "ORD-PUBG-9301");
+  assert.equal(apiOrder.redeemUrl, "https://www.fableaiapi.com/");
+  assert.equal(supplierOrder.redeemUrl, "https://portal.cheapnetpass.com/redeem");
+  assert.equal(pubgOrder.redeemUrl, null);
+
+  // Admin snapshot includes detectedRedeemUrl for live preview inside Product Editor
+  const snapRes = await api("/api/admin/snapshot", { headers: adminHeaders });
+  assert.equal(snapRes.status, 200);
+  const snapApiProd = snapRes.data.products.find((p) => p.id === "claude-api-gw-test");
+  const snapPubgProd = snapRes.data.products.find((p) => p.id === "pubg-uc-uid-test");
+  assert.equal(snapApiProd.detectedRedeemUrl, "https://www.fableaiapi.com/");
+  assert.equal(snapPubgProd.detectedRedeemUrl, null);
+});

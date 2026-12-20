@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { metric } from "@vercel/functions";
 import { loadDb, mutateDb } from "./db.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
+import { extractSupplierRedeemUrl } from "./redeemUrl.js";
 
 const DEFAULT_CHEAPTOOLS_BASE = "https://www.cheaptools.shop/api/v1";
 
@@ -266,6 +267,8 @@ export function flattenCheapToolsProducts(rawProducts = []) {
         region: v.region ?? rawRegion,
         description
       });
+      const supplierRedeemUrl =
+        extractSupplierRedeemUrl(v) || extractSupplierRedeemUrl(prod) || null;
 
       flat.push({
         productId: Number.isFinite(productId) ? productId : variantId,
@@ -278,6 +281,7 @@ export function flattenCheapToolsProducts(rawProducts = []) {
         category: rawCategory,
         subtitle,
         description,
+        supplierRedeemUrl,
         delivery_type: deliveryType,
         duration_type: v.duration_type ? String(v.duration_type) : null,
         price_usd: Number.isFinite(priceUsd) ? priceUsd : 0,
@@ -545,6 +549,11 @@ export function interpretCheapToolsResponse(apiRes) {
             payload.credentials ??
             null
     ) || null;
+  const supplierRedeemUrl =
+    extractSupplierRedeemUrl(deliveries) ||
+    extractSupplierRedeemUrl(payload) ||
+    extractSupplierRedeemUrl(raw) ||
+    null;
   const isSandboxOrder = Boolean(
     apiRes.sandbox ||
       payload.sandbox === true ||
@@ -571,6 +580,7 @@ export function interpretCheapToolsResponse(apiRes) {
     status: rawStatus || null,
     orderId,
     costUsd,
+    redeemUrl: supplierRedeemUrl,
     message: raw.message || payload.message || null,
     error: raw.error || payload.error || null,
     receivedAt: new Date().toISOString()
@@ -582,6 +592,7 @@ export function interpretCheapToolsResponse(apiRes) {
       orderId,
       supplierStatus: rawStatus || "completed",
       deliveredCode,
+      redeemUrl: supplierRedeemUrl,
       deliveries,
       costUsd,
       sandbox: isSandboxOrder,
@@ -598,6 +609,7 @@ export function interpretCheapToolsResponse(apiRes) {
       orderId,
       supplierStatus: rawStatus || "processing",
       deliveredCode: null,
+      redeemUrl: supplierRedeemUrl,
       deliveries: [],
       costUsd,
       sandbox: isSandboxOrder,
@@ -650,10 +662,17 @@ export function applyCheapToolsResultToOrder(
     order.wholesaleUsd = resolvedCostUsd;
   }
 
+  const resolvedSupplierRedeemUrl =
+    interpreted.redeemUrl || order.cheaptools?.redeemUrl || order.supplierRedeemUrl || null;
+  if (resolvedSupplierRedeemUrl) {
+    order.supplierRedeemUrl = resolvedSupplierRedeemUrl;
+  }
+
   order.cheaptools = {
     ...(order.cheaptools || {}),
     orderId: resolvedOrderId,
     costUsd: resolvedCostUsd,
+    redeemUrl: resolvedSupplierRedeemUrl,
     status:
       interpreted.outcome === "delivered"
         ? "completed"
@@ -868,13 +887,18 @@ export async function handleCheapToolsWebhook(req, res) {
         payload.deliveries ??
         null
     ) || null;
+  let webhookRedeemUrl =
+    extractSupplierRedeemUrl(data) || extractSupplierRedeemUrl(payload) || null;
 
-  if (event === "order.fulfilled" && !deliveredCode && supplierOrderId && getCheapToolsApiKey()) {
+  if (event === "order.fulfilled" && (!deliveredCode || !webhookRedeemUrl) && supplierOrderId && getCheapToolsApiKey()) {
     const fullRes = await getCheapToolsOrder(supplierOrderId).catch(() => null);
     if (fullRes?.ok) {
       const fullInterpreted = interpretCheapToolsResponse(fullRes);
-      if (fullInterpreted.deliveredCode) {
+      if (!deliveredCode && fullInterpreted.deliveredCode) {
         deliveredCode = fullInterpreted.deliveredCode;
+      }
+      if (!webhookRedeemUrl && fullInterpreted.redeemUrl) {
+        webhookRedeemUrl = fullInterpreted.redeemUrl;
       }
     }
   }
@@ -910,6 +934,7 @@ export async function handleCheapToolsWebhook(req, res) {
         orderId: supplierOrderId || order.cheaptools?.orderId || null,
         supplierStatus: "fulfilled",
         deliveredCode,
+        redeemUrl: webhookRedeemUrl,
         deliveries: [],
         sandbox: Boolean(supplierOrderId && supplierOrderId.startsWith("SBX-")),
         error: null,
@@ -1082,6 +1107,11 @@ export async function syncImportedCheapToolsStockAndPrices({
       }
       if (wasInStock && !isInStock) newlyOutOfStockCount++;
       if (!wasInStock && isInStock) backInStockCount++;
+
+      if (live.supplierRedeemUrl && prod.supplierRedeemUrl !== live.supplierRedeemUrl) {
+        prod.supplierRedeemUrl = live.supplierRedeemUrl;
+        changed = true;
+      }
 
       // Never overwrite prod.imageUrl or prod.name!
       // Only replace truncated "..." supplier descriptions (or when explicitly refreshing descriptions).
