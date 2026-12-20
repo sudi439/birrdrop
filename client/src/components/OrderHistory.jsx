@@ -927,10 +927,6 @@ export default function OrderHistory({
             const matchedProduct = productById.get(order.productId) || null;
             const hasDigitalItem =
               Boolean(getOrderDigitalCode(order)) && order.status === "Delivered";
-            const orderRedeemUrl =
-              order.status === "Delivered"
-                ? resolveEffectiveRedeemUrl(order, matchedProduct)
-                : null;
             const statusKey =
               order.status === "Delivered"
                 ? "delivered"
@@ -970,34 +966,17 @@ export default function OrderHistory({
                     <span className="od-list-id" title={order.id}>
                       {shortOrderId(order.id)}
                     </span>
-                    <div className="od-list-foot-actions">
-                      {orderRedeemUrl && (
-                        <button
-                          type="button"
-                          className="od-list-redeem-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openRedeemWebsite(orderRedeemUrl);
-                          }}
-                          title={`Redeem on ${extractRedeemDomain(orderRedeemUrl)}`}
-                          data-testid={`order-list-redeem-${order.id}`}
-                        >
-                          <span>Redeem</span>
-                          <ArrowUpRight size={12} strokeWidth={2.4} aria-hidden="true" />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="od-view-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedOrderId(order.id);
-                        }}
-                      >
-                        <span>{actionLabel}</span>
-                        <ChevronRight size={13} strokeWidth={2.6} aria-hidden="true" />
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      className="od-view-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedOrderId(order.id);
+                      }}
+                    >
+                      <span>{actionLabel}</span>
+                      <ChevronRight size={13} strokeWidth={2.6} aria-hidden="true" />
+                    </button>
                   </div>
                 </article>
               </li>
