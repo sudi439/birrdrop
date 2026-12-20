@@ -628,6 +628,11 @@ export async function loadDb({ bypassCache = false } = {}) {
   return structuredClone(local);
 }
 
+export function invalidateDbCache() {
+  memCacheDb = null;
+  memCacheExpiresAt = 0;
+}
+
 /**
  * Persist JSON database to Upstash Redis, Vercel Blob (with automatic 403 fallback), or local disk.
  */

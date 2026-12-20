@@ -21,9 +21,12 @@ export default function ProductGrid({ products, loading, onSelectProduct }) {
       {products.map((product) => {
         const minPrice = Math.min(...product.packages.map((p) => p.priceEtb));
         const isInstant = product.deliveryType === "Instant Code";
-        const stock = product.stock ?? 0;
-        const outOfStock = stock <= 0;
-        const lowStock = stock > 0 && stock <= 5;
+        const stock = Math.max(
+          0,
+          Math.floor(Number(product.availableStock ?? product.stock ?? 0) || 0)
+        );
+        const outOfStock = stock <= 0 || product.inStock === false || product.supplierInStock === false;
+        const lowStock = !outOfStock && stock <= 5;
         const rating = getProductDetails(product).rating;
 
         return (
@@ -61,7 +64,7 @@ export default function ProductGrid({ products, loading, onSelectProduct }) {
                   )}
                 </span>
                 <span className={`card-stock ${outOfStock ? "out" : lowStock ? "low" : ""}`}>
-                  {outOfStock ? "Out of stock" : `${stock} in stock`}
+                  {outOfStock ? "Out of stock" : `${stock.toLocaleString("en-US")} left`}
                 </span>
                 <span className="card-foot">
                   <span className="card-price">

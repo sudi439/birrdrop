@@ -357,7 +357,26 @@ export default function App() {
       setLastSyncedAt(new Date());
       if (typeof res.productStock === "number") {
         const updateStock = (list) =>
-          list.map((p) => (p.id === productId ? { ...p, stock: res.productStock } : p));
+          list.map((p) => {
+            if (p.id !== productId) return p;
+            const nextPkgs = Array.isArray(p.packages)
+              ? p.packages.map((pkg) => {
+                  if (String(pkg.id) !== String(packageId)) return pkg;
+                  if (typeof pkg.stock === "number") {
+                    const nextPkgStock = Math.max(0, pkg.stock - 1);
+                    return { ...pkg, stock: nextPkgStock, inStock: nextPkgStock > 0 };
+                  }
+                  return pkg;
+                })
+              : p.packages;
+            return {
+              ...p,
+              stock: res.productStock,
+              availableStock: res.productStock,
+              inStock: res.productStock > 0,
+              packages: nextPkgs
+            };
+          });
         setAllProducts(updateStock);
       }
       setSelectedProduct(null);
@@ -398,7 +417,16 @@ export default function App() {
       setLastSyncedAt(new Date());
       if (typeof res.productStock === "number") {
         const updateStock = (list) =>
-          list.map((p) => (p.id === payload.productId ? { ...p, stock: res.productStock } : p));
+          list.map((p) =>
+            p.id === payload.productId
+              ? {
+                  ...p,
+                  stock: res.productStock,
+                  availableStock: res.productStock,
+                  inStock: res.productStock > 0
+                }
+              : p
+          );
         setAllProducts(updateStock);
       }
       setSelectedProduct(null);

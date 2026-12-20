@@ -3269,6 +3269,24 @@ ul {
   border: 1px solid rgba(255, 77, 46, 0.25);
 }
 
+.pdp-pkg-meta-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pdp-pkg-stock {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pdp-pkg-stock.low {
+  color: var(--gold);
+}
+
 .pdp-input-hint {
   margin: 6px 0 0;
   font-size: 11.5px;

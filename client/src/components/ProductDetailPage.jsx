@@ -39,10 +39,24 @@ function isReadyForAutoLookup(product, value) {
   return v.length >= 3;
 }
 
-function isPackageOutOfStock(pkg, productOutOfStock) {
+function getPackageStock(pkg, fallbackStock) {
+  if (
+    pkg &&
+    pkg.stock !== undefined &&
+    pkg.stock !== null &&
+    pkg.stock !== "" &&
+    Number.isFinite(Number(pkg.stock))
+  ) {
+    return Math.max(0, Math.floor(Number(pkg.stock)));
+  }
+  return Math.max(0, Math.floor(Number(fallbackStock) || 0));
+}
+
+function isPackageOutOfStock(pkg, productOutOfStock, fallbackStock = 0) {
   if (productOutOfStock) return true;
   if (!pkg) return true;
   if (pkg.active === false || pkg.inStock === false) return true;
+  if (getPackageStock(pkg, fallbackStock) <= 0) return true;
   return /^out\s+of\s+stock$/i.test(String(pkg.tag || "").trim());
 }
 
@@ -171,8 +185,11 @@ export default function ProductDetailPage({
   onOpenWallet,
   onOpenOrders
 }) {
-  const stock = Number(product.stock ?? 0);
-  const productOutOfStock = stock <= 0 || product.supplierInStock === false;
+  const stock = Math.max(
+    0,
+    Math.floor(Number(product.availableStock ?? product.stock ?? 0) || 0)
+  );
+  const productOutOfStock = stock <= 0 || product.inStock === false || product.supplierInStock === false;
 
   const orderedPackages = useMemo(() => {
     const list = [...(product.packages || [])].sort(
@@ -188,13 +205,13 @@ export default function ProductDetailPage({
   const pickInitialPkgId = useCallback(
     (list, prefId) => {
       const pref = list.find(
-        (p) => String(p.id) === String(prefId) && !isPackageOutOfStock(p, productOutOfStock)
+        (p) => String(p.id) === String(prefId) && !isPackageOutOfStock(p, productOutOfStock, stock)
       );
       if (pref) return pref.id;
-      const firstAvail = list.find((p) => !isPackageOutOfStock(p, productOutOfStock));
+      const firstAvail = list.find((p) => !isPackageOutOfStock(p, productOutOfStock, stock));
       return (firstAvail || list[0])?.id ?? "";
     },
-    [productOutOfStock]
+    [productOutOfStock, stock]
   );
 
   const [selectedPkgId, setSelectedPkgId] = useState(() =>
@@ -252,7 +269,7 @@ export default function ProductDetailPage({
   const selectedPkg =
     orderedPackages.find((pkg) => String(pkg.id) === String(selectedPkgId)) ||
     orderedPackages[0];
-  const outOfStock = isPackageOutOfStock(selectedPkg, productOutOfStock);
+  const outOfStock = isPackageOutOfStock(selectedPkg, productOutOfStock, stock);
   const lowStock = !productOutOfStock && stock > 0 && stock <= 5;
   const needsId =
     !isSdkRedeemProduct && Boolean(product.requiresId ?? product.inputType !== "none");
@@ -267,9 +284,7 @@ export default function ProductDetailPage({
 
   const stockLabel = productOutOfStock
     ? "Out of Stock"
-    : stock >= 999
-    ? "999+ left"
-    : `${stock} left`;
+    : `${stock.toLocaleString("en-US")} left`;
 
   const runLookup = useCallback(
     async (value) => {
@@ -590,7 +605,8 @@ export default function ProductDetailPage({
 
           <div className="packages" role="radiogroup" aria-label="Packages">
             {orderedPackages.map((pkg) => {
-              const pkgOos = isPackageOutOfStock(pkg, productOutOfStock);
+              const pkgStock = getPackageStock(pkg, stock);
+              const pkgOos = isPackageOutOfStock(pkg, productOutOfStock, stock);
               const on = !pkgOos && String(pkg.id) === String(selectedPkg?.id);
               return (
                 <button
@@ -610,11 +626,23 @@ export default function ProductDetailPage({
                   <span className="radio" aria-hidden="true" />
                   <span className="package-main">
                     <span className="package-name">{pkg.label}</span>
-                    {pkgOos ? (
-                      <span className="pdp-pkg-badge oos">Out of Stock</span>
-                    ) : pkg.tag && !/^standard$/i.test(pkg.tag) ? (
-                      <span className="pdp-pkg-badge">{pkg.tag}</span>
-                    ) : null}
+                    <span className="pdp-pkg-meta-row">
+                      {pkgOos ? (
+                        <span className="pdp-pkg-badge oos">Out of Stock</span>
+                      ) : (
+                        <>
+                          {pkg.tag && !/^standard$/i.test(pkg.tag) && (
+                            <span className="pdp-pkg-badge">{pkg.tag}</span>
+                          )}
+                          <span
+                            className={`pdp-pkg-stock ${pkgStock <= 5 ? "low" : ""}`}
+                            data-testid={`pdp-pkg-stock-${pkg.id}`}
+                          >
+                            {pkgStock.toLocaleString("en-US")} left
+                          </span>
+                        </>
+                      )}
+                    </span>
                   </span>
                   <span className="package-price">{formatEtb(pkg.priceEtb)}</span>
                 </button>

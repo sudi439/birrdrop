@@ -1076,7 +1076,11 @@ export async function syncImportedCheapToolsStockAndPrices({
           prod.stock = 0;
           prod.supplierInStock = false;
           prod.badge = "Out of Stock";
-          if (prod.packages?.[0]) prod.packages[0].tag = "Out of Stock";
+          if (prod.packages?.[0]) {
+            prod.packages[0].tag = "Out of Stock";
+            prod.packages[0].stock = 0;
+            prod.packages[0].inStock = false;
+          }
           newlyOutOfStockCount++;
           changed = true;
         }
@@ -1138,6 +1142,14 @@ export async function syncImportedCheapToolsStockAndPrices({
         }
         if (pkg.tag !== nextTag) {
           pkg.tag = nextTag;
+          changed = true;
+        }
+        if (pkg.stock !== nextStock) {
+          pkg.stock = nextStock;
+          changed = true;
+        }
+        if (pkg.inStock !== isInStock) {
+          pkg.inStock = isInStock;
           changed = true;
         }
         if (recalculatePrices) {

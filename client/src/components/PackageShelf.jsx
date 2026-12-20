@@ -66,8 +66,11 @@ export default function PackageShelf({
 
       <ul className={isGrid ? "shelf-grid" : "shelf-track"}>
         {items.map(({ product, pkg }) => {
-          const stock = Number(product.stock ?? 0);
-          const outOfStock = stock <= 0 || product.supplierInStock === false;
+          const stock = Math.max(
+            0,
+            Math.floor(Number(product.availableStock ?? product.stock ?? 0) || 0)
+          );
+          const outOfStock = stock <= 0 || product.inStock === false || product.supplierInStock === false;
           const lowStock = !outOfStock && stock <= 5;
           const rating = getProductDetails(product).rating;
           return (
@@ -83,7 +86,7 @@ export default function PackageShelf({
                   ) : (
                     <span className={`pkg-stock-pill ${lowStock ? "low" : ""}`} data-testid="card-stock-pill">
                       <i className="pkg-stock-dot" aria-hidden="true" />
-                      {stock > 999 ? "999+" : stock} left
+                      {stock.toLocaleString("en-US")} left
                     </span>
                   )}
                 </Art>

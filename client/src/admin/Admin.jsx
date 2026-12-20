@@ -709,7 +709,8 @@ export default function Admin() {
   };
 
   const handleAdjustStock = (product, delta) => {
-    const nextStock = Math.max(0, (product.stock ?? 0) + delta);
+    const current = Math.max(0, Math.floor(Number(product.availableStock ?? product.stock ?? 0) || 0));
+    const nextStock = Math.max(0, current + delta);
     act(
       product.id,
       () => adminApi.updateProduct(product.id, { stock: nextStock }),
@@ -1669,7 +1670,10 @@ export default function Admin() {
                   const minPrice = p.packages?.length
                     ? Math.min(...p.packages.map((pkg) => pkg.priceEtb))
                     : 0;
-                  const stockCount = p.stock ?? 0;
+                  const stockCount = Math.max(
+                    0,
+                    Math.floor(Number(p.availableStock ?? p.stock ?? 0) || 0)
+                  );
                   const isVisible = p.visible !== false;
 
                   return (
@@ -1699,7 +1703,7 @@ export default function Admin() {
                       <td>
                         <div className="adm-stock-cell">
                           <span className={`tag ${stockCount === 0 ? "bad" : stockCount <= 5 ? "wait" : "good"}`}>
-                            {stockCount === 0 ? "Out of stock" : `${stockCount} left`}
+                            {stockCount === 0 ? "Out of stock" : `${stockCount.toLocaleString("en-US")} left`}
                           </span>
                           <div className="adm-stock-step">
                             <button

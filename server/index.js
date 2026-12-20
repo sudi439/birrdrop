@@ -40,6 +40,13 @@ import {
   resolveRedeemUrl,
   validateSafeRedeemUrl
 } from "./redeemUrl.js";
+import {
+  applyProductStockOverride,
+  computeProductAvailableStock,
+  decorateProductWithStock,
+  decrementProductStockOnOrder,
+  restoreProductStockOnRefund
+} from "./stock.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../.env.local") });
@@ -607,9 +614,9 @@ app.get(
         hiddenRegionalCount++;
         continue;
       }
+      const decorated = decorateProductWithStock(p, db, { onlyActivePackages: true });
       products.push({
-        ...p,
-        packages: activePkgs.length > 0 ? activePkgs : p.packages,
+        ...decorated,
         region: p.region || regionCheck.region
       });
     }
@@ -786,7 +793,8 @@ app.post(
           product.inputType === "gemini_account" ||
           /\b(cdk|sdk|gemini\s*(?:ai\s*)?pro|google\s+ai\s+pro)\b/i.test(product.name || "");
 
-        if ((product.stock ?? 0) <= 0 || product.supplierInStock === false) {
+        const stockInfo = computeProductAvailableStock(product, db);
+        if (stockInfo.availableStock <= 0 || !stockInfo.inStock) {
           return { save: false, status: 400, error: "This item is currently out of stock." };
         }
 
@@ -796,6 +804,10 @@ app.post(
         }
         if (pkg.active === false) {
           return { save: false, status: 400, error: "Selected package is currently unavailable." };
+        }
+        const pkgStockInfo = stockInfo.packageStocks.get(pkg.id);
+        if (pkgStockInfo && (!pkgStockInfo.inStock || pkgStockInfo.stock <= 0)) {
+          return { save: false, status: 400, error: "Selected package is currently out of stock." };
         }
         const serverPriceEtb = Number(pkg.priceEtb);
         if (!isStrictPositiveFiniteNumber(serverPriceEtb)) {
@@ -824,7 +836,7 @@ app.post(
         // Mandatory Admin Approval Gate: EVERY new order enters `pending_approval` and NEVER
         // auto-dispatches to CheapTools or external suppliers until approved by an admin.
         user.walletBalance = Number((currentBalance - serverPriceEtb).toFixed(2));
-        product.stock = Math.max(0, (product.stock ?? 0) - 1);
+        const remainingProductStock = decrementProductStockOnOrder(product, pkg, db);
         const isAutoCheapTools =
           product.fulfillmentType === "auto_cheaptools" &&
           Number.isFinite(Number(product.cheaptoolsVariantId)) &&
@@ -921,7 +933,7 @@ app.post(
               redeemUrl: resolveRedeemUrl(order, product)
             },
             walletBalance: user.walletBalance,
-            productStock: product.stock
+            productStock: remainingProductStock
           }
         };
       })
@@ -1272,7 +1284,7 @@ function buildSummary(db) {
     pendingOrders: db.orders.filter((o) => isOpenOrderStatus(o.status)).length,
     processingOrders: db.orders.filter((o) => o.status === "Processing").length,
     products: db.products.length,
-    outOfStock: db.products.filter((p) => (p.stock ?? 0) <= 0).length,
+    outOfStock: db.products.filter((p) => computeProductAvailableStock(p, db).availableStock <= 0).length,
     users: db.users.length,
     totalDeposited: db.deposits.filter((d) => d.status === "approved").reduce((s, d) => s + d.amount, 0),
     totalSales: db.orders.filter((o) => o.status !== "Refunded").reduce((s, o) => s + o.priceEtb, 0)
@@ -1358,7 +1370,7 @@ function buildAdminSnapshot(db) {
     deposits: buildAdminDeposits(db),
     orders: buildAdminOrders(db),
     products: (db.products || []).map((p) => ({
-      ...p,
+      ...decorateProductWithStock(p, db),
       detectedRedeemUrl: detectAutoRedeemUrlForProduct(p)
     })),
     categories: categoriesList.map((c) => c.name),
@@ -1432,7 +1444,7 @@ app.get(
   "/api/admin/summary",
   requireAdmin,
   wrap(async (_req, res) => {
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
     res.json({ ...buildSummary(db), storageStatus: getStorageStatus() });
   })
 );
@@ -1610,6 +1622,7 @@ function normalizeProductPayload(body, existing = null) {
 
   let packages = [];
   if (Array.isArray(body.packages) && body.packages.length > 0) {
+    const existingPkgById = new Map((existing?.packages || []).map((p) => [String(p.id), p]));
     for (let i = 0; i < body.packages.length; i++) {
       const rawPkg = body.packages[i] || {};
       const label = String(rawPkg.label || "").trim();
@@ -1618,14 +1631,29 @@ function normalizeProductPayload(body, existing = null) {
       if (!Number.isFinite(priceEtb) || priceEtb <= 0) {
         return { error: `Package "${label}" price must be greater than 0 ETB.` };
       }
+      const pkgId = String(rawPkg.id || `${slug}-pkg-${i + 1}-${crypto.randomInt(10, 99)}`).trim();
+      const prevPkg = existingPkgById.get(pkgId);
       const pkgObj = {
-        id: String(rawPkg.id || `${slug}-pkg-${i + 1}-${crypto.randomInt(10, 99)}`).trim(),
+        id: pkgId,
         label,
         priceEtb,
         tag: String(rawPkg.tag || "Standard").trim() || "Standard",
         popular: Boolean(rawPkg.popular),
         active: rawPkg.active !== false
       };
+      if (rawPkg.stock !== undefined && rawPkg.stock !== null && rawPkg.stock !== "") {
+        const s = Math.floor(Number(rawPkg.stock));
+        if (Number.isFinite(s) && s >= 0) {
+          pkgObj.stock = s;
+          pkgObj.inStock = s > 0;
+        }
+      } else if (prevPkg && prevPkg.stock !== undefined && prevPkg.stock !== null) {
+        pkgObj.stock = prevPkg.stock;
+        if (typeof prevPkg.inStock === "boolean") pkgObj.inStock = prevPkg.inStock;
+      }
+      if (typeof rawPkg.inStock === "boolean") {
+        pkgObj.inStock = rawPkg.inStock;
+      }
       const pkgFcCat = String(rawPkg.fazercardsCategoryId || "").trim();
       const pkgFcCard = String(rawPkg.fazercardsCardId || rawPkg.fazercardsOfferId || "").trim();
       const pkgFcKind = rawPkg.fazercardsKind === "gift_card" ? "gift_card" : rawPkg.fazercardsKind === "topup" ? "topup" : null;
@@ -2264,10 +2292,13 @@ app.get(
   "/api/admin/products",
   requireAdmin,
   wrap(async (_req, res) => {
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
     const categoriesList = getCategoriesFromDb(db);
     res.json({
-      products: db.products,
+      products: (db.products || []).map((p) => ({
+        ...decorateProductWithStock(p, db),
+        detectedRedeemUrl: detectAutoRedeemUrlForProduct(p)
+      })),
       categories: categoriesList.map((c) => c.name),
       categoriesList
     });
@@ -2290,7 +2321,13 @@ app.post(
       }
       const created = { id, ...parsed.data };
       db.products.unshift(created);
-      return { save: true, product: created };
+      return {
+        save: true,
+        product: {
+          ...decorateProductWithStock(created, db),
+          detectedRedeemUrl: detectAutoRedeemUrlForProduct(created)
+        }
+      };
     });
 
     return res.status(201).json({ product });
@@ -2314,8 +2351,25 @@ app.put(
       }
 
       const updated = { ...existing, ...parsed.data, id: existing.id };
+      const bodyHasExplicitPkgStocks =
+        Array.isArray(req.body?.packages) &&
+        req.body.packages.some(
+          (pkg) => pkg && pkg.stock !== undefined && pkg.stock !== null && pkg.stock !== ""
+        );
+      if (req.body?.stock !== undefined && !bodyHasExplicitPkgStocks) {
+        applyProductStockOverride(updated, parsed.data.stock);
+      } else {
+        updated.stock = computeProductAvailableStock(updated, db).availableStock;
+      }
+
       db.products[idx] = updated;
-      return { save: true, product: updated };
+      return {
+        save: true,
+        product: {
+          ...decorateProductWithStock(updated, db),
+          detectedRedeemUrl: detectAutoRedeemUrlForProduct(updated)
+        }
+      };
     });
 
     if (result.error) {
@@ -2712,7 +2766,7 @@ app.post(
         user.walletBalance = Number((prevBalance + refundAmount).toFixed(2));
         const product = db.products.find((p) => p.id === order.productId);
         if (product) {
-          product.stock = (product.stock ?? 0) + 1;
+          restoreProductStockOnRefund(product, order.packageId, db);
         }
 
         const nowIso = new Date().toISOString();
@@ -2835,7 +2889,7 @@ app.post(
         user.walletBalance = Number((prevBalance + refundAmount).toFixed(2));
         const product = db.products.find((p) => p.id === order.productId);
         if (product) {
-          product.stock = (product.stock ?? 0) + 1;
+          restoreProductStockOnRefund(product, order.packageId, db);
         }
         order.status = "Refunded";
         order.walletRefunded = true;

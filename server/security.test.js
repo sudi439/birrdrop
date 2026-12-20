@@ -751,3 +751,128 @@ test("11. Automatic redeemUrl extraction covers supplier payloads, descriptions 
   assert.equal(snapApiProd.detectedRedeemUrl, "https://www.fableaiapi.com/");
   assert.equal(snapPubgProd.detectedRedeemUrl, null);
 });
+
+test("12. Single source of truth availableStock matches 1-to-1 between Storefront /api/products and Admin across PUBG, CheapTools, Gemini CDK, OOS, and live updates", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+
+  await mutateDb((db) => {
+    db.reseller_cdks = [
+      { id: "cdk-1", cdk: "G3M-ACTIVE-1", status: "active", remaining_uses: 3 },
+      { id: "cdk-2", cdk: "G3M-ACTIVE-2", status: "active", remaining_uses: 4 },
+      { id: "cdk-3", cdk: "G3M-DEPLETED", status: "depleted", remaining_uses: 0 }
+    ];
+    db.products.push(
+      {
+        id: "stock-pubg-multi",
+        name: "PUBG Mobile Multi-Pkg",
+        category: "Game Currencies",
+        deliveryType: "UID Top-Up",
+        fulfillmentType: "auto_fazercards",
+        fazercardsCategoryId: "pubg_mobile_auto",
+        fazercardsKind: "topup",
+        requiresId: true,
+        inputType: "uid",
+        stock: 999, // intentionally stale top-level stock; must sum active packages = 25 + 10 + 0 + 15 = 50
+        visible: true,
+        packages: [
+          { id: "p-60", label: "60 UC", priceEtb: 220, stock: 25, inStock: true, active: true },
+          { id: "p-325", label: "325 UC", priceEtb: 1100, stock: 10, inStock: true, active: true },
+          { id: "p-660", label: "660 UC", priceEtb: 2200, stock: 0, inStock: false, active: true, tag: "Out of Stock" },
+          { id: "p-1800", label: "1800 UC", priceEtb: 5500, stock: 15, inStock: true, active: true },
+          { id: "p-disabled", label: "Disabled", priceEtb: 999, stock: 100, inStock: true, active: false }
+        ]
+      },
+      {
+        id: "stock-cheaptools-one",
+        name: "Claude Pro CheapTools Stock",
+        category: "Subscriptions",
+        deliveryType: "Instant Code",
+        fulfillmentType: "auto_cheaptools",
+        cheaptoolsVariantId: 901,
+        requiresId: false,
+        inputType: "none",
+        stock: 51,
+        visible: true,
+        packages: [{ id: "ct-1", label: "1 Month", priceEtb: 1200, stock: 51, inStock: true, active: true }]
+      },
+      {
+        id: "gemini-pro-3m",
+        name: "Gemini Pro 3 Months",
+        category: "Subscriptions",
+        productType: "gemini-3m",
+        deliveryType: "Subscription Activation",
+        requiresId: false,
+        inputType: "none",
+        stock: 99, // intentionally stale; live reseller_cdks pool has 3 + 4 = 7
+        visible: true,
+        packages: [{ id: "gem-3m-1", label: "3 Months", priceEtb: 600, active: true }]
+      },
+      {
+        id: "stock-oos-supplier",
+        name: "Out Of Stock Supplier Item",
+        category: "Subscriptions",
+        deliveryType: "Instant Code",
+        requiresId: false,
+        inputType: "none",
+        stock: 12, // intentionally stale while supplierInStock is false -> must be 0 everywhere
+        supplierInStock: false,
+        visible: true,
+        packages: [{ id: "oos-1", label: "1 Month", priceEtb: 500, active: true }]
+      }
+    );
+    return { save: true };
+  });
+
+  const [storeRes, snapRes] = await Promise.all([
+    api("/api/products"),
+    api("/api/admin/snapshot", { headers: adminHeaders })
+  ]);
+  assert.equal(storeRes.status, 200);
+  assert.equal(snapRes.status, 200);
+
+  const checkParity = (id, expectedStock) => {
+    const s = storeRes.data.products.find((p) => p.id === id);
+    const a = snapRes.data.products.find((p) => p.id === id);
+    assert.ok(s, `Storefront missing ${id}`);
+    assert.ok(a, `Admin missing ${id}`);
+    assert.equal(s.availableStock, expectedStock, `Storefront availableStock mismatch for ${id}`);
+    assert.equal(s.stock, expectedStock, `Storefront stock mismatch for ${id}`);
+    assert.equal(a.availableStock, expectedStock, `Admin availableStock mismatch for ${id}`);
+    assert.equal(a.stock, expectedStock, `Admin stock mismatch for ${id}`);
+    assert.equal(s.inStock, expectedStock > 0);
+    assert.equal(a.inStock, expectedStock > 0);
+    return { s, a };
+  };
+
+  const { s: pubgStore } = checkParity("stock-pubg-multi", 50);
+  checkParity("stock-cheaptools-one", 51);
+  checkParity("gemini-pro-3m", 7);
+  checkParity("stock-oos-supplier", 0);
+
+  // Per-package OOS check on PUBG multi-pkg
+  const p660 = pubgStore.packages.find((p) => p.id === "p-660");
+  assert.equal(p660.stock, 0);
+  assert.equal(p660.inStock, false);
+
+  // Live Admin stock update immediately reflects on BOTH Storefront and Admin
+  const updRes = await api("/api/admin/products/stock-pubg-multi", {
+    method: "PUT",
+    headers: adminHeaders,
+    body: { stock: 42 }
+  });
+  assert.equal(updRes.status, 200);
+  assert.equal(updRes.data.product.availableStock, 42);
+
+  const [storeAfter, snapAfter] = await Promise.all([
+    api("/api/products"),
+    api("/api/admin/snapshot", { headers: adminHeaders })
+  ]);
+  assert.equal(
+    storeAfter.data.products.find((p) => p.id === "stock-pubg-multi").availableStock,
+    42
+  );
+  assert.equal(
+    snapAfter.data.products.find((p) => p.id === "stock-pubg-multi").availableStock,
+    42
+  );
+});

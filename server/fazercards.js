@@ -10,6 +10,7 @@ import {
 } from "./gamesCurated.js";
 import { executeCheapToolsFulfillmentForOrder } from "./cheaptools.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
+import { restoreProductStockOnRefund } from "./stock.js";
 
 const DEFAULT_FAZERCARDS_BASE = "https://reseller.fazercards.com/api/v2";
 const CATALOG_CACHE_TTL_MS = 3 * 60 * 1000;
@@ -1103,7 +1104,7 @@ export function applyFazerCardsOutcome(db, order, interpreted, { source = "submi
     }
     const product = db.products.find((p) => p.id === order.productId);
     if (product) {
-      product.stock = (product.stock ?? 0) + 1;
+      restoreProductStockOnRefund(product, order.packageId, db);
     }
   } else {
     const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
@@ -2103,16 +2104,25 @@ export async function syncImportedFazerCardsStockAndPrices({
       );
       const isInStock = availableOffers.length > 0;
 
-      // Update each package's wholesale USD & tag without overwriting custom names/art/descriptions
+      // Update each package's wholesale USD, live stock, & tag without overwriting custom names/art/descriptions
       let matchedActiveCount = 0;
       let computedStock = 0;
       for (const pkg of prod.packages || []) {
         const liveOffer = pkg.fazercardsCardId ? offersById.get(String(pkg.fazercardsCardId)) : null;
         if (liveOffer) {
           const offerInStock = liveOffer.inStock !== false && (liveOffer.stock === null || liveOffer.stock > 0);
-          if (offerInStock) {
+          const pkgStockVal = offerInStock ? (liveOffer.stock !== null ? liveOffer.stock : 25) : 0;
+          if (offerInStock && pkg.active !== false) {
             matchedActiveCount++;
-            computedStock += liveOffer.stock !== null ? liveOffer.stock : 25;
+            computedStock += pkgStockVal;
+          }
+          if (pkg.stock !== pkgStockVal) {
+            pkg.stock = pkgStockVal;
+            changed = true;
+          }
+          if (pkg.inStock !== offerInStock) {
+            pkg.inStock = offerInStock;
+            changed = true;
           }
           if (liveOffer.price_usd > 0 && Number(pkg.wholesaleUsd) !== Number(liveOffer.price_usd)) {
             pkg.wholesaleUsd = liveOffer.price_usd;
@@ -2143,17 +2153,22 @@ export async function syncImportedFazerCardsStockAndPrices({
       if (!hasRealMappedPkg && isInStock) {
         const selected = pickBalancedFazerCardsOffers(availableOffers, 6);
         const primaryFieldKey = offersRes.fields?.[0]?.key || prod.fazercardsFieldKey || "player_id";
-        prod.packages = selected.map((o, idx) => ({
-          id: `${slugify(prod.fazercardsCategoryId)}-${slugify(o.card_id)}-${idx + 1}`,
-          label: o.name,
-          priceEtb: computeEtbPrice(o.price_usd, cfg) || 250,
-          tag: idx === 0 ? "Popular" : "Auto",
-          fazercardsCategoryId: prod.fazercardsCategoryId,
-          fazercardsCardId: o.card_id,
-          fazercardsKind: kind,
-          fazercardsFieldKey: primaryFieldKey,
-          wholesaleUsd: o.price_usd
-        }));
+        prod.packages = selected.map((o, idx) => {
+          const oStock = o.stock !== null ? o.stock : 25;
+          return {
+            id: `${slugify(prod.fazercardsCategoryId)}-${slugify(o.card_id)}-${idx + 1}`,
+            label: o.name,
+            priceEtb: computeEtbPrice(o.price_usd, cfg) || 250,
+            tag: idx === 0 ? "Popular" : "Auto",
+            stock: oStock,
+            inStock: oStock > 0,
+            fazercardsCategoryId: prod.fazercardsCategoryId,
+            fazercardsCardId: o.card_id,
+            fazercardsKind: kind,
+            fazercardsFieldKey: primaryFieldKey,
+            wholesaleUsd: o.price_usd
+          };
+        });
         matchedActiveCount = selected.length;
         computedStock = selected.reduce((s, o) => s + (o.stock !== null ? o.stock : 25), 0);
         changed = true;
@@ -2186,6 +2201,14 @@ export async function syncImportedFazerCardsStockAndPrices({
         for (const pkg of prod.packages || []) {
           if (pkg.tag !== "Out of Stock") {
             pkg.tag = "Out of Stock";
+            changed = true;
+          }
+          if (pkg.stock !== 0) {
+            pkg.stock = 0;
+            changed = true;
+          }
+          if (pkg.inStock !== false) {
+            pkg.inStock = false;
             changed = true;
           }
         }
