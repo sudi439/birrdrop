@@ -75,10 +75,7 @@ export default function Art({ product, className = "", showBadge = false, childr
   return (
     <span
       className={`art ${brand.isBrandLogo ? "art-logo" : ""} ${className}`}
-      style={{
-        background: brand.isBrandLogo ? "#FFFFFF" : brand.bg,
-        color: brand.isBrandLogo ? "#121214" : brand.fg
-      }}
+      style={{ background: brand.bg, color: brand.fg }}
     >
       {!brand.image || failed ? (
         <b className="art-mark" aria-hidden="true">
