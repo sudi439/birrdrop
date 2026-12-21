@@ -1439,7 +1439,7 @@ test("19. Per-game /api/lookup-account verifies PUBG, Free Fire, Mobile Legends 
     });
     assert.equal(pubgBad.status, 404);
 
-    // 2. Free Fire MENA valid (passes region)
+    // 2. Free Fire MENA valid (uses exact free_fire slug & returns region from FazerCards)
     const ffOk = await api("/api/lookup-account", {
       method: "POST",
       body: { productId: "uid-ff-test", userId: "2481920341", region: "MENA" }
@@ -1447,7 +1447,7 @@ test("19. Per-game /api/lookup-account verifies PUBG, Free Fire, Mobile Legends 
     assert.equal(ffOk.status, 200);
     assert.equal(ffOk.data.account.nickname, "KalebFF");
     const ffCall = capturedCalls.find((c) => c.category_id === "free_fire");
-    assert.equal(ffCall.fields.region, "MENA");
+    assert.equal(ffCall.fields.player_id, "2481920341");
 
     // 3. Mobile Legends (strips parentheses on zoneId & passes both player_id and zone_id)
     const mlOk = await api("/api/lookup-account", {
@@ -1482,6 +1482,28 @@ test("19. Per-game /api/lookup-account verifies PUBG, Free Fire, Mobile Legends 
     assert.equal(bsOk.status, 200);
     assert.equal(bsOk.data.account.formatOnly, true);
     assert.equal(bsOk.data.account.nickname, null);
+
+    // 6. Never hide 401/403/missing-key errors behind "ID format valid" on live-lookup games
+    global.fetch = async (url, init) => {
+      if (String(url).includes("/topups/validate-id")) {
+        return new Response(JSON.stringify({ ok: false, error: "API key expired or quota exceeded" }), { status: 403 });
+      }
+      return origFetch(url, init);
+    };
+    const pubg403 = await api("/api/lookup-account", {
+      method: "POST",
+      body: { productId: "uid-pubg-test", userId: "5123456789" }
+    });
+    assert.equal(pubg403.status, 502);
+    assert.match(pubg403.data.error, /expired|quota/i);
+
+    delete process.env.FAZERCARDS_API_KEY;
+    const pubgNoKey = await api("/api/lookup-account", {
+      method: "POST",
+      body: { productId: "uid-pubg-test", userId: "5123456789" }
+    });
+    assert.equal(pubgNoKey.status, 503);
+    assert.match(pubgNoKey.data.error, /not configured/i);
   } finally {
     global.fetch = origFetch;
     if (prevFazerKey === undefined) delete process.env.FAZERCARDS_API_KEY;

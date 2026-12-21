@@ -264,8 +264,8 @@ export async function lookupAccount(product, inputOrAccountId) {
     }
   }
 
-  // 2. Live FazerCards Player ID lookup (/topups/validate-id) for supported games
-  const fazerApiKey = (process.env.FAZERCARDS_API_KEY || "").trim();
+  // 2. Live FazerCards Player ID lookup (/topups/validate-id) for supported games.
+  // NEVER silently fall back to "ID format valid" when FazerCards returns an error or key is missing.
   const LIVE_VALIDATE_CATEGORY = {
     pubg_mobile: "pubg_mobile",
     free_fire: "free_fire",
@@ -273,7 +273,19 @@ export async function lookupAccount(product, inputOrAccountId) {
   };
   const validateCategory = LIVE_VALIDATE_CATEGORY[gameType] || null;
 
-  if (fazerApiKey && validateCategory) {
+  if (validateCategory) {
+    const fazerApiKey = (process.env.FAZERCARDS_API_KEY || "").trim();
+    if (!fazerApiKey) {
+      console.error(
+        `[fazercards-lookup] category=${validateCategory} error="FAZERCARDS_API_KEY is not set"`
+      );
+      return {
+        ok: false,
+        status: 503,
+        error: "Live player verification is unavailable (FazerCards API key not configured)."
+      };
+    }
+
     try {
       const fazerBase = String(
         process.env.FAZERCARDS_API_BASE || "https://reseller.fazercards.com/api/v2"
@@ -281,24 +293,10 @@ export async function lookupAccount(product, inputOrAccountId) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 7000);
 
-      let validateFields;
-      if (validateCategory === "mobile_legends") {
-        // Send both zone_id and server_id so FazerCards matches regardless of variant schema
-        validateFields = {
-          player_id: userId,
-          zone_id: zoneId,
-          ...(extraFieldKey && extraFieldKey !== "zone_id" ? { [extraFieldKey]: zoneId } : {})
-        };
-      } else if (validateCategory === "free_fire") {
-        validateFields = {
-          [product.fazercardsFieldKey || "player_id"]: userId,
-          ...(region && region.toLowerCase() !== "global" ? { region } : {})
-        };
-      } else {
-        validateFields = {
-          [product.fazercardsFieldKey || "player_id"]: userId
-        };
-      }
+      const validateFields =
+        validateCategory === "mobile_legends"
+          ? { player_id: userId, zone_id: zoneId }
+          : { [product.fazercardsFieldKey || "player_id"]: userId };
 
       const res = await fetch(`${fazerBase}/topups/validate-id`, {
         method: "POST",
@@ -314,7 +312,17 @@ export async function lookupAccount(product, inputOrAccountId) {
         signal: controller.signal
       });
       clearTimeout(timer);
-      const data = await res.json().catch(() => ({}));
+
+      const rawText = await res.text().catch(() => "");
+      console.log(
+        `[fazercards-lookup] category=${validateCategory} status=${res.status} body=${rawText.slice(0, 400)}`
+      );
+      let data = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
 
       if (res.ok && data?.ok) {
         if (data.valid === false) {
@@ -344,7 +352,6 @@ export async function lookupAccount(product, inputOrAccountId) {
             }
           };
         }
-        // Supplier confirmed valid without returning a nickname
         if (data.valid === true) {
           return {
             ok: true,
@@ -359,10 +366,28 @@ export async function lookupAccount(product, inputOrAccountId) {
               provider: product.name,
               source: "fazercards",
               formatOnly: true,
-              note: "ID format valid — double-check before buying"
+              note: "ID verified — double-check before buying"
             }
           };
         }
+      }
+
+      if (res.status === 401 || res.status === 403) {
+        return {
+          ok: false,
+          status: 502,
+          error:
+            data?.error ||
+            "Player verification failed — supplier API key is invalid, expired, or quota exceeded."
+        };
+      }
+
+      if (res.status === 429) {
+        return {
+          ok: false,
+          status: 503,
+          error: "Verification rate limit reached — please wait a moment and try again."
+        };
       }
 
       if (res.status === 404 || res.status === 422) {
@@ -370,20 +395,30 @@ export async function lookupAccount(product, inputOrAccountId) {
           ok: false,
           status: 404,
           error:
-            validateCategory === "mobile_legends"
+            data?.error ||
+            (validateCategory === "mobile_legends"
               ? "Invalid Player ID or Zone ID."
-              : "Player not found. Double-check your in-game ID and try again."
+              : "Player not found. Double-check your in-game ID and try again.")
         };
       }
 
-      if (res.status >= 500 || res.status === 429) {
+      if (res.status >= 500) {
         return {
           ok: false,
           status: 503,
-          error: "Verification service busy — please try again."
+          error: data?.error || "Verification service busy — please try again."
         };
       }
-    } catch {
+
+      return {
+        ok: false,
+        status: 502,
+        error: data?.error || `Player verification failed (HTTP ${res.status}). Please try again.`
+      };
+    } catch (err) {
+      console.error(
+        `[fazercards-lookup] category=${validateCategory} network_error=${err?.message || "unknown"}`
+      );
       return {
         ok: false,
         status: 503,
@@ -392,8 +427,8 @@ export async function lookupAccount(product, inputOrAccountId) {
     }
   }
 
-  // 3. Honest format-only validation for games without live nickname lookup
-  // (Genshin Impact, Blood Strike, HSR, ZZZ, Wuthering Waves, or local dev when FAZERCARDS_API_KEY is unset).
+  // 3. Honest format-only validation ONLY for games where FazerCards genuinely does not offer
+  // a live player-lookup endpoint (Genshin Impact, Blood Strike, HSR, ZZZ, Wuthering Waves, etc.).
   return {
     ok: true,
     status: 200,
