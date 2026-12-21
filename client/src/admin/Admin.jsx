@@ -41,6 +41,7 @@ import CheapToolsCatalogPanel from "./CheapToolsCatalogPanel.jsx";
 import FazerCardsPanel from "./FazerCardsPanel.jsx";
 import Art from "../components/Art.jsx";
 import BrandWordmark from "../components/BrandWordmark.jsx";
+import { brandFor } from "../utils/brand.js";
 import { isTelegramMiniApp } from "../utils/telegram.js";
 import "./admin.css";
 
@@ -315,6 +316,36 @@ function Login({ onDone }) {
         </p>
       </form>
     </div>
+  );
+}
+
+function AdminProductThumb({ product }) {
+  const brand = brandFor(product);
+  const src = product?.imageUrl ? String(product.imageUrl).trim() : brand?.image || null;
+  const isLogo = !product?.imageUrl && Boolean(brand?.isBrandLogo);
+  const [broken, setBroken] = useState(false);
+
+  useEffect(() => {
+    setBroken(false);
+  }, [src]);
+
+  return (
+    <span
+      className={`adm-prod-thumb ${isLogo ? "is-logo" : ""}`}
+      data-testid={`admin-prod-thumb-${product?.id}`}
+    >
+      {src && !broken ? (
+        <img
+          src={src}
+          alt={product?.name || ""}
+          loading="lazy"
+          decoding="async"
+          onError={() => setBroken(true)}
+        />
+      ) : (
+        <ImageIcon size={16} strokeWidth={1.8} className="adm-prod-thumb-placeholder" aria-hidden="true" />
+      )}
+    </span>
   );
 }
 
@@ -1733,6 +1764,11 @@ export default function Admin() {
                           <td>
                             <div className="adm-ref-cell">
                               <code>{d.referenceId}</code>
+                              {d.submittedReference &&
+                                d.submittedReference !== d.referenceId &&
+                                !/^https?:\/\//i.test(d.submittedReference) && (
+                                  <span className="adm-sub">TX: {d.submittedReference}</span>
+                                )}
                               {d.duplicateRef && <span className="adm-flag">Used more than once</span>}
                               {hasProof && (
                                 <button
@@ -2525,7 +2561,7 @@ export default function Admin() {
                           </td>
                           <td>
                             <div className="adm-prod-cell">
-                              <Art product={p} className="adm-thumb" />
+                              <AdminProductThumb product={p} />
                               <div className="adm-prod-meta">
                                 <span className="strong adm-prod-name">
                                   {p.name}

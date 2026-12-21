@@ -7029,3 +7029,64 @@ ul {
 .od-nav.end {
   justify-content: flex-end;
 }
+
+/* Telebirr-only wallet deposit badge & clear Receipt OR TX ID divider */
+.wlt-method-badge-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wlt-method-active-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.wlt-method-note {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.wlt-proof-guide {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-body);
+}
+
+.wlt-proof-guide strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.wlt-or-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: -2px 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.wlt-or-divider::before,
+.wlt-or-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}

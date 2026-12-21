@@ -481,6 +481,60 @@ export default function ProductEditorModal({
         <form onSubmit={handleSubmit}>
           {activeTab === "basics" && (
             <div className="adm-tab-panel" data-testid="editor-panel-basics">
+              <div className="adm-image-box" data-testid="editor-image-preview-box">
+                <Art product={previewProduct} className="adm-preview-art" />
+                <div className="adm-image-controls">
+                  <div className="label" style={{ marginBottom: 4 }}>
+                    Product image
+                  </div>
+                  <div className="adm-image-actions">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="adm-file-hidden"
+                      onChange={handleFileChange}
+                    />
+                    <button
+                      type="button"
+                      className="btn-small adm-upload-btn"
+                      disabled={processingImage}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <Upload size={13} aria-hidden="true" />
+                      {processingImage ? "Processing…" : "Upload image"}
+                    </button>
+                    {imageUrl && (
+                      <button
+                        type="button"
+                        className="btn-small"
+                        onClick={() => setImageUrl("")}
+                      >
+                        Reset default
+                      </button>
+                    )}
+                  </div>
+                  {isUploadedDataUrl ? (
+                    <p className="adm-image-hint">
+                      Custom image uploaded ({Math.max(1, Math.round((imageUrl.length * 0.75) / 1024))} KB). Click <strong>Save</strong> to apply.
+                    </p>
+                  ) : (
+                    <input
+                      id="prod-image-url-basics"
+                      type="text"
+                      className="input adm-url-input"
+                      placeholder="Image URL (https://... or /images/...)"
+                      aria-label="Product image URL"
+                      value={imageUrl}
+                      onChange={(e) => {
+                        setImageUrl(e.target.value);
+                        setError("");
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
+
               <div className="adm-form-grid">
                 <div className="field">
                   <label className="label" htmlFor="prod-name">

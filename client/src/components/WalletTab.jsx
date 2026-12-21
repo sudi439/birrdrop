@@ -68,7 +68,7 @@ export default function WalletTab({ walletBalance, deposits = [], submitting, on
         {deposits.length === 0 ? (
           <div className="wlt-empty" data-testid="wallet-empty-deposits">
             <strong>No deposits yet</strong>
-            <p>Your Telebirr and CBE top-ups will appear here.</p>
+            <p>Your Telebirr top-ups will appear here.</p>
           </div>
         ) : (
           <ul className="wlt-deposit-list" data-testid="wallet-deposits-list">

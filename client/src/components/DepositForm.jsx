@@ -119,14 +119,13 @@ function formatFileSize(bytes) {
 }
 
 export default function DepositForm({ submitting, onSubmitDeposit }) {
-  const [method, setMethod] = useState("Telebirr");
+  const method = "Telebirr";
   const [amount, setAmount] = useState("500");
   const [referenceId, setReferenceId] = useState("");
-  const [cbeSuffix, setCbeSuffix] = useState("");
   const [receiptFile, setReceiptFile] = useState(null); // { dataUrl, fileName, sizeBytes }
   const [dragOver, setDragOver] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
-  const [statusBanner, setStatusBanner] = useState(null); // { state: 'checking'|'verified'|'pending'|'failed', text }
+  const [statusBanner, setStatusBanner] = useState(null); // { state: 'checking'|'passed'|'pending'|'failed', text }
   const [paymentAccounts, setPaymentAccounts] = useState(FALLBACK_PAYMENT_ACCOUNTS);
   const [loadingAccounts, setLoadingAccounts] = useState(true);
   const fileInputRef = useRef(null);
@@ -243,22 +242,22 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
     if (!cleanRef && !receiptFile) {
       setStatusBanner({
         state: "failed",
-        text: "Paste a receipt reference/link or attach a receipt screenshot."
+        text: "Please either upload your Telebirr receipt screenshot OR type your Telebirr Transaction ID."
       });
       return;
     }
 
     setStatusBanner({
       state: "checking",
-      text: "Checking receipt (Phase 1)…"
+      text: "Checking Telebirr receipt…"
     });
 
     try {
       const res = await onSubmitDeposit({
         amount: num,
-        method,
+        method: "Telebirr",
         referenceId: cleanRef,
-        cbeAccountSuffix: method === "CBE" ? cbeSuffix.replace(/\D+/g, "").slice(-8) : "",
+        cbeAccountSuffix: "",
         receiptImage: receiptFile
           ? {
               dataUrl: receiptFile.dataUrl,
@@ -271,14 +270,21 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
       const vState = res?.verification?.state || "pending_review";
       const vMessage = res?.verification?.message;
 
-      if (vState === "phase1_passed") {
+      if (res?.autoApproved || vState === "auto_approved") {
+        setStatusBanner({
+          state: "passed",
+          title: "Approved & Credited",
+          text: vMessage || "Telebirr receipt verified and credited to your wallet automatically."
+        });
+        setReferenceId("");
+        clearScreenshot();
+      } else if (vState === "phase1_passed") {
         setStatusBanner({
           state: "passed",
           title: "Passed Phase 1 · Awaiting manual review",
           text: vMessage || "Receipt verified (Phase 1 passed) — awaiting manual approval."
         });
         setReferenceId("");
-        setCbeSuffix("");
         clearScreenshot();
       } else if (vState === "config_missing") {
         setStatusBanner({
@@ -290,7 +296,6 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
             "Automated verification is not configured on the server. Your deposit is queued for manual review."
         });
         setReferenceId("");
-        setCbeSuffix("");
         clearScreenshot();
       } else if (vState === "bank_timeout") {
         setStatusBanner({
@@ -299,13 +304,12 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
           text: vMessage || "Bank verification timed out — your deposit has been saved for manual review."
         });
         setReferenceId("");
-        setCbeSuffix("");
         clearScreenshot();
       } else if (vState === "failed") {
         setStatusBanner({
           state: "failed",
           title: "Verification failed",
-          text: vMessage || "Please double-check your receipt reference or link."
+          text: vMessage || "Please double-check your Telebirr Transaction ID or receipt screenshot."
         });
       } else {
         setStatusBanner({
@@ -314,7 +318,6 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
           text: vMessage || "Deposit saved for manual review."
         });
         setReferenceId("");
-        setCbeSuffix("");
         clearScreenshot();
       }
     } catch (err) {
@@ -328,24 +331,10 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
 
   return (
     <div className="wlt-deposit-stack">
-      {/* 2. Payment Method Selector */}
-      <div className="wlt-segment" role="tablist" aria-label="Payment method">
-        {["Telebirr", "CBE"].map((m) => (
-          <button
-            key={m}
-            type="button"
-            role="tab"
-            aria-selected={method === m}
-            className={`wlt-segment-btn ${method === m ? "on" : ""}`}
-            onClick={() => {
-              setMethod(m);
-              setStatusBanner(null);
-            }}
-            data-testid={`wallet-method-${m.toLowerCase()}`}
-          >
-            {m}
-          </button>
-        ))}
+      {/* 2. Sole Active Payment Method: Telebirr */}
+      <div className="wlt-method-badge-row" data-testid="wallet-method-telebirr">
+        <span className="wlt-method-active-pill">Telebirr</span>
+        <span className="wlt-method-note">Only Telebirr deposits are supported right now</span>
       </div>
 
       {/* 3. Transfer Instructions */}
@@ -412,22 +401,24 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
           </div>
         </div>
 
-        {/* 5. Proof of Payment */}
+        {/* 5. Proof of Payment — Clear Upload OR Transaction ID Instruction */}
+        <p className="wlt-proof-guide" data-testid="wallet-proof-guide">
+          Pay via Telebirr, then either <strong>upload your Telebirr receipt screenshot</strong> OR{" "}
+          <strong>type your Telebirr Transaction ID</strong> below.
+        </p>
+
         <div className="wlt-field">
-          <label className="wlt-label" htmlFor="deposit-ref">
-            {method === "Telebirr"
-              ? "Receipt link or transaction reference"
-              : "CBE receipt link or FT reference"}
-          </label>
+          <div className="wlt-label-row">
+            <label className="wlt-label" htmlFor="deposit-ref">
+              Telebirr Transaction ID or receipt link
+            </label>
+            <span className="wlt-label-opt">Option 1</span>
+          </div>
           <input
             id="deposit-ref"
             type="text"
             className="wlt-input wlt-input-mono"
-            placeholder={
-              method === "Telebirr"
-                ? "Paste Telebirr receipt URL or ref (e.g. BL84K29Q1X)"
-                : "Paste CBE receipt link, v2-... ID, or FT reference"
-            }
+            placeholder="e.g. BL84K29Q1X or Telebirr receipt URL"
             value={referenceId}
             onChange={(e) => {
               setReferenceId(e.target.value);
@@ -435,37 +426,17 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
             }}
             data-testid="wallet-reference-input"
           />
+        </div>
 
-          {method === "CBE" && (
-            <>
-              <input
-                id="deposit-cbe-suffix"
-                type="text"
-                inputMode="numeric"
-                maxLength={8}
-                className="wlt-input wlt-input-mono wlt-suffix-input"
-                placeholder="Optional: last 8 digits of account (if pasting FT only)"
-                value={cbeSuffix}
-                onChange={(e) => {
-                  setCbeSuffix(e.target.value.replace(/\D+/g, "").slice(0, 8));
-                  setStatusBanner(null);
-                }}
-                data-testid="wallet-cbe-suffix-input"
-              />
-              <p className="wlt-helper">
-                CBE screenshots often mask the account suffix — pasting the{" "}
-                <strong>CBE receipt link</strong> or <strong>FT reference + last 8 account digits</strong>{" "}
-                speeds up Phase 1 verification.
-              </p>
-            </>
-          )}
+        <div className="wlt-or-divider" aria-hidden="true">
+          <span>OR</span>
         </div>
 
         {/* Screenshot Upload Zone */}
         <div className="wlt-field">
           <div className="wlt-label-row">
-            <span className="wlt-label">Receipt screenshot</span>
-            <span className="wlt-label-opt">Optional · JPG, PNG, WebP · max 5 MB</span>
+            <span className="wlt-label">Upload Telebirr receipt screenshot</span>
+            <span className="wlt-label-opt">Option 2 · JPG, PNG, WebP · max 5 MB</span>
           </div>
 
           <input
