@@ -184,17 +184,18 @@ function inferDefaultHowItWorks(product = {}, mode = "redeem_code", isSdkRedeem 
 function inferWarrantyLabel(product = {}) {
   const name = String(product.name || "");
   if (product.hasWarranty && Number(product.warrantyDurationDays) > 0) {
-    return `${product.warrantyDurationDays}-day warranty`;
+    return `${product.warrantyDurationDays}-Day Warranty`;
   }
   if (/\(\s*nw\s*\)|\bnw\b|non[- ]?warr/i.test(name)) {
-    return "No warranty (NW)";
+    return "No Warranty";
   }
   if (/\(\s*fw\s*\)|\bfw\b|full\s+warr/i.test(name)) {
-    return "Full-duration warranty";
+    return "Full Warranty";
   }
-  const wDays = name.match(/w(\d+)d/i);
+  const wDays = name.match(/\bw(\d+)d\b|\b(\d+)dw\b/i);
   if (wDays) {
-    return `${wDays[1]}-day warranty`;
+    const days = wDays[1] || wDays[2];
+    return `${days}-Day Warranty`;
   }
   return "BirrDrop delivery guarantee";
 }
@@ -204,9 +205,11 @@ function inferDefaultImportantNotes(product = {}, mode = "redeem_code", region =
   const name = String(product.name || "");
 
   if (/\(\s*nw\s*\)|\bnw\b|non[- ]?warr/i.test(name)) {
-    notes.push("No warranty (NW) item — please verify the plan terms before ordering.");
+    notes.push("No Warranty — verified working at delivery time; no replacements after delivery.");
+  } else if (/\(\s*fw\s*\)|\bfw\b|full\s+warr/i.test(name)) {
+    notes.push("Full Warranty — covered for the full duration of the plan.");
   } else if (product.hasWarranty && Number(product.warrantyDurationDays) > 0) {
-    notes.push(`Covered by a ${product.warrantyDurationDays}-day replacement warranty if the delivered access stops working.`);
+    notes.push(`${product.warrantyDurationDays}-Day Warranty — replacement covered if delivered access stops working.`);
   } else if (warranty && warranty !== "BirrDrop delivery guarantee") {
     notes.push(`Coverage: ${warranty}.`);
   }

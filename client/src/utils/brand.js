@@ -1,3 +1,5 @@
+import { isCardOutOfStock, sortOutOfStockLast } from "./cardFormat.js";
+
 // Hand-picked marks, tile colours and artwork per product.
 // Game artwork lives in client/public/images/games/*.webp;
 // AI & Subscription official full-color vector logos live in client/public/images/brands/*.svg.
@@ -286,8 +288,8 @@ function isGameCategory(category) {
 
 function sortRowItems(items) {
   return [...items].sort((a, b) => {
-    const aIn = (a.product.stock ?? 0) > 0 && a.product.supplierInStock !== false ? 0 : 1;
-    const bIn = (b.product.stock ?? 0) > 0 && b.product.supplierInStock !== false ? 0 : 1;
+    const aIn = isCardOutOfStock(a.product, a.pkg) ? 1 : 0;
+    const bIn = isCardOutOfStock(b.product, b.pkg) ? 1 : 0;
     if (aIn !== bIn) return aIn - bIn;
     return (a.pkg.priceEtb || 0) - (b.pkg.priceEtb || 0);
   });
@@ -364,11 +366,11 @@ export function buildShelves(products) {
   }
 
   return {
-    popular,
-    budget,
+    popular: sortOutOfStockLast(popular),
+    budget: sortOutOfStockLast(budget),
     budgetLimit: BUDGET_LIMIT_ETB,
-    gameHighlights,
-    subHighlights
+    gameHighlights: sortOutOfStockLast(gameHighlights),
+    subHighlights: sortOutOfStockLast(subHighlights)
   };
 }
 
@@ -656,7 +658,7 @@ export function buildFilterShelfItems(products, filter, categoriesList = [], { c
         return (a.pkg.priceEtb || 0) - (b.pkg.priceEtb || 0);
       });
 
-    if (!compact) return [...pinnedItems, ...autoFlat];
+    if (!compact) return sortOutOfStockLast([...pinnedItems, ...autoFlat]);
     const out = [...pinnedItems];
     const seenProd = new Set(pinnedItems.map((x) => x.product.id));
     for (const item of autoFlat) {
@@ -665,7 +667,7 @@ export function buildFilterShelfItems(products, filter, categoriesList = [], { c
       seenProd.add(item.product.id);
       out.push(item);
     }
-    return out.slice(0, 12);
+    return sortOutOfStockLast(out.slice(0, 12));
   }
 
   if (filter.type === "flag" && String(cfg.flag || "").toLowerCase() === "popular") {
@@ -713,10 +715,11 @@ export function buildFilterShelfItems(products, filter, categoriesList = [], { c
         prod.packages.some((k) => k.popular);
       if (isPop) pushProd(prod);
     }
-    return compact ? items.slice(0, 12) : items;
+    const sortedPop = sortOutOfStockLast(items);
+    return compact ? sortedPop.slice(0, 12) : sortedPop;
   }
 
-  const matched = matchStorefrontFilterProducts(products, filter, categoriesList);
+  const matched = sortOutOfStockLast(matchStorefrontFilterProducts(products, filter, categoriesList));
   if (compact) {
     const out = [];
     for (const prod of matched) {
@@ -725,7 +728,7 @@ export function buildFilterShelfItems(products, filter, categoriesList = [], { c
       if (pkg) out.push({ product: prod, pkg });
       if (out.length >= 12) break;
     }
-    return out;
+    return sortOutOfStockLast(out);
   }
 
   const entries = [];
@@ -734,5 +737,5 @@ export function buildFilterShelfItems(products, filter, categoriesList = [], { c
       entries.push({ product: prod, pkg });
     }
   }
-  return filter.type === "manual" ? entries : sortRowItems(entries);
+  return filter.type === "manual" ? sortOutOfStockLast(entries) : sortRowItems(entries);
 }

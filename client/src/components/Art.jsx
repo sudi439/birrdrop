@@ -64,7 +64,13 @@ function BrandGlyph({ id }) {
 
 // Product artwork on its brand colour. Falls back to the coloured mark if the
 // image file is missing.
-export default function Art({ product, className = "", showBadge = false, children }) {
+export default function Art({
+  product,
+  className = "",
+  showBadge = false,
+  durationPill = null,
+  children
+}) {
   const brand = brandFor(product);
   const [failed, setFailed] = useState(false);
 
@@ -91,11 +97,18 @@ export default function Art({ product, className = "", showBadge = false, childr
           onError={() => setFailed(true)}
         />
       )}
-      {showBadge && brand.badge && (
-        <span className="brand-pill">
-          <BrandGlyph id={product.id} />
-          <span>{brand.badge}</span>
+      {durationPill ? (
+        <span className="duration-pill" data-testid="card-duration-pill">
+          {durationPill}
         </span>
+      ) : (
+        showBadge &&
+        brand.badge && (
+          <span className="brand-pill">
+            <BrandGlyph id={product.id} />
+            <span>{brand.badge}</span>
+          </span>
+        )
       )}
       {children}
     </span>
