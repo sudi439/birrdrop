@@ -358,3 +358,69 @@ test("6. Game option deduplication, tier priority (Auto > Manual > Reserve), cle
   assert.equal(mlSections.length, 1);
   assert.equal(mlSections[0].title, null);
 });
+
+test("7. Redundant game gift cards are hidden on storefront while other gift cards stay visible, and multiple WOW Coins tiers sort low-to-high", () => {
+  const sample = [
+    {
+      id: "pubg-gift",
+      name: "PUBG Mobile Gift Code",
+      category: "Game Passes",
+      deliveryType: "Instant Code",
+      availableStock: 10,
+      packages: [{ id: "pg-1", label: "60 UC", priceEtb: 220, stock: 10 }]
+    },
+    {
+      id: "ff-gift",
+      name: "Free Fire Gift Card",
+      category: "Game Passes",
+      deliveryType: "Instant Code",
+      availableStock: 10,
+      packages: [{ id: "fg-1", label: "100 Diamonds", priceEtb: 200, stock: 10 }]
+    },
+    {
+      id: "mlbb-gift",
+      name: "Mobile Legends Voucher (Global)",
+      category: "Game Passes",
+      deliveryType: "Instant Code",
+      availableStock: 10,
+      packages: [{ id: "mg-1", label: "86 Diamonds", priceEtb: 300, stock: 10 }]
+    },
+    {
+      id: "roblox-gift",
+      name: "Roblox Gift Card",
+      category: "Game Passes",
+      deliveryType: "Instant Code",
+      availableStock: 15,
+      packages: [{ id: "rb-1", label: "$10 USD", priceEtb: 2200, stock: 15 }]
+    },
+    {
+      id: "pubg-wow-multi",
+      name: "PUBG Mobile (Manual)",
+      category: "Game Currencies",
+      deliveryType: "UID Top-Up",
+      availableStock: 50,
+      packages: [
+        { id: "uc-60", label: "60 UC", priceEtb: 220, stock: 50 },
+        { id: "wow-1000", label: "1000 WOW Coins", priceEtb: 900, stock: 20 },
+        { id: "wow-325", label: "325 WOW Coins", priceEtb: 310, stock: 20 },
+        { id: "wow-660", label: "660 WOW Coins", priceEtb: 600, stock: 20 }
+      ]
+    }
+  ];
+
+  const groups = buildGroupedCatalog(sample);
+  assert.equal(groups.find((g) => g.groupKey === "pubg-mobile-gift-card"), undefined);
+  assert.equal(groups.find((g) => g.groupKey === "free-fire-gift-card"), undefined);
+  assert.equal(groups.find((g) => g.groupKey === "mobile-legends-gift-card"), undefined);
+  assert.ok(groups.find((g) => g.groupKey === "roblox-gift-card"));
+
+  const pubg = groups.find((g) => g.groupKey === "pubg-mobile-topup");
+  assert.ok(pubg);
+  const sections = groupPdpOptions(pubg.options, { categoryId: pubg.categoryId, title: pubg.title });
+  const wowSection = sections.find((s) => s.title === "WOW Coins");
+  assert.ok(wowSection);
+  assert.deepEqual(
+    wowSection.options.map((o) => o.primary),
+    ["325 WOW Coins", "660 WOW Coins", "1000 WOW Coins"]
+  );
+});

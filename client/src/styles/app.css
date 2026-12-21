@@ -6818,6 +6818,7 @@ ul {
   display: flex;
   align-items: center;
   gap: 7px;
+  min-height: 32px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
@@ -6832,8 +6833,13 @@ ul {
 .cat-chip {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
+  box-sizing: border-box;
+  margin: 0;
   height: 32px;
+  min-height: 32px;
+  max-height: 32px;
   padding: 0 11px;
   border-radius: 8px;
   border: 1px solid var(--line-strong);
@@ -6844,6 +6850,9 @@ ul {
   line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
+  vertical-align: middle;
+  appearance: none;
+  -webkit-appearance: none;
   box-shadow: none;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }

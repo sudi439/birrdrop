@@ -22,6 +22,13 @@ export const STOREFRONT_CATEGORIES = [
   { id: "vpn-software", label: "VPN & Software", shortLabel: "VPN & Software" }
 ];
 
+// Redundant game gift cards hidden on the storefront UI (these 3 games already support direct UID top-ups)
+export const HIDDEN_STOREFRONT_GROUP_KEYS = new Set([
+  "pubg-mobile-gift-card",
+  "free-fire-gift-card",
+  "mobile-legends-gift-card"
+]);
+
 // Curated mixed Popular shelf priority (max 8 in-stock grouped cards across categories)
 const POPULAR_GROUP_PRIORITY = [
   "pubg-mobile-topup",
@@ -392,20 +399,22 @@ export function groupPdpOptions(options = [], groupInfo = {}) {
     else currency.push(opt);
   }
 
-  currency.sort((a, b) => {
+  const sortByAmountThenPrice = (a, b) => {
     if (a.outOfStock !== b.outOfStock) return a.outOfStock ? 1 : -1;
     const amtDiff =
       extractLeadingNumericAmount(a.primary) - extractLeadingNumericAmount(b.primary);
     if (Number.isFinite(amtDiff) && amtDiff !== 0) return amtDiff;
     return (Number(a.priceEtb) || 0) - (Number(b.priceEtb) || 0);
-  });
+  };
 
   const sortByPrice = (a, b) => {
     if (a.outOfStock !== b.outOfStock) return a.outOfStock ? 1 : -1;
     return (Number(a.priceEtb) || 0) - (Number(b.priceEtb) || 0);
   };
+
+  currency.sort(sortByAmountThenPrice);
   passes.sort(sortByPrice);
-  other.sort(sortByPrice);
+  other.sort(sortByAmountThenPrice);
 
   const rawSections = [];
   if (currency.length > 0) {
@@ -584,6 +593,7 @@ export function buildGroupedCatalog(products = [], nowMs = Date.now()) {
     if (!pkgs.length) continue;
 
     const { categoryId, groupKey, title } = classifyProductGroup(product);
+    if (HIDDEN_STOREFRONT_GROUP_KEYS.has(groupKey)) continue;
     if (!byKey.has(groupKey)) {
       byKey.set(groupKey, {
         groupKey,

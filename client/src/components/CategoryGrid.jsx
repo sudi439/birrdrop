@@ -25,6 +25,7 @@ const CATEGORY_ICONS = {
 export default function CategoryGrid({
   activeCategoryId = "all",
   counts = {},
+  loading = false,
   onSelect
 }) {
   const trackRef = useRef(null);
@@ -60,7 +61,7 @@ export default function CategoryGrid({
           const Icon = CATEGORY_ICONS[chip.id] || LayoutGrid;
           const active = activeCategoryId === chip.id;
           const count = chip.id === "all" ? null : counts[chip.id];
-          const empty = chip.id !== "all" && count === 0;
+          const empty = !loading && chip.id !== "all" && count === 0;
           return (
             <button
               key={chip.id}

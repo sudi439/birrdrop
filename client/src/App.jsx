@@ -653,9 +653,21 @@ export default function App() {
 
   const pdpOpen = Boolean(activeGroup || activeProduct);
 
+  // Only hide the in-app header Back button when running inside a real Telegram Mini App
+  // WebView whose native BackButton is supported. Standalone web/browser sessions ALWAYS
+  // keep the visible in-app Back button.
+  const hasNativeBackButton = Boolean(
+    telegram.isTelegram &&
+      telegram.tg?.BackButton &&
+      typeof telegram.tg.BackButton.show === "function" &&
+      telegram.tg.platform &&
+      telegram.tg.platform !== "unknown" &&
+      (typeof telegram.tg.isVersionAtLeast !== "function" || telegram.tg.isVersionAtLeast("6.1"))
+  );
+
   // Unified Telegram Native BackButton across PDP, Order Details, Expanded "See all", and Category view
   useEffect(() => {
-    const backBtn = telegram.isTelegram ? telegram.tg?.BackButton : null;
+    const backBtn = hasNativeBackButton ? telegram.tg?.BackButton : null;
     if (!backBtn) return undefined;
 
     const canGoBack =
@@ -687,7 +699,7 @@ export default function App() {
 
     backBtn.hide();
     return undefined;
-  }, [pdpOpen, activeTab, selectedOrderId, expandedCategoryId, activeCategoryId, telegram]);
+  }, [pdpOpen, activeTab, selectedOrderId, expandedCategoryId, activeCategoryId, hasNativeBackButton, telegram]);
 
   const goToTab = (tab) => {
     setSelectedGroupKey(null);
@@ -756,7 +768,7 @@ export default function App() {
           onToggleTheme={handleToggleTheme}
           activeOrdersCount={activeOrdersCount}
           pendingDepositsCount={pendingDepositsCount}
-          hideBackButton={telegram.isTelegram}
+          hideBackButton={hasNativeBackButton}
           onBack={closeProduct}
           onBuy={handleBuyPackage}
           onOpenWallet={() => goToTab("wallet")}
@@ -766,14 +778,15 @@ export default function App() {
         <main className="main">
           {activeTab === "store" ? (
             <>
-              {/* 1. Promo Banner — shown ONLY on Home ("All"), hidden inside specific categories */}
-              {!isSearching && !activeCategoryGrid && <Hero onPick={handleHeroPick} />}
+              {/* 1. Promo Banner — visible across All and every category view (hidden only while searching) */}
+              {!isSearching && <Hero onPick={handleHeroPick} />}
 
               {/* 2. Sticky single-row Category Chips (direct child of .main so sticky persists across entire scroll) */}
               <div ref={catalogRef} className="catalog-anchor" aria-hidden="true" />
               <CategoryGrid
                 activeCategoryId={expandedCategoryId || activeCategoryId}
                 counts={categoryCounts}
+                loading={loadingProducts}
                 onSelect={handleSelectCategory}
               />
 
@@ -817,7 +830,7 @@ export default function App() {
                   <div className="empty">
                     <strong>No items in &ldquo;{activeCategoryGrid.title}&rdquo;</strong>
                     Try another category or view all products.
-                    {!telegram.isTelegram && (
+                    {!hasNativeBackButton && (
                       <div style={{ marginTop: 12 }}>
                         <button
                           type="button"
@@ -836,7 +849,7 @@ export default function App() {
                     count={activeCategoryGrid.items.length}
                     backLabel="All"
                     onBack={handleBackFromExpanded}
-                    hideBackButton={telegram.isTelegram}
+                    hideBackButton={hasNativeBackButton}
                     items={activeCategoryGrid.items}
                     onSelect={openGroup}
                   />
@@ -898,7 +911,7 @@ export default function App() {
                 products={allProducts}
                 selectedOrderId={selectedOrderId}
                 onSelectOrderId={setSelectedOrderId}
-                hideBackButton={telegram.isTelegram}
+                hideBackButton={hasNativeBackButton}
                 onViewProduct={(prod, pkgId, shouldFocusReviews) =>
                   openProduct(prod, pkgId, shouldFocusReviews)
                 }
