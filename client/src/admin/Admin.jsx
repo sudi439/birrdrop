@@ -6,6 +6,7 @@ import {
   Copy,
   CreditCard,
   Eye,
+  EyeOff,
   FileDown,
   Image as ImageIcon,
   Landmark,
@@ -14,8 +15,10 @@ import {
   LogOut,
   Menu,
   Package,
+  Power,
   RefreshCw,
   Search,
+  ShieldAlert,
   ShoppingCart,
   Sparkles,
   Trash2,
@@ -406,6 +409,12 @@ export default function Admin() {
   const [productCategoryFilter, setProductCategoryFilter] = useState("all");
   const [exportSupplier, setExportSupplier] = useState("all");
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [supplierVisibility, setSupplierVisibility] = useState({
+    hideCheapTools: false,
+    hideFazerCards: false,
+    updatedAt: null
+  });
+  const [togglingSupplier, setTogglingSupplier] = useState(false);
   const [users, setUsers] = useState([]);
   const [paymentAccounts, setPaymentAccounts] = useState({
     telebirr: { accountName: "", phoneNumber: "" },
@@ -496,6 +505,13 @@ export default function Admin() {
       setProducts(snap.products || []);
       setCategoriesList(snap.categoriesList || []);
       setStorefrontFilters(snap.storefrontFilters || []);
+      if (snap.supplierVisibility) {
+        setSupplierVisibility({
+          hideCheapTools: Boolean(snap.supplierVisibility.hideCheapTools),
+          hideFazerCards: Boolean(snap.supplierVisibility.hideFazerCards),
+          updatedAt: snap.supplierVisibility.updatedAt || null
+        });
+      }
       setUsers(snap.users || []);
       setLastSyncedAt(new Date());
     } catch (err) {
@@ -750,6 +766,69 @@ export default function Admin() {
     }
   };
 
+  const supplierCounts = useMemo(() => {
+    let cheaptools = 0;
+    let fazercards = 0;
+    for (const p of products) {
+      if (p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0) {
+        cheaptools++;
+      } else if (p.fulfillmentType === "auto_fazercards" || String(p.fazercardsCategoryId || "").trim()) {
+        fazercards++;
+      }
+    }
+    return { cheaptools, fazercards };
+  }, [products]);
+
+  const handleToggleSupplierVisibility = async (patch, confirmMsg = "") => {
+    if (confirmMsg && !window.confirm(confirmMsg)) return;
+    setTogglingSupplier(true);
+    try {
+      const res = await adminApi.setSupplierVisibility(patch);
+      const next = res?.supplierVisibility || {
+        hideCheapTools:
+          typeof patch.cheaptools === "boolean" ? patch.cheaptools : supplierVisibility.hideCheapTools,
+        hideFazerCards:
+          typeof patch.fazercards === "boolean" ? patch.fazercards : supplierVisibility.hideFazerCards,
+        updatedAt: new Date().toISOString()
+      };
+      setSupplierVisibility(next);
+      setProducts((prev) =>
+        prev.map((p) => {
+          const isCt = p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0;
+          const isFc = !isCt && (p.fulfillmentType === "auto_fazercards" || String(p.fazercardsCategoryId || "").trim());
+          return {
+            ...p,
+            supplierHidden: (isCt && next.hideCheapTools) || (isFc && next.hideFazerCards)
+          };
+        })
+      );
+      if (patch.cheaptools !== undefined && patch.fazercards !== undefined) {
+        flash(
+          patch.cheaptools && patch.fazercards
+            ? "Both CheapTools and FazerCards hidden from storefront. Manual / Gemini CDKs remain live."
+            : "All suppliers restored on the storefront."
+        );
+      } else if (patch.cheaptools !== undefined) {
+        flash(
+          patch.cheaptools
+            ? `CheapTools hidden from storefront (${supplierCounts.cheaptools} products paused).`
+            : `CheapTools restored on storefront (${supplierCounts.cheaptools} products live).`
+        );
+      } else if (patch.fazercards !== undefined) {
+        flash(
+          patch.fazercards
+            ? `FazerCards hidden from storefront (${supplierCounts.fazercards} products paused).`
+            : `FazerCards restored on storefront (${supplierCounts.fazercards} products live).`
+        );
+      }
+    } catch (err) {
+      if (err.status === 401) signOut();
+      else flash(err.message || "Failed to update supplier visibility.", true);
+    } finally {
+      setTogglingSupplier(false);
+    }
+  };
+
   const handleFiltersUpdated = useCallback((nextFilters) => {
     if (Array.isArray(nextFilters)) {
       setStorefrontFilters(nextFilters);
@@ -762,7 +841,7 @@ export default function Admin() {
           setStorefrontFilters(res.storefrontFilters);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const handleCategoriesUpdated = useCallback(
@@ -777,7 +856,7 @@ export default function Admin() {
               setCategoriesList(res.categories);
             }
           })
-          .catch(() => {});
+          .catch(() => { });
       }
       if (reloadProducts) {
         load();
@@ -836,8 +915,8 @@ export default function Admin() {
       depositFilter === "all"
         ? deposits
         : depositFilter === "pending"
-        ? deposits.filter((d) => isPendingDeposit(d.status))
-        : deposits.filter((d) => d.status === depositFilter);
+          ? deposits.filter((d) => isPendingDeposit(d.status))
+          : deposits.filter((d) => d.status === depositFilter);
     return [...list].sort((a, b) => {
       if (depositFilter === "all") {
         const aHot = isPendingDeposit(a.status) ? 0 : 1;
@@ -853,10 +932,10 @@ export default function Admin() {
       orderFilter === "all"
         ? orders
         : orderFilter === "active"
-        ? orders.filter((o) => isOpenOrder(o.status))
-        : orderFilter === "delivered"
-        ? orders.filter((o) => o.status === "Delivered")
-        : orders.filter((o) => o.status === "Refunded");
+          ? orders.filter((o) => isOpenOrder(o.status))
+          : orderFilter === "delivered"
+            ? orders.filter((o) => o.status === "Delivered")
+            : orders.filter((o) => o.status === "Refunded");
     return [...list].sort((a, b) => {
       if (orderFilter === "all") {
         const aHot = isOpenOrder(a.status) ? 0 : 1;
@@ -1075,18 +1154,18 @@ export default function Admin() {
           />
         </section>
 
-      {(tab === "deposits" || tab === "settings") && !linksEtConfigured && (
-        <div className="adm-links-warn" role="alert" data-testid="admin-links-et-missing-warn">
-          <strong>LINKS_ET_API_KEY is not set on this server.</strong>{" "}
-          <span>
-            Add <code>LINKS_ET_API_KEY</code> in Vercel → Project Settings → Environment Variables
-            (Production &amp; Preview) and redeploy so Phase 1 receipt &amp; screenshot checks call{" "}
-            <code>links.et</code> automatically.
-          </span>
-        </div>
-      )}
+        {(tab === "deposits" || tab === "settings") && !linksEtConfigured && (
+          <div className="adm-links-warn" role="alert" data-testid="admin-links-et-missing-warn">
+            <strong>LINKS_ET_API_KEY is not set on this server.</strong>{" "}
+            <span>
+              Add <code>LINKS_ET_API_KEY</code> in Vercel → Project Settings → Environment Variables
+              (Production &amp; Preview) and redeploy so Phase 1 receipt &amp; screenshot checks call{" "}
+              <code>links.et</code> automatically.
+            </span>
+          </div>
+        )}
 
-      {tab === "settings" && (
+        {tab === "settings" && (
           <section className="adm-pay-card" aria-label="Payment Accounts Settings" data-testid="admin-payment-accounts">
             <div className="adm-pay-head">
               <div>
@@ -1196,756 +1275,909 @@ export default function Admin() {
               </div>
             </form>
           </section>
-      )}
+        )}
 
-      {tab === "deposits" && (
-        <section className="adm-card">
-          <div className="adm-card-head">
-            <div className="adm-card-title">
-              <h2>Deposit requests</h2>
-              <span>{shownDeposits.length} shown</span>
-            </div>
-            <div className="adm-filters" role="group" aria-label="Deposit status filter">
-              {[
-                ["all", "All", depositCounts.all],
-                ["pending", "Pending", depositCounts.pending],
-                ["approved", "Approved", depositCounts.approved],
-                ["rejected", "Rejected", depositCounts.rejected]
-              ].map(([key, label, count]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`adm-pill ${depositFilter === key ? "on" : ""}`}
-                  onClick={() => setDepositFilter(key)}
-                >
-                  {label} <span>{count}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="adm-table-wrap">
-          {shownDeposits.length === 0 ? (
-            <p className="adm-empty">
-              {depositFilter === "all" ? "No deposits yet." : `No ${depositFilter} deposits right now.`}
-            </p>
-          ) : (
-            <table className="adm-table">
-              <thead>
-                <tr>
-                  <th>When</th>
-                  <th>Buyer</th>
-                  <th className="num">Amount</th>
-                  <th>Method</th>
-                  <th>Reference</th>
-                  <th>Status</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {shownDeposits.map((d) => {
-                  const awaitingReview = isPendingDeposit(d.status);
-                  const hasProof = Boolean(d.hasReceiptProof || d.receiptProof);
-                  const isLegacyMissingShot =
-                    !hasProof && /^SCREENSHOT-/i.test(String(d.referenceId || ""));
-                  const p1 = getPhase1Meta(d);
-                  const statusLabel =
-                    d.status === "pending_review" ? "Pending Review" : d.status;
-                  return (
-                    <tr key={d.id} className={awaitingReview ? "adm-row-hot" : ""}>
-                      <td className="adm-cell-when">{when(d.createdAt)}</td>
-                      <td>
-                        <BuyerCell
-                          name={d.buyerName}
-                          username={d.buyerUsername}
-                          telegramId={d.telegramId}
-                          fallback={d.userLabel}
-                        />
-                      </td>
-                      <td className="num strong">{etb(d.amount)}</td>
-                      <td>{d.method}</td>
-                      <td>
-                        <div className="adm-ref-cell">
-                          <code>{d.referenceId}</code>
-                          {d.duplicateRef && <span className="adm-flag">Used more than once</span>}
-                          {hasProof && (
-                            <button
-                              type="button"
-                              className="adm-shot-btn"
-                              onClick={() => setViewingProofDeposit(d)}
-                              data-testid={`admin-view-screenshot-${d.id}`}
-                            >
-                              {d.receiptProof?.thumbDataUrl ? (
-                                <img
-                                  src={d.receiptProof.thumbDataUrl}
-                                  alt=""
-                                  className="adm-shot-thumb"
-                                />
-                              ) : (
-                                <ImageIcon size={13} aria-hidden="true" />
-                              )}
-                              <span>View Screenshot</span>
-                              <Eye size={12} aria-hidden="true" />
-                            </button>
-                          )}
-                          {isLegacyMissingShot && (
-                            <span className="adm-sub">No image saved (older upload)</span>
-                          )}
-                        </div>
-                      </td>
-                      <td>
-                        <div className="adm-status-cell">
-                          <span className={`tag ${TAG[d.status] || "wait"}`}>{statusLabel}</span>
-                          {p1.badge && (
-                            <span
-                              className={`adm-p1-badge ${p1.tone}`}
-                              data-testid={`admin-phase1-badge-${d.id}`}
-                            >
-                              {p1.badge}
-                            </span>
-                          )}
-                          {p1.summary && (
-                            <span className="adm-p1-summary" title={p1.summary}>
-                              {p1.summary}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="adm-actions">
-                        {awaitingReview ? (
-                          <>
-                            <button type="button" className="btn-small adm-btn-approve" disabled={busyId === d.id} onClick={() => approve(d)}>
-                              Approve
-                            </button>
-                            <button type="button" className="btn-small adm-btn-reject" disabled={busyId === d.id} onClick={() => reject(d)}>
-                              Reject
-                            </button>
-                          </>
-                        ) : (
-                          <span className="adm-sub">
-                            {d.approvedAt ? when(d.approvedAt) : d.rejectedAt ? when(d.rejectedAt) : "Done"}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-          </div>
-        </section>
-      )}
-
-      {tab === "orders" && (
-        <section className="adm-card">
-          <div className="adm-card-head">
-            <div className="adm-card-title">
-              <h2>All orders</h2>
-              <span>{shownOrders.length} shown</span>
-            </div>
-            <div className="adm-filters" role="group" aria-label="Order status filter">
-              {[
-                ["all", "All", orderCounts.all],
-                ["active", "Active", orderCounts.active],
-                ["delivered", "Delivered", orderCounts.delivered],
-                ["refunded", "Refunded", orderCounts.refunded]
-              ].map(([key, label, count]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`adm-pill ${orderFilter === key ? "on" : ""}`}
-                  onClick={() => setOrderFilter(key)}
-                >
-                  {label} <span>{count}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        <div className="adm-table-wrap">
-          {shownOrders.length === 0 ? (
-            <p className="adm-empty">
-              {orderFilter === "all" ? "No orders yet." : `No ${orderFilter} orders right now.`}
-            </p>
-          ) : (
-            <table className="adm-table">
-              <thead>
-                <tr>
-                  <th>When / ID</th>
-                  <th>Buyer</th>
-                  <th>Product</th>
-                  <th>Deliver to</th>
-                  <th className="num">Paid</th>
-                  <th>Status</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {shownOrders.map((o) => {
-                  const open = isOpenOrder(o.status);
-                  const isPendingApproval = o.status === "pending_approval";
-                  const isApprovedFailed = o.status === "approved_failed";
-                  return (
-                    <tr
-                      key={o.id}
-                      className={
-                        isPendingApproval
-                          ? "adm-row-pending-approval"
-                          : isApprovedFailed
-                          ? "adm-row-approved-failed"
-                          : open
-                          ? "adm-row-hot"
-                          : ""
-                      }
-                    >
-                      <td className="adm-cell-when">
-                        <div>{when(o.createdAt)}</div>
-                        <code className="adm-sub">{o.id}</code>
-                      </td>
-                      <td>
-                        <BuyerCell
-                          name={o.buyerName}
-                          username={o.buyerUsername}
-                          telegramId={o.telegramId}
-                          fallback={o.userLabel}
-                        />
-                      </td>
-                      <td>
-                        <span className="strong">{o.productName}</span>
-                        <br />
-                        <span className="adm-sub">{o.packageLabel}</span>
-                      </td>
-                      <td>
-                        <code>{o.targetAccount}</code>
-                        {o.verifiedNickname && (
-                          <>
-                            <br />
-                            <span className="adm-sub">Verified: {o.verifiedNickname}</span>
-                          </>
-                        )}
-                        {o.voucherCode && (
-                          <>
-                            <br />
-                            <span className="adm-sub">{o.voucherCode}</span>
-                          </>
-                        )}
-                        {o.gemini && (
-                          <>
-                            <br />
-                            <span className="adm-sub">
-                              Gemini API: <strong>{o.gemini.status}</strong>
-                              {o.gemini.task_id ? ` · ${o.gemini.task_id}` : ""}
-                              {o.gemini.queue_position != null ? ` · Q#${o.gemini.queue_position}` : ""}
-                            </span>
-                          </>
-                        )}
-                        {o.cheaptools && (
-                          <>
-                            <br />
-                            <span className="adm-sub">
-                              CheapTools: <strong>{o.cheaptools.status || "processing"}</strong>
-                              {o.cheaptools.orderId ? ` · ${o.cheaptools.orderId}` : ""}
-                              {o.cheaptools.variantId ? ` · v#${o.cheaptools.variantId}` : ""}
-                            </span>
-                            {(o.cheaptools.error || o.cheaptools.message) && (
-                              <>
-                                <br />
-                                <span className="adm-vendor-err">
-                                  Supplier error: <code>{o.cheaptools.error || "failed"}</code>
-                                  {o.cheaptools.message ? ` — ${o.cheaptools.message}` : ""}
-                                </span>
-                              </>
-                            )}
-                          </>
-                        )}
-                        {o.fazercards && (
-                          <>
-                            <br />
-                            <span className="adm-sub">
-                              FazerCards: <strong>{o.fazercards.status || "processing"}</strong>
-                              {o.fazercards.orderId ? ` · ${o.fazercards.orderId}` : ""}
-                              {o.fazercards.categoryId
-                                ? ` · ${o.fazercards.categoryId}/${o.fazercards.cardId || ""}`
-                                : ""}
-                            </span>
-                            {o.fazercards.error && (
-                              <>
-                                <br />
-                                <span className="adm-vendor-err">
-                                  FazerCards error: {o.fazercards.error}
-                                </span>
-                              </>
-                            )}
-                          </>
-                        )}
-                        {o.note && (
-                          <>
-                            <br />
-                            <span className="adm-sub">Note: {o.note}</span>
-                          </>
-                        )}
-                      </td>
-                      <td className="num">{etb(o.priceEtb)}</td>
-                      <td>
-                        <span className={`tag ${ORDER_TAG[o.status] || "wait"}`}>
-                          {ORDER_LABEL[o.status] || o.status}
-                        </span>
-                      </td>
-                      <td className="adm-actions">
-                        {open ? (
-                          <>
-                            {(isPendingApproval || isApprovedFailed) && (
-                              <button
-                                type="button"
-                                className="btn-small adm-btn-approve ct-approve-btn"
-                                disabled={busyId === o.id}
-                                onClick={() => approveAndDispatch(o)}
-                                data-testid={`approve-order-${o.id}`}
-                              >
-                                {isApprovedFailed ? "Retry Dispatch" : "Approve & Dispatch"}
-                              </button>
-                            )}
-                            {(isPendingApproval || isApprovedFailed) && (
-                              <button
-                                type="button"
-                                className="btn-small adm-btn-reject"
-                                disabled={busyId === o.id}
-                                onClick={() => rejectAndRefund(o)}
-                                data-testid={`reject-order-${o.id}`}
-                              >
-                                Reject &amp; Refund ETB
-                              </button>
-                            )}
-                            {o.fazercards?.orderId && o.status === "Processing" && (
-                              <button
-                                type="button"
-                                className="btn-small"
-                                disabled={busyId === o.id}
-                                onClick={() => syncFazerCardsOrder(o)}
-                              >
-                                Check FazerCards
-                              </button>
-                            )}
-                            {!o.fazercards?.orderId &&
-                              o.status === "Pending Fulfillment" &&
-                              products.some(
-                                (prod) =>
-                                  prod.id === o.productId &&
-                                  prod.fulfillmentType === "auto_fazercards" &&
-                                  prod.fazercardsCategoryId
-                              ) && (
-                                <button
-                                  type="button"
-                                  className="btn-small solid"
-                                  disabled={busyId === o.id}
-                                  onClick={() => fulfillViaFazerCards(o)}
-                                >
-                                  Send to FazerCards
-                                </button>
-                              )}
-                            {(o.cheaptoolsOrderId || o.cheaptools?.orderId) && o.status === "Processing" && (
-                              <button
-                                type="button"
-                                className="btn-small"
-                                disabled={busyId === o.id}
-                                onClick={() => refreshCheapToolsOrder(o)}
-                              >
-                                Check CheapTools
-                              </button>
-                            )}
-                            {o.cheaptools?.variantId &&
-                              o.status === "Manual Review" && (
-                                <button
-                                  type="button"
-                                  className="btn-small solid"
-                                  disabled={busyId === o.id}
-                                  onClick={() => approveAndDispatch(o)}
-                                >
-                                  Retry Dispatch
-                                </button>
-                              )}
-                            {o.status === "Pending Fulfillment" && (
-                              <button
-                                type="button"
-                                className="btn-small"
-                                disabled={busyId === o.id}
-                                onClick={() => startProcessing(o)}
-                              >
-                                Start processing
-                              </button>
-                            )}
-                            {!isPendingApproval && (
-                              <button
-                                type="button"
-                                className="btn-small"
-                                disabled={busyId === o.id}
-                                onClick={() => fulfill(o)}
-                              >
-                                Mark delivered
-                              </button>
-                            )}
-                            {!isPendingApproval && !isApprovedFailed && (
-                              <button
-                                type="button"
-                                className="btn-small danger"
-                                disabled={busyId === o.id}
-                                onClick={() => refund(o)}
-                              >
-                                Refund
-                              </button>
-                            )}
-                          </>
-                        ) : (
-                          <>
-                            <span className="adm-sub">
-                              {o.fulfilledAt ? when(o.fulfilledAt) : o.refundedAt ? when(o.refundedAt) : "Done"}
-                            </span>
-                            {o.status !== "Refunded" &&
-                              !o.walletRefunded &&
-                              !o.voucherCode &&
-                              Boolean(o.cheaptools?.error || o.fazercards?.error) && (
-                                <button
-                                  type="button"
-                                  className="btn-small danger"
-                                  disabled={busyId === o.id}
-                                  onClick={() => refund(o)}
-                                >
-                                  Refund
-                                </button>
-                              )}
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
-        </section>
-      )}
-
-      {tab === "products" && (
-        <section className="adm-card">
-          <div className="adm-card-head">
-            <div className="adm-card-title">
-              <h2>Catalog</h2>
-              <span>
-                {shownProducts.length}
-                {shownProducts.length !== products.length ? ` of ${products.length}` : ""} products
-                {summary?.outOfStock > 0 ? ` · ${summary.outOfStock} out of stock` : ""}
-              </span>
-            </div>
-            <div className="adm-table-tools">
-              <div className="adm-search-box">
-                <Search size={13} aria-hidden="true" />
-                <input
-                  type="search"
-                  value={productSearch}
-                  onChange={(e) => setProductSearch(e.target.value)}
-                  placeholder="Search products…"
-                  aria-label="Search products"
-                  data-testid="admin-products-search"
-                />
+        {tab === "deposits" && (
+          <section className="adm-card">
+            <div className="adm-card-head">
+              <div className="adm-card-title">
+                <h2>Deposit requests</h2>
+                <span>{shownDeposits.length} shown</span>
               </div>
-              <select
-                className="adm-cat-select"
-                value={productCategoryFilter}
-                onChange={(e) => setProductCategoryFilter(e.target.value)}
-                aria-label="Filter products by category"
-                data-testid="admin-products-cat-filter"
-              >
-                <option value="all">All categories</option>
-                {productFilterCategories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
+              <div className="adm-filters" role="group" aria-label="Deposit status filter">
+                {[
+                  ["all", "All", depositCounts.all],
+                  ["pending", "Pending", depositCounts.pending],
+                  ["approved", "Approved", depositCounts.approved],
+                  ["rejected", "Rejected", depositCounts.rejected]
+                ].map(([key, label, count]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`adm-pill ${depositFilter === key ? "on" : ""}`}
+                    onClick={() => setDepositFilter(key)}
+                  >
+                    {label} <span>{count}</span>
+                  </button>
                 ))}
-              </select>
-              <div className="adm-export-group" data-testid="admin-source-prices-export">
-                <select
-                  className="adm-export-select"
-                  value={exportSupplier}
-                  onChange={(e) => setExportSupplier(e.target.value)}
-                  disabled={exportingPdf}
-                  aria-label="Export supplier filter"
-                  data-testid="admin-export-supplier-select"
-                >
-                  <option value="all">All Suppliers</option>
-                  <option value="cheaptools">CheapTools Only</option>
-                  <option value="fazercards">FazerCards Only</option>
-                  <option value="manual">Manual / Gemini</option>
-                </select>
-                <button
-                  type="button"
-                  className="btn-small adm-export-btn"
-                  disabled={exportingPdf || products.length === 0}
-                  onClick={handleExportSourcePricesPdf}
-                  data-testid="admin-export-pdf-btn"
-                >
-                  {exportingPdf ? (
-                    <Loader2 size={13} className="spin" aria-hidden="true" />
-                  ) : (
-                    <FileDown size={13} aria-hidden="true" />
-                  )}
-                  <span>{exportingPdf ? "Exporting…" : "Export Source Prices (PDF)"}</span>
-                </button>
               </div>
             </div>
-          </div>
-        <div className="adm-table-wrap">
-          {shownProducts.length === 0 ? (
-            <p className="adm-empty" data-testid="products-empty-state">
-              {products.length === 0
-                ? "No items yet. Click “+ New product” to add one."
-                : "No products match your search or category filter."}
-            </p>
-          ) : (
-            <table className="adm-table">
-              <thead>
-                <tr>
-                  <th>Product</th>
-                  <th>Category</th>
-                  <th className="num">Price</th>
-                  <th>Stock</th>
-                  <th>Visibility</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {shownProducts.map((p) => {
-                  const minPrice = p.packages?.length
-                    ? Math.min(...p.packages.map((pkg) => pkg.priceEtb))
-                    : 0;
-                  const stockCount = Math.max(
-                    0,
-                    Math.floor(Number(p.availableStock ?? p.stock ?? 0) || 0)
-                  );
-                  const isVisible = p.visible !== false;
-
-                  return (
-                    <tr key={p.id} className={!isVisible ? "adm-row-muted" : ""}>
-                      <td>
-                        <div className="adm-prod-cell">
-                          <Art product={p} className="adm-thumb" />
-                          <div className="adm-prod-meta">
-                            <span className="strong adm-prod-name">
-                              {p.name}
-                              {p.featured && <span className="adm-mini-badge">Featured</span>}
-                            </span>
-                            <span className="adm-sub">
-                              {p.deliveryType} · {p.packages.length} {p.packages.length === 1 ? "option" : "options"}
-                              {p.cheaptoolsVariantId ? ` · CheapTools v#${p.cheaptoolsVariantId}` : ""}
-                              {p.fulfillmentType === "auto_fazercards" && p.fazercardsCategoryId
-                                ? ` · FazerCards (${p.fazercardsCategoryId})`
-                                : ""}
-                            </span>
-                          </div>
-                        </div>
-                      </td>
-                      <td>{p.category}</td>
-                      <td className="num strong">
-                        {p.packages.length > 1 ? `from ${etb(minPrice)}` : etb(minPrice)}
-                      </td>
-                      <td>
-                        <div className="adm-stock-cell">
-                          <span className={`tag ${stockCount === 0 ? "bad" : stockCount <= 5 ? "wait" : "good"}`}>
-                            {stockCount === 0 ? "Out of stock" : `${stockCount.toLocaleString("en-US")} left`}
-                          </span>
-                          <div className="adm-stock-step">
-                            <button
-                              type="button"
-                              className="btn-tiny"
-                              disabled={busyId === p.id || stockCount <= 0}
-                              onClick={() => handleAdjustStock(p, -1)}
-                              aria-label={`Decrease stock for ${p.name}`}
-                            >
-                              −
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-tiny"
-                              disabled={busyId === p.id}
-                              onClick={() => handleAdjustStock(p, 1)}
-                              aria-label={`Increase stock for ${p.name}`}
-                            >
-                              +
-                            </button>
-                          </div>
-                        </div>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className={`adm-vis-toggle ${isVisible ? "on" : "off"}`}
-                          disabled={busyId === p.id}
-                          onClick={() => handleToggleProductVisible(p)}
-                          title="Click to toggle visibility in storefront"
-                          data-testid={`prod-vis-${p.id}`}
-                        >
-                          {isVisible ? "Visible" : "Hidden"}
-                        </button>
-                      </td>
-                      <td className="adm-actions">
-                        <button
-                          type="button"
-                          className="btn-small"
-                          disabled={busyId === p.id}
-                          onClick={() => setEditingProduct(p)}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-small"
-                          disabled={busyId === p.id}
-                          onClick={() => handleDuplicateProduct(p)}
-                          title="Duplicate product"
-                        >
-                          <Copy size={12} aria-hidden="true" />
-                          <span>Duplicate</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-small adm-btn-reject"
-                          disabled={busyId === p.id}
-                          onClick={() => handleDeleteProduct(p)}
-                        >
-                          Delete
-                        </button>
-                      </td>
+            <div className="adm-table-wrap">
+              {shownDeposits.length === 0 ? (
+                <p className="adm-empty">
+                  {depositFilter === "all" ? "No deposits yet." : `No ${depositFilter} deposits right now.`}
+                </p>
+              ) : (
+                <table className="adm-table">
+                  <thead>
+                    <tr>
+                      <th>When</th>
+                      <th>Buyer</th>
+                      <th className="num">Amount</th>
+                      <th>Method</th>
+                      <th>Reference</th>
+                      <th>Status</th>
+                      <th />
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
-        </section>
-      )}
+                  </thead>
+                  <tbody>
+                    {shownDeposits.map((d) => {
+                      const awaitingReview = isPendingDeposit(d.status);
+                      const hasProof = Boolean(d.hasReceiptProof || d.receiptProof);
+                      const isLegacyMissingShot =
+                        !hasProof && /^SCREENSHOT-/i.test(String(d.referenceId || ""));
+                      const p1 = getPhase1Meta(d);
+                      const statusLabel =
+                        d.status === "pending_review" ? "Pending Review" : d.status;
+                      return (
+                        <tr key={d.id} className={awaitingReview ? "adm-row-hot" : ""}>
+                          <td className="adm-cell-when">{when(d.createdAt)}</td>
+                          <td>
+                            <BuyerCell
+                              name={d.buyerName}
+                              username={d.buyerUsername}
+                              telegramId={d.telegramId}
+                              fallback={d.userLabel}
+                            />
+                          </td>
+                          <td className="num strong">{etb(d.amount)}</td>
+                          <td>{d.method}</td>
+                          <td>
+                            <div className="adm-ref-cell">
+                              <code>{d.referenceId}</code>
+                              {d.duplicateRef && <span className="adm-flag">Used more than once</span>}
+                              {hasProof && (
+                                <button
+                                  type="button"
+                                  className="adm-shot-btn"
+                                  onClick={() => setViewingProofDeposit(d)}
+                                  data-testid={`admin-view-screenshot-${d.id}`}
+                                >
+                                  {d.receiptProof?.thumbDataUrl ? (
+                                    <img
+                                      src={d.receiptProof.thumbDataUrl}
+                                      alt=""
+                                      className="adm-shot-thumb"
+                                    />
+                                  ) : (
+                                    <ImageIcon size={13} aria-hidden="true" />
+                                  )}
+                                  <span>View Screenshot</span>
+                                  <Eye size={12} aria-hidden="true" />
+                                </button>
+                              )}
+                              {isLegacyMissingShot && (
+                                <span className="adm-sub">No image saved (older upload)</span>
+                              )}
+                            </div>
+                          </td>
+                          <td>
+                            <div className="adm-status-cell">
+                              <span className={`tag ${TAG[d.status] || "wait"}`}>{statusLabel}</span>
+                              {p1.badge && (
+                                <span
+                                  className={`adm-p1-badge ${p1.tone}`}
+                                  data-testid={`admin-phase1-badge-${d.id}`}
+                                >
+                                  {p1.badge}
+                                </span>
+                              )}
+                              {p1.summary && (
+                                <span className="adm-p1-summary" title={p1.summary}>
+                                  {p1.summary}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="adm-actions">
+                            {awaitingReview ? (
+                              <>
+                                <button type="button" className="btn-small adm-btn-approve" disabled={busyId === d.id} onClick={() => approve(d)}>
+                                  Approve
+                                </button>
+                                <button type="button" className="btn-small adm-btn-reject" disabled={busyId === d.id} onClick={() => reject(d)}>
+                                  Reject
+                                </button>
+                              </>
+                            ) : (
+                              <span className="adm-sub">
+                                {d.approvedAt ? when(d.approvedAt) : d.rejectedAt ? when(d.rejectedAt) : "Done"}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </section>
+        )}
 
-      {tab === "dashboard" && (
-        <div className="adm-dashboard-stack" data-testid="admin-dashboard-view">
-          <StorefrontFiltersPanel
-            filters={storefrontFilters}
-            categories={categoriesList}
+        {tab === "orders" && (
+          <section className="adm-card">
+            <div className="adm-card-head">
+              <div className="adm-card-title">
+                <h2>All orders</h2>
+                <span>{shownOrders.length} shown</span>
+              </div>
+              <div className="adm-filters" role="group" aria-label="Order status filter">
+                {[
+                  ["all", "All", orderCounts.all],
+                  ["active", "Active", orderCounts.active],
+                  ["delivered", "Delivered", orderCounts.delivered],
+                  ["refunded", "Refunded", orderCounts.refunded]
+                ].map(([key, label, count]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`adm-pill ${orderFilter === key ? "on" : ""}`}
+                    onClick={() => setOrderFilter(key)}
+                  >
+                    {label} <span>{count}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="adm-table-wrap">
+              {shownOrders.length === 0 ? (
+                <p className="adm-empty">
+                  {orderFilter === "all" ? "No orders yet." : `No ${orderFilter} orders right now.`}
+                </p>
+              ) : (
+                <table className="adm-table">
+                  <thead>
+                    <tr>
+                      <th>When / ID</th>
+                      <th>Buyer</th>
+                      <th>Product</th>
+                      <th>Deliver to</th>
+                      <th className="num">Paid</th>
+                      <th>Status</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shownOrders.map((o) => {
+                      const open = isOpenOrder(o.status);
+                      const isPendingApproval = o.status === "pending_approval";
+                      const isApprovedFailed = o.status === "approved_failed";
+                      return (
+                        <tr
+                          key={o.id}
+                          className={
+                            isPendingApproval
+                              ? "adm-row-pending-approval"
+                              : isApprovedFailed
+                                ? "adm-row-approved-failed"
+                                : open
+                                  ? "adm-row-hot"
+                                  : ""
+                          }
+                        >
+                          <td className="adm-cell-when">
+                            <div>{when(o.createdAt)}</div>
+                            <code className="adm-sub">{o.id}</code>
+                          </td>
+                          <td>
+                            <BuyerCell
+                              name={o.buyerName}
+                              username={o.buyerUsername}
+                              telegramId={o.telegramId}
+                              fallback={o.userLabel}
+                            />
+                          </td>
+                          <td>
+                            <span className="strong">{o.productName}</span>
+                            <br />
+                            <span className="adm-sub">{o.packageLabel}</span>
+                          </td>
+                          <td>
+                            <code>{o.targetAccount}</code>
+                            {o.verifiedNickname && (
+                              <>
+                                <br />
+                                <span className="adm-sub">Verified: {o.verifiedNickname}</span>
+                              </>
+                            )}
+                            {o.voucherCode && (
+                              <>
+                                <br />
+                                <span className="adm-sub">{o.voucherCode}</span>
+                              </>
+                            )}
+                            {o.gemini && (
+                              <>
+                                <br />
+                                <span className="adm-sub">
+                                  Gemini API: <strong>{o.gemini.status}</strong>
+                                  {o.gemini.task_id ? ` · ${o.gemini.task_id}` : ""}
+                                  {o.gemini.queue_position != null ? ` · Q#${o.gemini.queue_position}` : ""}
+                                </span>
+                              </>
+                            )}
+                            {o.cheaptools && (
+                              <>
+                                <br />
+                                <span className="adm-sub">
+                                  CheapTools: <strong>{o.cheaptools.status || "processing"}</strong>
+                                  {o.cheaptools.orderId ? ` · ${o.cheaptools.orderId}` : ""}
+                                  {o.cheaptools.variantId ? ` · v#${o.cheaptools.variantId}` : ""}
+                                </span>
+                                {(o.cheaptools.error || o.cheaptools.message) && (
+                                  <>
+                                    <br />
+                                    <span className="adm-vendor-err">
+                                      Supplier error: <code>{o.cheaptools.error || "failed"}</code>
+                                      {o.cheaptools.message ? ` — ${o.cheaptools.message}` : ""}
+                                    </span>
+                                  </>
+                                )}
+                              </>
+                            )}
+                            {o.fazercards && (
+                              <>
+                                <br />
+                                <span className="adm-sub">
+                                  FazerCards: <strong>{o.fazercards.status || "processing"}</strong>
+                                  {o.fazercards.orderId ? ` · ${o.fazercards.orderId}` : ""}
+                                  {o.fazercards.categoryId
+                                    ? ` · ${o.fazercards.categoryId}/${o.fazercards.cardId || ""}`
+                                    : ""}
+                                </span>
+                                {o.fazercards.error && (
+                                  <>
+                                    <br />
+                                    <span className="adm-vendor-err">
+                                      FazerCards error: {o.fazercards.error}
+                                    </span>
+                                  </>
+                                )}
+                              </>
+                            )}
+                            {o.note && (
+                              <>
+                                <br />
+                                <span className="adm-sub">Note: {o.note}</span>
+                              </>
+                            )}
+                          </td>
+                          <td className="num">{etb(o.priceEtb)}</td>
+                          <td>
+                            <span className={`tag ${ORDER_TAG[o.status] || "wait"}`}>
+                              {ORDER_LABEL[o.status] || o.status}
+                            </span>
+                          </td>
+                          <td className="adm-actions">
+                            {open ? (
+                              <>
+                                {(isPendingApproval || isApprovedFailed) && (
+                                  <button
+                                    type="button"
+                                    className="btn-small adm-btn-approve ct-approve-btn"
+                                    disabled={busyId === o.id}
+                                    onClick={() => approveAndDispatch(o)}
+                                    data-testid={`approve-order-${o.id}`}
+                                  >
+                                    {isApprovedFailed ? "Retry Dispatch" : "Approve & Dispatch"}
+                                  </button>
+                                )}
+                                {(isPendingApproval || isApprovedFailed) && (
+                                  <button
+                                    type="button"
+                                    className="btn-small adm-btn-reject"
+                                    disabled={busyId === o.id}
+                                    onClick={() => rejectAndRefund(o)}
+                                    data-testid={`reject-order-${o.id}`}
+                                  >
+                                    Reject &amp; Refund ETB
+                                  </button>
+                                )}
+                                {o.fazercards?.orderId && o.status === "Processing" && (
+                                  <button
+                                    type="button"
+                                    className="btn-small"
+                                    disabled={busyId === o.id}
+                                    onClick={() => syncFazerCardsOrder(o)}
+                                  >
+                                    Check FazerCards
+                                  </button>
+                                )}
+                                {!o.fazercards?.orderId &&
+                                  o.status === "Pending Fulfillment" &&
+                                  products.some(
+                                    (prod) =>
+                                      prod.id === o.productId &&
+                                      prod.fulfillmentType === "auto_fazercards" &&
+                                      prod.fazercardsCategoryId
+                                  ) && (
+                                    <button
+                                      type="button"
+                                      className="btn-small solid"
+                                      disabled={busyId === o.id}
+                                      onClick={() => fulfillViaFazerCards(o)}
+                                    >
+                                      Send to FazerCards
+                                    </button>
+                                  )}
+                                {(o.cheaptoolsOrderId || o.cheaptools?.orderId) && o.status === "Processing" && (
+                                  <button
+                                    type="button"
+                                    className="btn-small"
+                                    disabled={busyId === o.id}
+                                    onClick={() => refreshCheapToolsOrder(o)}
+                                  >
+                                    Check CheapTools
+                                  </button>
+                                )}
+                                {o.cheaptools?.variantId &&
+                                  o.status === "Manual Review" && (
+                                    <button
+                                      type="button"
+                                      className="btn-small solid"
+                                      disabled={busyId === o.id}
+                                      onClick={() => approveAndDispatch(o)}
+                                    >
+                                      Retry Dispatch
+                                    </button>
+                                  )}
+                                {o.status === "Pending Fulfillment" && (
+                                  <button
+                                    type="button"
+                                    className="btn-small"
+                                    disabled={busyId === o.id}
+                                    onClick={() => startProcessing(o)}
+                                  >
+                                    Start processing
+                                  </button>
+                                )}
+                                {!isPendingApproval && (
+                                  <button
+                                    type="button"
+                                    className="btn-small"
+                                    disabled={busyId === o.id}
+                                    onClick={() => fulfill(o)}
+                                  >
+                                    Mark delivered
+                                  </button>
+                                )}
+                                {!isPendingApproval && !isApprovedFailed && (
+                                  <button
+                                    type="button"
+                                    className="btn-small danger"
+                                    disabled={busyId === o.id}
+                                    onClick={() => refund(o)}
+                                  >
+                                    Refund
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <span className="adm-sub">
+                                  {o.fulfilledAt ? when(o.fulfilledAt) : o.refundedAt ? when(o.refundedAt) : "Done"}
+                                </span>
+                                {o.status !== "Refunded" &&
+                                  !o.walletRefunded &&
+                                  !o.voucherCode &&
+                                  Boolean(o.cheaptools?.error || o.fazercards?.error) && (
+                                    <button
+                                      type="button"
+                                      className="btn-small danger"
+                                      disabled={busyId === o.id}
+                                      onClick={() => refund(o)}
+                                    >
+                                      Refund
+                                    </button>
+                                  )}
+                              </>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </section>
+        )}
+
+        {tab === "products" && (
+          <>
+            <section
+              className={`adm-killswitch-bar ${
+                supplierVisibility.hideCheapTools || supplierVisibility.hideFazerCards ? "alert" : ""
+              }`}
+              aria-label="Supplier Kill Switch"
+              data-testid="admin-supplier-killswitch"
+            >
+              <div className="adm-ks-head">
+                <div className="adm-ks-title">
+                  <ShieldAlert size={14} aria-hidden="true" />
+                  <strong>Supplier Kill Switch</strong>
+                  <span
+                    className={`adm-ks-status ${
+                      supplierVisibility.hideCheapTools || supplierVisibility.hideFazerCards
+                        ? "paused"
+                        : "live"
+                    }`}
+                  >
+                    {supplierVisibility.hideCheapTools && supplierVisibility.hideFazerCards
+                      ? "Both Suppliers Hidden"
+                      : supplierVisibility.hideCheapTools
+                      ? "CheapTools Hidden"
+                      : supplierVisibility.hideFazerCards
+                      ? "FazerCards Hidden"
+                      : "All Suppliers Live"}
+                  </span>
+                </div>
+                <span className="adm-ks-hint">
+                  Hides supplier products from the storefront &amp; blocks stale checkout without modifying records. Manual &amp; Gemini CDKs always stay live.
+                </span>
+              </div>
+
+              <div className="adm-ks-controls">
+                <button
+                  type="button"
+                  className={`adm-ks-btn ${supplierVisibility.hideCheapTools ? "hidden-on" : "live"}`}
+                  disabled={togglingSupplier}
+                  onClick={() =>
+                    handleToggleSupplierVisibility({
+                      cheaptools: !supplierVisibility.hideCheapTools
+                    })
+                  }
+                  data-testid="ks-toggle-cheaptools"
+                >
+                  <span
+                    className={`adm-ks-dot ${supplierVisibility.hideCheapTools ? "off" : "on"}`}
+                    aria-hidden="true"
+                  />
+                  {supplierVisibility.hideCheapTools ? (
+                    <span>CheapTools Hidden ({supplierCounts.cheaptools}) — Click to Restore</span>
+                  ) : (
+                    <span>Hide CheapTools ({supplierCounts.cheaptools})</span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  className={`adm-ks-btn ${supplierVisibility.hideFazerCards ? "hidden-on" : "live"}`}
+                  disabled={togglingSupplier}
+                  onClick={() =>
+                    handleToggleSupplierVisibility({
+                      fazercards: !supplierVisibility.hideFazerCards
+                    })
+                  }
+                  data-testid="ks-toggle-fazercards"
+                >
+                  <span
+                    className={`adm-ks-dot ${supplierVisibility.hideFazerCards ? "off" : "on"}`}
+                    aria-hidden="true"
+                  />
+                  {supplierVisibility.hideFazerCards ? (
+                    <span>FazerCards Hidden ({supplierCounts.fazercards}) — Click to Restore</span>
+                  ) : (
+                    <span>Hide FazerCards ({supplierCounts.fazercards})</span>
+                  )}
+                </button>
+
+                {supplierVisibility.hideCheapTools && supplierVisibility.hideFazerCards ? (
+                  <button
+                    type="button"
+                    className="adm-ks-btn restore-all"
+                    disabled={togglingSupplier}
+                    onClick={() =>
+                      handleToggleSupplierVisibility({ cheaptools: false, fazercards: false })
+                    }
+                    data-testid="ks-restore-both"
+                  >
+                    <Power size={12} aria-hidden="true" />
+                    <span>Restore Both Suppliers</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="adm-ks-btn danger"
+                    disabled={togglingSupplier}
+                    onClick={() =>
+                      handleToggleSupplierVisibility(
+                        { cheaptools: true, fazercards: true },
+                        `Hide BOTH CheapTools (${supplierCounts.cheaptools}) and FazerCards (${supplierCounts.fazercards}) from the storefront? Buyers won't see or be able to buy them until you restore. Manual & Gemini CDK products stay live.`
+                      )
+                    }
+                    data-testid="ks-hide-both"
+                  >
+                    <EyeOff size={12} aria-hidden="true" />
+                    <span>Hide Both Suppliers</span>
+                  </button>
+                )}
+              </div>
+            </section>
+
+            <section className="adm-card">
+            <div className="adm-card-head">
+              <div className="adm-card-title">
+                <h2>Catalog</h2>
+                <span>
+                  {shownProducts.length}
+                  {shownProducts.length !== products.length ? ` of ${products.length}` : ""} products
+                  {summary?.outOfStock > 0 ? ` · ${summary.outOfStock} out of stock` : ""}
+                </span>
+              </div>
+              <div className="adm-table-tools">
+                <div className="adm-search-box">
+                  <Search size={13} aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={productSearch}
+                    onChange={(e) => setProductSearch(e.target.value)}
+                    placeholder="Search products…"
+                    aria-label="Search products"
+                    data-testid="admin-products-search"
+                  />
+                </div>
+                <select
+                  className="adm-cat-select"
+                  value={productCategoryFilter}
+                  onChange={(e) => setProductCategoryFilter(e.target.value)}
+                  aria-label="Filter products by category"
+                  data-testid="admin-products-cat-filter"
+                >
+                  <option value="all">All categories</option>
+                  {productFilterCategories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <div className="adm-export-group" data-testid="admin-source-prices-export">
+                  <select
+                    className="adm-export-select"
+                    value={exportSupplier}
+                    onChange={(e) => setExportSupplier(e.target.value)}
+                    disabled={exportingPdf}
+                    aria-label="Export supplier filter"
+                    data-testid="admin-export-supplier-select"
+                  >
+                    <option value="all">All Suppliers</option>
+                    <option value="cheaptools">CheapTools Only</option>
+                    <option value="fazercards">FazerCards Only</option>
+                    <option value="manual">Manual / Gemini</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-small adm-export-btn"
+                    disabled={exportingPdf || products.length === 0}
+                    onClick={handleExportSourcePricesPdf}
+                    data-testid="admin-export-pdf-btn"
+                  >
+                    {exportingPdf ? (
+                      <Loader2 size={13} className="spin" aria-hidden="true" />
+                    ) : (
+                      <FileDown size={13} aria-hidden="true" />
+                    )}
+                    <span>{exportingPdf ? "Exporting…" : "Export Source Prices (PDF)"}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div className="adm-table-wrap">
+              {shownProducts.length === 0 ? (
+                <p className="adm-empty" data-testid="products-empty-state">
+                  {products.length === 0
+                    ? "No items yet. Click “+ New product” to add one."
+                    : "No products match your search or category filter."}
+                </p>
+              ) : (
+                <table className="adm-table">
+                  <thead>
+                    <tr>
+                      <th>Product</th>
+                      <th>Category</th>
+                      <th className="num">Price</th>
+                      <th>Stock</th>
+                      <th>Visibility</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shownProducts.map((p) => {
+                      const minPrice = p.packages?.length
+                        ? Math.min(...p.packages.map((pkg) => pkg.priceEtb))
+                        : 0;
+                      const stockCount = Math.max(
+                        0,
+                        Math.floor(Number(p.availableStock ?? p.stock ?? 0) || 0)
+                      );
+                      const isVisible = p.visible !== false;
+                      const isCt =
+                        p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0;
+                      const isFc =
+                        !isCt &&
+                        (p.fulfillmentType === "auto_fazercards" ||
+                          String(p.fazercardsCategoryId || "").trim());
+                      const isSupplierHidden = Boolean(
+                        p.supplierHidden ||
+                          (isCt && supplierVisibility.hideCheapTools) ||
+                          (isFc && supplierVisibility.hideFazerCards)
+                      );
+
+                      return (
+                        <tr
+                          key={p.id}
+                          className={!isVisible || isSupplierHidden ? "adm-row-muted" : ""}
+                        >
+                          <td>
+                            <div className="adm-prod-cell">
+                              <Art product={p} className="adm-thumb" />
+                              <div className="adm-prod-meta">
+                                <span className="strong adm-prod-name">
+                                  {p.name}
+                                  {p.featured && <span className="adm-mini-badge">Featured</span>}
+                                </span>
+                                <span className="adm-sub">
+                                  {p.deliveryType} · {p.packages.length} {p.packages.length === 1 ? "option" : "options"}
+                                  {p.cheaptoolsVariantId ? ` · CheapTools v#${p.cheaptoolsVariantId}` : ""}
+                                  {p.fulfillmentType === "auto_fazercards" && p.fazercardsCategoryId
+                                    ? ` · FazerCards (${p.fazercardsCategoryId})`
+                                    : ""}
+                                </span>
+                              </div>
+                            </div>
+                          </td>
+                          <td>{p.category}</td>
+                          <td className="num strong">
+                            {p.packages.length > 1 ? `from ${etb(minPrice)}` : etb(minPrice)}
+                          </td>
+                          <td>
+                            <div className="adm-stock-cell">
+                              <span className={`tag ${stockCount === 0 ? "bad" : stockCount <= 5 ? "wait" : "good"}`}>
+                                {stockCount === 0 ? "Out of stock" : `${stockCount.toLocaleString("en-US")} left`}
+                              </span>
+                              <div className="adm-stock-step">
+                                <button
+                                  type="button"
+                                  className="btn-tiny"
+                                  disabled={busyId === p.id || stockCount <= 0}
+                                  onClick={() => handleAdjustStock(p, -1)}
+                                  aria-label={`Decrease stock for ${p.name}`}
+                                >
+                                  −
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-tiny"
+                                  disabled={busyId === p.id}
+                                  onClick={() => handleAdjustStock(p, 1)}
+                                  aria-label={`Increase stock for ${p.name}`}
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            <div className="adm-vis-cell">
+                              <button
+                                type="button"
+                                className={`adm-vis-toggle ${isVisible ? "on" : "off"}`}
+                                disabled={busyId === p.id}
+                                onClick={() => handleToggleProductVisible(p)}
+                                title="Click to toggle visibility in storefront"
+                                data-testid={`prod-vis-${p.id}`}
+                              >
+                                {isVisible ? "Visible" : "Hidden"}
+                              </button>
+                              {isSupplierHidden && (
+                                <span
+                                  className="adm-sup-hidden-badge"
+                                  title="Hidden on storefront by Supplier Kill Switch"
+                                  data-testid={`prod-sup-hidden-${p.id}`}
+                                >
+                                  Supplier Hidden
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="adm-actions">
+                            <button
+                              type="button"
+                              className="btn-small"
+                              disabled={busyId === p.id}
+                              onClick={() => setEditingProduct(p)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-small"
+                              disabled={busyId === p.id}
+                              onClick={() => handleDuplicateProduct(p)}
+                              title="Duplicate product"
+                            >
+                              <Copy size={12} aria-hidden="true" />
+                              <span>Duplicate</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-small adm-btn-reject"
+                              disabled={busyId === p.id}
+                              onClick={() => handleDeleteProduct(p)}
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </section>
+          </>
+        )}
+
+        {tab === "dashboard" && (
+          <div className="adm-dashboard-stack" data-testid="admin-dashboard-view">
+            <StorefrontFiltersPanel
+              filters={storefrontFilters}
+              categories={categoriesList}
+              products={products}
+              onChanged={handleFiltersUpdated}
+              onNotify={flash}
+              onUnauthorized={signOut}
+            />
+            <CategoriesPanel
+              categories={categoriesList}
+              products={products}
+              onCategoriesChanged={handleCategoriesUpdated}
+              onFlash={flash}
+              onUnauthorized={signOut}
+            />
+          </div>
+        )}
+
+        {tab === "cheaptools" && (
+          <CheapToolsCatalogPanel
             products={products}
-            onChanged={handleFiltersUpdated}
-            onNotify={flash}
-            onUnauthorized={signOut}
-          />
-          <CategoriesPanel
-            categories={categoriesList}
-            products={products}
-            onCategoriesChanged={handleCategoriesUpdated}
+            supplierHidden={supplierVisibility.hideCheapTools}
+            supplierProductCount={supplierCounts.cheaptools}
+            togglingSupplier={togglingSupplier}
+            onToggleSupplierHidden={() =>
+              handleToggleSupplierVisibility({
+                cheaptools: !supplierVisibility.hideCheapTools
+              })
+            }
+            onImportProduct={(draft) => setEditingProduct(draft)}
+            onEditLinkedProduct={(prod) => setEditingProduct(prod)}
+            onBulkImported={load}
             onFlash={flash}
             onUnauthorized={signOut}
           />
-        </div>
-      )}
+        )}
 
-      {tab === "cheaptools" && (
-        <CheapToolsCatalogPanel
-          products={products}
-          onImportProduct={(draft) => setEditingProduct(draft)}
-          onEditLinkedProduct={(prod) => setEditingProduct(prod)}
-          onBulkImported={load}
-          onFlash={flash}
-          onUnauthorized={signOut}
-        />
-      )}
+        {tab === "fazercards" && (
+          <FazerCardsPanel
+            products={products}
+            supplierHidden={supplierVisibility.hideFazerCards}
+            supplierProductCount={supplierCounts.fazercards}
+            togglingSupplier={togglingSupplier}
+            onToggleSupplierHidden={() =>
+              handleToggleSupplierVisibility({
+                fazercards: !supplierVisibility.hideFazerCards
+              })
+            }
+            onImportProduct={(draft) => setEditingProduct(draft)}
+            onProductsChanged={load}
+            onFlash={flash}
+            onUnauthorized={signOut}
+          />
+        )}
 
-      {tab === "fazercards" && (
-        <FazerCardsPanel
-          products={products}
-          onImportProduct={(draft) => setEditingProduct(draft)}
-          onProductsChanged={load}
-          onFlash={flash}
-          onUnauthorized={signOut}
-        />
-      )}
+        {tab === "gemini" && (
+          <GeminiCdkPanel
+            onFlash={flash}
+            onUnauthorized={signOut}
+            onOrdersSynced={load}
+          />
+        )}
 
-      {tab === "gemini" && (
-        <GeminiCdkPanel
-          onFlash={flash}
-          onUnauthorized={signOut}
-          onOrdersSynced={load}
-        />
-      )}
-
-      {tab === "users" && (
-        <section className="adm-card">
-          <div className="adm-card-head">
-            <div className="adm-card-title">
-              <h2>Buyers</h2>
-              <span>{users.length} total</span>
+        {tab === "users" && (
+          <section className="adm-card">
+            <div className="adm-card-head">
+              <div className="adm-card-title">
+                <h2>Buyers</h2>
+                <span>{users.length} total</span>
+              </div>
             </div>
-          </div>
-        <div className="adm-table-wrap">
-          {users.length === 0 ? (
-            <p className="adm-empty">No buyers yet.</p>
-          ) : (
-            <table className="adm-table">
-              <thead>
-                <tr>
-                  <th>Buyer</th>
-                  <th>Telegram ID</th>
-                  <th className="num">Wallet</th>
-                  <th className="num">Orders</th>
-                  <th className="num">Spent</th>
-                  <th>Joined</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={u.telegramId}>
-                    <td>
-                      <span className="strong">{[u.firstName, u.lastName].filter(Boolean).join(" ")}</span>
-                      {u.username && <span className="adm-sub"> @{u.username}</span>}
-                    </td>
-                    <td>
-                      <code>{u.telegramId}</code>
-                    </td>
-                    <td className="num strong">{etb(u.walletBalance)}</td>
-                    <td className="num">{u.ordersCount}</td>
-                    <td className="num">{etb(u.totalSpent)}</td>
-                    <td>{when(u.createdAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-        </section>
-      )}
+            <div className="adm-table-wrap">
+              {users.length === 0 ? (
+                <p className="adm-empty">No buyers yet.</p>
+              ) : (
+                <table className="adm-table">
+                  <thead>
+                    <tr>
+                      <th>Buyer</th>
+                      <th>Telegram ID</th>
+                      <th className="num">Wallet</th>
+                      <th className="num">Orders</th>
+                      <th className="num">Spent</th>
+                      <th>Joined</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {users.map((u) => (
+                      <tr key={u.telegramId}>
+                        <td>
+                          <span className="strong">{[u.firstName, u.lastName].filter(Boolean).join(" ")}</span>
+                          {u.username && <span className="adm-sub"> @{u.username}</span>}
+                        </td>
+                        <td>
+                          <code>{u.telegramId}</code>
+                        </td>
+                        <td className="num strong">{etb(u.walletBalance)}</td>
+                        <td className="num">{u.ordersCount}</td>
+                        <td className="num">{etb(u.totalSpent)}</td>
+                        <td>{when(u.createdAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </section>
+        )}
 
-      {editingProduct !== undefined && (
-        <ProductEditorModal
-          product={editingProduct}
-          categories={categoriesList}
-          saving={savingProduct}
-          onClose={() => setEditingProduct(undefined)}
-          onSave={handleSaveProduct}
+        {editingProduct !== undefined && (
+          <ProductEditorModal
+            product={editingProduct}
+            categories={categoriesList}
+            saving={savingProduct}
+            onClose={() => setEditingProduct(undefined)}
+            onSave={handleSaveProduct}
+          />
+        )}
+
+        {viewingProofDeposit && (
+          <ReceiptLightboxModal
+            deposit={viewingProofDeposit}
+            busy={busyId === viewingProofDeposit.id}
+            onClose={() => setViewingProofDeposit(null)}
+            onApprove={approve}
+            onReject={reject}
+          />
+        )}
+
+        <AdminAgentDrawer
+          open={agentOpen}
+          configured={geminiAgentConfigured}
+          onClose={() => setAgentOpen(false)}
+          onActionApplied={load}
+          onNotify={flash}
         />
-      )}
-
-      {viewingProofDeposit && (
-        <ReceiptLightboxModal
-          deposit={viewingProofDeposit}
-          busy={busyId === viewingProofDeposit.id}
-          onClose={() => setViewingProofDeposit(null)}
-          onApprove={approve}
-          onReject={reject}
-        />
-      )}
-
-      <AdminAgentDrawer
-        open={agentOpen}
-        configured={geminiAgentConfigured}
-        onClose={() => setAgentOpen(false)}
-        onActionApplied={load}
-        onNotify={flash}
-      />
       </main>
     </div>
   );

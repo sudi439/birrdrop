@@ -49,6 +49,10 @@ function formatShortWhen(iso) {
 
 export default function FazerCardsPanel({
   products = [],
+  supplierHidden = false,
+  supplierProductCount = 0,
+  togglingSupplier = false,
+  onToggleSupplierHidden = null,
   onImportProduct,
   onEditLinkedProduct,
   onProductsChanged,
@@ -717,10 +721,31 @@ export default function FazerCardsPanel({
                 {catalogMeta.filteredOutCount} region-locked filtered
               </span>
             )}
+            {supplierHidden && (
+              <span className="adm-sup-hidden-badge" data-testid="fazercards-killswitch-badge">
+                Storefront Hidden ({supplierProductCount})
+              </span>
+            )}
           </div>
         </div>
 
         <div className="sup-header-actions">
+          {onToggleSupplierHidden && (
+            <button
+              type="button"
+              className={`adm-ks-btn compact ${supplierHidden ? "hidden-on" : "live"}`}
+              disabled={togglingSupplier}
+              onClick={onToggleSupplierHidden}
+              data-testid="fazercards-killswitch-btn"
+            >
+              <span className={`adm-ks-dot ${supplierHidden ? "off" : "on"}`} aria-hidden="true" />
+              <span>
+                {supplierHidden
+                  ? `Hidden (${supplierProductCount}) — Click to Restore`
+                  : `Hide FazerCards (${supplierProductCount})`}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="btn-small adm-btn-primary"

@@ -79,6 +79,8 @@ export const adminApi = {
   products: () => call("/products"),
   exportSourcePrices: (supplier = "all") =>
     call(`/products/source-prices?supplier=${encodeURIComponent(supplier || "all")}`),
+  getSupplierVisibility: () => call("/supplier-visibility"),
+  setSupplierVisibility: (payload) => post("/supplier-visibility", payload),
   createProduct: (payload) => post("/products", payload),
   updateProduct: (id, payload) => put(`/products/${encodeURIComponent(id)}`, payload),
   duplicateProduct: (id) => post(`/products/${encodeURIComponent(id)}/duplicate`),

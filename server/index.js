@@ -10,6 +10,8 @@ import {
   getPaymentAccountsFromDb,
   getStorageStatus,
   getStorefrontFiltersFromDb,
+  getSupplierVisibilityFromDb,
+  invalidateDbCache,
   loadDb,
   loadReceiptProofRecord,
   migrateLegacyBlobToCurrentStore,
@@ -17,6 +19,7 @@ import {
   normalizeStorefrontFilter,
   saveReceiptProofRecord,
   setCategoriesInDb,
+  setSupplierVisibilityInDb,
   withRedisLock
 } from "./db.js";
 import { lookupAccount } from "./lookup.js";
@@ -535,6 +538,24 @@ app.post(
   })
 );
 
+function classifyProductSupplier(product) {
+  if (product?.fulfillmentType === "auto_cheaptools" || Number(product?.cheaptoolsVariantId) > 0) {
+    return { key: "cheaptools", label: "CheapTools" };
+  }
+  if (product?.fulfillmentType === "auto_fazercards" || String(product?.fazercardsCategoryId || "").trim()) {
+    return { key: "fazercards", label: "FazerCards" };
+  }
+  return { key: "manual", label: "Manual / Gemini" };
+}
+
+function isProductHiddenBySupplierKillSwitch(product, supplierVisibility) {
+  if (!supplierVisibility) return false;
+  const supplier = classifyProductSupplier(product);
+  if (supplier.key === "cheaptools" && supplierVisibility.hideCheapTools) return true;
+  if (supplier.key === "fazercards" && supplierVisibility.hideFazerCards) return true;
+  return false;
+}
+
 function stripWholesaleFieldsForPublic(product) {
   if (!product || typeof product !== "object") return product;
   const {
@@ -613,16 +634,18 @@ app.get(
     setNoStoreHeaders(res);
     const { category, q } = req.query;
     const db = await loadDb({ bypassCache: true });
+    const supplierVisibility = getSupplierVisibilityFromDb(db);
     const allCategories = getCategoriesFromDb(db);
     const visibleCategories = allCategories.filter((c) => c.visible);
     const catByLower = new Map(allCategories.map((c) => [c.name.toLowerCase(), c]));
     const gamesPassesVisible = catByLower.get("games & passes")?.visible !== false;
 
-    // Strict defense-in-depth regional filter + Admin visibility filter
+    // Strict defense-in-depth regional filter + Admin visibility filter + Supplier Kill-Switch
     let hiddenRegionalCount = 0;
     let products = [];
     for (const p of db.products) {
       if (p.visible === false) continue;
+      if (isProductHiddenBySupplierKillSwitch(p, supplierVisibility)) continue;
 
       const catKey = String(p.category || "").trim().toLowerCase();
       const catRec = catByLower.get(catKey);
@@ -804,6 +827,14 @@ app.post(
         const product = db.products.find((p) => p.id === productId);
         if (!product) {
           return { save: false, status: 404, error: "Product not found." };
+        }
+        const supplierVisibility = getSupplierVisibilityFromDb(db);
+        if (isProductHiddenBySupplierKillSwitch(product, supplierVisibility)) {
+          return {
+            save: false,
+            status: 503,
+            error: "This product is temporarily unavailable. Please try again later."
+          };
         }
 
         // Strict server-side regional compatibility check across all vendors
@@ -1388,24 +1419,76 @@ function buildAdminUsers(db) {
 function buildAdminSnapshot(db) {
   const categoriesList = getCategoriesFromDb(db);
   const storefrontFilters = getStorefrontFiltersFromDb(db);
+  const supplierVisibility = getSupplierVisibilityFromDb(db);
   return {
     summary: buildSummary(db),
     storageStatus: getStorageStatus(),
     linksEtConfigured: isLinksEtConfigured(),
     geminiAgentConfigured: isGeminiAgentConfigured(),
     paymentAccounts: getPaymentAccountsFromDb(db),
+    supplierVisibility,
     categoriesList,
     storefrontFilters,
     deposits: buildAdminDeposits(db),
     orders: buildAdminOrders(db),
     products: (db.products || []).map((p) => ({
       ...decorateProductWithStock(p, db),
-      detectedRedeemUrl: detectAutoRedeemUrlForProduct(p)
+      detectedRedeemUrl: detectAutoRedeemUrlForProduct(p),
+      supplierKey: classifyProductSupplier(p).key,
+      supplierHidden: isProductHiddenBySupplierKillSwitch(p, supplierVisibility)
     })),
     categories: categoriesList.map((c) => c.name),
     users: buildAdminUsers(db)
   };
 }
+
+app.get(
+  "/api/admin/supplier-visibility",
+  requireAdmin,
+  wrap(async (_req, res) => {
+    const db = await loadDb({ bypassCache: true });
+    const supplierVisibility = getSupplierVisibilityFromDb(db);
+    return res.json({
+      ok: true,
+      supplierVisibility,
+      cheaptools: supplierVisibility.hideCheapTools,
+      fazercards: supplierVisibility.hideFazerCards
+    });
+  })
+);
+
+app.post(
+  "/api/admin/supplier-visibility",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const hasCt = typeof body.cheaptools === "boolean" || typeof body.hideCheapTools === "boolean";
+    const hasFc = typeof body.fazercards === "boolean" || typeof body.hideFazerCards === "boolean";
+    if (!hasCt && !hasFc) {
+      return res.status(400).json({
+        error: "Provide at least one boolean flag: cheaptools or fazercards."
+      });
+    }
+
+    const result = await mutateDb((db) => {
+      const next = setSupplierVisibilityInDb(db, body);
+      return { save: true, supplierVisibility: next };
+    });
+    invalidateDbCache();
+
+    metric("admin.supplier_visibility_updated", 1, {
+      hide_cheaptools: String(result.supplierVisibility.hideCheapTools),
+      hide_fazercards: String(result.supplierVisibility.hideFazerCards)
+    });
+
+    return res.json({
+      ok: true,
+      supplierVisibility: result.supplierVisibility,
+      cheaptools: result.supplierVisibility.hideCheapTools,
+      fazercards: result.supplierVisibility.hideFazerCards
+    });
+  })
+);
 
 app.get(
   "/api/admin/settings/payment-accounts",
@@ -2323,26 +2406,20 @@ app.get(
   wrap(async (_req, res) => {
     const db = await loadDb({ bypassCache: true });
     const categoriesList = getCategoriesFromDb(db);
+    const supplierVisibility = getSupplierVisibilityFromDb(db);
     res.json({
       products: (db.products || []).map((p) => ({
         ...decorateProductWithStock(p, db),
-        detectedRedeemUrl: detectAutoRedeemUrlForProduct(p)
+        detectedRedeemUrl: detectAutoRedeemUrlForProduct(p),
+        supplierKey: classifyProductSupplier(p).key,
+        supplierHidden: isProductHiddenBySupplierKillSwitch(p, supplierVisibility)
       })),
+      supplierVisibility,
       categories: categoriesList.map((c) => c.name),
       categoriesList
     });
   })
 );
-
-function classifyProductSupplier(product) {
-  if (product?.fulfillmentType === "auto_cheaptools" || Number(product?.cheaptoolsVariantId) > 0) {
-    return { key: "cheaptools", label: "CheapTools" };
-  }
-  if (product?.fulfillmentType === "auto_fazercards" || String(product?.fazercardsCategoryId || "").trim()) {
-    return { key: "fazercards", label: "FazerCards" };
-  }
-  return { key: "manual", label: "Manual / Gemini" };
-}
 
 app.get(
   "/api/admin/products/source-prices",

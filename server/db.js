@@ -127,6 +127,45 @@ export function getPaymentAccountsFromDb(db) {
   };
 }
 
+export function getDefaultSupplierVisibility() {
+  return {
+    hideCheapTools: false,
+    hideFazerCards: false,
+    updatedAt: null
+  };
+}
+
+export function getSupplierVisibilityFromDb(db) {
+  const saved = db?.settings?.supplierVisibility || {};
+  return {
+    hideCheapTools: Boolean(saved.hideCheapTools),
+    hideFazerCards: Boolean(saved.hideFazerCards),
+    updatedAt: saved.updatedAt || null
+  };
+}
+
+export function setSupplierVisibilityInDb(db, updates = {}) {
+  if (!db.settings || typeof db.settings !== "object") db.settings = {};
+  const prev = getSupplierVisibilityFromDb(db);
+  const next = {
+    hideCheapTools:
+      typeof updates.hideCheapTools === "boolean"
+        ? updates.hideCheapTools
+        : typeof updates.cheaptools === "boolean"
+        ? updates.cheaptools
+        : prev.hideCheapTools,
+    hideFazerCards:
+      typeof updates.hideFazerCards === "boolean"
+        ? updates.hideFazerCards
+        : typeof updates.fazercards === "boolean"
+        ? updates.fazercards
+        : prev.hideFazerCards,
+    updatedAt: new Date().toISOString()
+  };
+  db.settings.supplierVisibility = next;
+  return next;
+}
+
 export function getDefaultCategories() {
   return [
     {

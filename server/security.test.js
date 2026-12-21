@@ -935,3 +935,114 @@ test("14. Public storefront GET /api/products NEVER leaks wholesaleUsd or suppli
     }
   }
 });
+
+test("15. Supplier Visibility Kill-Switch hides supplier products from storefront, blocks stale checkout with 0 wallet deduction, keeps manual/Gemini live, and restores cleanly", async () => {
+  // 1. Unauthenticated toggle must fail with 401
+  const unauth = await api("/api/admin/supplier-visibility", {
+    method: "POST",
+    body: { cheaptools: true }
+  });
+  assert.equal(unauth.status, 401);
+
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+
+  // Create a funded buyer session to test stale checkout guard
+  const authRes = await api("/api/auth/telegram", {
+    method: "POST",
+    body: { user: { id: 9400, first_name: "KillSwitchBuyer", username: "ks_buyer" } }
+  });
+  const sessionHeader = { "X-Buyer-Session": authRes.data.sessionToken };
+  await mutateDb((db) => {
+    const u = db.users.find((x) => String(x.telegramId) === "9400");
+    if (u) u.walletBalance = 5000;
+    return { save: true };
+  });
+
+  // 2. Toggle Hide CheapTools ON
+  const hideCt = await api("/api/admin/supplier-visibility", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { cheaptools: true }
+  });
+  assert.equal(hideCt.status, 200);
+  assert.equal(hideCt.data.supplierVisibility.hideCheapTools, true);
+  assert.equal(hideCt.data.supplierVisibility.hideFazerCards, false);
+
+  const storeAfterCt = await api("/api/products");
+  assert.equal(storeAfterCt.status, 200);
+  assert.equal(
+    storeAfterCt.data.products.find((p) => p.id === "stock-cheaptools-one"),
+    undefined,
+    "CheapTools product must be hidden from storefront"
+  );
+  assert.ok(
+    storeAfterCt.data.products.find((p) => p.id === "stock-pubg-multi"),
+    "FazerCards product must remain live when only CheapTools is hidden"
+  );
+  assert.ok(
+    storeAfterCt.data.products.find((p) => p.id === "gemini-pro-3m"),
+    "Gemini CDK product must remain live when CheapTools is hidden"
+  );
+
+  // Admin snapshot still keeps CheapTools product visible for management with supplierHidden: true
+  const snapCt = await api("/api/admin/snapshot", { headers: adminHeaders });
+  const adminCtProd = snapCt.data.products.find((p) => p.id === "stock-cheaptools-one");
+  assert.ok(adminCtProd);
+  assert.equal(adminCtProd.supplierHidden, true);
+
+  // Stale checkout for paused CheapTools product is blocked with 503 and ZERO wallet deduction
+  const staleCtOrder = await api("/api/orders", {
+    method: "POST",
+    headers: sessionHeader,
+    body: { productId: "stock-cheaptools-one", packageId: "ct-1" }
+  });
+  assert.equal(staleCtOrder.status, 503);
+  assert.match(staleCtOrder.data.error, /temporarily unavailable/i);
+
+  const dbAfterBlocked = await loadDb({ bypassCache: true });
+  assert.equal(
+    dbAfterBlocked.users.find((x) => String(x.telegramId) === "9400").walletBalance,
+    5000,
+    "Blocked checkout must not deduct wallet balance"
+  );
+
+  // 3. Toggle Hide FazerCards ON too
+  const hideFc = await api("/api/admin/supplier-visibility", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { fazercards: true }
+  });
+  assert.equal(hideFc.status, 200);
+  assert.equal(hideFc.data.supplierVisibility.hideFazerCards, true);
+
+  const storeAfterBoth = await api("/api/products");
+  assert.equal(storeAfterBoth.data.products.find((p) => p.id === "stock-cheaptools-one"), undefined);
+  assert.equal(storeAfterBoth.data.products.find((p) => p.id === "stock-pubg-multi"), undefined);
+  assert.ok(
+    storeAfterBoth.data.products.find((p) => p.id === "gemini-pro-3m"),
+    "Manual / Gemini CDK products must remain 100% live when both suppliers are hidden"
+  );
+
+  const staleFcOrder = await api("/api/orders", {
+    method: "POST",
+    headers: sessionHeader,
+    body: { productId: "stock-pubg-multi", packageId: "p-60", targetAccount: "5123456789" }
+  });
+  assert.equal(staleFcOrder.status, 503);
+
+  // 4. Restore BOTH suppliers OFF -> all products reappear with original prices & stock intact
+  const restoreBoth = await api("/api/admin/supplier-visibility", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { cheaptools: false, fazercards: false }
+  });
+  assert.equal(restoreBoth.status, 200);
+  assert.equal(restoreBoth.data.supplierVisibility.hideCheapTools, false);
+  assert.equal(restoreBoth.data.supplierVisibility.hideFazerCards, false);
+
+  const storeRestored = await api("/api/products");
+  const restoredCt = storeRestored.data.products.find((p) => p.id === "stock-cheaptools-one");
+  const restoredFc = storeRestored.data.products.find((p) => p.id === "stock-pubg-multi");
+  assert.ok(restoredCt && restoredCt.availableStock === 51 && restoredCt.packages[0].priceEtb === 1200);
+  assert.ok(restoredFc && restoredFc.availableStock === 42);
+});
