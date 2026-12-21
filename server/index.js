@@ -1953,6 +1953,66 @@ app.post(
   })
 );
 
+app.post(
+  "/api/admin/suppliers/unimport-hidden",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const rawScope = String(req.body?.supplier || "all").trim().toLowerCase();
+    if (!["all", "fazercards", "cheaptools"].includes(rawScope)) {
+      return res.status(400).json({
+        error: 'supplier must be "all", "fazercards", or "cheaptools".'
+      });
+    }
+
+    const result = await mutateDb((db) => {
+      let unimportedFazerCards = 0;
+      let unimportedCheapTools = 0;
+      const kept = [];
+
+      for (const p of db.products || []) {
+        const supplierKey = classifyProductSupplier(p).key;
+        const isHidden = p.visible === false || p.isHidden === true;
+        const inScope =
+          (rawScope === "all" && (supplierKey === "fazercards" || supplierKey === "cheaptools")) ||
+          supplierKey === rawScope;
+
+        if (isHidden && inScope) {
+          if (supplierKey === "fazercards") unimportedFazerCards++;
+          else if (supplierKey === "cheaptools") unimportedCheapTools++;
+          continue;
+        }
+        kept.push(p);
+      }
+
+      const totalRemoved = unimportedFazerCards + unimportedCheapTools;
+      if (totalRemoved > 0) {
+        db.products = kept;
+      }
+      return {
+        save: totalRemoved > 0,
+        unimportedFazerCards,
+        unimportedCheapTools,
+        totalRemoved,
+        remainingProducts: kept.length
+      };
+    });
+
+    invalidateDbCache();
+    console.log(
+      `[admin-unimport-hidden] scope=${rawScope} fazercards=${result.unimportedFazerCards} cheaptools=${result.unimportedCheapTools} total=${result.totalRemoved}`
+    );
+
+    return res.json({
+      ok: true,
+      supplier: rawScope,
+      unimportedFazerCards: result.unimportedFazerCards,
+      unimportedCheapTools: result.unimportedCheapTools,
+      totalRemoved: result.totalRemoved,
+      remainingProducts: result.remainingProducts
+    });
+  })
+);
+
 app.get(
   "/api/admin/supplier-visibility",
   requireAdmin,

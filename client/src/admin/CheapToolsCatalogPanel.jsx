@@ -75,6 +75,7 @@ export default function CheapToolsCatalogPanel({
   const [syncingStock, setSyncingStock] = useState(false);
   const [importingBusy, setImportingBusy] = useState(false);
   const [removingBusy, setRemovingBusy] = useState(false);
+  const [unimportingHidden, setUnimportingHidden] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [error, setError] = useState("");
 
@@ -695,7 +696,58 @@ export default function CheapToolsCatalogPanel({
   const balanceCurrency = balanceInfo?.currency || catalog?.currency || "USD";
   const keyName = balanceInfo?.keyName || catalog?.keyName || null;
   const overrideCount = Object.values(priceOverrides).filter((v) => String(v || "").trim() !== "").length;
-  const anyBusy = loading || syncingStock || importingBusy || removingBusy;
+  const hiddenCounts = useMemo(() => {
+    let fazercards = 0;
+    let cheaptools = 0;
+    for (const p of products || []) {
+      const isHidden = p && (p.visible === false || p.isHidden === true);
+      if (!isHidden) continue;
+      if (p.fulfillmentType === "auto_fazercards" || String(p.fazercardsCategoryId || "").trim()) {
+        fazercards++;
+      } else if (p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0) {
+        cheaptools++;
+      }
+    }
+    return { fazercards, cheaptools, total: fazercards + cheaptools };
+  }, [products]);
+
+  const handleUnimportHidden = async (scope = "cheaptools") => {
+    setUnimportingHidden(true);
+    try {
+      const res = await adminApi.unimportHiddenSuppliers(scope);
+      setConfirmAction(null);
+      onFlash?.(
+        res.totalRemoved > 0
+          ? `Unimported ${res.totalRemoved} hidden product${res.totalRemoved === 1 ? "" : "s"} (${res.unimportedCheapTools} CheapTools · ${res.unimportedFazerCards} FazerCards).`
+          : "No hidden supplier products to unimport."
+      );
+      await onBulkImported?.();
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Could not unimport hidden products.", true);
+    } finally {
+      setUnimportingHidden(false);
+    }
+  };
+
+  const handleUnimportSingle = async (item) => {
+    if (!window.confirm(`Unimport "${item.title}" from your BirrDrop catalog? (Order history is kept.)`)) {
+      return;
+    }
+    setRemovingBusy(true);
+    try {
+      await adminApi.cheaptoolsRemoveSelected([item.variant_id]);
+      onFlash?.(`Unimported "${item.title}" from catalog.`);
+      await onBulkImported?.();
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Could not unimport item.", true);
+    } finally {
+      setRemovingBusy(false);
+    }
+  };
+
+  const anyBusy = loading || syncingStock || importingBusy || removingBusy || unimportingHidden;
 
   return (
     <section className="sup-panel" data-testid="admin-cheaptools-panel">
@@ -735,22 +787,6 @@ export default function CheapToolsCatalogPanel({
         </div>
 
         <div className="sup-header-actions">
-          {onToggleSupplierHidden && (
-            <button
-              type="button"
-              className={`adm-ks-btn compact ${supplierHidden ? "hidden-on" : "live"}`}
-              disabled={togglingSupplier}
-              onClick={onToggleSupplierHidden}
-              data-testid="cheaptools-killswitch-btn"
-            >
-              <span className={`adm-ks-dot ${supplierHidden ? "off" : "on"}`} aria-hidden="true" />
-              <span>
-                {supplierHidden
-                  ? `Hidden (${supplierProductCount}) — Click to Restore`
-                  : `Hide CheapTools (${supplierProductCount})`}
-              </span>
-            </button>
-          )}
           <button
             type="button"
             className="btn-small adm-btn-primary"
@@ -771,6 +807,39 @@ export default function CheapToolsCatalogPanel({
             <RefreshCw size={12} className={loading ? "spin" : ""} aria-hidden="true" />
             <span>{loading ? "Loading…" : "Refresh"}</span>
           </button>
+          <button
+            type="button"
+            className="btn-small"
+            disabled={anyBusy || hiddenCounts.total === 0}
+            onClick={() => setConfirmAction("unimport_hidden")}
+            data-testid="cheaptools-unimport-hidden-btn"
+            title={
+              hiddenCounts.total === 0
+                ? "No hidden supplier products"
+                : `Unimport hidden products (${hiddenCounts.cheaptools} CheapTools · ${hiddenCounts.fazercards} FazerCards)`
+            }
+          >
+            <Trash2 size={12} aria-hidden="true" />
+            <span>
+              Unimport Hidden ({hiddenCounts.cheaptools > 0 ? hiddenCounts.cheaptools : hiddenCounts.total})
+            </span>
+          </button>
+          {onToggleSupplierHidden && (
+            <button
+              type="button"
+              className={`adm-ks-btn compact ${supplierHidden ? "hidden-on" : "live"}`}
+              disabled={togglingSupplier}
+              onClick={onToggleSupplierHidden}
+              data-testid="cheaptools-killswitch-btn"
+            >
+              <span className={`adm-ks-dot ${supplierHidden ? "off" : "on"}`} aria-hidden="true" />
+              <span>
+                {supplierHidden
+                  ? `Hidden (${supplierProductCount}) — Restore`
+                  : `Hide CheapTools (${supplierProductCount})`}
+              </span>
+            </button>
+          )}
           <div className="adm-row-menu-wrap" ref={overflowRef}>
             <button
               type="button"
@@ -1284,12 +1353,12 @@ export default function CheapToolsCatalogPanel({
                 data-testid="ct-stock-select"
               >
                 <option value="all">All ({stats.total})</option>
-                <option value="in_stock">In Stock ({stats.inStock})</option>
+                <option value="visible">Imported (Live) ({stats.importedVisible})</option>
+                <option value="imported_hidden">Hidden ({stats.importedHidden})</option>
                 <option value="out_of_stock">Out of Stock ({stats.outOfStock})</option>
-                <option value="visible">Visible on Storefront ({stats.importedVisible})</option>
-                <option value="imported_hidden">Imported (Hidden) ({stats.importedHidden})</option>
                 <option value="not_imported">Not Imported ({stats.notImported})</option>
-                <option value="imported">Imported ({stats.imported})</option>
+                <option value="in_stock">In Stock ({stats.inStock})</option>
+                <option value="imported">Imported (All) ({stats.imported})</option>
               </select>
 
               {categories.length > 2 && (
@@ -1537,6 +1606,18 @@ export default function CheapToolsCatalogPanel({
                                 <Download size={12} aria-hidden="true" />
                                 <span>{linked ? "Re-import" : "Import"}</span>
                               </button>
+                              {linked && (
+                                <button
+                                  type="button"
+                                  className="btn-small adm-btn-reject"
+                                  disabled={anyBusy}
+                                  onClick={() => handleUnimportSingle(item)}
+                                  data-testid={`ct-unimport-${item.variant_id}`}
+                                >
+                                  <Trash2 size={12} aria-hidden="true" />
+                                  <span>Unimport</span>
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1564,7 +1645,9 @@ export default function CheapToolsCatalogPanel({
           <div className="sheet adm-confirm-modal" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-head">
               <h2 id="ct-confirm-title" style={{ fontSize: 16 }}>
-                {confirmAction === "remove_all"
+                {confirmAction === "unimport_hidden"
+                  ? "Unimport hidden products?"
+                  : confirmAction === "remove_all"
                   ? "Remove all CheapTools items?"
                   : "Import all CheapTools items?"}
               </h2>
@@ -1572,14 +1655,64 @@ export default function CheapToolsCatalogPanel({
                 type="button"
                 className="x-btn"
                 aria-label="Close"
-                disabled={importingBusy || removingBusy}
+                disabled={importingBusy || removingBusy || unimportingHidden}
                 onClick={() => setConfirmAction(null)}
               >
                 <X size={16} />
               </button>
             </div>
             <div className="sheet-body" style={{ paddingTop: 6 }}>
-              {confirmAction === "remove_all" ? (
+              {confirmAction === "unimport_hidden" ? (
+                <>
+                  <p className="adm-sub" style={{ fontSize: 13.5, lineHeight: 1.5 }}>
+                    This removes hidden supplier products so they revert to <strong>Not Imported</strong>. All live/visible storefront products and customer order history remain 100% untouched.
+                  </p>
+                  <p className="adm-sub mono" style={{ marginTop: 8, fontSize: 12.5 }}>
+                    Hidden right now: <strong style={{ color: "var(--ink)" }}>{hiddenCounts.cheaptools}</strong> CheapTools ·{" "}
+                    <strong style={{ color: "var(--ink)" }}>{hiddenCounts.fazercards}</strong> FazerCards ({hiddenCounts.total} total)
+                  </p>
+                  <div className="adm-confirm-actions" style={{ flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn-small"
+                      disabled={unimportingHidden}
+                      onClick={() => setConfirmAction(null)}
+                    >
+                      Cancel
+                    </button>
+                    {hiddenCounts.cheaptools > 0 && (
+                      <button
+                        type="button"
+                        className="btn-small"
+                        disabled={unimportingHidden}
+                        onClick={() => handleUnimportHidden("cheaptools")}
+                        data-testid="ct-confirm-unimport-self"
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
+                        <span>
+                          {unimportingHidden
+                            ? "Unimporting…"
+                            : `CheapTools Only (${hiddenCounts.cheaptools})`}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-small adm-btn-reject"
+                      disabled={unimportingHidden || hiddenCounts.total === 0}
+                      onClick={() => handleUnimportHidden("all")}
+                      data-testid="ct-confirm-unimport-both"
+                    >
+                      <Trash2 size={12} aria-hidden="true" />
+                      <span>
+                        {unimportingHidden
+                          ? "Unimporting…"
+                          : `Both Suppliers (${hiddenCounts.total})`}
+                      </span>
+                    </button>
+                  </div>
+                </>
+              ) : confirmAction === "remove_all" ? (
                 <p className="adm-sub" style={{ fontSize: 13.5, lineHeight: 1.5 }}>
                   This will remove all{" "}
                   <strong style={{ color: "var(--ink)" }}>{cheaptoolsStoreCount}</strong>{" "}

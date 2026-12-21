@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -7,10 +7,12 @@ import {
   Copy,
   Download,
   Edit3,
+  MoreHorizontal,
   RefreshCw,
   Save,
   Search,
-  Trash2
+  Trash2,
+  X
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
 
@@ -92,6 +94,41 @@ export default function FazerCardsPanel({
   const [importProgress, setImportProgress] = useState("");
   const [importingPopular, setImportingPopular] = useState(false);
   const [removingBusy, setRemovingBusy] = useState(false);
+  const [unimportingHidden, setUnimportingHidden] = useState(false);
+
+  // Header overflow menu & confirmation modals
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null); // "unimport_hidden" | "import_all" | "import_popular" | "remove_all" | null
+  const overflowRef = useRef(null);
+
+  useEffect(() => {
+    if (!overflowOpen) return;
+    const handleOutside = (e) => {
+      if (overflowRef.current && !overflowRef.current.contains(e.target)) {
+        setOverflowOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === "Escape") setOverflowOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [overflowOpen]);
+
+  useEffect(() => {
+    if (!confirmAction) return;
+    const handleEsc = (e) => {
+      if (e.key === "Escape" && !importingBusy && !importingPopular && !removingBusy && !unimportingHidden) {
+        setConfirmAction(null);
+      }
+    };
+    document.addEventListener("keydown", handleEsc);
+    return () => document.removeEventListener("keydown", handleEsc);
+  }, [confirmAction, importingBusy, importingPopular, removingBusy, unimportingHidden]);
 
   // Offer inspection drawer
   const [expandedCat, setExpandedCat] = useState(null);
@@ -206,10 +243,63 @@ export default function FazerCardsPanel({
     loadCatalog({ refresh: false });
   }, [loadCatalog]);
 
+  const hiddenCounts = useMemo(() => {
+    let fazercards = 0;
+    let cheaptools = 0;
+    for (const p of products || []) {
+      const isHidden = p && (p.visible === false || p.isHidden === true);
+      if (!isHidden) continue;
+      if (p.fulfillmentType === "auto_fazercards" || String(p.fazercardsCategoryId || "").trim()) {
+        fazercards++;
+      } else if (p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0) {
+        cheaptools++;
+      }
+    }
+    return { fazercards, cheaptools, total: fazercards + cheaptools };
+  }, [products]);
+
+  const handleUnimportHidden = async (scope = "fazercards") => {
+    setUnimportingHidden(true);
+    try {
+      const res = await adminApi.unimportHiddenSuppliers(scope);
+      setConfirmAction(null);
+      onFlash?.(
+        res.totalRemoved > 0
+          ? `Unimported ${res.totalRemoved} hidden product${res.totalRemoved === 1 ? "" : "s"} (${res.unimportedFazerCards} FazerCards · ${res.unimportedCheapTools} CheapTools).`
+          : "No hidden supplier products to unimport."
+      );
+      await onProductsChanged?.();
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Could not unimport hidden products.", true);
+    } finally {
+      setUnimportingHidden(false);
+    }
+  };
+
+  const handleUnimportSingle = async (cat) => {
+    if (!window.confirm(`Unimport "${cat.name}" from your BirrDrop catalog? (Order history is kept.)`)) {
+      return;
+    }
+    setRemovingBusy(true);
+    try {
+      await adminApi.fazercardsRemoveSelected([cat.category_id]);
+      onFlash?.(`Unimported "${cat.name}" from catalog.`);
+      await onProductsChanged?.();
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Could not unimport item.", true);
+    } finally {
+      setRemovingBusy(false);
+    }
+  };
+
   const stats = useMemo(() => {
     let topups = 0;
     let giftCards = 0;
     let imported = 0;
+    let importedVisible = 0;
+    let importedHidden = 0;
     let importedInStock = 0;
     let importedOutOfStock = 0;
     let notImported = 0;
@@ -219,6 +309,8 @@ export default function FazerCardsPanel({
       const linked = linkedByCategoryId.get(c.category_id);
       if (linked) {
         imported++;
+        if (linked.visible === false || linked.isHidden === true) importedHidden++;
+        else importedVisible++;
         const isIn = (linked.stock ?? 0) > 0 && linked.supplierInStock !== false;
         if (isIn) importedInStock++;
         else importedOutOfStock++;
@@ -231,6 +323,8 @@ export default function FazerCardsPanel({
       topups,
       giftCards,
       imported,
+      importedVisible,
+      importedHidden,
       importedInStock,
       importedOutOfStock,
       notImported
@@ -243,9 +337,13 @@ export default function FazerCardsPanel({
       if (kindFilter !== "all" && c.kind !== kindFilter) return false;
       const linked = linkedByCategoryId.get(c.category_id);
       const isImported = Boolean(linked);
+      const isVisible = isImported && linked.visible !== false && linked.isHidden !== true;
+      const isHidden = isImported && (linked.visible === false || linked.isHidden === true);
       const isOos = linked ? (linked.stock ?? 0) <= 0 || linked.supplierInStock === false : false;
 
       if (stockFilter === "imported" && !isImported) return false;
+      if (stockFilter === "visible" && !isVisible) return false;
+      if (stockFilter === "imported_hidden" && !isHidden) return false;
       if (stockFilter === "not_imported" && isImported) return false;
       if (stockFilter === "out_of_stock" && (!isImported || !isOos)) return false;
       if (stockFilter === "in_stock" && isOos) return false;
@@ -693,7 +791,8 @@ export default function FazerCardsPanel({
 
   const isConnected = Boolean(account?.ok);
   const displayBalanceUsd = remainingBalanceUsd ?? (account?.ok ? Number(account.balance || 0) : 0);
-  const anyBusy = loadingCatalog || syncingStock || importingBusy || importingPopular || removingBusy;
+  const anyBusy =
+    loadingCatalog || syncingStock || importingBusy || importingPopular || removingBusy || unimportingHidden;
 
   return (
     <section className="sup-panel" data-testid="admin-fazercards-panel">
@@ -730,22 +829,6 @@ export default function FazerCardsPanel({
         </div>
 
         <div className="sup-header-actions">
-          {onToggleSupplierHidden && (
-            <button
-              type="button"
-              className={`adm-ks-btn compact ${supplierHidden ? "hidden-on" : "live"}`}
-              disabled={togglingSupplier}
-              onClick={onToggleSupplierHidden}
-              data-testid="fazercards-killswitch-btn"
-            >
-              <span className={`adm-ks-dot ${supplierHidden ? "off" : "on"}`} aria-hidden="true" />
-              <span>
-                {supplierHidden
-                  ? `Hidden (${supplierProductCount}) — Click to Restore`
-                  : `Hide FazerCards (${supplierProductCount})`}
-              </span>
-            </button>
-          )}
           <button
             type="button"
             className="btn-small adm-btn-primary"
@@ -769,40 +852,97 @@ export default function FazerCardsPanel({
           <button
             type="button"
             className="btn-small"
-            disabled={anyBusy || stats.total <= 0}
-            onClick={handleImportFullCatalog}
-            data-testid="fazercards-import-all-btn"
-          >
-            <Download size={12} aria-hidden="true" />
-            <span>
-              {importingBusy
-                ? importProgress || "Importing…"
-                : `Import All (${stats.total})`}
-            </span>
-          </button>
-          <button
-            type="button"
-            className="btn-small"
-            disabled={anyBusy}
-            onClick={handleImportPopular}
-          >
-            <span>{importingPopular ? "Importing…" : "Import Popular 25"}</span>
-          </button>
-          <button
-            type="button"
-            className="btn-small adm-btn-reject"
-            disabled={anyBusy || fazercardsStoreCount === 0}
-            onClick={handleRemoveAll}
-            data-testid="fazercards-remove-all-btn"
+            disabled={anyBusy || hiddenCounts.total === 0}
+            onClick={() => setConfirmAction("unimport_hidden")}
+            data-testid="fazercards-unimport-hidden-btn"
             title={
-              fazercardsStoreCount === 0
-                ? "No FazerCards items in storefront"
-                : `Delete all ${fazercardsStoreCount} FazerCards items from storefront`
+              hiddenCounts.total === 0
+                ? "No hidden supplier products"
+                : `Unimport hidden products (${hiddenCounts.fazercards} FazerCards · ${hiddenCounts.cheaptools} CheapTools)`
             }
           >
             <Trash2 size={12} aria-hidden="true" />
-            <span>{removingBusy ? "Removing…" : "Remove All"}</span>
+            <span>
+              Unimport Hidden ({hiddenCounts.fazercards > 0 ? hiddenCounts.fazercards : hiddenCounts.total})
+            </span>
           </button>
+          {onToggleSupplierHidden && (
+            <button
+              type="button"
+              className={`adm-ks-btn compact ${supplierHidden ? "hidden-on" : "live"}`}
+              disabled={togglingSupplier}
+              onClick={onToggleSupplierHidden}
+              data-testid="fazercards-killswitch-btn"
+            >
+              <span className={`adm-ks-dot ${supplierHidden ? "off" : "on"}`} aria-hidden="true" />
+              <span>
+                {supplierHidden
+                  ? `Hidden (${supplierProductCount}) — Restore`
+                  : `Hide FazerCards (${supplierProductCount})`}
+              </span>
+            </button>
+          )}
+          <div className="adm-row-menu-wrap" ref={overflowRef}>
+            <button
+              type="button"
+              className="btn-small adm-more-btn"
+              disabled={anyBusy}
+              aria-label="More FazerCards actions"
+              aria-haspopup="menu"
+              aria-expanded={overflowOpen}
+              onClick={() => setOverflowOpen((prev) => !prev)}
+              data-testid="fazercards-overflow-btn"
+              title="More bulk & destructive actions"
+            >
+              <MoreHorizontal size={14} aria-hidden="true" />
+            </button>
+            {overflowOpen && (
+              <div className="adm-row-menu" role="menu" data-testid="fazercards-overflow-menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="adm-row-menu-item"
+                  disabled={anyBusy}
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    setConfirmAction("import_popular");
+                  }}
+                  data-testid="fazercards-import-popular-btn"
+                >
+                  <Download size={13} aria-hidden="true" />
+                  <span>Import Popular 25</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="adm-row-menu-item"
+                  disabled={anyBusy || stats.total <= 0}
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    setConfirmAction("import_all");
+                  }}
+                  data-testid="fazercards-import-all-btn"
+                >
+                  <Download size={13} aria-hidden="true" />
+                  <span>Import All ({stats.total})</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="adm-row-menu-item danger"
+                  disabled={anyBusy || fazercardsStoreCount === 0}
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    setConfirmAction("remove_all");
+                  }}
+                  data-testid="fazercards-remove-all-btn"
+                >
+                  <Trash2 size={13} aria-hidden="true" />
+                  <span>Remove All ({fazercardsStoreCount})</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1246,12 +1386,14 @@ export default function FazerCardsPanel({
                 value={stockFilter}
                 onChange={(e) => setStockFilter(e.target.value)}
                 aria-label="FazerCards stock and import filter"
+                data-testid="fc-stock-select"
               >
                 <option value="all">All ({stats.total})</option>
-                <option value="in_stock">Available ({stats.total - stats.importedOutOfStock})</option>
+                <option value="visible">Imported (Live) ({stats.importedVisible})</option>
+                <option value="imported_hidden">Hidden ({stats.importedHidden})</option>
                 <option value="out_of_stock">Out of Stock ({stats.importedOutOfStock})</option>
                 <option value="not_imported">Not Imported ({stats.notImported})</option>
-                <option value="imported">Imported ({stats.imported})</option>
+                <option value="imported">Imported (All) ({stats.imported})</option>
               </select>
 
               <select
@@ -1337,8 +1479,8 @@ export default function FazerCardsPanel({
                   : "No FazerCards categories match your current search or filter."}
               </p>
             ) : (
-              <div className="adm-table-wrap" data-testid="fazercards-catalog-table">
-                <table className="adm-table sup-table">
+              <div className="adm-table-wrap sup-table-scroll" data-testid="fazercards-catalog-table">
+                <table className="adm-table sup-table fc-table">
                   <thead>
                     <tr>
                       <th style={{ width: 34 }}>
@@ -1379,7 +1521,9 @@ export default function FazerCardsPanel({
                               />
                             </td>
                             <td>
-                              <code className="sup-mono-id">{cat.category_id}</code>
+                              <code className="sup-mono-id sup-slug-trunc" title={cat.category_id}>
+                                {cat.category_id}
+                              </code>
                             </td>
                             <td>
                               <div className="sup-cell-stack">
@@ -1400,6 +1544,16 @@ export default function FazerCardsPanel({
                                 <span className={`sup-tag ${linked ? "good" : "muted"}`}>
                                   {linked ? "Imported" : "Not Imported"}
                                 </span>
+                                {linked && (
+                                  <span
+                                    className={`sup-tag ${
+                                      linked.visible === false || linked.isHidden === true ? "muted" : "good"
+                                    }`}
+                                    data-testid={`fc-vis-${cat.category_id}`}
+                                  >
+                                    {linked.visible === false || linked.isHidden === true ? "Hidden" : "Visible"}
+                                  </span>
+                                )}
                                 {linked ? (
                                   <span className={`sup-tag ${isOos ? "bad" : "good"} mono`}>
                                     {isOos ? "Out of Stock" : `In Stock · ${linked.stock}`}
@@ -1463,6 +1617,18 @@ export default function FazerCardsPanel({
                                   <Download size={12} aria-hidden="true" />
                                   <span>{linked ? "Sync" : "Import"}</span>
                                 </button>
+                                {linked && (
+                                  <button
+                                    type="button"
+                                    className="btn-small adm-btn-reject"
+                                    disabled={anyBusy}
+                                    onClick={() => handleUnimportSingle(cat)}
+                                    data-testid={`fc-unimport-${cat.category_id}`}
+                                  >
+                                    <Trash2 size={12} aria-hidden="true" />
+                                    <span>Unimport</span>
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1590,6 +1756,166 @@ export default function FazerCardsPanel({
             )}
           </div>
         </>
+      )}
+
+      {confirmAction && (
+        <div
+          className="scrim adm-scrim"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="fc-confirm-title"
+          data-testid="fazercards-confirm-modal"
+          onClick={() => {
+            if (!importingBusy && !importingPopular && !removingBusy && !unimportingHidden) {
+              setConfirmAction(null);
+            }
+          }}
+        >
+          <div className="sheet adm-confirm-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-head">
+              <h2 id="fc-confirm-title" style={{ fontSize: 16 }}>
+                {confirmAction === "unimport_hidden"
+                  ? "Unimport hidden products?"
+                  : confirmAction === "remove_all"
+                  ? "Remove all FazerCards items?"
+                  : confirmAction === "import_popular"
+                  ? "Import Popular 25 FazerCards games?"
+                  : "Import all FazerCards items?"}
+              </h2>
+              <button
+                type="button"
+                className="x-btn"
+                aria-label="Close"
+                disabled={importingBusy || importingPopular || removingBusy || unimportingHidden}
+                onClick={() => setConfirmAction(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="sheet-body" style={{ paddingTop: 6 }}>
+              {confirmAction === "unimport_hidden" ? (
+                <>
+                  <p className="adm-sub" style={{ fontSize: 13.5, lineHeight: 1.5 }}>
+                    This removes hidden supplier products so they revert to <strong>Not Imported</strong>. All live/visible storefront products and customer order history remain 100% untouched.
+                  </p>
+                  <p className="adm-sub mono" style={{ marginTop: 8, fontSize: 12.5 }}>
+                    Hidden right now: <strong style={{ color: "var(--ink)" }}>{hiddenCounts.fazercards}</strong> FazerCards ·{" "}
+                    <strong style={{ color: "var(--ink)" }}>{hiddenCounts.cheaptools}</strong> CheapTools ({hiddenCounts.total} total)
+                  </p>
+                  <div className="adm-confirm-actions" style={{ flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn-small"
+                      disabled={unimportingHidden}
+                      onClick={() => setConfirmAction(null)}
+                    >
+                      Cancel
+                    </button>
+                    {hiddenCounts.fazercards > 0 && (
+                      <button
+                        type="button"
+                        className="btn-small"
+                        disabled={unimportingHidden}
+                        onClick={() => handleUnimportHidden("fazercards")}
+                        data-testid="fc-confirm-unimport-self"
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
+                        <span>
+                          {unimportingHidden
+                            ? "Unimporting…"
+                            : `FazerCards Only (${hiddenCounts.fazercards})`}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-small adm-btn-reject"
+                      disabled={unimportingHidden || hiddenCounts.total === 0}
+                      onClick={() => handleUnimportHidden("all")}
+                      data-testid="fc-confirm-unimport-both"
+                    >
+                      <Trash2 size={12} aria-hidden="true" />
+                      <span>
+                        {unimportingHidden
+                          ? "Unimporting…"
+                          : `Both Suppliers (${hiddenCounts.total})`}
+                      </span>
+                    </button>
+                  </div>
+                </>
+              ) : confirmAction === "remove_all" ? (
+                <>
+                  <p className="adm-sub" style={{ fontSize: 13.5, lineHeight: 1.5 }}>
+                    This will remove all <strong style={{ color: "var(--ink)" }}>{fazercardsStoreCount}</strong> FazerCards products from your BirrDrop catalog. Customer orders remain intact.
+                  </p>
+                  <div className="adm-confirm-actions">
+                    <button type="button" className="btn-small" disabled={removingBusy} onClick={() => setConfirmAction(null)}>
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-small adm-btn-reject"
+                      disabled={removingBusy}
+                      onClick={async () => {
+                        setConfirmAction(null);
+                        await handleRemoveAll();
+                      }}
+                    >
+                      <Trash2 size={12} aria-hidden="true" />
+                      <span>{removingBusy ? "Removing…" : `Remove All (${fazercardsStoreCount})`}</span>
+                    </button>
+                  </div>
+                </>
+              ) : confirmAction === "import_popular" ? (
+                <>
+                  <p className="adm-sub" style={{ fontSize: 13.5, lineHeight: 1.5 }}>
+                    Import and sync the Popular 25 FazerCards games &amp; gift cards using your current rate ({numericRate} ETB/USD).
+                  </p>
+                  <div className="adm-confirm-actions">
+                    <button type="button" className="btn-small" disabled={importingPopular} onClick={() => setConfirmAction(null)}>
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-small adm-btn-primary"
+                      disabled={importingPopular}
+                      onClick={async () => {
+                        setConfirmAction(null);
+                        await handleImportPopular();
+                      }}
+                    >
+                      <Download size={12} aria-hidden="true" />
+                      <span>{importingPopular ? "Importing…" : "Confirm Import Popular 25"}</span>
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="adm-sub" style={{ fontSize: 13.5, lineHeight: 1.5 }}>
+                    Import and sync all <strong style={{ color: "var(--ink)" }}>{stats.total}</strong> Ethiopia-compatible FazerCards categories at {numericRate} ETB/USD.
+                  </p>
+                  <div className="adm-confirm-actions">
+                    <button type="button" className="btn-small" disabled={importingBusy} onClick={() => setConfirmAction(null)}>
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-small adm-btn-primary"
+                      disabled={importingBusy}
+                      onClick={async () => {
+                        setConfirmAction(null);
+                        await handleImportFullCatalog();
+                      }}
+                    >
+                      <Download size={12} aria-hidden="true" />
+                      <span>{importingBusy ? "Importing…" : `Confirm Import (${stats.total})`}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );

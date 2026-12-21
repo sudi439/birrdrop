@@ -1862,3 +1862,67 @@ test("21. Admin Automation toggles: persisted GET/PATCH /api/admin/settings, Aut
     });
   }
 });
+
+test("22. POST /api/admin/suppliers/unimport-hidden removes ONLY hidden supplier products while preserving live products and order history", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+
+  const unauth = await api("/api/admin/suppliers/unimport-hidden", {
+    method: "POST",
+    body: { supplier: "all" }
+  });
+  assert.equal(unauth.status, 401);
+
+  let ordersBeforeCount = 0;
+  await mutateDb((db) => {
+    ordersBeforeCount = db.orders.length;
+    db.products.push(
+      {
+        id: "unimp-ct-hidden",
+        name: "Hidden CheapTools Item",
+        category: "Subscriptions",
+        fulfillmentType: "auto_cheaptools",
+        cheaptoolsVariantId: 8801,
+        visible: false,
+        stock: 10,
+        packages: [{ id: "u-1", label: "1M", priceEtb: 300, stock: 10, active: true }]
+      },
+      {
+        id: "unimp-fc-hidden",
+        name: "Hidden FazerCards Item",
+        category: "Game Currencies",
+        fulfillmentType: "auto_fazercards",
+        fazercardsCategoryId: "hidden_game_test",
+        visible: false,
+        stock: 10,
+        packages: [{ id: "u-2", label: "100 Coins", priceEtb: 200, stock: 10, active: true }]
+      },
+      {
+        id: "unimp-fc-live",
+        name: "Live FazerCards Item",
+        category: "Game Currencies",
+        fulfillmentType: "auto_fazercards",
+        fazercardsCategoryId: "live_game_test",
+        visible: true,
+        stock: 10,
+        packages: [{ id: "u-3", label: "100 Coins", priceEtb: 200, stock: 10, active: true }]
+      }
+    );
+    return { save: true };
+  });
+
+  const res = await api("/api/admin/suppliers/unimport-hidden", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { supplier: "all" }
+  });
+  assert.equal(res.status, 200);
+  assert.ok(res.data.unimportedCheapTools >= 1);
+  assert.ok(res.data.unimportedFazerCards >= 1);
+  assert.equal(res.data.totalRemoved, res.data.unimportedCheapTools + res.data.unimportedFazerCards);
+
+  const freshDb = await loadDb({ bypassCache: true });
+  assert.equal(freshDb.products.find((p) => p.id === "unimp-ct-hidden"), undefined);
+  assert.equal(freshDb.products.find((p) => p.id === "unimp-fc-hidden"), undefined);
+  assert.ok(freshDb.products.find((p) => p.id === "unimp-fc-live"), "Live product must remain untouched");
+  assert.equal(freshDb.orders.length, ordersBeforeCount, "Order history must never be deleted");
+});
