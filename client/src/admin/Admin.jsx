@@ -316,11 +316,12 @@ function Login({ onDone }) {
   );
 }
 
-function KpiStat({ label, value, hot, wide }) {
+function KpiStat({ label, value, sub, hot, wide, testId }) {
   return (
-    <div className={`adm-kpi-cell ${hot ? "hot" : ""} ${wide ? "wide" : ""}`}>
+    <div className={`adm-kpi-cell ${hot ? "hot" : ""} ${wide ? "wide" : ""}`} data-testid={testId}>
       <span className="adm-kpi-label">{label}</span>
       <b className="adm-kpi-value">{value}</b>
+      {sub ? <span className="adm-kpi-sub">{sub}</span> : null}
     </div>
   );
 }
@@ -1245,7 +1246,17 @@ export default function Admin() {
     products: `${navBadges.products} out of stock`
   };
   const pageTitle = PAGE_TITLES[tab] || "Deposits";
-  const activeProducts = summary ? Math.max(0, (summary.products || 0) - (summary.outOfStock || 0)) : null;
+  const activeProducts = summary
+    ? typeof summary.activeProducts === "number"
+      ? summary.activeProducts
+      : Math.max(0, (summary.products || 0) - (summary.outOfStock || 0))
+    : null;
+  const activeProductsSub =
+    summary &&
+    typeof summary.visibleProducts === "number" &&
+    typeof summary.hiddenProducts === "number"
+      ? `${summary.visibleProducts.toLocaleString("en-US")} live · ${summary.hiddenProducts.toLocaleString("en-US")} hidden`
+      : null;
 
   const goTab = (key) => {
     setTab(key);
@@ -1403,6 +1414,8 @@ export default function Admin() {
           <KpiStat
             label="Active Products"
             value={activeProducts ?? "–"}
+            sub={activeProductsSub}
+            testId="kpi-active-products"
           />
           <KpiStat
             label="Total Revenue ETB"

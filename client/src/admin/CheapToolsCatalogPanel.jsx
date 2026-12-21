@@ -1,16 +1,18 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
   Copy,
   Download,
   Edit3,
+  MoreHorizontal,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
   Terminal,
-  Trash2
+  Trash2,
+  X
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
 
@@ -89,8 +91,40 @@ export default function CheapToolsCatalogPanel({
 
   // Search, stock filter chips & category tabs
   const [query, setQuery] = useState("");
-  const [stockFilter, setStockFilter] = useState("all"); // all | in_stock | out_of_stock | not_imported | imported
+  const [stockFilter, setStockFilter] = useState("all"); // all | in_stock | out_of_stock | not_imported | imported | visible | imported_hidden
   const [activeCategory, setActiveCategory] = useState("All");
+
+  // Header overflow menu & destructive/bulk confirmation modal
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null); // "import_all" | "remove_all" | null
+  const overflowRef = useRef(null);
+
+  useEffect(() => {
+    if (!overflowOpen) return;
+    const handleOutside = (e) => {
+      if (overflowRef.current && !overflowRef.current.contains(e.target)) {
+        setOverflowOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === "Escape") setOverflowOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [overflowOpen]);
+
+  useEffect(() => {
+    if (!confirmAction) return;
+    const handleEsc = (e) => {
+      if (e.key === "Escape" && !importingBusy && !removingBusy) setConfirmAction(null);
+    };
+    document.addEventListener("keydown", handleEsc);
+    return () => document.removeEventListener("keydown", handleEsc);
+  }, [confirmAction, importingBusy, removingBusy]);
 
   // ETB Markup & per-item override controls
   const [exchangeRateEtb, setExchangeRateEtb] = useState("200");
@@ -220,19 +254,29 @@ export default function CheapToolsCatalogPanel({
     let outOfStock = 0;
     let imported = 0;
     let notImported = 0;
+    let importedVisible = 0;
+    let importedHidden = 0;
     for (const item of items) {
       const isIn = item.in_stock === true && Number(item.available_count || 0) > 0;
       if (isIn) inStock++;
       else outOfStock++;
-      if (linkedByVariantId.has(item.variant_id)) imported++;
-      else notImported++;
+      const linked = linkedByVariantId.get(item.variant_id);
+      if (linked) {
+        imported++;
+        if (linked.visible === false) importedHidden++;
+        else importedVisible++;
+      } else {
+        notImported++;
+      }
     }
     return {
       total: items.length,
       inStock,
       outOfStock,
       imported,
-      notImported
+      notImported,
+      importedVisible,
+      importedHidden
     };
   }, [items, linkedByVariantId]);
 
@@ -240,12 +284,17 @@ export default function CheapToolsCatalogPanel({
     const q = query.trim().toLowerCase();
     return items.filter((item) => {
       const isIn = item.in_stock === true && Number(item.available_count || 0) > 0;
-      const isImported = linkedByVariantId.has(item.variant_id);
+      const linked = linkedByVariantId.get(item.variant_id);
+      const isImported = Boolean(linked);
+      const isVisible = isImported && linked.visible !== false;
+      const isImportedHidden = isImported && linked.visible === false;
 
       if (stockFilter === "in_stock" && !isIn) return false;
       if (stockFilter === "out_of_stock" && isIn) return false;
       if (stockFilter === "imported" && !isImported) return false;
       if (stockFilter === "not_imported" && isImported) return false;
+      if (stockFilter === "visible" && !isVisible) return false;
+      if (stockFilter === "imported_hidden" && !isImportedHidden) return false;
 
       if (activeCategory !== "All" && normalizeCategoryLabel(item.category) !== activeCategory) {
         return false;
@@ -478,14 +527,12 @@ export default function CheapToolsCatalogPanel({
 
   const handleRemoveAll = async () => {
     if (cheaptoolsStoreCount === 0) return;
-    if (!window.confirm("Are you sure you want to delete all items in CheapTools?")) {
-      return;
-    }
     setRemovingBusy(true);
     try {
       const res = await adminApi.cheaptoolsRemoveAll();
       setSelectedVariantIds(new Set());
       setStockFilter("imported");
+      setConfirmAction(null);
       onFlash?.(`Removed all ${res.removedCount} CheapTools items from storefront.`);
       await onBulkImported?.();
     } catch (err) {
@@ -497,15 +544,6 @@ export default function CheapToolsCatalogPanel({
   };
 
   const handleImportAll = async () => {
-    if (
-      !window.confirm(
-        `Import & sync all ${stats.total} Ethiopia-compatible CheapTools items (${stats.inStock} in stock + ${stats.outOfStock} labeled Out of Stock) at ${numericRate} ETB/USD (${
-          markupMode === "flat" ? `+${numericMarkup} ETB` : `+${numericMarkup}%`
-        })?`
-      )
-    ) {
-      return;
-    }
     setImportingBusy(true);
     try {
       const res = await adminApi.cheaptoolsImportAvailable({
@@ -515,6 +553,7 @@ export default function CheapToolsCatalogPanel({
         priceOverrides: buildOverridesPayload(),
         includeOutOfStock: true
       });
+      setConfirmAction(null);
       onFlash?.(
         `CheapTools synced: ${res.importedCount} imported (${res.importedOutOfStockCount || 0} Out of Stock), ${res.updatedExisting} updated.`
       );
@@ -732,37 +771,57 @@ export default function CheapToolsCatalogPanel({
             <RefreshCw size={12} className={loading ? "spin" : ""} aria-hidden="true" />
             <span>{loading ? "Loading…" : "Refresh"}</span>
           </button>
-          <button
-            type="button"
-            className="btn-small"
-            disabled={anyBusy || stats.total <= 0}
-            onClick={handleImportAll}
-            data-testid="cheaptools-import-all-btn"
-          >
-            <Download size={12} aria-hidden="true" />
-            <span>
-              {importingBusy
-                ? "Importing…"
-                : stats.notImported > 0
-                ? `Import All (${stats.notImported})`
-                : `Sync All (${stats.total})`}
-            </span>
-          </button>
-          <button
-            type="button"
-            className="btn-small adm-btn-reject"
-            disabled={anyBusy || cheaptoolsStoreCount === 0}
-            onClick={handleRemoveAll}
-            data-testid="cheaptools-remove-all-btn"
-            title={
-              cheaptoolsStoreCount === 0
-                ? "No CheapTools items in storefront"
-                : `Delete all ${cheaptoolsStoreCount} CheapTools items from storefront`
-            }
-          >
-            <Trash2 size={12} aria-hidden="true" />
-            <span>{removingBusy ? "Removing…" : "Remove All"}</span>
-          </button>
+          <div className="adm-row-menu-wrap" ref={overflowRef}>
+            <button
+              type="button"
+              className="btn-small adm-more-btn"
+              disabled={anyBusy}
+              aria-label="More CheapTools actions"
+              aria-haspopup="menu"
+              aria-expanded={overflowOpen}
+              onClick={() => setOverflowOpen((prev) => !prev)}
+              data-testid="cheaptools-overflow-btn"
+              title="More actions"
+            >
+              <MoreHorizontal size={14} aria-hidden="true" />
+            </button>
+            {overflowOpen && (
+              <div className="adm-row-menu" role="menu" data-testid="cheaptools-overflow-menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="adm-row-menu-item"
+                  disabled={anyBusy || stats.total <= 0}
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    setConfirmAction("import_all");
+                  }}
+                  data-testid="cheaptools-import-all-btn"
+                >
+                  <Download size={13} aria-hidden="true" />
+                  <span>
+                    {stats.notImported > 0
+                      ? `Import All (${stats.notImported})`
+                      : `Sync All (${stats.total})`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="adm-row-menu-item danger"
+                  disabled={anyBusy || cheaptoolsStoreCount === 0}
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    setConfirmAction("remove_all");
+                  }}
+                  data-testid="cheaptools-remove-all-btn"
+                >
+                  <Trash2 size={13} aria-hidden="true" />
+                  <span>Remove All ({cheaptoolsStoreCount})</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -834,6 +893,9 @@ export default function CheapToolsCatalogPanel({
         <div className="sup-stat-cell" data-testid="ct-kpi-imported">
           <span className="sup-stat-label">Imported</span>
           <b className="sup-stat-val">{stats.imported}</b>
+          <span className="sup-stat-sub" data-testid="ct-kpi-imported-sub">
+            {stats.importedVisible} visible · {stats.importedHidden} hidden
+          </span>
         </div>
         <div
           className="sup-stat-cell clickable"
@@ -1224,6 +1286,8 @@ export default function CheapToolsCatalogPanel({
                 <option value="all">All ({stats.total})</option>
                 <option value="in_stock">In Stock ({stats.inStock})</option>
                 <option value="out_of_stock">Out of Stock ({stats.outOfStock})</option>
+                <option value="visible">Visible on Storefront ({stats.importedVisible})</option>
+                <option value="imported_hidden">Imported (Hidden) ({stats.importedHidden})</option>
                 <option value="not_imported">Not Imported ({stats.notImported})</option>
                 <option value="imported">Imported ({stats.imported})</option>
               </select>
@@ -1376,6 +1440,14 @@ export default function CheapToolsCatalogPanel({
                               <span className={`sup-tag ${linked ? "good" : "muted"}`}>
                                 {linked ? "Imported" : "Not Imported"}
                               </span>
+                              {linked && (
+                                <span
+                                  className={`sup-tag ${linked.visible === false ? "muted" : "good"}`}
+                                  data-testid={`ct-vis-${item.variant_id}`}
+                                >
+                                  {linked.visible === false ? "Hidden" : "Visible"}
+                                </span>
+                              )}
                               <span
                                 className={`sup-tag ${
                                   !isInStock ? "bad" : item.available_count <= 5 ? "warn" : "good"
@@ -1476,6 +1548,91 @@ export default function CheapToolsCatalogPanel({
             )}
           </div>
         </>
+      )}
+
+      {confirmAction && (
+        <div
+          className="scrim adm-scrim"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ct-confirm-title"
+          data-testid="cheaptools-confirm-modal"
+          onClick={() => {
+            if (!importingBusy && !removingBusy) setConfirmAction(null);
+          }}
+        >
+          <div className="sheet adm-confirm-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-head">
+              <h2 id="ct-confirm-title" style={{ fontSize: 16 }}>
+                {confirmAction === "remove_all"
+                  ? "Remove all CheapTools items?"
+                  : "Import all CheapTools items?"}
+              </h2>
+              <button
+                type="button"
+                className="x-btn"
+                aria-label="Close"
+                disabled={importingBusy || removingBusy}
+                onClick={() => setConfirmAction(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="sheet-body" style={{ paddingTop: 6 }}>
+              {confirmAction === "remove_all" ? (
+                <p className="adm-sub" style={{ fontSize: 13.5, lineHeight: 1.5 }}>
+                  This will remove all{" "}
+                  <strong style={{ color: "var(--ink)" }}>{cheaptoolsStoreCount}</strong>{" "}
+                  CheapTools products from your BirrDrop catalog. Existing order history is kept
+                  intact, and you can re-import individual SKUs anytime.
+                </p>
+              ) : (
+                <p className="adm-sub" style={{ fontSize: 13.5, lineHeight: 1.5 }}>
+                  This will import and sync all{" "}
+                  <strong style={{ color: "var(--ink)" }}>{stats.total}</strong>{" "}
+                  Ethiopia-compatible CheapTools SKUs ({stats.inStock} in stock ·{" "}
+                  {stats.outOfStock} out of stock) at{" "}
+                  <strong style={{ color: "var(--ink)" }}>{numericRate} ETB/USD</strong> (
+                  {markupMode === "flat" ? `+${numericMarkup} ETB` : `+${numericMarkup}%`}).
+                </p>
+              )}
+              <div className="adm-confirm-actions">
+                <button
+                  type="button"
+                  className="btn-small"
+                  disabled={importingBusy || removingBusy}
+                  onClick={() => setConfirmAction(null)}
+                  data-testid="cheaptools-confirm-cancel"
+                >
+                  Cancel
+                </button>
+                {confirmAction === "remove_all" ? (
+                  <button
+                    type="button"
+                    className="btn-small adm-btn-reject"
+                    disabled={removingBusy}
+                    onClick={handleRemoveAll}
+                    data-testid="cheaptools-confirm-proceed"
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                    <span>{removingBusy ? "Removing…" : `Remove All (${cheaptoolsStoreCount})`}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-small adm-btn-primary"
+                    disabled={importingBusy}
+                    onClick={handleImportAll}
+                    data-testid="cheaptools-confirm-proceed"
+                  >
+                    <Download size={12} aria-hidden="true" />
+                    <span>{importingBusy ? "Importing…" : `Confirm Import (${stats.total})`}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );

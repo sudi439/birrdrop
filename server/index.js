@@ -563,6 +563,54 @@ function isProductHiddenBySupplierKillSwitch(product, supplierVisibility) {
   return false;
 }
 
+function getStorefrontVisibleProducts(db) {
+  const supplierVisibility = getSupplierVisibilityFromDb(db);
+  const allCategories = getCategoriesFromDb(db);
+  const visibleCategories = allCategories.filter((c) => c.visible);
+  const catByLower = new Map(allCategories.map((c) => [c.name.toLowerCase(), c]));
+  const gamesPassesVisible = catByLower.get("games & passes")?.visible !== false;
+
+  let hiddenRegionalCount = 0;
+  let products = [];
+  for (const p of db.products || []) {
+    if (p.visible === false) continue;
+    if (isProductHiddenBySupplierKillSwitch(p, supplierVisibility)) continue;
+
+    const catKey = String(p.category || "").trim().toLowerCase();
+    const catRec = catByLower.get(catKey);
+    const isLegacyGameCat = catKey === "game currencies" || catKey === "game passes";
+    if (catRec && !catRec.visible && !(isLegacyGameCat && gamesPassesVisible)) {
+      continue;
+    }
+
+    const activePkgs = Array.isArray(p.packages)
+      ? p.packages.filter((pkg) => pkg && pkg.active !== false)
+      : [];
+    if (Array.isArray(p.packages) && p.packages.length > 0 && activePkgs.length === 0) {
+      continue;
+    }
+
+    const regionCheck = evaluateRegionCompatibility(p);
+    if (!regionCheck.allowed) {
+      hiddenRegionalCount++;
+      continue;
+    }
+    const decorated = decorateProductWithStock(p, db, { onlyActivePackages: true });
+    products.push({
+      ...decorated,
+      region: p.region || regionCheck.region
+    });
+  }
+
+  const curated = curateStorefrontProducts(products);
+  return {
+    products: curated.products,
+    visibleCategories,
+    hiddenRegionalCount,
+    hiddenGamesCount: curated.hiddenGamesCount
+  };
+}
+
 function stripWholesaleFieldsForPublic(product) {
   if (!product || typeof product !== "object") return product;
   const {
@@ -641,54 +689,18 @@ app.get(
     setNoStoreHeaders(res);
     const { category, q } = req.query;
     const db = await loadDb({ bypassCache: true });
-    const supplierVisibility = getSupplierVisibilityFromDb(db);
-    const allCategories = getCategoriesFromDb(db);
-    const visibleCategories = allCategories.filter((c) => c.visible);
-    const catByLower = new Map(allCategories.map((c) => [c.name.toLowerCase(), c]));
-    const gamesPassesVisible = catByLower.get("games & passes")?.visible !== false;
-
-    // Strict defense-in-depth regional filter + Admin visibility filter + Supplier Kill-Switch
-    let hiddenRegionalCount = 0;
-    let products = [];
-    for (const p of db.products) {
-      if (p.visible === false) continue;
-      if (isProductHiddenBySupplierKillSwitch(p, supplierVisibility)) continue;
-
-      const catKey = String(p.category || "").trim().toLowerCase();
-      const catRec = catByLower.get(catKey);
-      const isLegacyGameCat = catKey === "game currencies" || catKey === "game passes";
-      if (catRec && !catRec.visible && !(isLegacyGameCat && gamesPassesVisible)) {
-        continue;
-      }
-
-      const activePkgs = Array.isArray(p.packages)
-        ? p.packages.filter((pkg) => pkg && pkg.active !== false)
-        : [];
-      if (Array.isArray(p.packages) && p.packages.length > 0 && activePkgs.length === 0) {
-        continue;
-      }
-
-      const regionCheck = evaluateRegionCompatibility(p);
-      if (!regionCheck.allowed) {
-        hiddenRegionalCount++;
-        continue;
-      }
-      const decorated = decorateProductWithStock(p, db, { onlyActivePackages: true });
-      products.push({
-        ...decorated,
-        region: p.region || regionCheck.region
-      });
-    }
+    const {
+      products: visibleStoreProducts,
+      visibleCategories,
+      hiddenRegionalCount,
+      hiddenGamesCount
+    } = getStorefrontVisibleProducts(db);
+    let products = visibleStoreProducts;
     if (hiddenRegionalCount > 0) {
       metric("catalog.regional_filtered", hiddenRegionalCount, { vendor: "storefront" });
     }
-
-    // Curate Games & Passes strictly to Ethiopia Tier 1 + Tier 2 demand allowlist
-    // (leaves Subscriptions, custom categories, and featured items untouched)
-    const curated = curateStorefrontProducts(products);
-    products = curated.products;
-    if (curated.hiddenGamesCount > 0) {
-      metric("catalog.games_curated_hidden", curated.hiddenGamesCount, { vendor: "storefront" });
+    if (hiddenGamesCount > 0) {
+      metric("catalog.games_curated_hidden", hiddenGamesCount, { vendor: "storefront" });
     }
 
     // Respect Admin sortOrder (products without explicit sortOrder keep their relative position)
@@ -1498,13 +1510,24 @@ function buyerMeta(db, record) {
 }
 
 function buildSummary(db) {
+  const totalProducts = (db.products || []).length;
+  const { products: storefrontProducts } = getStorefrontVisibleProducts(db);
+  const visibleProducts = storefrontProducts.length;
+  const hiddenProducts = Math.max(0, totalProducts - visibleProducts);
+  const activeProducts = storefrontProducts.filter((p) => (Number(p.availableStock) || 0) > 0).length;
+  const outOfStock = (db.products || []).filter(
+    (p) => computeProductAvailableStock(p, db).availableStock <= 0
+  ).length;
   return {
     pendingDeposits: db.deposits.filter((d) => isPendingDepositStatus(d.status)).length,
     pendingApprovalOrders: db.orders.filter((o) => o.status === "pending_approval").length,
     pendingOrders: db.orders.filter((o) => isOpenOrderStatus(o.status)).length,
     processingOrders: db.orders.filter((o) => o.status === "Processing").length,
-    products: db.products.length,
-    outOfStock: db.products.filter((p) => computeProductAvailableStock(p, db).availableStock <= 0).length,
+    products: totalProducts,
+    activeProducts,
+    visibleProducts,
+    hiddenProducts,
+    outOfStock,
     users: db.users.length,
     totalDeposited: db.deposits.filter((d) => d.status === "approved").reduce((s, d) => s + d.amount, 0),
     totalSales: db.orders.filter((o) => o.status !== "Refunded").reduce((s, o) => s + o.priceEtb, 0)

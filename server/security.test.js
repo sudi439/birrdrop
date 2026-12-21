@@ -1259,3 +1259,70 @@ test("17. Deposit security hardening: offline canonical URL dedup, SHA-256 image
     if (prevLinksKey !== undefined) process.env.LINKS_ET_API_KEY = prevLinksKey;
   }
 });
+
+test("18. Admin summary activeProducts counts only storefront-visible, in-stock products (respecting visible: false and Supplier Kill Switch)", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+
+  // Add a hidden in-stock CheapTools product and verify it does NOT inflate activeProducts
+  await mutateDb((db) => {
+    db.products.push({
+      id: "kpi-hidden-ct-item",
+      name: "Hidden CheapTools In-Stock Test",
+      category: "Subscriptions",
+      deliveryType: "Instant Code",
+      fulfillmentType: "auto_cheaptools",
+      cheaptoolsVariantId: 9991,
+      requiresId: false,
+      inputType: "none",
+      stock: 40,
+      visible: false,
+      packages: [{ id: "kpi-h-1", label: "1 Month", priceEtb: 400, stock: 40, inStock: true, active: true }]
+    });
+    return { save: true };
+  });
+
+  const [storeBefore, snapBefore] = await Promise.all([
+    api("/api/products"),
+    api("/api/admin/snapshot", { headers: adminHeaders })
+  ]);
+  assert.equal(storeBefore.status, 200);
+  assert.equal(snapBefore.status, 200);
+
+  const visibleInStoreBefore = storeBefore.data.products.length;
+  const activeInStoreBefore = storeBefore.data.products.filter((p) => p.availableStock > 0).length;
+  assert.equal(snapBefore.data.summary.visibleProducts, visibleInStoreBefore);
+  assert.equal(snapBefore.data.summary.activeProducts, activeInStoreBefore);
+  assert.equal(
+    snapBefore.data.summary.visibleProducts + snapBefore.data.summary.hiddenProducts,
+    snapBefore.data.summary.products
+  );
+  assert.ok(snapBefore.data.summary.hiddenProducts >= 1);
+
+  // Enable CheapTools kill switch and verify activeProducts & visibleProducts drop accordingly
+  try {
+    const ksOn = await api("/api/admin/supplier-visibility", {
+      method: "POST",
+      headers: adminHeaders,
+      body: { cheaptools: true }
+    });
+    assert.equal(ksOn.status, 200);
+
+    const [storeAfter, snapAfter] = await Promise.all([
+      api("/api/products"),
+      api("/api/admin/snapshot", { headers: adminHeaders })
+    ]);
+    assert.equal(snapAfter.data.summary.visibleProducts, storeAfter.data.products.length);
+    assert.equal(
+      snapAfter.data.summary.activeProducts,
+      storeAfter.data.products.filter((p) => p.availableStock > 0).length
+    );
+    assert.ok(snapAfter.data.summary.activeProducts < activeInStoreBefore);
+    assert.ok(snapAfter.data.summary.hiddenProducts > snapBefore.data.summary.hiddenProducts);
+  } finally {
+    await api("/api/admin/supplier-visibility", {
+      method: "POST",
+      headers: adminHeaders,
+      body: { cheaptools: false }
+    });
+  }
+});
