@@ -578,6 +578,16 @@ function getEffectivePkgStock(product, pkg) {
   return Math.max(0, Math.floor(Number(product?.availableStock ?? product?.stock ?? 0) || 0));
 }
 
+const OOS_AUTO_HIDE_MS = 24 * 60 * 60 * 1000;
+
+function isAutoHiddenBy24hOos(entity, isOos, nowMs) {
+  if (!isOos) return false;
+  if (entity?.autoHidden === true) return true;
+  if (!entity?.outOfStockSince) return false;
+  const ts = Date.parse(String(entity.outOfStockSince));
+  return Number.isFinite(ts) && ts > 0 && nowMs - ts >= OOS_AUTO_HIDE_MS;
+}
+
 /**
  * Group an array of raw active products into clean GroupedCard objects
  * (one card per game or service) with all options mapped back to original SKUs.
@@ -587,8 +597,19 @@ export function buildGroupedCatalog(products = [], nowMs = Date.now()) {
 
   for (const product of products || []) {
     if (!product || product.visible === false) continue;
+    const prodOos =
+      product.inStock === false ||
+      product.supplierInStock === false ||
+      Number(product.availableStock ?? product.stock ?? 0) <= 0;
+    if (isAutoHiddenBy24hOos(product, prodOos, nowMs)) continue;
+
     const pkgs = Array.isArray(product.packages)
-      ? product.packages.filter((k) => k && k.active !== false)
+      ? product.packages.filter((k) => {
+          if (!k || k.active === false) return false;
+          const pkgOos = isCardOutOfStock(product, k);
+          if (isAutoHiddenBy24hOos(k, pkgOos, nowMs)) return false;
+          return true;
+        })
       : [];
     if (!pkgs.length) continue;
 

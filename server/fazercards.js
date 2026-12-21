@@ -10,7 +10,7 @@ import {
 } from "./gamesCurated.js";
 import { executeCheapToolsFulfillmentForOrder } from "./cheaptools.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
-import { restoreProductStockOnRefund } from "./stock.js";
+import { restoreProductStockOnRefund, syncOutOfStockTimestamps } from "./stock.js";
 
 const DEFAULT_FAZERCARDS_BASE = "https://reseller.fazercards.com/api/v2";
 const CATALOG_CACHE_TTL_MS = 3 * 60 * 1000;
@@ -2094,6 +2094,9 @@ export async function syncImportedFazerCardsStockAndPrices({
           if (wasInStock) newlyOutOfStockCount++;
           changed = true;
         }
+        if (syncOutOfStockTimestamps(prod, { inStock: false, db })) {
+          changed = true;
+        }
         if (changed) syncedCount++;
         continue;
       }
@@ -2216,6 +2219,9 @@ export async function syncImportedFazerCardsStockAndPrices({
 
       if (wasInStock && !finalInStock) newlyOutOfStockCount++;
       if (!wasInStock && finalInStock) backInStockCount++;
+      if (syncOutOfStockTimestamps(prod, { inStock: finalInStock, db })) {
+        changed = true;
+      }
       if (changed) syncedCount++;
     }
 

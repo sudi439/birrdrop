@@ -481,3 +481,36 @@ test("8. Per-game UID configs, Genshin server auto-detect, Zone ID sanitization,
   assert.equal(bsCfg.primaryLabel, "User ID");
   assert.equal(validateUidInputs(bsCfg, "1234567890", "", "").ok, true);
 });
+
+test("9. Grouped catalog hides 24h+ OOS variants/products while keeping 0-24h grace OOS visible", () => {
+  const now = Date.parse("2026-12-21T20:00:00Z");
+  const twoHoursAgo = new Date(now - 2 * 60 * 60 * 1000).toISOString();
+  const thirtyHoursAgo = new Date(now - 30 * 60 * 60 * 1000).toISOString();
+
+  const groups = buildGroupedCatalog(
+    [
+      {
+        id: "grace-item",
+        name: "Spotify Premium 3 Months",
+        category: "Subscriptions",
+        availableStock: 0,
+        inStock: false,
+        outOfStockSince: twoHoursAgo,
+        packages: [{ id: "g-1", label: "3 Months", priceEtb: 373, stock: 0, inStock: false, outOfStockSince: twoHoursAgo }]
+      },
+      {
+        id: "expired-item",
+        name: "Crunchyroll 1 Month Link",
+        category: "Subscriptions",
+        availableStock: 0,
+        inStock: false,
+        outOfStockSince: thirtyHoursAgo,
+        packages: [{ id: "e-1", label: "1 Month", priceEtb: 208, stock: 0, inStock: false, outOfStockSince: thirtyHoursAgo }]
+      }
+    ],
+    now
+  );
+
+  assert.ok(groups.find((g) => g.groupKey === "spotify-sub"), "0-24h OOS product stays visible");
+  assert.equal(groups.find((g) => g.groupKey === "crunchyroll-sub"), undefined, "24h+ OOS product is hidden");
+});

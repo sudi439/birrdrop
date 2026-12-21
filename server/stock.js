@@ -5,6 +5,118 @@
  * always display the exact same live stock numbers.
  */
 
+export const OOS_AUTO_HIDE_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+function parseTimestampMs(ts) {
+  if (ts === null || ts === undefined || ts === "") return null;
+  if (typeof ts === "number" && Number.isFinite(ts) && ts > 0) return ts;
+  const parsed = Date.parse(String(ts));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+/**
+ * Compute read-time 24-hour OOS grace state for a product or package.
+ * Works reliably on Vercel serverless even between scheduled supplier sync runs.
+ */
+export function computeOosGraceState(entity, inStock, nowMs = Date.now()) {
+  if (inStock) {
+    return {
+      outOfStockSince: null,
+      autoHidden: false,
+      oosHoursRemaining: null
+    };
+  }
+  const tsRaw = entity?.outOfStockSince ?? null;
+  const tsMs = parseTimestampMs(tsRaw);
+  if (tsMs === null) {
+    return {
+      outOfStockSince: null,
+      autoHidden: Boolean(entity?.autoHidden),
+      oosHoursRemaining: null
+    };
+  }
+  const elapsedMs = Math.max(0, nowMs - tsMs);
+  const autoHidden = elapsedMs >= OOS_AUTO_HIDE_MS;
+  const oosHoursRemaining = autoHidden
+    ? 0
+    : Math.max(1, Math.ceil((OOS_AUTO_HIDE_MS - elapsedMs) / (60 * 60 * 1000)));
+  return {
+    outOfStockSince: typeof tsRaw === "string" ? tsRaw : new Date(tsMs).toISOString(),
+    autoHidden,
+    oosHoursRemaining
+  };
+}
+
+/**
+ * Mutate `outOfStockSince` and `autoHidden` on a product and its packages during
+ * supplier sync or stock mutations without ever modifying manual `product.visible`.
+ * Returns `true` if any timestamp/flag changed.
+ */
+export function syncOutOfStockTimestamps(product, { inStock, nowMs = Date.now(), db = null } = {}) {
+  if (!product || typeof product !== "object") return false;
+  const nowIso = new Date(nowMs).toISOString();
+  let changed = false;
+
+  const computed = computeProductAvailableStock(product, db);
+  const effectiveInStock = typeof inStock === "boolean" ? inStock : computed.inStock;
+
+  // 1. Update per-package OOS timestamps
+  for (const pkg of product.packages || []) {
+    if (!pkg || pkg.active === false) continue;
+    const pkgMeta = computed.packageStocks.get(pkg.id);
+    const pkgInStock = effectiveInStock
+      ? pkgMeta
+        ? pkgMeta.inStock
+        : pkg.inStock !== false && (pkg.stock === undefined || Number(pkg.stock) > 0)
+      : false;
+
+    if (!pkgInStock) {
+      if (!pkg.outOfStockSince) {
+        pkg.outOfStockSince = nowIso;
+        changed = true;
+      }
+      const grace = computeOosGraceState(pkg, false, nowMs);
+      if (Boolean(pkg.autoHidden) !== grace.autoHidden) {
+        pkg.autoHidden = grace.autoHidden;
+        changed = true;
+      }
+    } else {
+      if (pkg.outOfStockSince !== null && pkg.outOfStockSince !== undefined) {
+        pkg.outOfStockSince = null;
+        changed = true;
+      }
+      if (pkg.autoHidden) {
+        pkg.autoHidden = false;
+        changed = true;
+      }
+    }
+  }
+
+  // 2. Update parent product OOS timestamp (NEVER overwrites manual `product.visible`)
+  if (!effectiveInStock) {
+    if (!product.outOfStockSince) {
+      product.outOfStockSince = nowIso;
+      changed = true;
+    }
+    const prodGrace = computeOosGraceState(product, false, nowMs);
+    if (Boolean(product.autoHidden) !== prodGrace.autoHidden) {
+      product.autoHidden = prodGrace.autoHidden;
+      changed = true;
+    }
+  } else {
+    if (product.outOfStockSince !== null && product.outOfStockSince !== undefined) {
+      product.outOfStockSince = null;
+      changed = true;
+    }
+    if (product.autoHidden) {
+      product.autoHidden = false;
+      changed = true;
+    }
+  }
+
+  return changed;
+}
+
 export function isLocalGeminiPoolProduct(product) {
   if (!product || typeof product !== "object") return false;
   // CheapTools-fulfilled Gemini CDK items pull stock from CheapTools, NOT db.reseller_cdks
@@ -211,9 +323,14 @@ export function computeProductAvailableStock(product, db = null) {
 
 /**
  * Return a serialized product object with synchronized `availableStock`, `stock`,
- * `inStock`, `stockSource`, and normalized per-package `stock` & `inStock`.
+ * `inStock`, `stockSource`, `outOfStockSince`, `autoHidden`, `oosHoursRemaining`,
+ * and normalized per-package `stock`, `inStock`, `outOfStockSince`, and `autoHidden`.
  */
-export function decorateProductWithStock(product, db = null, { onlyActivePackages = false } = {}) {
+export function decorateProductWithStock(
+  product,
+  db = null,
+  { onlyActivePackages = false, hideAutoHiddenPackages = false, nowMs = Date.now() } = {}
+) {
   const { availableStock, inStock, stockSource, packageStocks } = computeProductAvailableStock(
     product,
     db
@@ -224,14 +341,28 @@ export function decorateProductWithStock(product, db = null, { onlyActivePackage
     ? rawPkgs.filter((pkg) => pkg && pkg.active !== false)
     : rawPkgs;
 
-  const normalizedPackages = filteredPkgs.map((pkg) => {
+  const allNormalizedPackages = filteredPkgs.map((pkg) => {
     const meta = packageStocks.get(pkg.id) || { stock: 0, inStock: false };
+    const pkgGrace = computeOosGraceState(pkg, meta.inStock, nowMs);
     return {
       ...pkg,
       stock: meta.stock,
-      inStock: meta.inStock
+      inStock: meta.inStock,
+      outOfStockSince: pkgGrace.outOfStockSince,
+      autoHidden: pkgGrace.autoHidden,
+      oosHoursRemaining: pkgGrace.oosHoursRemaining
     };
   });
+
+  const prodGrace = computeOosGraceState(product, inStock, nowMs);
+  const activeDecorated = allNormalizedPackages.filter((pkg) => pkg && pkg.active !== false);
+  const allActivePkgsAutoHidden =
+    activeDecorated.length > 0 && activeDecorated.every((pkg) => !pkg.inStock && pkg.autoHidden);
+  const effectiveAutoHidden = !inStock && (prodGrace.autoHidden || allActivePkgsAutoHidden);
+
+  const normalizedPackages = hideAutoHiddenPackages
+    ? allNormalizedPackages.filter((pkg) => pkg.inStock || !pkg.autoHidden)
+    : allNormalizedPackages;
 
   return {
     ...product,
@@ -239,6 +370,9 @@ export function decorateProductWithStock(product, db = null, { onlyActivePackage
     availableStock,
     inStock,
     stockSource,
+    outOfStockSince: prodGrace.outOfStockSince,
+    autoHidden: effectiveAutoHidden,
+    oosHoursRemaining: effectiveAutoHidden ? 0 : prodGrace.oosHoursRemaining,
     packages: normalizedPackages
   };
 }
@@ -256,7 +390,10 @@ export function applyProductStockOverride(product, nextStock) {
 
   const packages = Array.isArray(product.packages) ? product.packages : [];
   const activePkgs = packages.filter((pkg) => pkg && pkg.active !== false);
-  if (!activePkgs.length) return;
+  if (!activePkgs.length) {
+    syncOutOfStockTimestamps(product, { inStock: target > 0 });
+    return;
+  }
 
   const anyExplicit = activePkgs.some((pkg) => hasExplicitPkgStock(pkg));
   if (!anyExplicit) {
@@ -268,6 +405,7 @@ export function applyProductStockOverride(product, nextStock) {
         }
       }
     }
+    syncOutOfStockTimestamps(product, { inStock: target > 0 });
     return;
   }
 
@@ -276,6 +414,7 @@ export function applyProductStockOverride(product, nextStock) {
       pkg.stock = 0;
       pkg.inStock = false;
     }
+    syncOutOfStockTimestamps(product, { inStock: false });
     return;
   }
 
@@ -306,6 +445,7 @@ export function applyProductStockOverride(product, nextStock) {
       toRemove -= take;
     }
   }
+  syncOutOfStockTimestamps(product, { inStock: target > 0 });
 }
 
 /**
@@ -318,10 +458,13 @@ export function decrementProductStockOnOrder(product, pkg, db = null) {
     pkg.inStock = pkg.stock > 0;
     const after = computeProductAvailableStock(product, db);
     product.stock = after.availableStock;
+    syncOutOfStockTimestamps(product, { inStock: after.inStock, db });
     return after.availableStock;
   }
   product.stock = Math.max(0, Math.floor(Number(product.stock) || 0) - 1);
-  return computeProductAvailableStock(product, db).availableStock;
+  const after = computeProductAvailableStock(product, db);
+  syncOutOfStockTimestamps(product, { inStock: after.inStock, db });
+  return after.availableStock;
 }
 
 /**
@@ -340,8 +483,11 @@ export function restoreProductStockOnRefund(product, packageId, db = null) {
     }
     const after = computeProductAvailableStock(product, db);
     product.stock = after.availableStock;
+    syncOutOfStockTimestamps(product, { inStock: after.inStock, db });
     return after.availableStock;
   }
   product.stock = Math.max(0, Math.floor(Number(product.stock) || 0)) + 1;
-  return computeProductAvailableStock(product, db).availableStock;
+  const after = computeProductAvailableStock(product, db);
+  syncOutOfStockTimestamps(product, { inStock: after.inStock, db });
+  return after.availableStock;
 }

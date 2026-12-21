@@ -1510,3 +1510,127 @@ test("19. Per-game /api/lookup-account verifies PUBG, Free Fire, Mobile Legends 
     else process.env.FAZERCARDS_API_KEY = prevFazerKey;
   }
 });
+
+test("20. Automated 24h Out-of-Stock tracking: 0-24h grace period stays visible, 24h+ auto-hides from storefront (stays in Admin), restock restores automatically without overwriting manual hide", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+  const { syncOutOfStockTimestamps } = await import("./stock.js");
+
+  const t0 = Date.now() - 2 * 60 * 60 * 1000; // 2 hours ago (inside 24h grace)
+  const t26h = Date.now() - 26 * 60 * 60 * 1000; // 26 hours ago (past 24h -> autoHidden)
+
+  await mutateDb((db) => {
+    db.products.push(
+      {
+        id: "oos-lifecycle-item",
+        name: "Spotify 24h Lifecycle Test",
+        category: "Subscriptions",
+        deliveryType: "Instant Code",
+        requiresId: false,
+        inputType: "none",
+        visible: true,
+        stock: 5,
+        packages: [{ id: "oos-lc-1", label: "1 Month", priceEtb: 350, stock: 5, inStock: true, active: true }]
+      },
+      {
+        id: "oos-manual-hidden-item",
+        name: "Manually Hidden Restock Test",
+        category: "Subscriptions",
+        deliveryType: "Instant Code",
+        requiresId: false,
+        inputType: "none",
+        visible: false, // manually hidden by admin
+        stock: 0,
+        outOfStockSince: new Date(t26h).toISOString(),
+        autoHidden: true,
+        packages: [{ id: "oos-mh-1", label: "1 Month", priceEtb: 350, stock: 0, inStock: false, active: true }]
+      }
+    );
+    return { save: true };
+  });
+
+  // State 1: Product drops to Out of Stock -> outOfStockSince is set & stays visible on storefront (0-24h grace)
+  await mutateDb((db) => {
+    const p = db.products.find((x) => x.id === "oos-lifecycle-item");
+    p.stock = 0;
+    p.supplierInStock = false;
+    p.packages[0].stock = 0;
+    p.packages[0].inStock = false;
+    syncOutOfStockTimestamps(p, { inStock: false, nowMs: t0, db });
+    // Second sync 1 hour later must NOT reset outOfStockSince!
+    syncOutOfStockTimestamps(p, { inStock: false, nowMs: t0 + 60 * 60 * 1000, db });
+    return { save: true };
+  });
+
+  const [storeGrace, snapGrace] = await Promise.all([
+    api("/api/products"),
+    api("/api/admin/snapshot", { headers: adminHeaders })
+  ]);
+  const storeP1 = storeGrace.data.products.find((p) => p.id === "oos-lifecycle-item");
+  const adminP1 = snapGrace.data.products.find((p) => p.id === "oos-lifecycle-item");
+  assert.ok(storeP1, "Product inside 24h grace period must remain visible on storefront");
+  assert.equal(storeP1.inStock, false);
+  assert.equal(storeP1.autoHidden, false);
+  assert.equal(storeP1.outOfStockSince, new Date(t0).toISOString());
+  assert.ok(adminP1.oosHoursRemaining >= 21 && adminP1.oosHoursRemaining <= 23);
+
+  // State 2: Simulate outOfStockSince > 24 hours ago -> disappears from storefront, remains in Admin as Auto-Hidden
+  await mutateDb((db) => {
+    const p = db.products.find((x) => x.id === "oos-lifecycle-item");
+    p.outOfStockSince = new Date(t26h).toISOString();
+    p.packages[0].outOfStockSince = new Date(t26h).toISOString();
+    return { save: true };
+  });
+
+  const [storeHidden, snapHidden] = await Promise.all([
+    api("/api/products"),
+    api("/api/admin/snapshot", { headers: adminHeaders })
+  ]);
+  assert.equal(
+    storeHidden.data.products.find((p) => p.id === "oos-lifecycle-item"),
+    undefined,
+    "Product OOS for 24h+ must be auto-hidden from storefront at read time"
+  );
+  const adminP2 = snapHidden.data.products.find((p) => p.id === "oos-lifecycle-item");
+  assert.ok(adminP2, "Auto-hidden product must stay visible in Admin Dashboard");
+  assert.equal(adminP2.autoHidden, true);
+  assert.equal(adminP2.visible, true, "Manual visible flag stays untouched");
+
+  // State 3: Supplier restocks -> outOfStockSince clears & product automatically reappears on storefront,
+  // while manually hidden product stays hidden (visible: false preserved)
+  await mutateDb((db) => {
+    const p = db.products.find((x) => x.id === "oos-lifecycle-item");
+    p.stock = 12;
+    p.supplierInStock = true;
+    p.packages[0].stock = 12;
+    p.packages[0].inStock = true;
+    syncOutOfStockTimestamps(p, { inStock: true, db });
+
+    const mh = db.products.find((x) => x.id === "oos-manual-hidden-item");
+    mh.stock = 8;
+    mh.supplierInStock = true;
+    mh.packages[0].stock = 8;
+    mh.packages[0].inStock = true;
+    syncOutOfStockTimestamps(mh, { inStock: true, db });
+    return { save: true };
+  });
+
+  const [storeRestocked, snapRestocked] = await Promise.all([
+    api("/api/products"),
+    api("/api/admin/snapshot", { headers: adminHeaders })
+  ]);
+  const storeP3 = storeRestocked.data.products.find((p) => p.id === "oos-lifecycle-item");
+  assert.ok(storeP3, "Restocked product must automatically reappear on storefront");
+  assert.equal(storeP3.inStock, true);
+  assert.equal(storeP3.outOfStockSince, null);
+  assert.equal(storeP3.autoHidden, false);
+
+  assert.equal(
+    storeRestocked.data.products.find((p) => p.id === "oos-manual-hidden-item"),
+    undefined,
+    "Manually hidden product must stay hidden even after supplier restock"
+  );
+  const adminMh = snapRestocked.data.products.find((p) => p.id === "oos-manual-hidden-item");
+  assert.equal(adminMh.visible, false);
+  assert.equal(adminMh.autoHidden, false);
+  assert.equal(adminMh.outOfStockSince, null);
+});

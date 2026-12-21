@@ -3,6 +3,7 @@ import { metric } from "@vercel/functions";
 import { loadDb, mutateDb } from "./db.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
+import { syncOutOfStockTimestamps } from "./stock.js";
 
 const DEFAULT_CHEAPTOOLS_BASE = "https://www.cheaptools.shop/api/v1";
 
@@ -1084,6 +1085,9 @@ export async function syncImportedCheapToolsStockAndPrices({
           newlyOutOfStockCount++;
           changed = true;
         }
+        if (syncOutOfStockTimestamps(prod, { inStock: false, db })) {
+          changed = true;
+        }
         if (changed) syncedCount++;
         continue;
       }
@@ -1111,6 +1115,10 @@ export async function syncImportedCheapToolsStockAndPrices({
       }
       if (wasInStock && !isInStock) newlyOutOfStockCount++;
       if (!wasInStock && isInStock) backInStockCount++;
+
+      if (syncOutOfStockTimestamps(prod, { inStock: isInStock, db })) {
+        changed = true;
+      }
 
       if (live.supplierRedeemUrl && prod.supplierRedeemUrl !== live.supplierRedeemUrl) {
         prod.supplierRedeemUrl = live.supplierRedeemUrl;
