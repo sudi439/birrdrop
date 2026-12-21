@@ -2788,6 +2788,153 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- Compact Flat Automation Controls Bar ---------- */
+.adm-auto-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+}
+
+.adm-auto-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.adm-auto-toggles {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: 1;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.adm-auto-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.adm-auto-item:hover:not(:disabled) {
+  border-color: var(--line-strong);
+}
+
+.adm-auto-item.on {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.06);
+}
+
+.adm-auto-item:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.adm-auto-label {
+  white-space: nowrap;
+}
+
+.adm-auto-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.adm-auto-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.adm-auto-pill.auto {
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.32);
+  color: #4ade80;
+}
+
+.adm-auto-pill.manual {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+}
+
+.adm-switch-track {
+  position: relative;
+  display: inline-block;
+  width: 32px;
+  height: 18px;
+  border-radius: 99px;
+  background: #27272a;
+  border: 1px solid var(--line-strong);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.adm-switch-track.on {
+  background: #22c55e;
+  border-color: #22c55e;
+}
+
+.adm-switch-thumb {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.15s ease;
+}
+
+.adm-switch-track.on .adm-switch-thumb {
+  transform: translateX(14px);
+}
+
+@media (max-width: 640px) {
+  .adm-auto-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .adm-auto-toggles {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .adm-auto-item {
+    width: 100%;
+    font-size: 12px;
+  }
+}
+
 /* ---------- Compact Flat 5-Column KPI Strip ---------- */
 .adm-kpi-strip {
   display: grid;

@@ -431,6 +431,12 @@ export default function Admin() {
     hideFazerCards: false,
     updatedAt: null
   });
+  const [automationSettings, setAutomationSettings] = useState({
+    autoApproveDeposits: false,
+    autoBuyOrders: false,
+    updatedAt: null
+  });
+  const [savingAutomationKey, setSavingAutomationKey] = useState(null);
   const [togglingSupplier, setTogglingSupplier] = useState(false);
   const [users, setUsers] = useState([]);
   const [paymentAccounts, setPaymentAccounts] = useState({
@@ -527,6 +533,13 @@ export default function Admin() {
           hideCheapTools: Boolean(snap.supplierVisibility.hideCheapTools),
           hideFazerCards: Boolean(snap.supplierVisibility.hideFazerCards),
           updatedAt: snap.supplierVisibility.updatedAt || null
+        });
+      }
+      if (snap.automationSettings) {
+        setAutomationSettings({
+          autoApproveDeposits: Boolean(snap.automationSettings.autoApproveDeposits),
+          autoBuyOrders: Boolean(snap.automationSettings.autoBuyOrders),
+          updatedAt: snap.automationSettings.updatedAt || null
         });
       }
       if (snap.pricingRates) {
@@ -626,6 +639,44 @@ export default function Admin() {
   const reject = (d) => {
     if (!window.confirm(`Reject ${etb(d.amount)} from ${d.userLabel} (ID: ${d.telegramId})?`)) return;
     act(d.id, () => adminApi.rejectDeposit(d.id), "Deposit rejected.");
+  };
+
+  const handleToggleAutomation = async (field) => {
+    const nextVal = !automationSettings[field];
+    const prev = automationSettings;
+    setSavingAutomationKey(field);
+    setAutomationSettings((cur) => ({ ...cur, [field]: nextVal }));
+    try {
+      const res = await adminApi.updateSettings({ [field]: nextVal });
+      if (res?.settings) {
+        setAutomationSettings({
+          autoApproveDeposits: Boolean(res.settings.autoApproveDeposits),
+          autoBuyOrders: Boolean(res.settings.autoBuyOrders),
+          updatedAt: res.settings.updatedAt || null
+        });
+      }
+      const label = field === "autoApproveDeposits" ? "Auto-Deposit" : "Auto-Buy";
+      flash(`${label} switched to ${nextVal ? "AUTO" : "MANUAL"}.`);
+    } catch (err) {
+      setAutomationSettings(prev);
+      if (err.status === 401) signOut();
+      else flash(err.message || "Could not update automation setting.", true);
+    } finally {
+      setSavingAutomationKey(null);
+    }
+  };
+
+  const retryAutoBuy = (o) => {
+    act(
+      o.id,
+      async () => {
+        const res = await adminApi.retryAutoBuyOrder(o.id);
+        if (res.ok === false && res.error) {
+          throw new Error(`Retry Auto-Buy failed: ${res.error}`);
+        }
+      },
+      `Auto-Buy retried for ${o.id}.`
+    );
   };
 
   const approveAndDispatch = (o) => {
@@ -1409,6 +1460,56 @@ export default function Admin() {
           </div>
         )}
 
+        {/* Compact Flat Dark-Mode Automation Controls Bar */}
+        <section
+          className="adm-auto-bar"
+          aria-label="Automation controls"
+          data-testid="admin-automation-bar"
+        >
+          <span className="adm-auto-title">Automation</span>
+          <div className="adm-auto-toggles">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={automationSettings.autoApproveDeposits}
+              className={`adm-auto-item ${automationSettings.autoApproveDeposits ? "on" : ""}`}
+              disabled={savingAutomationKey === "autoApproveDeposits"}
+              onClick={() => handleToggleAutomation("autoApproveDeposits")}
+              data-testid="toggle-auto-deposit"
+            >
+              <span className="adm-auto-label">Auto-Deposit (API Verify)</span>
+              <span className="adm-auto-right">
+                <span className={`adm-auto-pill ${automationSettings.autoApproveDeposits ? "auto" : "manual"}`}>
+                  {automationSettings.autoApproveDeposits ? "AUTO" : "MANUAL"}
+                </span>
+                <span className={`adm-switch-track ${automationSettings.autoApproveDeposits ? "on" : ""}`} aria-hidden="true">
+                  <span className="adm-switch-thumb" />
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={automationSettings.autoBuyOrders}
+              className={`adm-auto-item ${automationSettings.autoBuyOrders ? "on" : ""}`}
+              disabled={savingAutomationKey === "autoBuyOrders"}
+              onClick={() => handleToggleAutomation("autoBuyOrders")}
+              data-testid="toggle-auto-buy"
+            >
+              <span className="adm-auto-label">Auto-Buy (Fulfillment)</span>
+              <span className="adm-auto-right">
+                <span className={`adm-auto-pill ${automationSettings.autoBuyOrders ? "auto" : "manual"}`}>
+                  {automationSettings.autoBuyOrders ? "AUTO" : "MANUAL"}
+                </span>
+                <span className={`adm-switch-track ${automationSettings.autoBuyOrders ? "on" : ""}`} aria-hidden="true">
+                  <span className="adm-switch-thumb" />
+                </span>
+              </span>
+            </button>
+          </div>
+        </section>
+
         <section className="adm-kpi-strip" aria-label="Overview metrics">
           <KpiStat
             label="Pending Deposits"
@@ -1611,7 +1712,11 @@ export default function Admin() {
                         !hasProof && /^SCREENSHOT-/i.test(String(d.referenceId || ""));
                       const p1 = getPhase1Meta(d);
                       const statusLabel =
-                        d.status === "pending_review" ? "Pending Review" : d.status;
+                        d.status === "approved" && d.autoApproved
+                          ? "Approved (Auto - API Verified)"
+                          : d.status === "pending_review"
+                          ? "Pending (Manual Review)"
+                          : d.status;
                       return (
                         <tr key={d.id} className={awaitingReview ? "adm-row-hot" : ""}>
                           <td className="adm-cell-when">{when(d.createdAt)}</td>
@@ -1657,7 +1762,15 @@ export default function Admin() {
                           <td>
                             <div className="adm-status-cell">
                               <span className={`tag ${TAG[d.status] || "wait"}`}>{statusLabel}</span>
-                              {p1.badge && (
+                              {awaitingReview && d.manualReviewReason && (
+                                <span
+                                  className="adm-p1-badge review"
+                                  data-testid={`admin-manual-review-reason-${d.id}`}
+                                >
+                                  Needs Manual Review: {d.manualReviewReason}
+                                </span>
+                              )}
+                              {p1.badge && !(awaitingReview && d.manualReviewReason) && (
                                 <span
                                   className={`adm-p1-badge ${p1.tone}`}
                                   data-testid={`admin-phase1-badge-${d.id}`}
@@ -1848,13 +1961,47 @@ export default function Admin() {
                           </td>
                           <td className="num">{etb(o.priceEtb)}</td>
                           <td>
-                            <span className={`tag ${ORDER_TAG[o.status] || "wait"}`}>
-                              {ORDER_LABEL[o.status] || o.status}
-                            </span>
+                            <div className="adm-status-cell">
+                              <span className={`tag ${ORDER_TAG[o.status] || "wait"}`}>
+                                {o.status === "Delivered" && o.autoFulfilled
+                                  ? "Delivered (Auto)"
+                                  : ORDER_LABEL[o.status] || o.status}
+                              </span>
+                              {o.autoBuyFailed && (
+                                <span
+                                  className="adm-p1-badge failed"
+                                  data-testid={`autobuy-failed-${o.id}`}
+                                >
+                                  Auto-Buy Failed: {o.autoBuyError || "Supplier error"}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="adm-actions">
                             {open ? (
                               <>
+                                {o.autoBuyFailed && o.status === "Processing" && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="btn-small adm-btn-approve"
+                                      disabled={busyId === o.id}
+                                      onClick={() => retryAutoBuy(o)}
+                                      data-testid={`retry-autobuy-${o.id}`}
+                                    >
+                                      Retry Auto-Buy
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn-small adm-btn-reject"
+                                      disabled={busyId === o.id}
+                                      onClick={() => rejectAndRefund(o)}
+                                      data-testid={`refund-autobuy-${o.id}`}
+                                    >
+                                      Refund
+                                    </button>
+                                  </>
+                                )}
                                 {(isPendingApproval || isApprovedFailed) && (
                                   <button
                                     type="button"

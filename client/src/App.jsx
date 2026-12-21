@@ -307,7 +307,9 @@ export default function App() {
       }
       setLastSyncedAt(new Date());
       const vState = res.verification?.state;
-      if (vState === "phase1_passed") {
+      if (res.autoApproved || vState === "auto_approved") {
+        showToast("Deposit verified & credited to your wallet!");
+      } else if (vState === "phase1_passed") {
         showToast("Receipt verified (Phase 1 passed) — awaiting manual approval.");
       } else if (vState === "failed") {
         showToast(res.verification?.message || "Verification failed.");

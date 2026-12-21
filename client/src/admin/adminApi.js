@@ -66,11 +66,14 @@ async function callRoot(path, options = {}) {
 
 const post = (path, body) => call(path, { method: "POST", body: JSON.stringify(body || {}) });
 const put = (path, body) => call(path, { method: "PUT", body: JSON.stringify(body || {}) });
+const patch = (path, body) => call(path, { method: "PATCH", body: JSON.stringify(body || {}) });
 const del = (path) => call(path, { method: "DELETE" });
 
 export const adminApi = {
   snapshot: () => call("/snapshot"),
   summary: () => call("/summary"),
+  getSettings: () => call("/settings"),
+  updateSettings: (payload) => patch("/settings", payload),
   getPaymentAccounts: () => call("/settings/payment-accounts"),
   savePaymentAccounts: (payload) => put("/settings/payment-accounts", payload),
   deposits: () => call("/deposits"),
@@ -102,6 +105,7 @@ export const adminApi = {
   approveDeposit: (id, payload = {}) => post(`/deposits/${encodeURIComponent(id)}/approve`, payload),
   rejectDeposit: (id) => post(`/deposits/${encodeURIComponent(id)}/reject`),
   approveOrder: (id, payload = {}) => post(`/orders/${encodeURIComponent(id)}/approve`, payload),
+  retryAutoBuyOrder: (id) => post(`/orders/${encodeURIComponent(id)}/retry-autobuy`),
   rejectOrder: (id, note = "") => post(`/orders/${encodeURIComponent(id)}/reject`, { note }),
   processOrder: (id, note) => post(`/orders/${encodeURIComponent(id)}/process`, { note }),
   fulfillOrder: (id, note, voucherCode = "") =>

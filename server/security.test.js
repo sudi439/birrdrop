@@ -1634,3 +1634,231 @@ test("20. Automated 24h Out-of-Stock tracking: 0-24h grace period stays visible,
   assert.equal(adminMh.autoHidden, false);
   assert.equal(adminMh.outOfStockSince, null);
 });
+
+test("21. Admin Automation toggles: persisted GET/PATCH /api/admin/settings, Auto-Deposit (API verify + fallback + dup block), and Auto-Buy (auto-deliver + failure fallback + Retry Auto-Buy)", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+
+  // 1. Auth guard + default values
+  const unauthGet = await api("/api/admin/settings");
+  assert.equal(unauthGet.status, 401);
+  const unauthPatch = await api("/api/admin/settings", {
+    method: "PATCH",
+    body: { autoApproveDeposits: true }
+  });
+  assert.equal(unauthPatch.status, 401);
+
+  const defGet = await api("/api/admin/settings", { headers: adminHeaders });
+  assert.equal(defGet.status, 200);
+  assert.equal(defGet.data.autoApproveDeposits, false);
+  assert.equal(defGet.data.autoBuyOrders, false);
+
+  // 2. Toggle ON and verify persistence across GET + snapshot
+  const patchOn = await api("/api/admin/settings", {
+    method: "PATCH",
+    headers: adminHeaders,
+    body: { autoApproveDeposits: true, autoBuyOrders: true }
+  });
+  assert.equal(patchOn.status, 200);
+  assert.equal(patchOn.data.autoApproveDeposits, true);
+  assert.equal(patchOn.data.autoBuyOrders, true);
+  assert.ok(patchOn.data.updatedAt);
+
+  const snapAfterPatch = await api("/api/admin/snapshot", { headers: adminHeaders });
+  assert.equal(snapAfterPatch.data.automationSettings.autoApproveDeposits, true);
+  assert.equal(snapAfterPatch.data.automationSettings.autoBuyOrders, true);
+
+  // Create buyer + FazerCards test product
+  const authRes = await api("/api/auth/telegram", {
+    method: "POST",
+    body: { user: { id: 9600, first_name: "AutoBuyer", username: "auto_buyer" } }
+  });
+  const buyerHeaders = { "X-Buyer-Session": authRes.data.sessionToken };
+
+  await mutateDb((db) => {
+    const u = db.users.find((x) => String(x.telegramId) === "9600");
+    if (u) u.walletBalance = 1000;
+    db.products.push({
+      id: "autobuy-fc-test",
+      name: "PUBG Mobile AutoBuy Test",
+      category: "Game Currencies",
+      deliveryType: "UID Top-Up",
+      fulfillmentType: "auto_fazercards",
+      fazercardsKind: "topup",
+      fazercardsCategoryId: "pubg_mobile_auto",
+      fazercardsCardId: "60_uc",
+      fazercardsFieldKey: "player_id",
+      requiresId: true,
+      inputType: "uid",
+      visible: true,
+      stock: 10,
+      packages: [
+        {
+          id: "ab-60uc",
+          label: "60 UC",
+          priceEtb: 220,
+          stock: 10,
+          inStock: true,
+          active: true,
+          fazercardsCategoryId: "pubg_mobile_auto",
+          fazercardsCardId: "60_uc",
+          fazercardsKind: "topup"
+        }
+      ]
+    });
+    return { save: true };
+  });
+
+  const prevLinksKey = process.env.LINKS_ET_API_KEY;
+  const prevFazerKey = process.env.FAZERCARDS_API_KEY;
+  const origFetch = global.fetch;
+  process.env.LINKS_ET_API_KEY = "vk_test_auto";
+  process.env.FAZERCARDS_API_KEY = "fc_test_auto";
+
+  let fcMode = "success";
+  global.fetch = async (url, init) => {
+    const urlStr = String(url);
+    if (urlStr.includes("links.et/api/verify")) {
+      const body = JSON.parse(init.body || "{}");
+      if (body.reference === "TELE-AUTO-PASS-1") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            providerKey: "telebirr",
+            receiverCheck: { match: true, account: "match", name: "match", receiver: "BirrDrop Digital ET" },
+            amountCheck: { match: true, result: "exact", expected: 500, paid: 500, difference: 0 },
+            receipt: {
+              source: "telebirr-html",
+              receiptNo: "TELE-AUTO-PASS-1",
+              amount: "500.00 Birr",
+              settledAmount: 500,
+              receiverAccount: "0940****65",
+              receiverName: "BirrDrop Digital ET"
+            }
+          }),
+          { status: 200 }
+        );
+      }
+      if (body.reference === "TELE-AUTO-MISMATCH-1") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            providerKey: "telebirr",
+            receiverCheck: { match: true, account: "match", name: "match", receiver: "BirrDrop Digital ET" },
+            amountCheck: { match: false, result: "under", expected: 500, paid: 300, difference: -200 },
+            receipt: {
+              source: "telebirr-html",
+              receiptNo: "TELE-AUTO-MISMATCH-1",
+              amount: "300.00 Birr",
+              settledAmount: 300,
+              receiverAccount: "0940****65",
+              receiverName: "BirrDrop Digital ET"
+            }
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ ok: false, error: "service_unavailable" }), { status: 503 });
+    }
+    if (urlStr.includes("reseller.fazercards.com") && urlStr.includes("/order")) {
+      if (fcMode === "success") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            order_id: "FC-AUTO-999",
+            status: "completed",
+            cards: [{ code: "UC-DELIVERED-999" }]
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({ ok: false, error: "Insufficient supplier balance" }),
+        { status: 402 }
+      );
+    }
+    return origFetch(url, init);
+  };
+
+  try {
+    // 3A. Auto-Deposit PASS -> atomically credits wallet & marks Approved (Auto - API Verified)
+    const depPass = await api("/api/deposits", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: { amount: 500, method: "Telebirr", referenceId: "TELE-AUTO-PASS-1" }
+    });
+    assert.equal(depPass.status, 201);
+    assert.equal(depPass.data.autoApproved, true);
+    assert.equal(depPass.data.deposit.status, "approved");
+    assert.equal(depPass.data.walletBalance, 1500); // 1000 + 500
+
+    // 3B. Duplicate TX ID -> blocked immediately (409), wallet unchanged
+    const depDup = await api("/api/deposits", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: { amount: 500, method: "Telebirr", referenceId: "TELE-AUTO-PASS-1" }
+    });
+    assert.equal(depDup.status, 409);
+
+    // 3C. Mismatch with Auto-Deposit ON -> routes to Pending (Manual Review) with reason, ZERO wallet credit
+    const depMismatch = await api("/api/deposits", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: { amount: 500, method: "Telebirr", referenceId: "TELE-AUTO-MISMATCH-1" }
+    });
+    assert.equal(depMismatch.status, 201);
+    assert.equal(depMismatch.data.autoApproved, false);
+    assert.equal(depMismatch.data.deposit.status, "pending_review");
+    assert.equal(depMismatch.data.walletBalance, 1500);
+    const snapAfterDep = await api("/api/admin/snapshot", { headers: adminHeaders });
+    const adminMismatchDep = snapAfterDep.data.deposits.find(
+      (d) => d.referenceId === "TELE-AUTO-MISMATCH-1"
+    );
+    assert.equal(adminMismatchDep.manualReviewReason, "Amount mismatch");
+
+    // 4A. Auto-Buy ON + supplier success -> auto-delivers (Delivered + autoFulfilled: true)
+    fcMode = "success";
+    const ordOk = await api("/api/orders", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: { productId: "autobuy-fc-test", packageId: "ab-60uc", userId: "5123456789" }
+    });
+    assert.equal(ordOk.status, 201);
+    assert.equal(ordOk.data.order.status, "Delivered");
+    assert.equal(ordOk.data.order.autoFulfilled, true);
+    assert.equal(ordOk.data.order.fazercards.orderId, "FC-AUTO-999");
+
+    // 4B. Auto-Buy ON + supplier failure -> stays in Processing with autoBuyFailed: true + Retry Auto-Buy works
+    fcMode = "fail";
+    const ordFail = await api("/api/orders", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: { productId: "autobuy-fc-test", packageId: "ab-60uc", userId: "5123456789" }
+    });
+    assert.equal(ordFail.status, 201);
+    assert.equal(ordFail.data.order.status, "Processing");
+    assert.equal(ordFail.data.order.autoBuyFailed, true);
+    assert.match(ordFail.data.order.autoBuyError, /balance|supplier/i);
+
+    // Retry Auto-Buy once supplier recovers
+    fcMode = "success";
+    const retryRes = await api(`/api/admin/orders/${ordFail.data.order.id}/retry-autobuy`, {
+      method: "POST",
+      headers: adminHeaders
+    });
+    assert.equal(retryRes.status, 200);
+    assert.equal(retryRes.data.order.status, "Delivered");
+    assert.equal(retryRes.data.order.autoBuyFailed, false);
+    assert.equal(retryRes.data.order.autoFulfilled, true);
+  } finally {
+    global.fetch = origFetch;
+    if (prevLinksKey === undefined) delete process.env.LINKS_ET_API_KEY;
+    else process.env.LINKS_ET_API_KEY = prevLinksKey;
+    if (prevFazerKey === undefined) delete process.env.FAZERCARDS_API_KEY;
+    else process.env.FAZERCARDS_API_KEY = prevFazerKey;
+    await api("/api/admin/settings", {
+      method: "PATCH",
+      headers: adminHeaders,
+      body: { autoApproveDeposits: false, autoBuyOrders: false }
+    });
+  }
+});

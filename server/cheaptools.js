@@ -644,7 +644,7 @@ export function interpretCheapToolsResponse(apiRes) {
 export function applyCheapToolsResultToOrder(
   order,
   interpreted,
-  { failureStatus = "Manual Review" } = {}
+  { failureStatus = "Manual Review", autoBuyMode = false } = {}
 ) {
   const nowIso = new Date().toISOString();
   order.fulfillmentType = "auto_cheaptools";
@@ -695,6 +695,11 @@ export function applyCheapToolsResultToOrder(
   if (interpreted.outcome === "delivered") {
     order.status = "Delivered";
     order.fulfilledAt = order.fulfilledAt || nowIso;
+    order.autoBuyFailed = false;
+    order.autoBuyError = null;
+    if (autoBuyMode) {
+      order.autoFulfilled = true;
+    }
     if (interpreted.deliveredCode) {
       order.voucherCode = interpreted.deliveredCode;
       if (
@@ -714,11 +719,26 @@ export function applyCheapToolsResultToOrder(
   if (interpreted.outcome === "pending") {
     order.status = "Processing";
     order.processingAt = order.processingAt || nowIso;
+    order.autoBuyFailed = false;
+    order.autoBuyError = null;
+    if (autoBuyMode) {
+      order.autoFulfilled = true;
+    }
     order.note = "Dispatched to CheapTools — awaiting credential delivery.";
     return;
   }
 
-  // Failed supplier call -> approved_failed / Manual Review (paid order is NEVER dropped!)
+  // Failed supplier call -> in autoBuyMode leave in Processing with clear Auto-Buy Failed badge
+  const reasonText = interpreted.message || interpreted.error || "Supplier API error";
+  if (autoBuyMode) {
+    order.status = "Processing";
+    order.processingAt = order.processingAt || nowIso;
+    order.autoBuyFailed = true;
+    order.autoBuyError = String(reasonText).slice(0, 220);
+    order.note = `Auto-Buy Failed: ${order.autoBuyError}`;
+    return;
+  }
+
   order.status = failureStatus;
   order.note =
     failureStatus === "approved_failed"
@@ -736,7 +756,8 @@ export async function executeCheapToolsFulfillmentForOrder(
     customerEmail = "",
     sandboxScenario = null,
     sandboxOverride = null,
-    failureStatus = "Manual Review"
+    failureStatus = "Manual Review",
+    autoBuyMode = false
   } = {}
 ) {
   const apiRes = await placeCheapToolsPurchase({
@@ -752,7 +773,7 @@ export async function executeCheapToolsFulfillmentForOrder(
   const finalized = await mutateDb((db) => {
     const target = db.orders.find((o) => o.id === birrDropOrderId);
     if (!target) return { save: false, order: null, walletBalance: null };
-    applyCheapToolsResultToOrder(target, interpreted, { failureStatus });
+    applyCheapToolsResultToOrder(target, interpreted, { failureStatus, autoBuyMode });
     const user = db.users.find((u) => String(u.telegramId) === String(target.telegramId));
     return {
       save: true,

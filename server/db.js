@@ -166,6 +166,41 @@ export function setSupplierVisibilityInDb(db, updates = {}) {
   return next;
 }
 
+export function getDefaultAutomationSettings() {
+  return {
+    autoApproveDeposits: false,
+    autoBuyOrders: false,
+    updatedAt: null
+  };
+}
+
+export function getAutomationSettingsFromDb(db) {
+  const saved = db?.settings?.automation || {};
+  return {
+    autoApproveDeposits: Boolean(saved.autoApproveDeposits),
+    autoBuyOrders: Boolean(saved.autoBuyOrders),
+    updatedAt: saved.updatedAt || null
+  };
+}
+
+export function setAutomationSettingsInDb(db, updates = {}) {
+  if (!db.settings || typeof db.settings !== "object") db.settings = {};
+  const prev = getAutomationSettingsFromDb(db);
+  const next = {
+    autoApproveDeposits:
+      typeof updates.autoApproveDeposits === "boolean"
+        ? updates.autoApproveDeposits
+        : prev.autoApproveDeposits,
+    autoBuyOrders:
+      typeof updates.autoBuyOrders === "boolean"
+        ? updates.autoBuyOrders
+        : prev.autoBuyOrders,
+    updatedAt: new Date().toISOString()
+  };
+  db.settings.automation = next;
+  return next;
+}
+
 export function getDefaultCategories() {
   return [
     {

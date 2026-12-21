@@ -1051,7 +1051,12 @@ export function interpretFazerCardsOrderResponse(apiRes) {
  * Apply FazerCards outcome to a BirrDrop order inside mutateDb.
  * Automatically refunds ETB wallet ONCE if outcome === "failed".
  */
-export function applyFazerCardsOutcome(db, order, interpreted, { source = "submit" } = {}) {
+export function applyFazerCardsOutcome(
+  db,
+  order,
+  interpreted,
+  { source = "submit", autoBuyMode = false } = {}
+) {
   const nowIso = new Date().toISOString();
   const resolvedSupplierRedeemUrl =
     interpreted.redeemUrl || order.fazercards?.redeemUrl || order.supplierRedeemUrl || null;
@@ -1075,6 +1080,11 @@ export function applyFazerCardsOutcome(db, order, interpreted, { source = "submi
   if (interpreted.outcome === "delivered") {
     order.status = "Delivered";
     order.fulfilledAt = order.fulfilledAt || nowIso;
+    order.autoBuyFailed = false;
+    order.autoBuyError = null;
+    if (autoBuyMode) {
+      order.autoFulfilled = true;
+    }
     if (interpreted.deliveredCode) {
       order.voucherCode = interpreted.deliveredCode;
     }
@@ -1087,8 +1097,26 @@ export function applyFazerCardsOutcome(db, order, interpreted, { source = "submi
   if (interpreted.outcome === "processing") {
     order.status = "Processing";
     order.processingAt = order.processingAt || nowIso;
+    order.autoBuyFailed = false;
+    order.autoBuyError = null;
+    if (autoBuyMode) {
+      order.autoFulfilled = true;
+    }
     order.note = "Order sent to FazerCards — live delivery status will update automatically.";
     return { refunded: false, walletBalance: null };
+  }
+
+  // In autoBuyMode: leave failed supplier submission in Processing with Auto-Buy Failed badge
+  // so Admin can click Retry Auto-Buy or Refund without silently dropping visibility.
+  if (autoBuyMode) {
+    const reasonText = String(interpreted.error || "Supplier API error").slice(0, 220);
+    order.status = "Processing";
+    order.processingAt = order.processingAt || nowIso;
+    order.autoBuyFailed = true;
+    order.autoBuyError = reasonText;
+    order.note = `Auto-Buy Failed: ${reasonText}`;
+    const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
+    return { refunded: false, walletBalance: user ? user.walletBalance : null };
   }
 
   // Failed -> Mark Refunded and refund ETB wallet atomically (idempotent via walletRefunded)
@@ -1146,7 +1174,12 @@ export function resolveFazerCardsMapping(product, pkg) {
  * Execute automated FazerCards fulfillment for a newly created BirrDrop order
  * (already atomically deducted from user's ETB wallet).
  */
-export async function executeFazerCardsFulfillmentForOrder(birrDropOrderId, mapping, targetAccount) {
+export async function executeFazerCardsFulfillmentForOrder(
+  birrDropOrderId,
+  mapping,
+  targetAccount,
+  { autoBuyMode = false } = {}
+) {
   const apiRes = await placeFazerCardsOrder({
     birrDropOrderId,
     kind: mapping.kind,
@@ -1163,7 +1196,10 @@ export async function executeFazerCardsFulfillmentForOrder(birrDropOrderId, mapp
   const finalized = await mutateDb((db) => {
     const order = db.orders.find((o) => o.id === birrDropOrderId);
     if (!order) return { save: false, order: null, walletBalance: null, refunded: false };
-    const outcome = applyFazerCardsOutcome(db, order, interpreted, { source: "submit" });
+    const outcome = applyFazerCardsOutcome(db, order, interpreted, {
+      source: "submit",
+      autoBuyMode
+    });
     const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
     return {
       save: true,

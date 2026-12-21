@@ -6,6 +6,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { metric } from "@vercel/functions";
 import {
+  getAutomationSettingsFromDb,
   getCategoriesFromDb,
   getPaymentAccountsFromDb,
   getStorageStatus,
@@ -18,6 +19,7 @@ import {
   mutateDb,
   normalizeStorefrontFilter,
   saveReceiptProofRecord,
+  setAutomationSettingsInDb,
   setCategoriesInDb,
   setSupplierVisibilityInDb,
   withRedisLock,
@@ -940,8 +942,9 @@ app.post(
         }
 
         // Atomic balance deduction + stock decrement + order insertion before saving.
-        // Mandatory Admin Approval Gate: EVERY new order enters `pending_approval` and NEVER
-        // auto-dispatches to CheapTools or external suppliers until approved by an admin.
+        const automationSettings = getAutomationSettingsFromDb(db);
+        const autoBuyEnabled = Boolean(automationSettings.autoBuyOrders);
+
         user.walletBalance = Number((currentBalance - serverPriceEtb).toFixed(2));
         const remainingProductStock = decrementProductStockOnOrder(product, pkg, db);
         const isAutoCheapTools =
@@ -958,6 +961,51 @@ app.post(
             : null;
         const nowIso = new Date().toISOString();
         const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
+
+        let initialStatus = "pending_approval";
+        let initialNote = "Payment held safely — awaiting admin approval before dispatch.";
+        let initialSdkCode = null;
+        let initialVoucherCode = null;
+        let initialFulfilledAt = null;
+        let initialAutoFulfilled = false;
+        let autoBuyDispatch = null;
+
+        if (autoBuyEnabled) {
+          if (isAutoCheapTools) {
+            initialStatus = "Processing";
+            initialNote = "Auto-Buy enabled — submitting order to CheapTools.";
+            autoBuyDispatch = {
+              vendor: "cheaptools",
+              variantId: Number(product.cheaptoolsVariantId),
+              customerEmail: requestedEmail || trimmedTarget || ""
+            };
+          } else if (isAutoFazerCards) {
+            initialStatus = "Processing";
+            initialNote = "Auto-Buy enabled — submitting order to FazerCards.";
+            autoBuyDispatch = {
+              vendor: "fazercards",
+              fazercardsMap,
+              targetAccount: trimmedTarget
+            };
+          } else if (isSdkActivationProduct) {
+            initialStatus = "Delivered";
+            initialSdkCode = generateVoucherCode("BDSDK");
+            initialVoucherCode = initialSdkCode;
+            initialFulfilledAt = nowIso;
+            initialAutoFulfilled = true;
+            initialNote = "Delivered automatically — copy your SDK Activation Code and open /redeem.";
+          } else if (product.deliveryType === "Instant Code") {
+            initialStatus = "Delivered";
+            initialVoucherCode = generateVoucherCode(product?.voucherPrefix || "DROP");
+            initialFulfilledAt = nowIso;
+            initialAutoFulfilled = true;
+            initialNote = "Delivered automatically (Auto-Buy).";
+          } else {
+            initialStatus = "Processing";
+            initialNote = "Payment confirmed — processing fulfillment.";
+          }
+        }
+
         const order = {
           id: `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`,
           telegramId: String(user.telegramId),
@@ -979,19 +1027,22 @@ app.post(
           targetAccount: !needsId ? "Instant Digital Delivery" : trimmedTarget,
           customerEmail: requestedEmail,
           verifiedNickname: needsId && cleanNick ? cleanNick : null,
-          status: "pending_approval",
-          voucherCode: null,
-          sdkCode: null,
+          status: initialStatus,
+          autoFulfilled: initialAutoFulfilled,
+          autoBuyFailed: false,
+          autoBuyError: null,
+          voucherCode: initialVoucherCode,
+          sdkCode: initialSdkCode,
           redemptionRequired: isSdkActivationProduct,
           redeemUrl: product.redeemUrl || null,
           supplierRedeemUrl: product.supplierRedeemUrl || null,
           cheaptoolsOrderId: null,
           walletRefunded: false,
           createdAt: nowIso,
-          approvedAt: null,
-          processingAt: null,
-          fulfilledAt: null,
-          note: "Payment held safely — awaiting admin approval before dispatch.",
+          approvedAt: autoBuyEnabled ? nowIso : null,
+          processingAt: initialStatus === "Processing" ? nowIso : null,
+          fulfilledAt: initialFulfilledAt,
+          note: initialNote,
           ...(isAutoCheapTools
             ? {
                 cheaptools: {
@@ -999,12 +1050,12 @@ app.post(
                   productId: product.cheaptoolsProductId ? Number(product.cheaptoolsProductId) : null,
                   quantity: 1,
                   costUsd: wholesaleUsd,
-                  status: "pending",
+                  status: autoBuyEnabled ? "processing" : "pending",
                   orderId: null,
                   deliveredCode: null,
                   error: null,
                   message: null,
-                  dispatchedAt: null,
+                  dispatchedAt: autoBuyEnabled ? nowIso : null,
                   updatedAt: nowIso
                 }
               }
@@ -1018,7 +1069,7 @@ app.post(
                   fieldKey: fazercardsMap.fieldKey,
                   idempotencyKey: null,
                   orderId: null,
-                  status: "pending_approval",
+                  status: autoBuyEnabled ? "processing" : "pending_approval",
                   error: null,
                   updatedAt: nowIso
                 }
@@ -1034,6 +1085,8 @@ app.post(
           save: true,
           status: 201,
           fulfillmentType: order.fulfillmentType,
+          autoBuyDispatch,
+          productSnapshot: product,
           body: {
             order: {
               ...order,
@@ -1061,8 +1114,47 @@ app.post(
       return res.status(result.status).json({ error: result.error });
     }
 
+    // If Auto-Buy is ON and order is linked to CheapTools or FazerCards, submit immediately
+    if (result.autoBuyDispatch?.vendor === "cheaptools") {
+      const fulfilledCt = await executeCheapToolsFulfillmentForOrder(
+        result.body.order.id,
+        result.autoBuyDispatch.variantId,
+        {
+          quantity: 1,
+          customerEmail: result.autoBuyDispatch.customerEmail,
+          failureStatus: "Processing",
+          autoBuyMode: true
+        }
+      );
+      if (fulfilledCt.order) {
+        result.body.order = {
+          ...sanitizeOrder(fulfilledCt.order),
+          redeemUrl: resolveRedeemUrl(fulfilledCt.order, result.productSnapshot)
+        };
+      }
+      if (typeof fulfilledCt.walletBalance === "number") {
+        result.body.walletBalance = fulfilledCt.walletBalance;
+      }
+    } else if (result.autoBuyDispatch?.vendor === "fazercards") {
+      const fulfilledFc = await executeFazerCardsFulfillmentForOrder(
+        result.body.order.id,
+        result.autoBuyDispatch.fazercardsMap,
+        result.autoBuyDispatch.targetAccount,
+        { autoBuyMode: true }
+      );
+      if (fulfilledFc.order) {
+        result.body.order = {
+          ...sanitizeOrder(fulfilledFc.order),
+          redeemUrl: resolveRedeemUrl(fulfilledFc.order, result.productSnapshot)
+        };
+      }
+      if (typeof fulfilledFc.walletBalance === "number") {
+        result.body.walletBalance = fulfilledFc.walletBalance;
+      }
+    }
+
     metric("orders.created", 1, {
-      outcome: "pending_approval",
+      outcome: result.body.order?.status || "pending_approval",
       delivery_type: result.fulfillmentType || "manual"
     });
     metric("orders.duration_ms", performance.now() - startedAt);
@@ -1265,9 +1357,11 @@ app.post(
       }
     }
 
-    // 2. Load fresh DB snapshot for payment accounts + duplicate reference / image-hash pre-check
+    // 2. Load fresh DB snapshot for payment accounts, automation settings + duplicate pre-check
     const snapshot = await loadDb({ bypassCache: true });
     const livePaymentAccounts = getPaymentAccountsFromDb(snapshot);
+    const automationSettings = getAutomationSettingsFromDb(snapshot);
+    const autoApproveEnabled = Boolean(automationSettings.autoApproveDeposits);
     const offlineCanonicalRef = cleanRef ? extractCanonicalReferenceOffline(cleanRef) : "";
 
     if (cleanRef) {
@@ -1304,7 +1398,7 @@ app.post(
       }
     }
 
-    // 3. Phase 1 — Strict server-side automated verification via links.et (NEVER auto-credits wallet)
+    // 3. Phase 1 — Server-side receipt verification via links.et
     const verification = await verifyDepositWithLinksEt({
       method,
       referenceId: cleanRef,
@@ -1314,9 +1408,10 @@ app.post(
       paymentAccounts: livePaymentAccounts
     });
 
-    // If Phase 1 FAILS (invalid/unreadable receipt, wrong receiver, amount mismatch, ok:false),
-    // HARD-REJECT immediately with HTTP 422 (do NOT save screenshot or deposit to pending_review).
-    if (verification.state === "failed") {
+    // When Auto-Deposit is OFF, keep existing strict Phase 1 hard-reject on invalid/mismatched receipts.
+    // When Auto-Deposit is ON, route mismatches/unverified/API errors to Pending (Manual Review)
+    // with the exact inline reason badge so Admin can inspect the screenshot and approve/reject manually.
+    if (!autoApproveEnabled && verification.state === "failed") {
       metric("deposits.created", 1, { outcome: "phase1_failed", method });
       metric("deposits.duration_ms", performance.now() - startedAt);
       return res.status(422).json({
@@ -1327,6 +1422,24 @@ app.post(
         }
       });
     }
+
+    const deriveManualReviewReason = (v) => {
+      if (!v) return "API unavailable";
+      if (v.missingApiKey || v.timedOut || v.audit?.error === "timeout" || v.audit?.errorCode === "service_unavailable") {
+        return "API unavailable";
+      }
+      const msg = String(v.reason || "").toLowerCase();
+      if (/amount|under|over|mismatch/.test(msg) || (v.audit?.amountCheck && v.audit.amountCheck.result !== "exact")) {
+        return "Amount mismatch";
+      }
+      if (/recipient|receiver|account/.test(msg) || v.audit?.receiverMatch === false) {
+        return "Wrong recipient";
+      }
+      if (/not found|no_reference|invalid|unreadable|could not read/.test(msg)) {
+        return "TX not found";
+      }
+      return v.reason ? String(v.reason).slice(0, 80) : "API unavailable";
+    };
 
     const candidateRefs = [cleanRef, offlineCanonicalRef, verification.canonicalReference].filter(Boolean);
 
@@ -1427,12 +1540,23 @@ app.post(
         const phase1Passed = verification.state === "phase1_passed";
         const effectiveVerificationStatus = verification.timedOut
           ? "bank_timeout"
+          : verification.missingApiKey
+          ? "config_missing"
           : verification.state;
         const displayReference =
           verification.canonicalReference ||
           offlineCanonicalRef ||
           (cleanRef && !/^https?:\/\//i.test(cleanRef) ? cleanRef : "") ||
           `RECEIPT-${depositId.slice(-6)}`;
+
+        const liveAutoApprove = Boolean(getAutomationSettingsFromDb(db).autoApproveDeposits);
+        const shouldAutoCredit = liveAutoApprove && phase1Passed;
+        const creditAmount = shouldAutoCredit
+          ? Number(verification.settledAmount || roundedAmount)
+          : null;
+
+        const manualReviewReason =
+          liveAutoApprove && !phase1Passed ? deriveManualReviewReason(verification) : null;
 
         const deposit = {
           id: depositId,
@@ -1446,21 +1570,29 @@ app.post(
           submittedReference: cleanRef || null,
           verifiedReference: verification.canonicalReference || null,
           receiptImageSha256: parsedScreenshot?.sha256 || null,
-          status: "pending_review",
+          status: shouldAutoCredit ? "approved" : "pending_review",
+          autoApproved: shouldAutoCredit,
+          approvalMode: shouldAutoCredit ? "auto_api_verified" : null,
+          manualReviewReason,
           phase1Passed,
           verificationStatus: effectiveVerificationStatus,
           verificationMessage: verification.reason,
           linksEtAudit: verification.audit || null,
           receiptProof: storedProof,
           createdAt: nowIso,
-          ...(phase1Passed ? { phase1VerifiedAt: nowIso } : {})
+          ...(phase1Passed ? { phase1VerifiedAt: nowIso } : {}),
+          ...(shouldAutoCredit ? { approvedAt: nowIso } : {})
         };
 
-        // DO NOT credit user.walletBalance here — Phase 2 requires manual Admin approval
+        if (shouldAutoCredit && isStrictPositiveFiniteNumber(creditAmount)) {
+          user.walletBalance = Number((Number(user.walletBalance || 0) + creditAmount).toFixed(2));
+        }
+
         db.deposits.unshift(deposit);
         return {
           save: true,
           deposit,
+          autoApproved: shouldAutoCredit,
           walletBalance: user.walletBalance
         };
       });
@@ -1482,17 +1614,27 @@ app.post(
       return res.status(result.status).json({ error: result.error });
     }
 
-    metric("deposits.created", 1, { outcome: verification.state, method });
+    metric("deposits.created", 1, {
+      outcome: result.autoApproved ? "auto_approved" : verification.state,
+      method
+    });
     metric("deposits.duration_ms", performance.now() - startedAt);
     return res.status(201).json({
       deposit: sanitizeDepositForUser(result.deposit),
+      autoApproved: Boolean(result.autoApproved),
       walletBalance: result.walletBalance,
       ...(verification.missingApiKey
         ? { warning: "LINKS_ET_API_KEY is not set on the server. Automated Phase 1 check was skipped." }
         : {}),
       verification: {
-        state: verification.timedOut ? "bank_timeout" : verification.state,
-        message: verification.reason,
+        state: result.autoApproved
+          ? "auto_approved"
+          : verification.timedOut
+          ? "bank_timeout"
+          : verification.state,
+        message: result.autoApproved
+          ? "Deposit verified & credited automatically."
+          : verification.reason,
         ...(verification.missingApiKey ? { missingApiKey: true } : {})
       }
     });
@@ -1646,6 +1788,7 @@ function buildAdminSnapshot(db) {
     geminiAgentConfigured: isGeminiAgentConfigured(),
     paymentAccounts: getPaymentAccountsFromDb(db),
     supplierVisibility,
+    automationSettings: getAutomationSettingsFromDb(db),
     pricingRates: {
       cheaptools: cheaptoolsRate,
       fazercards: fazercardsRate
@@ -1664,6 +1807,151 @@ function buildAdminSnapshot(db) {
     users: buildAdminUsers(db)
   };
 }
+
+app.get(
+  "/api/admin/settings",
+  requireAdmin,
+  wrap(async (_req, res) => {
+    const db = await loadDb({ bypassCache: true });
+    const settings = getAutomationSettingsFromDb(db);
+    return res.json({
+      ok: true,
+      settings,
+      autoApproveDeposits: settings.autoApproveDeposits,
+      autoBuyOrders: settings.autoBuyOrders,
+      updatedAt: settings.updatedAt
+    });
+  })
+);
+
+app.patch(
+  "/api/admin/settings",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const hasDep = typeof body.autoApproveDeposits === "boolean";
+    const hasBuy = typeof body.autoBuyOrders === "boolean";
+    if (!hasDep && !hasBuy) {
+      return res.status(400).json({
+        error: "Provide at least one boolean field: autoApproveDeposits or autoBuyOrders."
+      });
+    }
+
+    const result = await mutateDb((db) => {
+      const next = setAutomationSettingsInDb(db, body);
+      return { save: true, settings: next };
+    });
+    invalidateDbCache();
+
+    console.log(
+      `[admin-settings] updatedAt=${result.settings.updatedAt} autoApproveDeposits=${result.settings.autoApproveDeposits} autoBuyOrders=${result.settings.autoBuyOrders}`
+    );
+
+    return res.json({
+      ok: true,
+      settings: result.settings,
+      autoApproveDeposits: result.settings.autoApproveDeposits,
+      autoBuyOrders: result.settings.autoBuyOrders,
+      updatedAt: result.settings.updatedAt
+    });
+  })
+);
+
+app.post(
+  "/api/admin/orders/:id/retry-autobuy",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const prep = await mutateDb((db) => {
+      const order = db.orders.find((o) => o.id === req.params.id);
+      if (!order) return { save: false, status: 404, error: "Order not found." };
+      if (order.status === "Delivered" || order.status === "Refunded") {
+        return { save: false, status: 400, error: `Order is already ${order.status}.` };
+      }
+
+      const product = db.products.find((p) => p.id === order.productId);
+      const pkg = product?.packages?.find((item) => item.id === order.packageId) || null;
+      const nowIso = new Date().toISOString();
+
+      const ctVariantId = Number(order.cheaptools?.variantId ?? product?.cheaptoolsVariantId ?? 0);
+      if (
+        (order.fulfillmentType === "auto_cheaptools" || product?.fulfillmentType === "auto_cheaptools") &&
+        Number.isFinite(ctVariantId) &&
+        ctVariantId > 0
+      ) {
+        order.autoBuyFailed = false;
+        order.autoBuyError = null;
+        order.status = "Processing";
+        order.processingAt = order.processingAt || nowIso;
+        return {
+          save: true,
+          mode: "cheaptools",
+          orderId: order.id,
+          variantId: ctVariantId,
+          customerEmail: order.customerEmail || order.targetAccount || ""
+        };
+      }
+
+      const fcMap = product && pkg ? resolveFazerCardsMapping(product, pkg) : { enabled: false };
+      if (order.fulfillmentType === "auto_fazercards" || fcMap.enabled) {
+        order.autoBuyFailed = false;
+        order.autoBuyError = null;
+        order.status = "Processing";
+        order.processingAt = order.processingAt || nowIso;
+        return {
+          save: true,
+          mode: "fazercards",
+          orderId: order.id,
+          fazercardsMap: fcMap,
+          targetAccount: order.targetAccount || ""
+        };
+      }
+
+      return {
+        save: false,
+        status: 400,
+        error: "This order is not linked to an automated supplier (FazerCards or CheapTools)."
+      };
+    });
+
+    if (prep.error) {
+      return res.status(prep.status || 400).json({ ok: false, error: prep.error });
+    }
+
+    if (prep.mode === "cheaptools") {
+      const fulfilledCt = await executeCheapToolsFulfillmentForOrder(
+        prep.orderId,
+        prep.variantId,
+        {
+          quantity: 1,
+          customerEmail: prep.customerEmail,
+          failureStatus: "Processing",
+          autoBuyMode: true
+        }
+      );
+      return res.json({
+        ok: fulfilledCt.interpreted.outcome !== "manual_review",
+        vendor: "cheaptools",
+        outcome: fulfilledCt.interpreted.outcome,
+        order: sanitizeOrder(fulfilledCt.order),
+        error: fulfilledCt.interpreted.message || undefined
+      });
+    }
+
+    const fulfilledFc = await executeFazerCardsFulfillmentForOrder(
+      prep.orderId,
+      prep.fazercardsMap,
+      prep.targetAccount,
+      { autoBuyMode: true }
+    );
+    return res.json({
+      ok: fulfilledFc.interpreted.outcome !== "failed",
+      vendor: "fazercards",
+      outcome: fulfilledFc.interpreted.outcome,
+      order: sanitizeOrder(fulfilledFc.order),
+      error: fulfilledFc.interpreted.error || undefined
+    });
+  })
+);
 
 app.get(
   "/api/admin/supplier-visibility",
