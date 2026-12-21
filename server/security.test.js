@@ -1046,3 +1046,62 @@ test("15. Supplier Visibility Kill-Switch hides supplier products from storefron
   assert.ok(restoredCt && restoredCt.availableStock === 51 && restoredCt.packages[0].priceEtb === 1200);
   assert.ok(restoredFc && restoredFc.availableStock === 42);
 });
+
+test("16. Admin bulk products endpoint requires auth, updates visibility/category atomically, and snapshot includes pricingRates", async () => {
+  // Unauthenticated bulk request rejected with 401
+  const unauth = await api("/api/admin/products/bulk", {
+    method: "POST",
+    body: { ids: ["stock-cheaptools-one"], action: "hide" }
+  });
+  assert.equal(unauth.status, 401);
+
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+
+  // Invalid action rejected with 400
+  const badAction = await api("/api/admin/products/bulk", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { ids: ["stock-cheaptools-one"], action: "delete_all" }
+  });
+  assert.equal(badAction.status, 400);
+
+  // Bulk hide 2 products atomically
+  const hideRes = await api("/api/admin/products/bulk", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { ids: ["stock-cheaptools-one", "stock-pubg-multi"], action: "hide" }
+  });
+  assert.equal(hideRes.status, 200);
+  assert.equal(hideRes.data.updatedCount, 2);
+
+  const storeHidden = await api("/api/products");
+  assert.equal(storeHidden.data.products.find((p) => p.id === "stock-cheaptools-one"), undefined);
+  assert.equal(storeHidden.data.products.find((p) => p.id === "stock-pubg-multi"), undefined);
+
+  // Bulk show + bulk category move
+  const showRes = await api("/api/admin/products/bulk", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { ids: ["stock-cheaptools-one", "stock-pubg-multi"], action: "show" }
+  });
+  assert.equal(showRes.status, 200);
+  assert.equal(showRes.data.updatedCount, 2);
+
+  const catRes = await api("/api/admin/products/bulk", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { ids: ["stock-cheaptools-one"], action: "set_category", category: "AI & Productivity" }
+  });
+  assert.equal(catRes.status, 200);
+  assert.equal(catRes.data.updatedCount, 1);
+
+  const snapRes = await api("/api/admin/snapshot", { headers: adminHeaders });
+  assert.equal(snapRes.status, 200);
+  assert.equal(
+    snapRes.data.products.find((p) => p.id === "stock-cheaptools-one")?.category,
+    "AI & Productivity"
+  );
+  assert.ok(snapRes.data.pricingRates);
+  assert.ok(Number(snapRes.data.pricingRates.cheaptools) > 0);
+  assert.ok(Number(snapRes.data.pricingRates.fazercards) > 0);
+});

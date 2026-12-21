@@ -13,6 +13,21 @@ const DELIVERY_TYPE_OPTIONS = [
 const BADGE_PRESETS = ["Popular", "Auto", "New", "Instant", "Top-Up", "Best Value"];
 const SPEED_PRESETS = ["Instant", "5–15 mins", "10–30 mins", "Within 1 hour"];
 const REGION_PRESETS = ["Global", "MENA", "Ethiopia", "US", "TR", "BH", "BY", "KW"];
+const WARRANTY_NOTE_PRESETS = [
+  {
+    label: "+ NW (No Warranty)",
+    text: "Non-Warranty (NW): Delivered with verified working access at delivery time; no replacements after delivery."
+  },
+  {
+    label: "+ FW (Full Warranty)",
+    text: "Full Warranty (FW): Covered for the full subscription duration — contact support with your Order ID for a replacement if interrupted."
+  }
+];
+const EDITOR_TABS = [
+  { id: "basics", label: "Basics & Pricing" },
+  { id: "delivery", label: "Delivery & Redemption" },
+  { id: "details", label: "Details & Notes" }
+];
 
 /**
  * Resize and compress a local image file to a lightweight JPEG data URL
@@ -136,7 +151,12 @@ export default function ProductEditorModal({
           popular: Boolean(pkg.popular || /popular/i.test(String(pkg.tag || ""))),
           active: pkg.active !== false,
           fazercardsCardId: pkg.fazercardsCardId || pkg.fazercardsOfferId || "",
-          wholesaleUsd: pkg.wholesaleUsd != null ? String(pkg.wholesaleUsd) : ""
+          wholesaleUsd:
+            pkg.wholesaleUsd != null
+              ? String(pkg.wholesaleUsd)
+              : product?.wholesaleUsd != null && product.packages.length === 1
+              ? String(product.wholesaleUsd)
+              : ""
         }))
       : [
           {
@@ -151,6 +171,7 @@ export default function ProductEditorModal({
           }
         ]
   );
+  const [activeTab, setActiveTab] = useState("basics");
   const [error, setError] = useState("");
 
   const isUploadedDataUrl = imageUrl.startsWith("data:image/");
@@ -287,12 +308,14 @@ export default function ProductEditorModal({
 
     const trimmedName = name.trim();
     if (!trimmedName) {
+      setActiveTab("basics");
       setError("Enter a product title.");
       return;
     }
 
     const numericStock = Math.floor(Number(stock));
     if (!Number.isFinite(numericStock) || numericStock < 0) {
+      setActiveTab("basics");
       setError("Stock count must be 0 or greater.");
       return;
     }
@@ -301,17 +324,20 @@ export default function ProductEditorModal({
     if (cheaptoolsVariantId.trim()) {
       const n = Math.floor(Number(cheaptoolsVariantId.trim()));
       if (!Number.isFinite(n) || n <= 0) {
+        setActiveTab("delivery");
         setError("CheapTools Variant ID must be a positive number.");
         return;
       }
       parsedCheaptoolsVariant = n;
     }
     if (fulfillmentType === "auto_cheaptools" && !parsedCheaptoolsVariant) {
+      setActiveTab("delivery");
       setError("Enter a CheapTools Variant ID when Fulfillment Type is Auto CheapTools.");
       return;
     }
     const cleanFcCategory = fazercardsCategoryId.trim();
     if (fulfillmentType === "auto_fazercards" && !cleanFcCategory) {
+      setActiveTab("delivery");
       setError("Enter a FazerCards Category ID (e.g. pubg_mobile_auto) when Fulfillment Type is Auto FazerCards.");
       return;
     }
@@ -322,10 +348,12 @@ export default function ProductEditorModal({
       const label = row.label.trim();
       const priceEtb = Math.round(Number(row.priceEtb));
       if (!label) {
+        setActiveTab("basics");
         setError(`Package #${i + 1} needs a label.`);
         return;
       }
       if (!Number.isFinite(priceEtb) || priceEtb <= 0) {
+        setActiveTab("basics");
         setError(`Package "${label}" needs a price greater than 0 ETB.`);
         return;
       }
@@ -338,13 +366,13 @@ export default function ProductEditorModal({
         tag: row.tag.trim() || (row.popular ? "Popular" : "Standard"),
         popular: Boolean(row.popular),
         active: row.active !== false,
+        ...(Number.isFinite(usdVal) && usdVal > 0 ? { wholesaleUsd: usdVal } : {}),
         ...(fulfillmentType === "auto_fazercards"
           ? {
               fazercardsCategoryId: cleanFcCategory,
               fazercardsKind,
               fazercardsFieldKey: fazercardsFieldKey.trim() || "player_id",
-              ...(fcCardId ? { fazercardsCardId: fcCardId } : {}),
-              ...(Number.isFinite(usdVal) && usdVal > 0 ? { wholesaleUsd: usdVal } : {})
+              ...(fcCardId ? { fazercardsCardId: fcCardId } : {})
             }
           : {})
       });
@@ -352,6 +380,7 @@ export default function ProductEditorModal({
 
     const trimmedRedeemUrl = redeemUrl.trim();
     if (trimmedRedeemUrl && !/^https:\/\//i.test(trimmedRedeemUrl)) {
+      setActiveTab("delivery");
       setError("Redemption Website URL must start with https://");
       return;
     }
@@ -433,639 +462,687 @@ export default function ProductEditorModal({
           </button>
         </div>
 
+        <div className="adm-modal-tabs" role="tablist" aria-label="Product editor sections">
+          {EDITOR_TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === t.id}
+              className={`adm-modal-tab ${activeTab === t.id ? "on" : ""}`}
+              onClick={() => setActiveTab(t.id)}
+              data-testid={`editor-tab-${t.id}`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
         <form onSubmit={handleSubmit}>
-          <div className="adm-image-box">
-            <Art product={previewProduct} className="adm-preview-art" />
-            <div className="adm-image-controls">
-              <div className="label" style={{ marginBottom: 4 }}>
-                Product picture
-              </div>
-              <div className="adm-image-actions">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="adm-file-hidden"
-                  onChange={handleFileChange}
-                />
-                <button
-                  type="button"
-                  className="btn-small solid adm-upload-btn"
-                  disabled={processingImage}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Upload size={13} />
-                  {processingImage ? "Processing…" : "Upload image"}
-                </button>
-                {imageUrl && (
-                  <button
-                    type="button"
-                    className="btn-small"
-                    onClick={() => setImageUrl("")}
-                  >
-                    Reset default
-                  </button>
-                )}
-              </div>
-
-              {isUploadedDataUrl ? (
-                <p className="adm-image-hint">
-                  Custom image uploaded ({Math.max(1, Math.round((imageUrl.length * 0.75) / 1024))} KB). Click <strong>Save</strong> to apply.
-                </p>
-              ) : (
-                <input
-                  id="prod-image-url"
-                  type="text"
-                  className="input adm-url-input"
-                  placeholder="Card thumbnail URL (https://... or /images/...)"
-                  aria-label="Product image URL"
-                  value={imageUrl}
-                  onChange={(e) => {
-                    setImageUrl(e.target.value);
-                    setError("");
-                  }}
-                />
-              )}
-            </div>
-          </div>
-
-          <div className="adm-image-box adm-banner-box">
-            <div className="adm-banner-preview">
-              {bannerImage.trim() ? (
-                <img src={bannerImage.trim()} alt="16:9 PDP Banner preview" />
-              ) : (
-                <span>16:9 Banner</span>
-              )}
-            </div>
-            <div className="adm-image-controls">
-              <div className="label" style={{ marginBottom: 4 }}>
-                16:9 PDP Banner (optional)
-              </div>
-              <div className="adm-image-actions">
-                <input
-                  ref={bannerFileInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="adm-file-hidden"
-                  onChange={handleBannerFileChange}
-                />
-                <button
-                  type="button"
-                  className="btn-small adm-upload-btn"
-                  disabled={processingBanner}
-                  onClick={() => bannerFileInputRef.current?.click()}
-                >
-                  <Upload size={13} />
-                  {processingBanner ? "Processing…" : "Upload banner"}
-                </button>
-                {bannerImage && (
-                  <button
-                    type="button"
-                    className="btn-small"
-                    onClick={() => setBannerImage("")}
-                  >
-                    Clear banner
-                  </button>
-                )}
-              </div>
-              {isBannerDataUrl ? (
-                <p className="adm-image-hint">
-                  Custom 16:9 banner uploaded ({Math.max(1, Math.round((bannerImage.length * 0.75) / 1024))} KB).
-                </p>
-              ) : (
-                <input
-                  id="prod-banner-url"
-                  type="text"
-                  className="input adm-url-input"
-                  placeholder="Dedicated 16:9 banner URL (https://... or /images/...)"
-                  aria-label="PDP Banner URL"
-                  value={bannerImage}
-                  onChange={(e) => {
-                    setBannerImage(e.target.value);
-                    setError("");
-                  }}
-                />
-              )}
-            </div>
-          </div>
-
-          <div className="adm-form-grid">
-            <div className="field">
-              <label className="label" htmlFor="prod-name">
-                Product title
-              </label>
-              <input
-                id="prod-name"
-                type="text"
-                className="input"
-                placeholder="e.g. Valorant Points"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </div>
-
-            <div className="field">
-              <label className="label" htmlFor="prod-category">
-                Category
-              </label>
-              <select
-                id="prod-category"
-                className="input"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-              >
-                {categoryOptions.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="field">
-              <label className="label" htmlFor="prod-badge">
-                Badge / Tag
-              </label>
-              <input
-                id="prod-badge"
-                type="text"
-                list="adm-badge-presets"
-                className="input"
-                placeholder="e.g. Popular, Auto, New"
-                value={badge}
-                onChange={(e) => setBadge(e.target.value)}
-              />
-              <datalist id="adm-badge-presets">
-                {BADGE_PRESETS.map((b) => (
-                  <option key={b} value={b} />
-                ))}
-              </datalist>
-            </div>
-
-            <div className="field">
-              <label className="label" htmlFor="prod-delivery">
-                Delivery type
-              </label>
-              <select
-                id="prod-delivery"
-                className="input"
-                value={deliveryType}
-                onChange={(e) => setDeliveryType(e.target.value)}
-              >
-                {DELIVERY_TYPE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="field">
-              <label className="label" htmlFor="prod-region">
-                Region
-              </label>
-              <input
-                id="prod-region"
-                type="text"
-                list="adm-region-presets"
-                className="input"
-                placeholder="e.g. Global, MENA, US, TR"
-                value={region}
-                onChange={(e) => setRegion(e.target.value)}
-              />
-              <datalist id="adm-region-presets">
-                {REGION_PRESETS.map((r) => (
-                  <option key={r} value={r} />
-                ))}
-              </datalist>
-            </div>
-
-            <div className="field">
-              <label className="label" htmlFor="prod-delivery-time">
-                Estimated speed
-              </label>
-              <input
-                id="prod-delivery-time"
-                type="text"
-                list="adm-speed-presets"
-                className="input"
-                placeholder="e.g. Instant or 5–15 mins"
-                value={deliveryTime}
-                onChange={(e) => setDeliveryTime(e.target.value)}
-              />
-              <datalist id="adm-speed-presets">
-                {SPEED_PRESETS.map((s) => (
-                  <option key={s} value={s} />
-                ))}
-              </datalist>
-            </div>
-
-            <div className="field">
-              <label className="label" htmlFor="prod-stock">
-                Available stock ({Number(stock) > 0 ? "In Stock" : "Out of Stock"})
-              </label>
-              <input
-                id="prod-stock"
-                type="number"
-                min="0"
-                step="1"
-                className="input"
-                value={stock}
-                onChange={(e) => setStock(e.target.value)}
-              />
-            </div>
-
-            <div className="field">
-              <label className="label" htmlFor="prod-sort-order">
-                Sort order (optional)
-              </label>
-              <input
-                id="prod-sort-order"
-                type="number"
-                step="1"
-                className="input"
-                placeholder="Lower shows first (e.g. 1)"
-                value={sortOrder}
-                onChange={(e) => setSortOrder(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="adm-toggle-box adm-store-controls">
-            <label className="adm-check-inline">
-              <input
-                type="checkbox"
-                checked={visible}
-                onChange={(e) => setVisible(e.target.checked)}
-              />
-              <span>
-                <strong>Visible in Store</strong> — show on storefront catalog
-              </span>
-            </label>
-            <label className="adm-check-inline">
-              <input
-                type="checkbox"
-                checked={featured}
-                onChange={(e) => setFeatured(e.target.checked)}
-              />
-              <span>
-                <strong>Featured / Popular</strong> — highlight in storefront shelves
-              </span>
-            </label>
-          </div>
-
-          <div className="field">
-            <label className="label" htmlFor="prod-desc">
-              Description (Product Summary)
-            </label>
-            <textarea
-              id="prod-desc"
-              rows={4}
-              className="input adm-textarea"
-              placeholder="Short, clear product overview shown on the Product Detail Page"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-
-          <div className="field">
-            <label className="label" htmlFor="prod-how-it-works">
-              How It Works (optional — one step per line)
-            </label>
-            <textarea
-              id="prod-how-it-works"
-              rows={4}
-              className="input adm-textarea"
-              placeholder={"Leave blank to auto-generate smart steps for this product type.\nSelect your package above\nEnter your Player ID and verify\nComplete checkout with your ETB wallet"}
-              value={howItWorksText}
-              onChange={(e) => setHowItWorksText(e.target.value)}
-            />
-          </div>
-
-          <div className="field">
-            <label className="label" htmlFor="prod-redeem-url">
-              Redemption Website URL (optional override)
-            </label>
-            <input
-              id="prod-redeem-url"
-              type="url"
-              className="input"
-              placeholder={liveDetectedRedeemUrl || "https://redeem.serviceactivation.id/"}
-              value={redeemUrl}
-              onChange={(e) => {
-                setRedeemUrl(e.target.value);
-                setError("");
-              }}
-            />
-            <small className="adm-sub" style={{ display: "block", marginTop: 4 }}>
-              {redeemUrl.trim() ? (
-                <>
-                  Manual override active (must start with <code>https://</code>). Clear this field to fall back to{" "}
-                  {liveDetectedRedeemUrl ? (
-                    <>
-                      auto-detected <code>{liveDetectedRedeemUrl}</code>.
-                    </>
-                  ) : (
-                    "no redemption link."
-                  )}
-                </>
-              ) : liveDetectedRedeemUrl ? (
-                <>
-                  Auto-detected: <code>{liveDetectedRedeemUrl}</code> — leave blank to use automatically, or enter a custom <code>https://</code> URL to override.
-                </>
-              ) : (
-                <>
-                  No redemption URL auto-detected for this product. Leave blank for direct top-ups, or enter an <code>https://</code> URL to show a &ldquo;Redeem on Website&rdquo; button on delivered orders.
-                </>
-              )}
-            </small>
-          </div>
-
-          <div className="field">
-            <label className="label" htmlFor="prod-important-notes">
-              Important Notes &amp; Requirements (optional)
-            </label>
-            <textarea
-              id="prod-important-notes"
-              rows={3}
-              className="input adm-textarea"
-              placeholder="Optional warranty, region, or account requirements (one note per line)"
-              value={importantNotes}
-              onChange={(e) => setImportantNotes(e.target.value)}
-            />
-          </div>
-
-          <div className="adm-toggle-box">
-            <div className="adm-form-grid">
-              <div className="field" style={{ marginBottom: 0 }}>
-                <label className="label" htmlFor="prod-fulfillment-type">
-                  Fulfillment Type
-                </label>
-                <select
-                  id="prod-fulfillment-type"
-                  className="input"
-                  value={fulfillmentType}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setFulfillmentType(next);
-                    if (next === "auto_cheaptools") {
-                      setRequiresId(false);
-                      setDeliveryType("redeem_code");
-                    } else if (next === "auto_fazercards") {
-                      const isTopup = fazercardsKind !== "gift_card";
-                      setRequiresId(isTopup);
-                      setDeliveryType(isTopup ? "uid_topup" : "redeem_code");
-                    }
-                  }}
-                >
-                  <option value="manual">Manual / Standard</option>
-                  <option value="auto_cheaptools">Auto CheapTools (AI &amp; Subscriptions)</option>
-                  <option value="auto_fazercards">Auto FazerCards (Games &amp; Gift Cards)</option>
-                </select>
-              </div>
-
-              {fulfillmentType === "auto_cheaptools" ? (
-                <div className="field" style={{ marginBottom: 0 }}>
-                  <label className="label" htmlFor="prod-ct-variant">
-                    CheapTools Variant ID
+          {activeTab === "basics" && (
+            <div className="adm-tab-panel" data-testid="editor-panel-basics">
+              <div className="adm-form-grid">
+                <div className="field">
+                  <label className="label" htmlFor="prod-name">
+                    Product title
                   </label>
                   <input
-                    id="prod-ct-variant"
+                    id="prod-name"
+                    type="text"
+                    className="input"
+                    placeholder="e.g. Valorant Points"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </div>
+
+                <div className="field">
+                  <label className="label" htmlFor="prod-category">
+                    Category
+                  </label>
+                  <select
+                    id="prod-category"
+                    className="input"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                  >
+                    {categoryOptions.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label className="label" htmlFor="prod-stock">
+                    Available stock ({Number(stock) > 0 ? "In Stock" : "Out of Stock"})
+                  </label>
+                  <input
+                    id="prod-stock"
                     type="number"
-                    min="1"
+                    min="0"
                     step="1"
                     className="input"
-                    placeholder="e.g. 157"
-                    value={cheaptoolsVariantId}
-                    onChange={(e) => {
-                      setCheaptoolsVariantId(e.target.value);
-                      setError("");
-                    }}
+                    value={stock}
+                    onChange={(e) => setStock(e.target.value)}
                   />
-                </div>
-              ) : fulfillmentType === "auto_fazercards" ? (
-                <div className="field" style={{ marginBottom: 0 }}>
-                  <label className="label" htmlFor="prod-fc-kind">
-                    FazerCards Kind
-                  </label>
-                  <select
-                    id="prod-fc-kind"
-                    className="input"
-                    value={fazercardsKind}
-                    onChange={(e) => {
-                      const nextKind = e.target.value;
-                      setFazercardsKind(nextKind);
-                      setRequiresId(nextKind === "topup");
-                      setDeliveryType(nextKind === "topup" ? "uid_topup" : "redeem_code");
-                    }}
-                  >
-                    <option value="topup">Game Top-Up (Player UID)</option>
-                    <option value="gift_card">Gift Card (Instant Code)</option>
-                  </select>
-                </div>
-              ) : null}
-            </div>
-
-            {fulfillmentType === "auto_fazercards" && (
-              <div className="adm-form-grid" style={{ marginTop: 10, marginBottom: 0 }}>
-                <div className="field" style={{ marginBottom: 0 }}>
-                  <label className="label" htmlFor="prod-fc-cat">
-                    FazerCards Category ID
-                  </label>
-                  <input
-                    id="prod-fc-cat"
-                    type="text"
-                    className="input"
-                    placeholder="e.g. pubg_mobile_auto or free_fire_mena"
-                    value={fazercardsCategoryId}
-                    onChange={(e) => {
-                      setFazercardsCategoryId(e.target.value);
-                      setError("");
-                    }}
-                  />
-                </div>
-                <div className="field" style={{ marginBottom: 0 }}>
-                  <label className="label" htmlFor="prod-fc-field">
-                    Target Field Key
-                  </label>
-                  <input
-                    id="prod-fc-field"
-                    type="text"
-                    className="input"
-                    placeholder="player_id"
-                    value={fazercardsFieldKey}
-                    onChange={(e) => setFazercardsFieldKey(e.target.value)}
-                  />
-                </div>
-              </div>
-            )}
-
-            <small className="adm-sub" style={{ display: "block", marginTop: 8 }}>
-              {fulfillmentType === "auto_fazercards"
-                ? "Map each package below to its FazerCards card_id / offer_id (e.g. 60_uc, 325_uc) for automated fulfillment & auto-refund on error."
-                : "Link a CheapTools or FazerCards product for automated reseller order fulfillment."}
-            </small>
-          </div>
-
-          <div className="adm-toggle-box">
-            <label className="adm-switch">
-              <input
-                type="checkbox"
-                checked={requiresId}
-                onChange={(e) => handleToggleRequiresId(e.target.checked)}
-              />
-              <span>
-                <strong>Require Player ID / Account ID verification</strong>
-                <small>
-                  Buyers must enter and verify their ID before checkout can be completed.
-                </small>
-              </span>
-            </label>
-
-            {requiresId && (
-              <div className="adm-form-grid adm-id-fields">
-                <div className="field">
-                  <label className="label" htmlFor="prod-id-type">
-                    ID format
-                  </label>
-                  <select
-                    id="prod-id-type"
-                    className="input"
-                    value={inputType}
-                    onChange={(e) => handleInputTypeChange(e.target.value)}
-                  >
-                    <option value="uid">Player ID / Account ID</option>
-                    <option value="email">Account Email</option>
-                  </select>
                 </div>
 
                 <div className="field">
-                  <label className="label" htmlFor="prod-id-label">
-                    Field label
+                  <label className="label" htmlFor="prod-badge">
+                    Badge / Tag
                   </label>
                   <input
-                    id="prod-id-label"
+                    id="prod-badge"
                     type="text"
+                    list="adm-badge-presets"
                     className="input"
-                    value={inputLabel}
-                    onChange={(e) => setInputLabel(e.target.value)}
+                    placeholder="e.g. Popular, Auto, New"
+                    value={badge}
+                    onChange={(e) => setBadge(e.target.value)}
                   />
+                  <datalist id="adm-badge-presets">
+                    {BADGE_PRESETS.map((b) => (
+                      <option key={b} value={b} />
+                    ))}
+                  </datalist>
                 </div>
 
                 <div className="field adm-span-2">
-                  <label className="label" htmlFor="prod-id-placeholder">
-                    Input placeholder
+                  <label className="label" htmlFor="prod-sort-order">
+                    Sort order (optional)
                   </label>
                   <input
-                    id="prod-id-placeholder"
-                    type="text"
+                    id="prod-sort-order"
+                    type="number"
+                    step="1"
                     className="input"
-                    value={inputPlaceholder}
-                    onChange={(e) => setInputPlaceholder(e.target.value)}
+                    placeholder="Lower shows first (e.g. 1)"
+                    value={sortOrder}
+                    onChange={(e) => setSortOrder(e.target.value)}
                   />
                 </div>
               </div>
-            )}
-          </div>
 
-          <div className="adm-pkgs-section">
-            <div className="adm-pkgs-head">
-              <span className="label" style={{ marginBottom: 0 }}>
-                Packages &amp; Pricing (ETB)
-              </span>
-              <button type="button" className="btn-small" onClick={addPkg}>
-                + Add package
-              </button>
-            </div>
+              <div className="adm-toggle-box adm-store-controls">
+                <label className="adm-check-inline">
+                  <input
+                    type="checkbox"
+                    checked={visible}
+                    onChange={(e) => setVisible(e.target.checked)}
+                  />
+                  <span>
+                    <strong>Visible in Store</strong> — show on storefront catalog
+                  </span>
+                </label>
+                <label className="adm-check-inline">
+                  <input
+                    type="checkbox"
+                    checked={featured}
+                    onChange={(e) => setFeatured(e.target.checked)}
+                  />
+                  <span>
+                    <strong>Featured / Popular</strong> — highlight in storefront shelves
+                  </span>
+                </label>
+              </div>
 
-            <div className="adm-pkgs-list">
-              {packages.map((row, idx) => (
-                <div key={idx} className="adm-pkg-card">
-                  <div
-                    className={
-                      fulfillmentType === "auto_fazercards" ? "adm-pkg-row-fc" : "adm-pkg-row"
-                    }
-                  >
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="Label (e.g. 60 UC)"
-                      aria-label={`Package ${idx + 1} label`}
-                      value={row.label}
-                      onChange={(e) => updatePkg(idx, "label", e.target.value)}
-                    />
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      className="input"
-                      placeholder="Price ETB"
-                      aria-label={`Package ${idx + 1} price`}
-                      value={row.priceEtb}
-                      onChange={(e) => updatePkg(idx, "priceEtb", e.target.value)}
-                    />
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="Tag"
-                      aria-label={`Package ${idx + 1} tag`}
-                      value={row.tag}
-                      onChange={(e) => updatePkg(idx, "tag", e.target.value)}
-                    />
-                    {fulfillmentType === "auto_fazercards" && (
-                      <>
+              <div className="adm-pkgs-section">
+                <div className="adm-pkgs-head">
+                  <span className="label" style={{ marginBottom: 0 }}>
+                    Packages &amp; Pricing (Retail ETB · Internal Source USD)
+                  </span>
+                  <button type="button" className="btn-small" onClick={addPkg}>
+                    + Add package
+                  </button>
+                </div>
+
+                <div className="adm-pkgs-list">
+                  {packages.map((row, idx) => (
+                    <div key={idx} className="adm-pkg-card">
+                      <div
+                        className={
+                          fulfillmentType === "auto_fazercards" ? "adm-pkg-row-fc" : "adm-pkg-row-usd"
+                        }
+                      >
                         <input
                           type="text"
                           className="input"
-                          placeholder="card_id (e.g. 60_uc)"
-                          aria-label={`Package ${idx + 1} FazerCards card_id`}
-                          value={row.fazercardsCardId || ""}
-                          onChange={(e) => updatePkg(idx, "fazercardsCardId", e.target.value)}
+                          placeholder="Label (e.g. 60 UC)"
+                          aria-label={`Package ${idx + 1} label`}
+                          value={row.label}
+                          onChange={(e) => updatePkg(idx, "label", e.target.value)}
+                        />
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          className="input"
+                          placeholder="Retail ETB"
+                          aria-label={`Package ${idx + 1} price`}
+                          value={row.priceEtb}
+                          onChange={(e) => updatePkg(idx, "priceEtb", e.target.value)}
                         />
                         <input
                           type="number"
                           min="0"
                           step="0.0001"
                           className="input"
-                          placeholder="USD"
+                          placeholder="Source USD"
                           aria-label={`Package ${idx + 1} wholesale USD`}
                           value={row.wholesaleUsd || ""}
                           onChange={(e) => updatePkg(idx, "wholesaleUsd", e.target.value)}
                         />
-                      </>
-                    )}
+                        <input
+                          type="text"
+                          className="input"
+                          placeholder="Tag"
+                          aria-label={`Package ${idx + 1} tag`}
+                          value={row.tag}
+                          onChange={(e) => updatePkg(idx, "tag", e.target.value)}
+                        />
+                        {fulfillmentType === "auto_fazercards" && (
+                          <input
+                            type="text"
+                            className="input"
+                            placeholder="card_id (e.g. 60_uc)"
+                            aria-label={`Package ${idx + 1} FazerCards card_id`}
+                            value={row.fazercardsCardId || ""}
+                            onChange={(e) => updatePkg(idx, "fazercardsCardId", e.target.value)}
+                          />
+                        )}
+                        <button
+                          type="button"
+                          className="btn-small"
+                          disabled={packages.length <= 1}
+                          onClick={() => removePkg(idx)}
+                          aria-label={`Remove package ${idx + 1}`}
+                        >
+                          ×
+                        </button>
+                      </div>
+                      <div className="adm-pkg-flags">
+                        <label className="adm-check-inline">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(row.popular)}
+                            onChange={(e) => updatePkg(idx, "popular", e.target.checked)}
+                          />
+                          <span>Popular</span>
+                        </label>
+                        <label className="adm-check-inline">
+                          <input
+                            type="checkbox"
+                            checked={row.active !== false}
+                            onChange={(e) => updatePkg(idx, "active", e.target.checked)}
+                          />
+                          <span>Active</span>
+                        </label>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="adm-image-box">
+                <Art product={previewProduct} className="adm-preview-art" />
+                <div className="adm-image-controls">
+                  <div className="label" style={{ marginBottom: 4 }}>
+                    Product picture
+                  </div>
+                  <div className="adm-image-actions">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="adm-file-hidden"
+                      onChange={handleFileChange}
+                    />
                     <button
                       type="button"
-                      className="btn-small"
-                      disabled={packages.length <= 1}
-                      onClick={() => removePkg(idx)}
-                      aria-label={`Remove package ${idx + 1}`}
+                      className="btn-small solid adm-upload-btn"
+                      disabled={processingImage}
+                      onClick={() => fileInputRef.current?.click()}
                     >
-                      ×
+                      <Upload size={13} />
+                      {processingImage ? "Processing…" : "Upload image"}
                     </button>
+                    {imageUrl && (
+                      <button
+                        type="button"
+                        className="btn-small"
+                        onClick={() => setImageUrl("")}
+                      >
+                        Reset default
+                      </button>
+                    )}
                   </div>
-                  <div className="adm-pkg-flags">
-                    <label className="adm-check-inline">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(row.popular)}
-                        onChange={(e) => updatePkg(idx, "popular", e.target.checked)}
-                      />
-                      <span>Popular</span>
+
+                  {isUploadedDataUrl ? (
+                    <p className="adm-image-hint">
+                      Custom image uploaded ({Math.max(1, Math.round((imageUrl.length * 0.75) / 1024))} KB). Click <strong>Save</strong> to apply.
+                    </p>
+                  ) : (
+                    <input
+                      id="prod-image-url"
+                      type="text"
+                      className="input adm-url-input"
+                      placeholder="Card thumbnail URL (https://... or /images/...)"
+                      aria-label="Product image URL"
+                      value={imageUrl}
+                      onChange={(e) => {
+                        setImageUrl(e.target.value);
+                        setError("");
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
+
+              <div className="adm-image-box adm-banner-box">
+                <div className="adm-banner-preview">
+                  {bannerImage.trim() ? (
+                    <img src={bannerImage.trim()} alt="16:9 PDP Banner preview" />
+                  ) : (
+                    <span>16:9 Banner</span>
+                  )}
+                </div>
+                <div className="adm-image-controls">
+                  <div className="label" style={{ marginBottom: 4 }}>
+                    16:9 PDP Banner (optional)
+                  </div>
+                  <div className="adm-image-actions">
+                    <input
+                      ref={bannerFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="adm-file-hidden"
+                      onChange={handleBannerFileChange}
+                    />
+                    <button
+                      type="button"
+                      className="btn-small adm-upload-btn"
+                      disabled={processingBanner}
+                      onClick={() => bannerFileInputRef.current?.click()}
+                    >
+                      <Upload size={13} />
+                      {processingBanner ? "Processing…" : "Upload banner"}
+                    </button>
+                    {bannerImage && (
+                      <button
+                        type="button"
+                        className="btn-small"
+                        onClick={() => setBannerImage("")}
+                      >
+                        Clear banner
+                      </button>
+                    )}
+                  </div>
+                  {isBannerDataUrl ? (
+                    <p className="adm-image-hint">
+                      Custom 16:9 banner uploaded ({Math.max(1, Math.round((bannerImage.length * 0.75) / 1024))} KB).
+                    </p>
+                  ) : (
+                    <input
+                      id="prod-banner-url"
+                      type="text"
+                      className="input adm-url-input"
+                      placeholder="Dedicated 16:9 banner URL (https://... or /images/...)"
+                      aria-label="PDP Banner URL"
+                      value={bannerImage}
+                      onChange={(e) => {
+                        setBannerImage(e.target.value);
+                        setError("");
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "delivery" && (
+            <div className="adm-tab-panel" data-testid="editor-panel-delivery">
+              <div className="adm-form-grid">
+                <div className="field">
+                  <label className="label" htmlFor="prod-delivery">
+                    Delivery type
+                  </label>
+                  <select
+                    id="prod-delivery"
+                    className="input"
+                    value={deliveryType}
+                    onChange={(e) => setDeliveryType(e.target.value)}
+                  >
+                    {DELIVERY_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label className="label" htmlFor="prod-region">
+                    Region
+                  </label>
+                  <input
+                    id="prod-region"
+                    type="text"
+                    list="adm-region-presets"
+                    className="input"
+                    placeholder="e.g. Global, MENA, US, TR"
+                    value={region}
+                    onChange={(e) => setRegion(e.target.value)}
+                  />
+                  <datalist id="adm-region-presets">
+                    {REGION_PRESETS.map((r) => (
+                      <option key={r} value={r} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <div className="field adm-span-2">
+                  <label className="label" htmlFor="prod-delivery-time">
+                    Estimated speed
+                  </label>
+                  <input
+                    id="prod-delivery-time"
+                    type="text"
+                    list="adm-speed-presets"
+                    className="input"
+                    placeholder="e.g. Instant or 5–15 mins"
+                    value={deliveryTime}
+                    onChange={(e) => setDeliveryTime(e.target.value)}
+                  />
+                  <datalist id="adm-speed-presets">
+                    {SPEED_PRESETS.map((s) => (
+                      <option key={s} value={s} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+
+              <div className="field">
+                <label className="label" htmlFor="prod-redeem-url">
+                  Redemption Website URL (optional override)
+                </label>
+                <input
+                  id="prod-redeem-url"
+                  type="url"
+                  className="input"
+                  placeholder={liveDetectedRedeemUrl || "https://redeem.serviceactivation.id/"}
+                  value={redeemUrl}
+                  onChange={(e) => {
+                    setRedeemUrl(e.target.value);
+                    setError("");
+                  }}
+                />
+                <small className="adm-sub" style={{ display: "block", marginTop: 4 }}>
+                  {redeemUrl.trim() ? (
+                    <>
+                      Manual override active (must start with <code>https://</code>). Clear this field to fall back to{" "}
+                      {liveDetectedRedeemUrl ? (
+                        <>
+                          auto-detected <code>{liveDetectedRedeemUrl}</code>.
+                        </>
+                      ) : (
+                        "no redemption link."
+                      )}
+                    </>
+                  ) : liveDetectedRedeemUrl ? (
+                    <>
+                      Auto-detected: <code>{liveDetectedRedeemUrl}</code> — leave blank to use automatically, or enter a custom <code>https://</code> URL to override.
+                    </>
+                  ) : (
+                    <>
+                      No redemption URL auto-detected for this product. Leave blank for direct top-ups, or enter an <code>https://</code> URL to show a &ldquo;Redeem on Website&rdquo; button on delivered orders.
+                    </>
+                  )}
+                </small>
+              </div>
+
+              <div className="adm-toggle-box">
+                <div className="adm-form-grid">
+                  <div className="field" style={{ marginBottom: 0 }}>
+                    <label className="label" htmlFor="prod-fulfillment-type">
+                      Fulfillment Type
                     </label>
-                    <label className="adm-check-inline">
+                    <select
+                      id="prod-fulfillment-type"
+                      className="input"
+                      value={fulfillmentType}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setFulfillmentType(next);
+                        if (next === "auto_cheaptools") {
+                          setRequiresId(false);
+                          setDeliveryType("redeem_code");
+                        } else if (next === "auto_fazercards") {
+                          const isTopup = fazercardsKind !== "gift_card";
+                          setRequiresId(isTopup);
+                          setDeliveryType(isTopup ? "uid_topup" : "redeem_code");
+                        }
+                      }}
+                    >
+                      <option value="manual">Manual / Standard</option>
+                      <option value="auto_cheaptools">Auto CheapTools (AI &amp; Subscriptions)</option>
+                      <option value="auto_fazercards">Auto FazerCards (Games &amp; Gift Cards)</option>
+                    </select>
+                  </div>
+
+                  {fulfillmentType === "auto_cheaptools" ? (
+                    <div className="field" style={{ marginBottom: 0 }}>
+                      <label className="label" htmlFor="prod-ct-variant">
+                        CheapTools Variant ID
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={row.active !== false}
-                        onChange={(e) => updatePkg(idx, "active", e.target.checked)}
+                        id="prod-ct-variant"
+                        type="number"
+                        min="1"
+                        step="1"
+                        className="input"
+                        placeholder="e.g. 157"
+                        value={cheaptoolsVariantId}
+                        onChange={(e) => {
+                          setCheaptoolsVariantId(e.target.value);
+                          setError("");
+                        }}
                       />
-                      <span>Active</span>
-                    </label>
+                    </div>
+                  ) : fulfillmentType === "auto_fazercards" ? (
+                    <div className="field" style={{ marginBottom: 0 }}>
+                      <label className="label" htmlFor="prod-fc-kind">
+                        FazerCards Kind
+                      </label>
+                      <select
+                        id="prod-fc-kind"
+                        className="input"
+                        value={fazercardsKind}
+                        onChange={(e) => {
+                          const nextKind = e.target.value;
+                          setFazercardsKind(nextKind);
+                          setRequiresId(nextKind === "topup");
+                          setDeliveryType(nextKind === "topup" ? "uid_topup" : "redeem_code");
+                        }}
+                      >
+                        <option value="topup">Game Top-Up (Player UID)</option>
+                        <option value="gift_card">Gift Card (Instant Code)</option>
+                      </select>
+                    </div>
+                  ) : null}
+                </div>
+
+                {fulfillmentType === "auto_fazercards" && (
+                  <div className="adm-form-grid" style={{ marginTop: 10, marginBottom: 0 }}>
+                    <div className="field" style={{ marginBottom: 0 }}>
+                      <label className="label" htmlFor="prod-fc-cat">
+                        FazerCards Category ID
+                      </label>
+                      <input
+                        id="prod-fc-cat"
+                        type="text"
+                        className="input"
+                        placeholder="e.g. pubg_mobile_auto or free_fire_mena"
+                        value={fazercardsCategoryId}
+                        onChange={(e) => {
+                          setFazercardsCategoryId(e.target.value);
+                          setError("");
+                        }}
+                      />
+                    </div>
+                    <div className="field" style={{ marginBottom: 0 }}>
+                      <label className="label" htmlFor="prod-fc-field">
+                        Target Field Key
+                      </label>
+                      <input
+                        id="prod-fc-field"
+                        type="text"
+                        className="input"
+                        placeholder="player_id"
+                        value={fazercardsFieldKey}
+                        onChange={(e) => setFazercardsFieldKey(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <small className="adm-sub" style={{ display: "block", marginTop: 8 }}>
+                  {fulfillmentType === "auto_fazercards"
+                    ? "Map each package in Basics & Pricing to its FazerCards card_id / offer_id (e.g. 60_uc, 325_uc) for automated fulfillment & auto-refund on error."
+                    : "Link a CheapTools or FazerCards product for automated reseller order fulfillment."}
+                </small>
+              </div>
+
+              <div className="adm-toggle-box">
+                <label className="adm-switch">
+                  <input
+                    type="checkbox"
+                    checked={requiresId}
+                    onChange={(e) => handleToggleRequiresId(e.target.checked)}
+                  />
+                  <span>
+                    <strong>Require Player ID / Account ID verification</strong>
+                    <small>
+                      Buyers must enter and verify their ID before checkout can be completed.
+                    </small>
+                  </span>
+                </label>
+
+                {requiresId && (
+                  <div className="adm-form-grid adm-id-fields">
+                    <div className="field">
+                      <label className="label" htmlFor="prod-id-type">
+                        ID format
+                      </label>
+                      <select
+                        id="prod-id-type"
+                        className="input"
+                        value={inputType}
+                        onChange={(e) => handleInputTypeChange(e.target.value)}
+                      >
+                        <option value="uid">Player ID / Account ID</option>
+                        <option value="email">Account Email</option>
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label className="label" htmlFor="prod-id-label">
+                        Field label
+                      </label>
+                      <input
+                        id="prod-id-label"
+                        type="text"
+                        className="input"
+                        value={inputLabel}
+                        onChange={(e) => setInputLabel(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="field adm-span-2">
+                      <label className="label" htmlFor="prod-id-placeholder">
+                        Input placeholder
+                      </label>
+                      <input
+                        id="prod-id-placeholder"
+                        type="text"
+                        className="input"
+                        value={inputPlaceholder}
+                        onChange={(e) => setInputPlaceholder(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "details" && (
+            <div className="adm-tab-panel" data-testid="editor-panel-details">
+              <div className="field">
+                <label className="label" htmlFor="prod-desc">
+                  Description (Product Summary)
+                </label>
+                <textarea
+                  id="prod-desc"
+                  rows={4}
+                  className="input adm-textarea"
+                  placeholder="Short, clear product overview shown on the Product Detail Page"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </div>
+
+              <div className="field">
+                <label className="label" htmlFor="prod-how-it-works">
+                  How It Works (optional — one step per line)
+                </label>
+                <textarea
+                  id="prod-how-it-works"
+                  rows={4}
+                  className="input adm-textarea"
+                  placeholder={"Leave blank to auto-generate smart steps for this product type.\nSelect your package above\nEnter your Player ID and verify\nComplete checkout with your ETB wallet"}
+                  value={howItWorksText}
+                  onChange={(e) => setHowItWorksText(e.target.value)}
+                />
+              </div>
+
+              <div className="field">
+                <div className="adm-notes-head">
+                  <label className="label" htmlFor="prod-important-notes" style={{ marginBottom: 0 }}>
+                    Important Notes &amp; Warranty (optional)
+                  </label>
+                  <div className="adm-notes-presets">
+                    {WARRANTY_NOTE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className="btn-small adm-note-preset-btn"
+                        onClick={() =>
+                          setImportantNotes((prev) => {
+                            const trimmed = prev.trim();
+                            if (trimmed.includes(preset.text)) return prev;
+                            return trimmed ? `${trimmed}\n${preset.text}` : preset.text;
+                          })
+                        }
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              ))}
+                <textarea
+                  id="prod-important-notes"
+                  rows={4}
+                  className="input adm-textarea"
+                  placeholder="Optional NW / FW warranty, region, or account requirements (one note per line)"
+                  value={importantNotes}
+                  onChange={(e) => setImportantNotes(e.target.value)}
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           {error && <p className="note warn">{error}</p>}
 

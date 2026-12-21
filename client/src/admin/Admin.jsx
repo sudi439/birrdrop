@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   Bot,
   Boxes,
+  Check,
   Copy,
   CreditCard,
   Eye,
@@ -14,7 +15,9 @@ import {
   Loader2,
   LogOut,
   Menu,
+  MoreHorizontal,
   Package,
+  Pencil,
   Power,
   RefreshCw,
   Search,
@@ -407,8 +410,19 @@ export default function Admin() {
   const [storefrontFilters, setStorefrontFilters] = useState([]);
   const [productSearch, setProductSearch] = useState("");
   const [productCategoryFilter, setProductCategoryFilter] = useState("all");
+  const [productSupplierFilter, setProductSupplierFilter] = useState("all");
+  const [productStatusFilter, setProductStatusFilter] = useState("all"); // all | visible | hidden | oos | low
+  const [productSort, setProductSort] = useState("default"); // default | name_asc | price_asc | price_desc | stock_asc | stock_desc
   const [exportSupplier, setExportSupplier] = useState("all");
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [pricingRates, setPricingRates] = useState({ cheaptools: 200, fazercards: 200 });
+  const [selectedProductIds, setSelectedProductIds] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkCategoryTarget, setBulkCategoryTarget] = useState("");
+  const [inlinePriceEdit, setInlinePriceEdit] = useState(null); // { id, value }
+  const [inlineStockEdit, setInlineStockEdit] = useState(null); // { id, value }
+  const [openRowMenuId, setOpenRowMenuId] = useState(null);
+  const [deletingProductConfirm, setDeletingProductConfirm] = useState(null);
   const [supplierVisibility, setSupplierVisibility] = useState({
     hideCheapTools: false,
     hideFazerCards: false,
@@ -510,6 +524,12 @@ export default function Admin() {
           hideCheapTools: Boolean(snap.supplierVisibility.hideCheapTools),
           hideFazerCards: Boolean(snap.supplierVisibility.hideFazerCards),
           updatedAt: snap.supplierVisibility.updatedAt || null
+        });
+      }
+      if (snap.pricingRates) {
+        setPricingRates({
+          cheaptools: Number(snap.pricingRates.cheaptools) > 0 ? Number(snap.pricingRates.cheaptools) : 200,
+          fazercards: Number(snap.pricingRates.fazercards) > 0 ? Number(snap.pricingRates.fazercards) : 200
         });
       }
       setUsers(snap.users || []);
@@ -728,28 +748,177 @@ export default function Admin() {
     }
   };
 
-  const handleAdjustStock = (product, delta) => {
+  useEffect(() => {
+    if (!openRowMenuId) return undefined;
+    const onDown = (e) => {
+      if (!e.target.closest?.(".adm-row-menu-wrap")) {
+        setOpenRowMenuId(null);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") setOpenRowMenuId(null);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [openRowMenuId]);
+
+  const handleAdjustStock = async (product, delta) => {
     const current = Math.max(0, Math.floor(Number(product.availableStock ?? product.stock ?? 0) || 0));
     const nextStock = Math.max(0, current + delta);
-    act(
-      product.id,
-      () => adminApi.updateProduct(product.id, { stock: nextStock }),
-      `${product.name} stock set to ${nextStock}.`
+    await handleCommitExactStock(product, nextStock);
+  };
+
+  const handleCommitExactStock = async (product, rawNextStock) => {
+    const nextStock = Math.max(0, Math.floor(Number(rawNextStock)));
+    if (!Number.isFinite(nextStock)) {
+      flash("Enter a valid stock number (0 or greater).", true);
+      return;
+    }
+    const prevProducts = products;
+    setInlineStockEdit(null);
+    setProducts((list) =>
+      list.map((item) =>
+        item.id === product.id
+          ? { ...item, stock: nextStock, availableStock: nextStock, inStock: nextStock > 0 }
+          : item
+      )
     );
+    setBusyId(product.id);
+    try {
+      const res = await adminApi.updateProduct(product.id, { stock: nextStock });
+      if (res?.product) {
+        setProducts((list) => list.map((item) => (item.id === product.id ? res.product : item)));
+      }
+      flash(`${product.name} stock set to ${nextStock.toLocaleString("en-US")}.`);
+    } catch (err) {
+      setProducts(prevProducts);
+      if (err.status === 401) signOut();
+      else flash(err.message || "Could not update stock.", true);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCommitInlinePrice = async (product, rawPrice) => {
+    const nextPrice = Math.round(Number(rawPrice));
+    if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
+      flash("Price must be greater than 0 ETB.", true);
+      return;
+    }
+    const existingPkgs = Array.isArray(product.packages) ? product.packages : [];
+    const targetIdx = Math.max(
+      0,
+      existingPkgs.findIndex((pkg) => pkg && pkg.active !== false)
+    );
+    const nextPackages = existingPkgs.map((pkg, idx) =>
+      idx === targetIdx ? { ...pkg, priceEtb: nextPrice } : pkg
+    );
+    const prevProducts = products;
+    setInlinePriceEdit(null);
+    setProducts((list) =>
+      list.map((item) => (item.id === product.id ? { ...item, packages: nextPackages } : item))
+    );
+    setBusyId(product.id);
+    try {
+      const res = await adminApi.updateProduct(product.id, { packages: nextPackages });
+      if (res?.product) {
+        setProducts((list) => list.map((item) => (item.id === product.id ? res.product : item)));
+      }
+      flash(`${product.name} price updated to ${nextPrice.toLocaleString("en-US")} ETB.`);
+    } catch (err) {
+      setProducts(prevProducts);
+      if (err.status === 401) signOut();
+      else flash(err.message || "Could not update price.", true);
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleDeleteProduct = (product) => {
-    if (!window.confirm(`Delete "${product.name}" from the storefront?`)) return;
-    act(product.id, () => adminApi.deleteProduct(product.id), `Deleted "${product.name}".`);
+    setOpenRowMenuId(null);
+    setDeletingProductConfirm(product);
   };
 
-  const handleToggleProductVisible = (p) => {
+  const handleConfirmDeleteProduct = async () => {
+    const target = deletingProductConfirm;
+    if (!target) return;
+    setDeletingProductConfirm(null);
+    await act(target.id, () => adminApi.deleteProduct(target.id), `Deleted "${target.name}".`);
+    setSelectedProductIds((prev) => {
+      const next = new Set(prev);
+      next.delete(target.id);
+      return next;
+    });
+  };
+
+  const handleToggleProductVisible = async (p) => {
     const nextVisible = p.visible === false;
-    act(
-      p.id,
-      () => adminApi.updateProduct(p.id, { visible: nextVisible }),
-      `${p.name} is now ${nextVisible ? "visible" : "hidden"} in store.`
+    const prevProducts = products;
+    setProducts((list) =>
+      list.map((item) => (item.id === p.id ? { ...item, visible: nextVisible } : item))
     );
+    setBusyId(p.id);
+    try {
+      const res = await adminApi.updateProduct(p.id, { visible: nextVisible });
+      if (res?.product) {
+        setProducts((list) => list.map((item) => (item.id === p.id ? res.product : item)));
+      }
+      flash(`${p.name} is now ${nextVisible ? "visible" : "hidden"} in store.`);
+    } catch (err) {
+      setProducts(prevProducts);
+      if (err.status === 401) signOut();
+      else flash(err.message || "Could not toggle visibility.", true);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const toggleSelectProduct = (id) => {
+    setSelectedProductIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleBulkProductsAction = async (action, category = "") => {
+    const ids = [...selectedProductIds];
+    if (!ids.length) return;
+    if (action === "set_category" && !category) {
+      flash("Choose a category first.", true);
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const res = await adminApi.bulkProducts({
+        ids,
+        action,
+        ...(action === "set_category" ? { category } : {})
+      });
+      if (Array.isArray(res?.products)) {
+        setProducts(res.products);
+      } else {
+        await load();
+      }
+      setSelectedProductIds(new Set());
+      setBulkCategoryTarget("");
+      const count = res?.updatedCount ?? ids.length;
+      if (action === "hide") flash(`Hidden ${count} selected product${count === 1 ? "" : "s"}.`);
+      else if (action === "show") flash(`Shown ${count} selected product${count === 1 ? "" : "s"}.`);
+      else if (action === "set_category") {
+        flash(`Moved ${count} product${count === 1 ? "" : "s"} to "${category}".`);
+      }
+    } catch (err) {
+      if (err.status === 401) signOut();
+      else flash(err.message || "Bulk action failed.", true);
+    } finally {
+      setBulkBusy(false);
+    }
   };
 
   const handleExportSourcePricesPdf = async () => {
@@ -947,7 +1116,7 @@ export default function Admin() {
     });
   }, [orders, orderFilter]);
 
-  const shownProducts = useMemo(() => {
+  const baseFilteredProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
     return products.filter((p) => {
       if (productCategoryFilter !== "all") {
@@ -959,6 +1128,14 @@ export default function Admin() {
           return false;
         }
       }
+      if (productSupplierFilter !== "all") {
+        const isCt = p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0;
+        const isFc =
+          !isCt &&
+          (p.fulfillmentType === "auto_fazercards" || Boolean(String(p.fazercardsCategoryId || "").trim()));
+        const key = isCt ? "cheaptools" : isFc ? "fazercards" : "manual";
+        if (key !== productSupplierFilter) return false;
+      }
       if (!q) return true;
       return (
         String(p.name || "").toLowerCase().includes(q) ||
@@ -966,7 +1143,69 @@ export default function Admin() {
         String(p.category || "").toLowerCase().includes(q)
       );
     });
-  }, [products, productSearch, productCategoryFilter]);
+  }, [products, productSearch, productCategoryFilter, productSupplierFilter]);
+
+  const productStatusCounts = useMemo(() => {
+    let visible = 0;
+    let hidden = 0;
+    let oos = 0;
+    let low = 0;
+    for (const p of baseFilteredProducts) {
+      const stock = Math.max(0, Math.floor(Number(p.availableStock ?? p.stock ?? 0) || 0));
+      if (p.visible === false) hidden++;
+      else visible++;
+      if (stock <= 0) oos++;
+      else if (stock <= 10) low++;
+    }
+    return {
+      all: baseFilteredProducts.length,
+      visible,
+      hidden,
+      oos,
+      low
+    };
+  }, [baseFilteredProducts]);
+
+  const shownProducts = useMemo(() => {
+    const list = baseFilteredProducts.filter((p) => {
+      const stock = Math.max(0, Math.floor(Number(p.availableStock ?? p.stock ?? 0) || 0));
+      if (productStatusFilter === "visible") return p.visible !== false;
+      if (productStatusFilter === "hidden") return p.visible === false;
+      if (productStatusFilter === "oos") return stock <= 0;
+      if (productStatusFilter === "low") return stock > 0 && stock <= 10;
+      return true;
+    });
+
+    if (productSort === "default") return list;
+
+    const getMinPrice = (p) =>
+      p.packages?.length ? Math.min(...p.packages.map((pkg) => Number(pkg.priceEtb || 0))) : 0;
+    const getStock = (p) => Math.max(0, Math.floor(Number(p.availableStock ?? p.stock ?? 0) || 0));
+
+    return [...list].sort((a, b) => {
+      if (productSort === "name_asc") return String(a.name || "").localeCompare(String(b.name || ""));
+      if (productSort === "price_asc") return getMinPrice(a) - getMinPrice(b);
+      if (productSort === "price_desc") return getMinPrice(b) - getMinPrice(a);
+      if (productSort === "stock_asc") return getStock(a) - getStock(b);
+      if (productSort === "stock_desc") return getStock(b) - getStock(a);
+      return 0;
+    });
+  }, [baseFilteredProducts, productStatusFilter, productSort]);
+
+  const allShownSelected =
+    shownProducts.length > 0 && shownProducts.every((p) => selectedProductIds.has(p.id));
+
+  const toggleSelectAllShown = () => {
+    setSelectedProductIds((prev) => {
+      const next = new Set(prev);
+      if (allShownSelected) {
+        for (const p of shownProducts) next.delete(p.id);
+      } else {
+        for (const p of shownProducts) next.add(p.id);
+      }
+      return next;
+    });
+  };
 
   const productFilterCategories = useMemo(() => {
     const set = new Set(categoriesList.map((c) => c.name));
@@ -1817,84 +2056,217 @@ export default function Admin() {
               </div>
             </section>
 
-            <section className="adm-card">
-            <div className="adm-card-head">
-              <div className="adm-card-title">
-                <h2>Catalog</h2>
-                <span>
-                  {shownProducts.length}
-                  {shownProducts.length !== products.length ? ` of ${products.length}` : ""} products
-                  {summary?.outOfStock > 0 ? ` · ${summary.outOfStock} out of stock` : ""}
-                </span>
-              </div>
-              <div className="adm-table-tools">
-                <div className="adm-search-box">
-                  <Search size={13} aria-hidden="true" />
-                  <input
-                    type="search"
-                    value={productSearch}
-                    onChange={(e) => setProductSearch(e.target.value)}
-                    placeholder="Search products…"
-                    aria-label="Search products"
-                    data-testid="admin-products-search"
-                  />
+            <section className="adm-card adm-products-card">
+            <div className="adm-prod-sticky-head">
+              <div className="adm-card-head">
+                <div className="adm-card-title">
+                  <h2>Catalog</h2>
+                  <span>
+                    {shownProducts.length}
+                    {shownProducts.length !== products.length ? ` of ${products.length}` : ""} products
+                    {summary?.outOfStock > 0 ? ` · ${summary.outOfStock} out of stock` : ""}
+                  </span>
                 </div>
-                <select
-                  className="adm-cat-select"
-                  value={productCategoryFilter}
-                  onChange={(e) => setProductCategoryFilter(e.target.value)}
-                  aria-label="Filter products by category"
-                  data-testid="admin-products-cat-filter"
-                >
-                  <option value="all">All categories</option>
-                  {productFilterCategories.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <div className="adm-export-group" data-testid="admin-source-prices-export">
+                <div className="adm-table-tools">
+                  <div className="adm-search-box">
+                    <Search size={13} aria-hidden="true" />
+                    <input
+                      type="search"
+                      value={productSearch}
+                      onChange={(e) => setProductSearch(e.target.value)}
+                      placeholder="Search products…"
+                      aria-label="Search products"
+                      data-testid="admin-products-search"
+                    />
+                  </div>
                   <select
-                    className="adm-export-select"
-                    value={exportSupplier}
-                    onChange={(e) => setExportSupplier(e.target.value)}
-                    disabled={exportingPdf}
-                    aria-label="Export supplier filter"
-                    data-testid="admin-export-supplier-select"
+                    className="adm-cat-select"
+                    value={productCategoryFilter}
+                    onChange={(e) => setProductCategoryFilter(e.target.value)}
+                    aria-label="Filter products by category"
+                    data-testid="admin-products-cat-filter"
                   >
-                    <option value="all">All Suppliers</option>
-                    <option value="cheaptools">CheapTools Only</option>
-                    <option value="fazercards">FazerCards Only</option>
+                    <option value="all">All categories</option>
+                    {productFilterCategories.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="adm-cat-select"
+                    value={productSupplierFilter}
+                    onChange={(e) => setProductSupplierFilter(e.target.value)}
+                    aria-label="Filter products by supplier"
+                    data-testid="admin-products-supplier-filter"
+                  >
+                    <option value="all">All suppliers</option>
+                    <option value="cheaptools">CheapTools</option>
+                    <option value="fazercards">FazerCards</option>
                     <option value="manual">Manual / Gemini</option>
                   </select>
-                  <button
-                    type="button"
-                    className="btn-small adm-export-btn"
-                    disabled={exportingPdf || products.length === 0}
-                    onClick={handleExportSourcePricesPdf}
-                    data-testid="admin-export-pdf-btn"
-                  >
-                    {exportingPdf ? (
-                      <Loader2 size={13} className="spin" aria-hidden="true" />
-                    ) : (
-                      <FileDown size={13} aria-hidden="true" />
-                    )}
-                    <span>{exportingPdf ? "Exporting…" : "Export Source Prices (PDF)"}</span>
-                  </button>
+                  <div className="adm-export-group" data-testid="admin-source-prices-export">
+                    <select
+                      className="adm-export-select"
+                      value={exportSupplier}
+                      onChange={(e) => setExportSupplier(e.target.value)}
+                      disabled={exportingPdf}
+                      aria-label="Export supplier filter"
+                      data-testid="admin-export-supplier-select"
+                    >
+                      <option value="all">All Suppliers</option>
+                      <option value="cheaptools">CheapTools Only</option>
+                      <option value="fazercards">FazerCards Only</option>
+                      <option value="manual">Manual / Gemini</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-small adm-export-btn"
+                      disabled={exportingPdf || products.length === 0}
+                      onClick={handleExportSourcePricesPdf}
+                      data-testid="admin-export-pdf-btn"
+                    >
+                      {exportingPdf ? (
+                        <Loader2 size={13} className="spin" aria-hidden="true" />
+                      ) : (
+                        <FileDown size={13} aria-hidden="true" />
+                      )}
+                      <span>{exportingPdf ? "Exporting…" : "Export Source Prices (PDF)"}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
+
+              <div className="adm-prod-filterbar" data-testid="admin-products-status-bar">
+                <div className="adm-status-pills" role="tablist" aria-label="Filter by product status">
+                  {[
+                    { key: "all", label: "All", count: productStatusCounts.all },
+                    { key: "visible", label: "Visible", count: productStatusCounts.visible },
+                    { key: "hidden", label: "Hidden", count: productStatusCounts.hidden },
+                    { key: "oos", label: "Out of Stock", count: productStatusCounts.oos },
+                    { key: "low", label: "Low Stock (≤ 10)", count: productStatusCounts.low }
+                  ].map((pill) => (
+                    <button
+                      key={pill.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={productStatusFilter === pill.key}
+                      className={`adm-status-pill ${productStatusFilter === pill.key ? "on" : ""}`}
+                      onClick={() => setProductStatusFilter(pill.key)}
+                      data-testid={`admin-prod-status-${pill.key}`}
+                    >
+                      <span>{pill.label}</span>
+                      <span className="adm-status-pill-count">{pill.count}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="adm-sort-wrap">
+                  <label className="adm-sort-label" htmlFor="adm-prod-sort">
+                    Sort
+                  </label>
+                  <select
+                    id="adm-prod-sort"
+                    className="adm-cat-select"
+                    value={productSort}
+                    onChange={(e) => setProductSort(e.target.value)}
+                    data-testid="admin-products-sort"
+                  >
+                    <option value="default">Default Order</option>
+                    <option value="name_asc">Name (A–Z)</option>
+                    <option value="price_asc">Price (Low → High)</option>
+                    <option value="price_desc">Price (High → Low)</option>
+                    <option value="stock_asc">Stock (Low → High)</option>
+                    <option value="stock_desc">Stock (High → Low)</option>
+                  </select>
+                </div>
+              </div>
+
+              {selectedProductIds.size > 0 && (
+                <div className="adm-bulk-bar" role="region" aria-label="Bulk actions" data-testid="admin-products-bulk-bar">
+                  <span className="adm-bulk-count">
+                    <strong>{selectedProductIds.size}</strong> selected
+                  </span>
+                  <div className="adm-bulk-actions">
+                    <button
+                      type="button"
+                      className="btn-small"
+                      disabled={bulkBusy}
+                      onClick={() => handleBulkProductsAction("hide")}
+                      data-testid="bulk-hide-btn"
+                    >
+                      <EyeOff size={12} aria-hidden="true" />
+                      <span>Hide Selected</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-small"
+                      disabled={bulkBusy}
+                      onClick={() => handleBulkProductsAction("show")}
+                      data-testid="bulk-show-btn"
+                    >
+                      <Eye size={12} aria-hidden="true" />
+                      <span>Show Selected</span>
+                    </button>
+                    <div className="adm-bulk-cat">
+                      <select
+                        className="adm-cat-select"
+                        value={bulkCategoryTarget}
+                        disabled={bulkBusy}
+                        onChange={(e) => setBulkCategoryTarget(e.target.value)}
+                        aria-label="Move selected to category"
+                        data-testid="bulk-category-select"
+                      >
+                        <option value="">Change Category…</option>
+                        {productFilterCategories.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn-small adm-btn-primary"
+                        disabled={bulkBusy || !bulkCategoryTarget}
+                        onClick={() => handleBulkProductsAction("set_category", bulkCategoryTarget)}
+                        data-testid="bulk-category-apply"
+                      >
+                        Apply
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-small adm-bulk-clear"
+                      disabled={bulkBusy}
+                      onClick={() => setSelectedProductIds(new Set())}
+                      data-testid="bulk-clear-btn"
+                    >
+                      Clear Selection
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
             <div className="adm-table-wrap">
               {shownProducts.length === 0 ? (
                 <p className="adm-empty" data-testid="products-empty-state">
                   {products.length === 0
                     ? "No items yet. Click “+ New product” to add one."
-                    : "No products match your search or category filter."}
+                    : "No products match your search or filters."}
                 </p>
               ) : (
-                <table className="adm-table">
+                <table className="adm-table adm-products-table">
                   <thead>
                     <tr>
+                      <th className="adm-check-col">
+                        <input
+                          type="checkbox"
+                          checked={allShownSelected}
+                          onChange={toggleSelectAllShown}
+                          aria-label="Select all filtered products"
+                          data-testid="admin-prod-select-all"
+                        />
+                      </th>
                       <th>Product</th>
                       <th>Category</th>
                       <th className="num">Price</th>
@@ -1905,9 +2277,12 @@ export default function Admin() {
                   </thead>
                   <tbody>
                     {shownProducts.map((p) => {
+                      const activePkg =
+                        p.packages?.find((pkg) => pkg && pkg.active !== false) || p.packages?.[0] || null;
                       const minPrice = p.packages?.length
-                        ? Math.min(...p.packages.map((pkg) => pkg.priceEtb))
+                        ? Math.min(...p.packages.map((pkg) => Number(pkg.priceEtb || 0)))
                         : 0;
+                      const primaryPrice = activePkg ? Number(activePkg.priceEtb || 0) : minPrice;
                       const stockCount = Math.max(
                         0,
                         Math.floor(Number(p.availableStock ?? p.stock ?? 0) || 0)
@@ -1924,12 +2299,40 @@ export default function Admin() {
                           (isCt && supplierVisibility.hideCheapTools) ||
                           (isFc && supplierVisibility.hideFazerCards)
                       );
+                      const isSelected = selectedProductIds.has(p.id);
+                      const isEditingPrice = inlinePriceEdit?.id === p.id;
+                      const isEditingStock = inlineStockEdit?.id === p.id;
+
+                      const rawUsd = Number(activePkg?.wholesaleUsd ?? p.wholesaleUsd);
+                      const hasWholesale = Number.isFinite(rawUsd) && rawUsd > 0;
+                      const fxRate = isCt ? pricingRates.cheaptools : pricingRates.fazercards;
+                      const costEtb = hasWholesale ? rawUsd * fxRate : null;
+                      const marginPct =
+                        costEtb && costEtb > 0
+                          ? Math.round(((primaryPrice - costEtb) / costEtb) * 100)
+                          : null;
+                      const formattedUsd = hasWholesale
+                        ? rawUsd < 1
+                          ? `$${rawUsd.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}`
+                          : `$${rawUsd.toFixed(2)}`
+                        : null;
 
                       return (
                         <tr
                           key={p.id}
-                          className={!isVisible || isSupplierHidden ? "adm-row-muted" : ""}
+                          className={`${!isVisible || isSupplierHidden ? "adm-row-muted" : ""} ${
+                            isSelected ? "adm-row-selected" : ""
+                          }`}
                         >
+                          <td className="adm-check-col">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelectProduct(p.id)}
+                              aria-label={`Select ${p.name}`}
+                              data-testid={`prod-select-${p.id}`}
+                            />
+                          </td>
                           <td>
                             <div className="adm-prod-cell">
                               <Art product={p} className="adm-thumb" />
@@ -1939,7 +2342,8 @@ export default function Admin() {
                                   {p.featured && <span className="adm-mini-badge">Featured</span>}
                                 </span>
                                 <span className="adm-sub">
-                                  {p.deliveryType} · {p.packages.length} {p.packages.length === 1 ? "option" : "options"}
+                                  {p.deliveryType} · {p.packages.length}{" "}
+                                  {p.packages.length === 1 ? "option" : "options"}
                                   {p.cheaptoolsVariantId ? ` · CheapTools v#${p.cheaptoolsVariantId}` : ""}
                                   {p.fulfillmentType === "auto_fazercards" && p.fazercardsCategoryId
                                     ? ` · FazerCards (${p.fazercardsCategoryId})`
@@ -1949,34 +2353,160 @@ export default function Admin() {
                             </div>
                           </td>
                           <td>{p.category}</td>
-                          <td className="num strong">
-                            {p.packages.length > 1 ? `from ${etb(minPrice)}` : etb(minPrice)}
+                          <td className="num">
+                            {isEditingPrice ? (
+                              <div className="adm-inline-edit" data-testid={`inline-price-box-${p.id}`}>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  step="1"
+                                  autoFocus
+                                  className="adm-inline-input"
+                                  value={inlinePriceEdit.value}
+                                  onChange={(e) =>
+                                    setInlinePriceEdit({ id: p.id, value: e.target.value })
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      handleCommitInlinePrice(p, inlinePriceEdit.value);
+                                    } else if (e.key === "Escape") {
+                                      setInlinePriceEdit(null);
+                                    }
+                                  }}
+                                  aria-label={`Edit ETB price for ${p.name}`}
+                                />
+                                <button
+                                  type="button"
+                                  className="btn-tiny adm-inline-save"
+                                  onClick={() => handleCommitInlinePrice(p, inlinePriceEdit.value)}
+                                  title="Save price (Enter)"
+                                >
+                                  <Check size={11} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-tiny"
+                                  onClick={() => setInlinePriceEdit(null)}
+                                  title="Cancel (Esc)"
+                                >
+                                  <X size={11} />
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="adm-price-cell">
+                                <button
+                                  type="button"
+                                  className="adm-price-trigger"
+                                  disabled={busyId === p.id}
+                                  onClick={() =>
+                                    setInlinePriceEdit({ id: p.id, value: String(primaryPrice) })
+                                  }
+                                  title="Click to quick-edit retail ETB price"
+                                  data-testid={`prod-price-${p.id}`}
+                                >
+                                  <span className="strong">
+                                    {p.packages.length > 1 ? `from ${etb(minPrice)}` : etb(primaryPrice)}
+                                  </span>
+                                  <Pencil size={11} className="adm-price-pencil" aria-hidden="true" />
+                                </button>
+                                {hasWholesale && (
+                                  <span
+                                    className={`adm-cost-ref ${
+                                      marginPct !== null && marginPct < 0 ? "neg" : ""
+                                    }`}
+                                    data-testid={`prod-cost-${p.id}`}
+                                  >
+                                    Cost {formattedUsd}
+                                    {marginPct !== null
+                                      ? ` · ${marginPct >= 0 ? "+" : ""}${marginPct}%`
+                                      : ""}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td>
                             <div className="adm-stock-cell">
-                              <span className={`tag ${stockCount === 0 ? "bad" : stockCount <= 5 ? "wait" : "good"}`}>
-                                {stockCount === 0 ? "Out of stock" : `${stockCount.toLocaleString("en-US")} left`}
-                              </span>
-                              <div className="adm-stock-step">
-                                <button
-                                  type="button"
-                                  className="btn-tiny"
-                                  disabled={busyId === p.id || stockCount <= 0}
-                                  onClick={() => handleAdjustStock(p, -1)}
-                                  aria-label={`Decrease stock for ${p.name}`}
-                                >
-                                  −
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-tiny"
-                                  disabled={busyId === p.id}
-                                  onClick={() => handleAdjustStock(p, 1)}
-                                  aria-label={`Increase stock for ${p.name}`}
-                                >
-                                  +
-                                </button>
-                              </div>
+                              {isEditingStock ? (
+                                <div className="adm-inline-edit" data-testid={`inline-stock-box-${p.id}`}>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    autoFocus
+                                    className="adm-inline-input sm"
+                                    value={inlineStockEdit.value}
+                                    onChange={(e) =>
+                                      setInlineStockEdit({ id: p.id, value: e.target.value })
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        handleCommitExactStock(p, inlineStockEdit.value);
+                                      } else if (e.key === "Escape") {
+                                        setInlineStockEdit(null);
+                                      }
+                                    }}
+                                    aria-label={`Set exact stock for ${p.name}`}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="btn-tiny adm-inline-save"
+                                    onClick={() => handleCommitExactStock(p, inlineStockEdit.value)}
+                                    title="Save stock (Enter)"
+                                  >
+                                    <Check size={11} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-tiny"
+                                    onClick={() => setInlineStockEdit(null)}
+                                    title="Cancel (Esc)"
+                                  >
+                                    <X size={11} />
+                                  </button>
+                                </div>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    className={`tag adm-stock-trigger ${
+                                      stockCount === 0 ? "bad" : stockCount <= 10 ? "wait" : "good"
+                                    }`}
+                                    disabled={busyId === p.id}
+                                    onClick={() =>
+                                      setInlineStockEdit({ id: p.id, value: String(stockCount) })
+                                    }
+                                    title="Click to type an exact stock quantity"
+                                    data-testid={`prod-stock-${p.id}`}
+                                  >
+                                    {stockCount === 0
+                                      ? "Out of stock"
+                                      : `${stockCount.toLocaleString("en-US")} left`}
+                                  </button>
+                                  <div className="adm-stock-step">
+                                    <button
+                                      type="button"
+                                      className="btn-tiny"
+                                      disabled={busyId === p.id || stockCount <= 0}
+                                      onClick={() => handleAdjustStock(p, -1)}
+                                      aria-label={`Decrease stock for ${p.name}`}
+                                    >
+                                      −
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn-tiny"
+                                      disabled={busyId === p.id}
+                                      onClick={() => handleAdjustStock(p, 1)}
+                                      aria-label={`Increase stock for ${p.name}`}
+                                    >
+                                      +
+                                    </button>
+                                  </div>
+                                </>
+                              )}
                             </div>
                           </td>
                           <td>
@@ -2011,24 +2541,46 @@ export default function Admin() {
                             >
                               Edit
                             </button>
-                            <button
-                              type="button"
-                              className="btn-small"
-                              disabled={busyId === p.id}
-                              onClick={() => handleDuplicateProduct(p)}
-                              title="Duplicate product"
-                            >
-                              <Copy size={12} aria-hidden="true" />
-                              <span>Duplicate</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-small adm-btn-reject"
-                              disabled={busyId === p.id}
-                              onClick={() => handleDeleteProduct(p)}
-                            >
-                              Delete
-                            </button>
+                            <div className="adm-row-menu-wrap">
+                              <button
+                                type="button"
+                                className="btn-small adm-more-btn"
+                                disabled={busyId === p.id}
+                                aria-label={`More actions for ${p.name}`}
+                                aria-expanded={openRowMenuId === p.id}
+                                onClick={() =>
+                                  setOpenRowMenuId((prev) => (prev === p.id ? null : p.id))
+                                }
+                                data-testid={`prod-more-${p.id}`}
+                              >
+                                <MoreHorizontal size={14} aria-hidden="true" />
+                              </button>
+                              {openRowMenuId === p.id && (
+                                <div className="adm-row-menu" role="menu">
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="adm-row-menu-item"
+                                    onClick={() => {
+                                      setOpenRowMenuId(null);
+                                      handleDuplicateProduct(p);
+                                    }}
+                                  >
+                                    <Copy size={12} aria-hidden="true" />
+                                    <span>Duplicate</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="adm-row-menu-item danger"
+                                    onClick={() => handleDeleteProduct(p)}
+                                  >
+                                    <Trash2 size={12} aria-hidden="true" />
+                                    <span>Delete…</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -2150,6 +2702,52 @@ export default function Admin() {
               )}
             </div>
           </section>
+        )}
+
+        {deletingProductConfirm && (
+          <div
+            className="scrim adm-scrim"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm product deletion"
+            onClick={() => setDeletingProductConfirm(null)}
+          >
+            <div className="sheet adm-confirm-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="sheet-head">
+                <div className="sheet-title">
+                  <h2>Delete product?</h2>
+                  <p>
+                    This permanently removes <strong>{deletingProductConfirm.name}</strong> from your catalog. To temporarily remove it from the storefront without losing history, hide it instead.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="close"
+                  onClick={() => setDeletingProductConfirm(null)}
+                  aria-label="Close"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="adm-confirm-actions">
+                <button
+                  type="button"
+                  className="btn-small"
+                  onClick={() => setDeletingProductConfirm(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn-small adm-btn-primary"
+                  onClick={handleConfirmDeleteProduct}
+                  data-testid="confirm-delete-product-btn"
+                >
+                  Delete permanently
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {editingProduct !== undefined && (

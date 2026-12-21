@@ -5506,3 +5506,452 @@
     justify-content: center;
   }
 }
+
+/* =====================================================================
+   Products Tab Optimization — Sticky Filter/Sort, Inline Edits, Bulk Bar,
+   Overflow Row Menu, Delete Confirm Modal, & 3-Tab Product Editor
+   ===================================================================== */
+
+.adm-products-card {
+  overflow: visible;
+}
+
+.adm-prod-sticky-head {
+  position: sticky;
+  top: 0;
+  z-index: 14;
+  background: var(--card, #121214);
+  border-radius: 8px 8px 0 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.adm-prod-sticky-head .adm-card-head {
+  border-bottom: 1px solid var(--line);
+}
+
+.adm-prod-filterbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  background: #121214;
+}
+
+.adm-status-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.adm-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #16171c;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.adm-status-pill:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+  background: #1c1d24;
+}
+
+.adm-status-pill.on {
+  border-color: #ff4d2e;
+  background: rgba(255, 77, 46, 0.12);
+  color: #ffffff;
+}
+
+.adm-status-pill-count {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.adm-status-pill.on .adm-status-pill-count {
+  background: #ff4d2e;
+  color: #ffffff;
+}
+
+.adm-sort-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.adm-sort-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+/* Bulk Action Bar */
+.adm-bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  background: #181920;
+  border-top: 1px solid rgba(255, 77, 46, 0.45);
+}
+
+.adm-bulk-count {
+  font-size: 12.5px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.adm-bulk-count strong {
+  color: #ff4d2e;
+  font-weight: 800;
+}
+
+.adm-bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.adm-bulk-actions .btn-small {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.adm-bulk-cat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.adm-bulk-clear {
+  color: var(--muted);
+}
+
+.adm-check-col {
+  width: 36px;
+  padding-right: 4px !important;
+  text-align: center;
+}
+
+.adm-check-col input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: #ff4d2e;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.adm-row-selected {
+  background: rgba(255, 77, 46, 0.06) !important;
+}
+
+.adm-products-table {
+  margin-bottom: 36px;
+}
+
+/* Inline Price + Silent Cost/Margin Line */
+.adm-price-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.adm-price-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  margin-right: -6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.adm-price-trigger:hover:not(:disabled) {
+  background: #1b1d24;
+  border-color: var(--line-strong);
+}
+
+.adm-price-pencil {
+  color: var(--muted);
+  opacity: 0.45;
+  transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+.adm-price-trigger:hover .adm-price-pencil {
+  opacity: 1;
+  color: #ff4d2e;
+}
+
+.adm-cost-ref {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.adm-cost-ref.neg {
+  color: #f87171;
+}
+
+.adm-inline-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.adm-inline-input {
+  width: 82px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid #ff4d2e;
+  background: #0e0f12;
+  color: #ffffff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  outline: none;
+}
+
+.adm-inline-input.sm {
+  width: 64px;
+}
+
+.adm-inline-save {
+  background: #ff4d2e !important;
+  color: #ffffff !important;
+  border-radius: 4px;
+}
+
+/* Clickable Stock Trigger */
+.adm-stock-trigger {
+  cursor: pointer;
+  border: 1px solid transparent;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 0.12s ease, filter 0.12s ease;
+}
+
+.adm-stock-trigger:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.25);
+  filter: brightness(1.08);
+}
+
+/* Row Overflow Menu (⋯) */
+.adm-row-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.adm-more-btn {
+  padding: 0 7px !important;
+  min-width: 28px;
+  justify-content: center;
+}
+
+.adm-row-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 138px;
+  padding: 4px;
+  border-radius: 6px;
+  background: #17181e;
+  border: 1px solid var(--line-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.adm-row-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.adm-row-menu-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.adm-row-menu-item.danger {
+  color: #f87171;
+}
+
+.adm-row-menu-item.danger:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+}
+
+/* Explicit Delete Confirmation Modal */
+.adm-confirm-modal {
+  max-width: 440px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: #121214;
+}
+
+.adm-confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+/* 3-Tab Product Editor Modal */
+.adm-modal-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 16px;
+  padding: 4px;
+  border-radius: 6px;
+  background: #0e0f12;
+  border: 1px solid var(--line);
+}
+
+.adm-modal-tab {
+  flex: 1;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.adm-modal-tab:hover {
+  color: var(--ink);
+}
+
+.adm-modal-tab.on {
+  background: #1b1c22;
+  border-color: var(--line-strong);
+  color: #ffffff;
+  box-shadow: inset 0 -2px 0 #ff4d2e;
+}
+
+.adm-tab-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.adm-pkg-row-usd {
+  display: grid;
+  grid-template-columns: 1.4fr 0.9fr 0.85fr 0.9fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.adm-pkg-row-usd .input,
+.adm-pkg-row-fc .input {
+  padding: 8px 9px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.adm-notes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.adm-notes-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.adm-note-preset-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+@media (max-width: 720px) {
+  .adm-prod-filterbar {
+    padding: 10px 12px;
+  }
+
+  .adm-sort-wrap {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .adm-sort-wrap .adm-cat-select {
+    flex: 1;
+  }
+
+  .adm-bulk-bar {
+    padding: 10px 12px;
+  }
+
+  .adm-bulk-cat {
+    width: 100%;
+  }
+
+  .adm-bulk-cat .adm-cat-select {
+    flex: 1;
+  }
+
+  .adm-modal-tabs {
+    overflow-x: auto;
+  }
+
+  .adm-pkg-row-usd {
+    grid-template-columns: 1fr 1fr;
+  }
+}

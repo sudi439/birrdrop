@@ -1420,6 +1420,14 @@ function buildAdminSnapshot(db) {
   const categoriesList = getCategoriesFromDb(db);
   const storefrontFilters = getStorefrontFiltersFromDb(db);
   const supplierVisibility = getSupplierVisibilityFromDb(db);
+  const fazercardsRate =
+    Number(db.fazercardsConfig?.exchangeRateEtb) > 0
+      ? Number(db.fazercardsConfig.exchangeRateEtb)
+      : 200;
+  const cheaptoolsRate =
+    Number(db.cheaptoolsConfig?.exchangeRateEtb) > 0
+      ? Number(db.cheaptoolsConfig.exchangeRateEtb)
+      : fazercardsRate;
   return {
     summary: buildSummary(db),
     storageStatus: getStorageStatus(),
@@ -1427,6 +1435,10 @@ function buildAdminSnapshot(db) {
     geminiAgentConfigured: isGeminiAgentConfigured(),
     paymentAccounts: getPaymentAccountsFromDb(db),
     supplierVisibility,
+    pricingRates: {
+      cheaptools: cheaptoolsRate,
+      fazercards: fazercardsRate
+    },
     categoriesList,
     storefrontFilters,
     deposits: buildAdminDeposits(db),
@@ -2535,6 +2547,64 @@ app.get(
         }
       },
       groups
+    });
+  })
+);
+
+app.post(
+  "/api/admin/products/bulk",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const ids = Array.isArray(body.ids)
+      ? [...new Set(body.ids.map((x) => String(x || "").trim()).filter(Boolean))]
+      : [];
+    const action = String(body.action || "").trim().toLowerCase();
+    if (!ids.length || ids.length > 500) {
+      return res.status(400).json({ error: "Select between 1 and 500 products." });
+    }
+    if (!["show", "hide", "set_category"].includes(action)) {
+      return res.status(400).json({ error: "Invalid bulk action. Use show, hide, or set_category." });
+    }
+    const nextCategory = String(body.category || "").trim().slice(0, 60);
+    if (action === "set_category" && (!nextCategory || nextCategory.toLowerCase() === "all")) {
+      return res.status(400).json({ error: "Select a valid target category." });
+    }
+
+    const idSet = new Set(ids);
+    const result = await mutateDb((db) => {
+      let updatedCount = 0;
+      for (const p of db.products || []) {
+        if (!idSet.has(p.id)) continue;
+        if (action === "show") {
+          p.visible = true;
+        } else if (action === "hide") {
+          p.visible = false;
+        } else if (action === "set_category") {
+          p.category = nextCategory;
+        }
+        updatedCount++;
+      }
+      const supplierVisibility = getSupplierVisibilityFromDb(db);
+      return {
+        save: updatedCount > 0,
+        updatedCount,
+        products: (db.products || []).map((p) => ({
+          ...decorateProductWithStock(p, db),
+          detectedRedeemUrl: detectAutoRedeemUrlForProduct(p),
+          supplierKey: classifyProductSupplier(p).key,
+          supplierHidden: isProductHiddenBySupplierKillSwitch(p, supplierVisibility)
+        }))
+      };
+    });
+    invalidateDbCache();
+
+    metric("admin.products_bulk_updated", result.updatedCount, { action });
+    return res.json({
+      ok: true,
+      action,
+      updatedCount: result.updatedCount,
+      products: result.products
     });
   })
 );
