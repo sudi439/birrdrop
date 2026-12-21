@@ -567,6 +567,8 @@ function evaluateConfirmedReceipt({
         : "a different amount";
     return {
       state: "failed",
+      amountMismatchOnly: Boolean(receiverConfirmed && !receiverMismatch),
+      settledAmount: effectivePaid,
       reason: `Amount mismatch: receipt is ${paidPart}, but you requested ${fmtAmt(expectedNum)} ETB.`,
       canonicalReference: normalizeReference(canonicalRef),
       audit

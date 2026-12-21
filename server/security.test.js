@@ -1739,12 +1739,20 @@ test("21. Admin Automation toggles: persisted GET/PATCH /api/admin/settings, Aut
         );
       }
       if (body.reference === "TELE-AUTO-MISMATCH-1") {
+        const exp = Number(body.expect?.amount || 0);
+        const isExact = Math.abs(exp - 300) <= 0.01;
         return new Response(
           JSON.stringify({
             ok: true,
             providerKey: "telebirr",
             receiverCheck: { match: true, account: "match", name: "match", receiver: "BirrDrop Digital ET" },
-            amountCheck: { match: false, result: "under", expected: 500, paid: 300, difference: -200 },
+            amountCheck: {
+              match: isExact,
+              result: isExact ? "exact" : "under",
+              expected: exp,
+              paid: 300,
+              difference: 300 - exp
+            },
             receipt: {
               source: "telebirr-html",
               receiptNo: "TELE-AUTO-MISMATCH-1",
@@ -1799,21 +1807,49 @@ test("21. Admin Automation toggles: persisted GET/PATCH /api/admin/settings, Aut
     });
     assert.equal(depDup.status, 409);
 
-    // 3C. Mismatch with Auto-Deposit ON -> routes to Pending (Manual Review) with reason, ZERO wallet credit
-    const depMismatch = await api("/api/deposits", {
+    // 3C. Valid receipt + mistyped amount -> returns retryable 422, ZERO pending ticket, TX NOT locked
+    const depTypo = await api("/api/deposits", {
       method: "POST",
       headers: buyerHeaders,
       body: { amount: 500, method: "Telebirr", referenceId: "TELE-AUTO-MISMATCH-1" }
     });
-    assert.equal(depMismatch.status, 201);
-    assert.equal(depMismatch.data.autoApproved, false);
-    assert.equal(depMismatch.data.deposit.status, "pending_review");
-    assert.equal(depMismatch.data.walletBalance, 1500);
-    const snapAfterDep = await api("/api/admin/snapshot", { headers: adminHeaders });
-    const adminMismatchDep = snapAfterDep.data.deposits.find(
-      (d) => d.referenceId === "TELE-AUTO-MISMATCH-1"
+    assert.equal(depTypo.status, 422);
+    assert.equal(depTypo.data.code, "AMOUNT_MISMATCH_RETRY");
+    assert.match(depTypo.data.error, /correct the amount and try again/i);
+
+    const snapAfterTypo = await api("/api/admin/snapshot", { headers: adminHeaders });
+    assert.equal(
+      snapAfterTypo.data.deposits.find((d) => d.referenceId === "TELE-AUTO-MISMATCH-1"),
+      undefined,
+      "Amount typo must NOT create an Admin pending ticket or lock the TX ID"
     );
-    assert.equal(adminMismatchDep.manualReviewReason, "Amount mismatch");
+
+    // 3D. User corrects amount to 300 and resubmits same TX ID -> auto-approves immediately!
+    const depFixed = await api("/api/deposits", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: { amount: 300, method: "Telebirr", referenceId: "TELE-AUTO-MISMATCH-1" }
+    });
+    assert.equal(depFixed.status, 201);
+    assert.equal(depFixed.data.autoApproved, true);
+    assert.equal(depFixed.data.deposit.status, "approved");
+    assert.equal(depFixed.data.walletBalance, 1800); // 1500 + 300
+
+    // 3E. API unavailable (503) -> routes cleanly to Pending (Manual Review) with reason, ZERO wallet credit
+    const depApiDown = await api("/api/deposits", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: { amount: 400, method: "Telebirr", referenceId: "TELE-API-DOWN-1" }
+    });
+    assert.equal(depApiDown.status, 201);
+    assert.equal(depApiDown.data.autoApproved, false);
+    assert.equal(depApiDown.data.deposit.status, "pending_review");
+    assert.equal(depApiDown.data.walletBalance, 1800);
+    const snapAfterApiDown = await api("/api/admin/snapshot", { headers: adminHeaders });
+    const adminApiDownDep = snapAfterApiDown.data.deposits.find(
+      (d) => d.referenceId === "TELE-API-DOWN-1"
+    );
+    assert.equal(adminApiDownDep.manualReviewReason, "API unavailable");
 
     // 4A. Auto-Buy ON + supplier success -> auto-delivers (Delivered + autoFulfilled: true)
     fcMode = "success";

@@ -1409,8 +1409,6 @@ app.post(
     });
 
     // When Auto-Deposit is OFF, keep existing strict Phase 1 hard-reject on invalid/mismatched receipts.
-    // When Auto-Deposit is ON, route mismatches/unverified/API errors to Pending (Manual Review)
-    // with the exact inline reason badge so Admin can inspect the screenshot and approve/reject manually.
     if (!autoApproveEnabled && verification.state === "failed") {
       metric("deposits.created", 1, { outcome: "phase1_failed", method });
       metric("deposits.duration_ms", performance.now() - startedAt);
@@ -1423,16 +1421,58 @@ app.post(
       });
     }
 
+    // When Auto-Deposit is ON and the Telebirr receipt IS valid (confirmed transaction & matching
+    // recipient account) EXCEPT the user mistyped the ETB amount:
+    // Do NOT credit wallet, do NOT create an Admin pending ticket, and do NOT lock the TX ID.
+    // Return a clear retryable 422 so the user fixes the amount and resubmits immediately.
+    const isValidReceiptAmountTypo =
+      autoApproveEnabled &&
+      verification.state === "failed" &&
+      (verification.amountMismatchOnly === true ||
+        ((verification.audit?.receiverCheck?.match === true ||
+          verification.audit?.receiverCheck?.account === "match") &&
+          verification.audit?.amountCheck?.match === false));
+
+    if (isValidReceiptAmountTypo) {
+      const paidAmt = Number(verification.audit?.amountCheck?.paid ?? verification.settledAmount);
+      const retryMsg =
+        Number.isFinite(paidAmt) && paidAmt > 0
+          ? `The amount you entered (${roundedAmount.toLocaleString("en-US")} ETB) does not match the verified Telebirr receipt (${paidAmt.toLocaleString("en-US")} ETB). Please correct the amount and try again.`
+          : `The amount you entered (${roundedAmount.toLocaleString("en-US")} ETB) does not match the verified Telebirr receipt. Please correct the amount and try again.`;
+      metric("deposits.created", 1, { outcome: "amount_typo_retry", method });
+      metric("deposits.duration_ms", performance.now() - startedAt);
+      return res.status(422).json({
+        error: retryMsg,
+        code: "AMOUNT_MISMATCH_RETRY",
+        retryable: true,
+        verification: {
+          state: "failed",
+          code: "AMOUNT_MISMATCH_RETRY",
+          message: retryMsg
+        }
+      });
+    }
+
     const deriveManualReviewReason = (v) => {
       if (!v) return "API unavailable";
-      if (v.missingApiKey || v.timedOut || v.audit?.error === "timeout" || v.audit?.errorCode === "service_unavailable") {
+      const msg = String(v.reason || "").toLowerCase();
+      if (
+        v.missingApiKey ||
+        v.timedOut ||
+        v.audit?.error === "timeout" ||
+        v.audit?.errorCode === "service_unavailable" ||
+        /unavailable|timed?\s*out|timeout|network/.test(msg)
+      ) {
         return "API unavailable";
       }
-      const msg = String(v.reason || "").toLowerCase();
       if (/amount|under|over|mismatch/.test(msg) || (v.audit?.amountCheck && v.audit.amountCheck.result !== "exact")) {
         return "Amount mismatch";
       }
-      if (/recipient|receiver|account/.test(msg) || v.audit?.receiverMatch === false) {
+      if (
+        /recipient|receiver|account/.test(msg) ||
+        v.audit?.receiverMatch === false ||
+        v.audit?.receiverCheck?.match === false
+      ) {
         return "Wrong recipient";
       }
       if (/not found|no_reference|invalid|unreadable|could not read/.test(msg)) {
