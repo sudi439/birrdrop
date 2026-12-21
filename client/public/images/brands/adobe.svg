@@ -1,4 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect x="6" y="6" width="52" height="52" rx="10" fill="#FA0F00"/>
-  <path d="M26 16H14V48L26 16ZM38 16H50V48L38 16ZM32 28L40 48H34.5L32.2 41.5H26.5L32 28Z" fill="#FFFFFF"/>
-</svg>
+<svg width="128" height="128" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>Adobe</title><path d="M14.86 3H23v19zM9.14 3H1v19zM11.992 9.998L17.182 22h-3.394l-1.549-3.813h-3.79z" fill="#EB1000"></path></svg>

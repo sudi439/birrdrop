@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <path d="M15 10H49V25H32L15 10Z" fill="#FFFFFF"/>
-  <path d="M15 25H32L49 40H15V25Z" fill="#D4D4D8"/>
-  <path d="M15 40H32V56L15 40Z" fill="#A1A1AA"/>
-</svg>
+<svg width="128" height="128" fill="#FFFFFF" role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>Framer</title><path d="M4 0h16v8h-8zM4 8h8l8 8H4zM4 16h8v8z"/></svg>
