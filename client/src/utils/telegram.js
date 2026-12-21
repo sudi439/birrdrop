@@ -10,6 +10,20 @@ const THEME_CHROME = {
 };
 
 /**
+ * Detect whether the app is actually running inside a Telegram Mini App WebView
+ * (as opposed to a standalone mobile or desktop web browser).
+ */
+export function isTelegramMiniApp(win = typeof window !== "undefined" ? window : null) {
+  const tg = win?.Telegram?.WebApp;
+  if (!tg) return false;
+  if (typeof tg.initData === "string" && tg.initData.trim().length > 0) return true;
+  if (typeof tg.platform === "string" && tg.platform.trim() && tg.platform !== "unknown") {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Sync DOM theme attribute, browser theme-color meta tag, and Telegram Mini App chrome.
  */
 export function applyAppTheme(theme = "light") {
@@ -40,7 +54,7 @@ export function applyAppTheme(theme = "light") {
 export function initTelegramApp() {
   const tg = typeof window !== "undefined" ? window.Telegram?.WebApp : null;
 
-  if (tg && (tg.initData || tg.initDataUnsafe?.user)) {
+  if (tg && isTelegramMiniApp()) {
     try {
       tg.ready();
       tg.expand();

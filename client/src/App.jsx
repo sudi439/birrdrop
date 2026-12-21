@@ -32,7 +32,7 @@ import {
   sortGroupsOutOfStockLast,
   STOREFRONT_CATEGORIES
 } from "./utils/catalogGroups.js";
-import { applyAppTheme } from "./utils/telegram.js";
+import { applyAppTheme, isTelegramMiniApp } from "./utils/telegram.js";
 
 export default function App() {
   const telegram = useTelegram();
@@ -664,17 +664,54 @@ export default function App() {
 
   const pdpOpen = Boolean(activeGroup || activeProduct);
 
+  // Detect Telegram Mini App WebView vs. standalone web browser
+  const inTelegramMiniApp = useMemo(
+    () => Boolean(telegram.isTelegram || isTelegramMiniApp()),
+    [telegram.isTelegram]
+  );
+
   // Only hide the in-app header Back button when running inside a real Telegram Mini App
   // WebView whose native BackButton is supported. Standalone web/browser sessions ALWAYS
-  // keep the visible in-app Back button.
+  // keep the visible in-app Back button on sub-pages.
   const hasNativeBackButton = Boolean(
-    telegram.isTelegram &&
+    inTelegramMiniApp &&
       telegram.tg?.BackButton &&
       typeof telegram.tg.BackButton.show === "function" &&
-      telegram.tg.platform &&
-      telegram.tg.platform !== "unknown" &&
       (typeof telegram.tg.isVersionAtLeast !== "function" || telegram.tg.isVersionAtLeast("6.1"))
   );
+
+  // Show header Back button in standalone browser mode on any sub-page (never on root Storefront)
+  const isOnSubPage = Boolean(
+    pdpOpen ||
+      (activeTab === "store" && Boolean(expandedCategoryId || activeCategoryId !== "all")) ||
+      activeTab === "wallet" ||
+      activeTab === "orders" ||
+      activeTab === "account"
+  );
+  const showWebHeaderBack = !hasNativeBackButton && isOnSubPage;
+
+  const handleWebHeaderBack = useCallback(() => {
+    if (pdpOpen) {
+      closeProduct();
+      return;
+    }
+    if (activeTab === "orders" && selectedOrderId) {
+      setSelectedOrderId(null);
+      return;
+    }
+    if (activeTab === "store" && (expandedCategoryId || activeCategoryId !== "all")) {
+      setExpandedCategoryId(null);
+      setActiveCategoryId("all");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    // Direct-link / sub-tab fallback: safely return to main Storefront instead of leaving the site
+    setSelectedOrderId(null);
+    setExpandedCategoryId(null);
+    setActiveCategoryId("all");
+    setActiveTab("store");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [pdpOpen, activeTab, selectedOrderId, expandedCategoryId, activeCategoryId]);
 
   // Unified Telegram Native BackButton across PDP, Order Details, Expanded "See all", and Category view
   useEffect(() => {
@@ -752,6 +789,8 @@ export default function App() {
           walletBalance={walletBalance}
           onOpenWallet={() => goToTab("wallet")}
           onTopUp={openTopUpFlow}
+          showBack={showWebHeaderBack}
+          onBack={handleWebHeaderBack}
           searchOpen={searchOpen}
           onToggleSearch={handleToggleSearch}
           searchQuery={searchQuery}
@@ -922,7 +961,7 @@ export default function App() {
                 products={allProducts}
                 selectedOrderId={selectedOrderId}
                 onSelectOrderId={setSelectedOrderId}
-                hideBackButton={hasNativeBackButton}
+                hideBackButton={hasNativeBackButton || showWebHeaderBack}
                 onViewProduct={(prod, pkgId, shouldFocusReviews) =>
                   openProduct(prod, pkgId, shouldFocusReviews)
                 }

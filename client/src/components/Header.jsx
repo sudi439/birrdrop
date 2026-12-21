@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Moon, Plus, Search, Sun, Wallet, X } from "lucide-react";
+import { ArrowLeft, Moon, Plus, Search, Sun, Wallet, X } from "lucide-react";
 import { formatEtb } from "../utils/telegram.js";
 import BrandWordmark from "./BrandWordmark.jsx";
 
@@ -12,6 +12,8 @@ export default function Header({
   walletBalance,
   onOpenWallet,
   onTopUp,
+  showBack = false,
+  onBack = null,
   searchOpen,
   onToggleSearch,
   searchQuery,
@@ -69,7 +71,20 @@ export default function Header({
       className={`topbar ${USE_COMPACT_HEADER_WALLET ? "topbar--compact" : ""}`}
     >
       <div className="topbar-row">
-        <BrandWordmark />
+        <div className="topbar-left">
+          {showBack && (
+            <button
+              type="button"
+              className="hdr-back-btn"
+              onClick={onBack}
+              aria-label="Go back"
+              data-testid="header-back-btn"
+            >
+              <ArrowLeft size={18} strokeWidth={2.3} aria-hidden="true" />
+            </button>
+          )}
+          <BrandWordmark />
+        </div>
 
         <div className="topbar-actions">
           {USE_COMPACT_HEADER_WALLET && (

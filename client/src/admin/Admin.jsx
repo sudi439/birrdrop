@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
   ArrowUpRight,
   Bot,
   Boxes,
@@ -40,6 +41,7 @@ import CheapToolsCatalogPanel from "./CheapToolsCatalogPanel.jsx";
 import FazerCardsPanel from "./FazerCardsPanel.jsx";
 import Art from "../components/Art.jsx";
 import BrandWordmark from "../components/BrandWordmark.jsx";
+import { isTelegramMiniApp } from "../utils/telegram.js";
 import "./admin.css";
 
 const etb = (n) => `${Number(n || 0).toLocaleString("en-US")} ETB`;
@@ -1340,6 +1342,17 @@ export default function Admin() {
             >
               <Menu size={18} />
             </button>
+            {!isTelegramMiniApp() && (
+              <a
+                href="/"
+                className="adm-back-btn"
+                aria-label="Back to store"
+                title="Back to store"
+                data-testid="admin-header-back"
+              >
+                <ArrowLeft size={16} strokeWidth={2.2} aria-hidden="true" />
+              </a>
+            )}
             <h1>{pageTitle}</h1>
           </div>
           <div className="adm-page-actions">

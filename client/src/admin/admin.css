@@ -2672,6 +2672,32 @@
   cursor: pointer;
 }
 
+.adm-back-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: var(--ink);
+  text-decoration: none;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.adm-back-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--ink);
+}
+
+.adm-back-btn:active {
+  transform: scale(0.95);
+}
+
 .adm-page-actions {
   display: flex;
   align-items: center;

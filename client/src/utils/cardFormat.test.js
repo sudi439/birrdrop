@@ -23,6 +23,7 @@ import {
   sanitizeZoneId,
   validateUidInputs
 } from "./gameUidConfig.js";
+import { isTelegramMiniApp } from "./telegram.js";
 
 test("1. Subscriptions: strips NW/FW/CDK/Promo/PIX/WxxD/Slot-, normalizes brands, uses accurate non-Instant delivery labels", () => {
   const cases = [
@@ -513,4 +514,13 @@ test("9. Grouped catalog hides 24h+ OOS variants/products while keeping 0-24h gr
 
   assert.ok(groups.find((g) => g.groupKey === "spotify-sub"), "0-24h OOS product stays visible");
   assert.equal(groups.find((g) => g.groupKey === "crunchyroll-sub"), undefined, "24h+ OOS product is hidden");
+});
+
+test("10. isTelegramMiniApp detects real Telegram WebView vs standalone web browser accurately", () => {
+  assert.equal(isTelegramMiniApp(null), false);
+  assert.equal(isTelegramMiniApp({}), false);
+  assert.equal(isTelegramMiniApp({ Telegram: { WebApp: { initData: "", platform: "unknown" } } }), false);
+  assert.equal(isTelegramMiniApp({ Telegram: { WebApp: { initData: "user=%7B%7D&hash=abc", platform: "unknown" } } }), true);
+  assert.equal(isTelegramMiniApp({ Telegram: { WebApp: { initData: "", platform: "ios" } } }), true);
+  assert.equal(isTelegramMiniApp({ Telegram: { WebApp: { initData: "", platform: "android" } } }), true);
 });
