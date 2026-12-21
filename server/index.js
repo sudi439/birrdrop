@@ -535,6 +535,35 @@ app.post(
   })
 );
 
+function stripWholesaleFieldsForPublic(product) {
+  if (!product || typeof product !== "object") return product;
+  const {
+    wholesaleUsd: _w,
+    costUsd: _cu,
+    costEtb: _ce,
+    sourceUsd: _su,
+    sourceEtb: _se,
+    supplierPriceUsd: _spu,
+    ...safeProd
+  } = product;
+  if (Array.isArray(safeProd.packages)) {
+    safeProd.packages = safeProd.packages.map((pkg) => {
+      if (!pkg || typeof pkg !== "object") return pkg;
+      const {
+        wholesaleUsd: _pw,
+        costUsd: _pcu,
+        costEtb: _pce,
+        sourceUsd: _psu,
+        sourceEtb: _pse,
+        supplierPriceUsd: _pspu,
+        ...safePkg
+      } = pkg;
+      return safePkg;
+    });
+  }
+  return safeProd;
+}
+
 function attachProductStats(db, product) {
   const sold = (db.orders || []).filter(
     (o) => o.productId === product.id && o.status === "Delivered"
@@ -671,7 +700,7 @@ app.get(
     const storefrontFilters = getStorefrontFiltersFromDb(db).filter((f) => f.visible !== false);
 
     res.json({
-      products: products.map((p) => attachProductStats(db, p)),
+      products: products.map((p) => stripWholesaleFieldsForPublic(attachProductStats(db, p))),
       categories: storefrontCategories,
       categoryRecords: visibleCategories,
       storefrontFilters,

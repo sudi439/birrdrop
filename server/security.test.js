@@ -919,3 +919,19 @@ test("13. Admin source-prices export endpoint enforces auth, groups by supplier,
   const raw = JSON.stringify(allRes.data);
   assert.ok(!raw.includes("webhookSecret") && !raw.includes(process.env.ADMIN_TOKEN));
 });
+
+test("14. Public storefront GET /api/products NEVER leaks wholesaleUsd or supplier source costs", async () => {
+  const pubRes = await api("/api/products");
+  assert.equal(pubRes.status, 200);
+  assert.ok(Array.isArray(pubRes.data.products) && pubRes.data.products.length > 0);
+  for (const prod of pubRes.data.products) {
+    assert.equal(prod.wholesaleUsd, undefined, `Public product ${prod.id} leaked wholesaleUsd`);
+    assert.equal(prod.costUsd, undefined, `Public product ${prod.id} leaked costUsd`);
+    assert.equal(prod.sourceUsd, undefined, `Public product ${prod.id} leaked sourceUsd`);
+    for (const pkg of prod.packages || []) {
+      assert.equal(pkg.wholesaleUsd, undefined, `Public package ${pkg.id} leaked wholesaleUsd`);
+      assert.equal(pkg.costUsd, undefined, `Public package ${pkg.id} leaked costUsd`);
+      assert.equal(pkg.sourceUsd, undefined, `Public package ${pkg.id} leaked sourceUsd`);
+    }
+  }
+});
