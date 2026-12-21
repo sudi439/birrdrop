@@ -266,9 +266,182 @@ function expandRegionLabel(regionRaw, productName = "") {
   return raw;
 }
 
+function getGameOptionTierRank(product) {
+  const rawName = String(product?.name || "");
+  if (/\(\s*auto\s*\)/i.test(rawName)) return 1;
+  if (/\(\s*manual\s*\)/i.test(rawName)) return 2;
+  if (/\(\s*(reserve|queued|exclusive|special)\s*\)/i.test(rawName)) return 3;
+  // Standard / Global top-ups without supplier tier tags rank highest (1)
+  return 1;
+}
+
+function normalizeGameOptionKey(opt) {
+  const base = String(opt?.primary || opt?.label || "")
+    .toLowerCase()
+    .replace(/(\d),(\d)/g, "$1$2")
+    .replace(/\s*\+\s*/g, "+")
+    .replace(/\bdiamond\b/g, "diamonds")
+    .replace(/\bcoin\b/g, "coins")
+    .replace(/\bcrystal\b/g, "crystals")
+    .replace(/[^a-z0-9+]+/g, " ")
+    .trim();
+  const reg = String(opt?.region || "global").trim().toLowerCase();
+  return `${base}::${reg}`;
+}
+
 /**
- * Format a selectable option label on the grouped PDP strictly as:
- *   `Amount or duration · Delivery type · Region` (region omitted when Global).
+ * Deduplicate grouped game options so only ONE winning tier appears per normalized amount/item:
+ *   1. In-stock always beats out-of-stock (fall back to OOS only if all variants are sold out)
+ *   2. Tier priority: Auto/Standard (1) > Manual (2) > Queued/Reserve/Exclusive/Special (3)
+ *   3. Cheapest ETB price breaks ties
+ */
+export function deduplicateGameOptions(options = []) {
+  if (!Array.isArray(options) || options.length <= 1) return options || [];
+  const winners = new Map();
+
+  for (const opt of options) {
+    const key = normalizeGameOptionKey(opt);
+    const existing = winners.get(key);
+    if (!existing) {
+      winners.set(key, opt);
+      continue;
+    }
+
+    const optOos = Boolean(opt.outOfStock);
+    const exOos = Boolean(existing.outOfStock);
+    if (optOos !== exOos) {
+      if (!optOos) winners.set(key, opt);
+      continue;
+    }
+
+    const optRank = opt.tierRank ?? getGameOptionTierRank(opt.sourceProduct);
+    const exRank = existing.tierRank ?? getGameOptionTierRank(existing.sourceProduct);
+    if (optRank !== exRank) {
+      if (optRank < exRank) winners.set(key, opt);
+      continue;
+    }
+
+    if ((Number(opt.priceEtb) || 0) < (Number(existing.priceEtb) || 0)) {
+      winners.set(key, opt);
+    }
+  }
+
+  return [...winners.values()];
+}
+
+function extractLeadingNumericAmount(text = "") {
+  const m = String(text || "")
+    .replace(/(\d),(\d)/g, "$1$2")
+    .match(/(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : Number.POSITIVE_INFINITY;
+}
+
+function classifyGameOptionSection(opt) {
+  const text = String(opt?.primary || opt?.sourcePkg?.label || opt?.label || "");
+  if (
+    /\b(weekly|monthly|deal\s*pack|level\s*up|elite\s*pack|strike\s*pass|pass\b|membership|welkin|blessing|prime|subscription|starter|growth\s*fund|twilight)\b/i.test(
+      text
+    )
+  ) {
+    return "passes";
+  }
+  if (/\b(wow\s*coins?|popularity|rename|crate|chest|skin)\b/i.test(text)) {
+    return "other";
+  }
+  return "currency";
+}
+
+function getCurrencySectionTitle(options = [], groupTitle = "") {
+  const joined = options.map((o) => String(o.primary || "")).join(" ");
+  if (/\buc\b/i.test(joined) || /\bpubg\b/i.test(groupTitle)) return "UC Top-Up";
+  if (/\bdiamonds?\b/i.test(joined)) return "Diamonds Top-Up";
+  if (/\bgenesis\s*crystals?\b/i.test(joined)) return "Genesis Crystals";
+  if (/\bgold\b/i.test(joined) && !/\bbc\b/i.test(joined)) return "Gold Top-Up";
+  return "Currency Top-Up";
+}
+
+function getOtherSectionTitle(options = []) {
+  if (
+    options.length > 0 &&
+    options.every((o) => /\bwow\s*coins?\b/i.test(String(o.primary || "")))
+  ) {
+    return "WOW Coins";
+  }
+  return "Other Items";
+}
+
+/**
+ * Group PDP options into clean section buckets for multi-type games (e.g., UC Top-Up,
+ * Passes & Deals, WOW Coins). Returns a single untitled section when only one type exists
+ * or for non-game categories so no redundant sub-headers are rendered.
+ */
+export function groupPdpOptions(options = [], groupInfo = {}) {
+  if (!Array.isArray(options) || options.length === 0) return [];
+  if (groupInfo?.categoryId !== "game-topups") {
+    return [{ key: "all", title: null, options }];
+  }
+
+  const currency = [];
+  const passes = [];
+  const other = [];
+
+  for (const opt of options) {
+    const bucket = classifyGameOptionSection(opt);
+    if (bucket === "passes") passes.push(opt);
+    else if (bucket === "other") other.push(opt);
+    else currency.push(opt);
+  }
+
+  currency.sort((a, b) => {
+    if (a.outOfStock !== b.outOfStock) return a.outOfStock ? 1 : -1;
+    const amtDiff =
+      extractLeadingNumericAmount(a.primary) - extractLeadingNumericAmount(b.primary);
+    if (Number.isFinite(amtDiff) && amtDiff !== 0) return amtDiff;
+    return (Number(a.priceEtb) || 0) - (Number(b.priceEtb) || 0);
+  });
+
+  const sortByPrice = (a, b) => {
+    if (a.outOfStock !== b.outOfStock) return a.outOfStock ? 1 : -1;
+    return (Number(a.priceEtb) || 0) - (Number(b.priceEtb) || 0);
+  };
+  passes.sort(sortByPrice);
+  other.sort(sortByPrice);
+
+  const rawSections = [];
+  if (currency.length > 0) {
+    rawSections.push({
+      key: "currency",
+      title: getCurrencySectionTitle(currency, groupInfo?.title),
+      options: currency
+    });
+  }
+  if (passes.length > 0) {
+    rawSections.push({
+      key: "passes",
+      title: "Passes & Deals",
+      options: passes
+    });
+  }
+  if (other.length > 0) {
+    rawSections.push({
+      key: "other",
+      title: getOtherSectionTitle(other),
+      options: other
+    });
+  }
+
+  if (rawSections.length <= 1) {
+    return rawSections.map((s) => ({ ...s, title: null }));
+  }
+  return rawSections;
+}
+
+/**
+ * Format a selectable option label on the grouped PDP cleanly without internal supplier
+ * jargon (`Manual`, `Queued`, `Reserve`, `Standard`):
+ *   - `primary`: clean package name only (e.g. `60 UC`, `325 UC`, `Weekly Deal Pack 1`)
+ *   - `metaLabel`: clean delivery & region tag (e.g. `UID Top-Up` or `UID Top-Up · MENA`)
+ *   - `label`: compact combined summary for selected pill / aria
  */
 export function formatGroupedOptionLabel(product, pkg, groupTitle = "") {
   const rawName = String(product?.name || "");
@@ -278,22 +451,16 @@ export function formatGroupedOptionLabel(product, pkg, groupTitle = "") {
   const limitedRegion = expandRegionLabel(product?.region, rawName);
   const isGiftCard = classifyProductGroup(product).categoryId === "gift-cards";
 
-  // Determine precise delivery label (NEVER "Instant")
+  // Determine clean buyer-facing delivery label (NO "Instant", NO "Manual/Queued/Reserve/Standard")
   let delivery = "Digital Code";
-  if (/\bpubg\b/i.test(rawName) && !isGiftCard) {
-    if (/\(\s*auto\s*\)/i.test(rawName)) delivery = "Standard UID Top-Up";
-    else if (/\(\s*manual\s*\)/i.test(rawName)) delivery = "Manual UID Top-Up";
-    else if (/\(\s*reserve\s*\)/i.test(rawName)) delivery = "Queued UID Top-Up";
-    else delivery = "UID Top-Up";
-  } else if (/\bmobile\s*legends\b/i.test(rawName) && !isGiftCard) {
-    if (/\(\s*exclusive\s*\)/i.test(rawName)) delivery = "Exclusive UID Top-Up";
-    else if (/\(\s*special\s*\)/i.test(rawName)) delivery = "Special UID Top-Up";
-    else delivery = "UID Top-Up";
-  } else if (isGiftCard) {
+  if (
+    isGiftCard
+  ) {
     delivery = /\bjava\s*&\s*bedrock\b/i.test(rawName) ? "Redeem Code" : "Gift Card Code";
   } else if (
     String(product?.deliveryType || "").toLowerCase().includes("uid") ||
-    product?.fazercardsKind === "topup"
+    product?.fazercardsKind === "topup" ||
+    (/\b(pubg|mobile\s*legends|free\s*fire|blood\s*strike|genshin)\b/i.test(rawName) && !isGiftCard)
   ) {
     delivery = "UID Top-Up";
   } else if (/^\s*cdk\b/i.test(rawName)) {
@@ -314,7 +481,7 @@ export function formatGroupedOptionLabel(product, pkg, groupTitle = "") {
     delivery = "Digital Code";
   }
 
-  // Build concise primary amount/plan/duration prefix without repeating groupTitle
+  // Build concise primary amount/plan/duration prefix without repeating groupTitle or supplier jargon
   let primary = "";
 
   // Special API options
@@ -353,13 +520,19 @@ export function formatGroupedOptionLabel(product, pkg, groupTitle = "") {
       planOrAmt = planOrAmt.slice(gBase.length).trim();
     }
 
+    // Strip any stray supplier tier tags from primary title
+    planOrAmt = planOrAmt
+      .replace(/\s*\(\s*(auto|manual|reserve|queued|standard)\s*\)/gi, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+
     // Special cleanup for Minecraft PC packages ("Java & Bedrock (PC)")
     if (/\bminecraft\b/i.test(groupTitle) && /^minecraft\s+/i.test(planOrAmt)) {
       planOrAmt = planOrAmt.replace(/^minecraft\s+/i, "").trim();
     }
 
-    // For PUBG Prime (12 Months) etc., attach duration cleanly in parentheses or separator
-    if (planOrAmt && duration) {
+    // For PUBG Prime (12 Months) etc., attach duration cleanly
+    if (planOrAmt && duration && !planOrAmt.toLowerCase().includes(duration.label.toLowerCase())) {
       primary = `${planOrAmt} · ${duration.label}`;
     } else if (planOrAmt) {
       primary = planOrAmt;
@@ -370,12 +543,15 @@ export function formatGroupedOptionLabel(product, pkg, groupTitle = "") {
     }
   }
 
+  const metaParts = [delivery, limitedRegion].filter(Boolean);
+  const metaLabel = metaParts.join(" · ");
   const parts = [primary, delivery, limitedRegion].filter(Boolean);
   return {
     label: parts.join(" · "),
     primary,
     delivery,
     region: limitedRegion,
+    metaLabel,
     durationLabel: duration?.label || null
   };
 }
@@ -434,7 +610,9 @@ export function buildGroupedCatalog(products = [], nowMs = Date.now()) {
         primary: formatted.primary,
         delivery: formatted.delivery,
         region: formatted.region,
+        metaLabel: formatted.metaLabel,
         durationLabel: formatted.durationLabel,
+        tierRank: getGameOptionTierRank(product),
         priceEtb: Number(pkg.priceEtb || 0),
         stock,
         outOfStock,
@@ -445,6 +623,12 @@ export function buildGroupedCatalog(products = [], nowMs = Date.now()) {
 
   const groups = [];
   for (const group of byKey.values()) {
+    // Deduplicate overlapping supplier tiers on grouped game top-ups
+    // (Auto/Standard > Manual > Queued/Reserve/Exclusive/Special, in-stock first)
+    if (group.categoryId === "game-topups") {
+      group.options = deduplicateGameOptions(group.options);
+    }
+
     // Sort options: in-stock first, then ascending ETB price
     group.options.sort((a, b) => {
       if (a.outOfStock !== b.outOfStock) return a.outOfStock ? 1 : -1;

@@ -22,6 +22,7 @@ import { normalizeDisplayTitle } from "../utils/cardFormat.js";
 import {
   classifyProductGroup,
   formatGroupedOptionLabel,
+  groupPdpOptions,
   STOREFRONT_CATEGORIES
 } from "../utils/catalogGroups.js";
 import { getProductDetails, parseDescriptionBlocks } from "../utils/productDetails.js";
@@ -232,6 +233,7 @@ export default function ProductDetailPage({
           primary: formatted.primary,
           delivery: formatted.delivery,
           region: formatted.region,
+          metaLabel: formatted.metaLabel,
           priceEtb: Number(pkg.priceEtb || 0),
           stock: oos ? 0 : getPackageStock(pkg, pStock),
           outOfStock: oos
@@ -242,6 +244,11 @@ export default function ProductDetailPage({
         return a.priceEtb - b.priceEtb;
       });
   }, [group, baseProduct, groupInfo.title]);
+
+  const optionSections = useMemo(
+    () => groupPdpOptions(orderedOptions, groupInfo),
+    [orderedOptions, groupInfo]
+  );
 
   const pickInitialOptionKey = useCallback((list, prefPkgId, prefProdId) => {
     if (prefPkgId) {
@@ -689,48 +696,65 @@ export default function ProductDetailPage({
             </span>
           </div>
 
-          <div className="packages" role="radiogroup" aria-label="Options">
-            {orderedOptions.map((opt) => {
-              const on = !opt.outOfStock && opt.optionKey === selectedOption?.optionKey;
-              const showOptLowStock = !opt.outOfStock && opt.stock > 0 && opt.stock <= 10;
-              return (
-                <button
-                  key={opt.optionKey}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  data-selected={on ? "true" : "false"}
-                  disabled={opt.outOfStock}
-                  className={`package ${on ? "on" : ""} ${opt.outOfStock ? "is-oos" : ""}`}
-                  onClick={() => {
-                    if (opt.outOfStock) return;
-                    setSelectedOptKey(opt.optionKey);
-                    setLocalError("");
-                  }}
-                  data-testid={`pdp-opt-${opt.packageId}`}
-                >
-                  <span className="radio" aria-hidden="true" />
-                  <span className="package-main">
-                    <span className="package-name">{opt.label}</span>
-                    {(opt.outOfStock || showOptLowStock) && (
-                      <span className="pdp-pkg-meta-row">
-                        {opt.outOfStock ? (
-                          <span className="pdp-pkg-badge oos">Out of Stock</span>
-                        ) : (
-                          <span
-                            className="pdp-pkg-stock low"
-                            data-testid={`pdp-pkg-stock-${opt.packageId}`}
-                          >
-                            {opt.stock.toLocaleString("en-US")} left
-                          </span>
-                        )}
-                      </span>
-                    )}
-                  </span>
-                  <span className="package-price">{formatEtb(opt.priceEtb)}</span>
-                </button>
-              );
-            })}
+          <div className="pdp-opt-sections" role="radiogroup" aria-label="Options">
+            {optionSections.map((section) => (
+              <div key={section.key} className="pdp-opt-group">
+                {section.title && (
+                  <div
+                    className="pdp-opt-group-head"
+                    data-testid={`pdp-opt-group-${section.key}`}
+                  >
+                    {section.title}
+                  </div>
+                )}
+                <div className="packages">
+                  {section.options.map((opt) => {
+                    const on = !opt.outOfStock && opt.optionKey === selectedOption?.optionKey;
+                    const showOptLowStock = !opt.outOfStock && opt.stock > 0 && opt.stock <= 10;
+                    const subText =
+                      opt.metaLabel || [opt.delivery, opt.region].filter(Boolean).join(" · ");
+                    return (
+                      <button
+                        key={opt.optionKey}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        data-selected={on ? "true" : "false"}
+                        disabled={opt.outOfStock}
+                        className={`package ${on ? "on" : ""} ${opt.outOfStock ? "is-oos" : ""}`}
+                        onClick={() => {
+                          if (opt.outOfStock) return;
+                          setSelectedOptKey(opt.optionKey);
+                          setLocalError("");
+                        }}
+                        data-testid={`pdp-opt-${opt.packageId}`}
+                      >
+                        <span className="radio" aria-hidden="true" />
+                        <span className="package-main">
+                          <span className="package-name">{opt.primary || opt.label}</span>
+                          {(subText || opt.outOfStock || showOptLowStock) && (
+                            <span className="pdp-pkg-meta-row">
+                              {subText && <span className="package-sub">{subText}</span>}
+                              {opt.outOfStock ? (
+                                <span className="pdp-pkg-badge oos">Out of Stock</span>
+                              ) : showOptLowStock ? (
+                                <span
+                                  className="pdp-pkg-stock low"
+                                  data-testid={`pdp-pkg-stock-${opt.packageId}`}
+                                >
+                                  {opt.stock.toLocaleString("en-US")} left
+                                </span>
+                              ) : null}
+                            </span>
+                          )}
+                        </span>
+                        <span className="package-price">{formatEtb(opt.priceEtb)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
 
           {isSdkRedeemProduct ? (

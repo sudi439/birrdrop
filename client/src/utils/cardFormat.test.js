@@ -12,6 +12,7 @@ import {
   buildGroupedCatalog,
   buildPopularGroupedShelf,
   classifyProductGroup,
+  groupPdpOptions,
   STOREFRONT_CATEGORIES
 } from "./catalogGroups.js";
 
@@ -195,10 +196,14 @@ test("5. Grouped catalog maps all 7 categories, preserves underlying SKUs, compu
   assert.equal(pubg.fromPriceEtb, 221);
   assert.equal(pubg.options.length, 3);
   assert.equal(pubg.options[0].productId, "pubg-mobile-reserve");
-  assert.equal(pubg.options[0].label, "60 UC · Queued UID Top-Up");
-  assert.equal(pubg.options[1].label, "325 UC · Manual UID Top-Up");
+  assert.equal(pubg.options[0].primary, "60 UC");
+  assert.equal(pubg.options[0].metaLabel, "UID Top-Up");
+  assert.equal(pubg.options[0].label, "60 UC · UID Top-Up");
+  assert.equal(pubg.options[1].primary, "325 UC");
+  assert.equal(pubg.options[1].label, "325 UC · UID Top-Up");
   assert.equal(pubg.options[2].outOfStock, true);
-  assert.equal(pubg.options[2].label, "Weekly Deal Pack 1 · Standard UID Top-Up");
+  assert.equal(pubg.options[2].primary, "Weekly Deal Pack 1");
+  assert.equal(pubg.options[2].label, "Weekly Deal Pack 1 · UID Top-Up");
 
   const gemini = groups.find((g) => g.groupKey === "gemini-ai");
   assert.ok(gemini);
@@ -225,4 +230,131 @@ test("5. Grouped catalog maps all 7 categories, preserves underlying SKUs, compu
     sortOutOfStockLast([{ id: "a", availableStock: 0 }, { id: "b", availableStock: 5 }]).map((x) => x.id),
     ["b", "a"]
   );
+});
+
+test("6. Game option deduplication, tier priority (Auto > Manual > Reserve), clean labels, and PDP section grouping", () => {
+  const pubgProducts = [
+    {
+      id: "pubg-auto",
+      name: "PUBG Mobile (Auto)",
+      category: "Game Currencies",
+      deliveryType: "UID Top-Up",
+      region: "Global",
+      availableStock: 20,
+      packages: [
+        { id: "a-325", label: "325 UC", priceEtb: 1090, stock: 0 }, // OOS Auto loses to in-stock Manual
+        { id: "a-wdp", label: "Weekly Deal Pack 1", priceEtb: 216, stock: 10 },
+        { id: "a-prime", label: "Prime (1 Year)", priceEtb: 2400, stock: 10 }
+      ]
+    },
+    {
+      id: "pubg-manual",
+      name: "PUBG Mobile (Manual)",
+      category: "Game Currencies",
+      deliveryType: "UID Top-Up",
+      region: "Global",
+      availableStock: 50,
+      packages: [
+        { id: "m-325", label: "325 UC", priceEtb: 1107, stock: 50 },
+        { id: "m-660", label: "660 UC", priceEtb: 2214, stock: 50 },
+        { id: "m-1800", label: "1800 UC", priceEtb: 5500, stock: 50 },
+        { id: "m-3850", label: "3850 UC", priceEtb: 11000, stock: 50 },
+        { id: "m-8100", label: "8100 UC", priceEtb: 22000, stock: 50 },
+        { id: "m-wow", label: "1000 WOW Coins", priceEtb: 450, stock: 20 }
+      ]
+    },
+    {
+      id: "pubg-reserve",
+      name: "PUBG Mobile (Reserve)",
+      category: "Game Currencies",
+      deliveryType: "UID Top-Up",
+      region: "Global",
+      availableStock: 50,
+      packages: [
+        { id: "r-60", label: "60 UC", priceEtb: 221, stock: 50 }, // Only in Reserve -> MUST stay
+        { id: "r-325", label: "325 UC", priceEtb: 1105, stock: 50 }, // Loses to Manual despite cheaper
+        { id: "r-660", label: "660 UC", priceEtb: 2210, stock: 50 },
+        { id: "r-1800", label: "1800 UC", priceEtb: 5490, stock: 50 },
+        { id: "r-3850", label: "3850 UC", priceEtb: 10990, stock: 50 },
+        { id: "r-8100", label: "8100 UC", priceEtb: 21990, stock: 50 }
+      ]
+    },
+    {
+      id: "mlbb-global",
+      name: "Mobile Legends (Global)",
+      category: "Game Currencies",
+      deliveryType: "UID Top-Up",
+      region: "Global",
+      availableStock: 30,
+      packages: [
+        { id: "ml-g-86", label: "86 Diamonds", priceEtb: 310, stock: 30 },
+        { id: "ml-g-172", label: "172 Diamonds", priceEtb: 610, stock: 30 }
+      ]
+    },
+    {
+      id: "mlbb-exclusive",
+      name: "Mobile Legends (Exclusive)",
+      category: "Game Currencies",
+      deliveryType: "UID Top-Up",
+      region: "Global",
+      availableStock: 30,
+      packages: [
+        { id: "ml-e-86", label: "86 Diamonds", priceEtb: 295, stock: 30 } // Exclusive loses to Global
+      ]
+    },
+    {
+      id: "mlbb-special",
+      name: "Mobile Legends (Special)",
+      category: "Game Currencies",
+      deliveryType: "UID Top-Up",
+      region: "Global",
+      availableStock: 30,
+      packages: [
+        { id: "ml-s-86", label: "86 Diamonds", priceEtb: 305, stock: 30 } // Special loses to Global
+      ]
+    }
+  ];
+
+  const groups = buildGroupedCatalog(pubgProducts);
+  const pubg = groups.find((g) => g.groupKey === "pubg-mobile-topup");
+  assert.ok(pubg);
+
+  // 6 UC amounts (60, 325, 660, 1800, 3850, 8100) + 2 passes (Weekly Deal Pack 1, Prime) + 1 WOW Coins = 9 total
+  assert.equal(pubg.optionCount, 9);
+  assert.equal(pubg.options.length, 9);
+  assert.equal(pubg.fromPriceEtb, 216); // Weekly Deal Pack 1 (cheapest in-stock)
+
+  const byPrimary = new Map(pubg.options.map((o) => [o.primary, o]));
+  assert.equal(byPrimary.get("60 UC")?.productId, "pubg-reserve");
+  assert.equal(byPrimary.get("325 UC")?.productId, "pubg-manual");
+  assert.equal(byPrimary.get("660 UC")?.productId, "pubg-manual");
+  assert.equal(byPrimary.get("1800 UC")?.productId, "pubg-manual");
+  assert.equal(byPrimary.get("3850 UC")?.productId, "pubg-manual");
+  assert.equal(byPrimary.get("8100 UC")?.productId, "pubg-manual");
+
+  // Zero supplier jargon in primary or metaLabel
+  for (const opt of pubg.options) {
+    assert.ok(!/\b(manual|queued|reserve|standard)\b/i.test(opt.primary), `jargon in primary: ${opt.primary}`);
+    assert.ok(!/\b(manual|queued|reserve|standard)\b/i.test(opt.metaLabel), `jargon in metaLabel: ${opt.metaLabel}`);
+  }
+
+  // Section grouping on PUBG PDP: UC Top-Up (sorted 60..8100), Passes & Deals, WOW Coins
+  const sections = groupPdpOptions(pubg.options, { categoryId: pubg.categoryId, title: pubg.title });
+  assert.deepEqual(
+    sections.map((s) => s.title),
+    ["UC Top-Up", "Passes & Deals", "WOW Coins"]
+  );
+  assert.deepEqual(
+    sections[0].options.map((o) => o.primary),
+    ["60 UC", "325 UC", "660 UC", "1800 UC", "3850 UC", "8100 UC"]
+  );
+
+  // Mobile Legends deduplicates 86 Diamonds -> Global wins, and single-section has title: null
+  const mlbb = groups.find((g) => g.groupKey === "mobile-legends-topup");
+  assert.ok(mlbb);
+  assert.equal(mlbb.optionCount, 2);
+  assert.equal(mlbb.options.find((o) => o.primary === "86 Diamonds")?.productId, "mlbb-global");
+  const mlSections = groupPdpOptions(mlbb.options, { categoryId: mlbb.categoryId, title: mlbb.title });
+  assert.equal(mlSections.length, 1);
+  assert.equal(mlSections[0].title, null);
 });

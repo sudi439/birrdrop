@@ -3268,9 +3268,33 @@ ul {
   font-weight: 700;
 }
 
+.pdp-opt-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+
+.pdp-opt-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pdp-opt-group-head {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 2px 2px 0;
+}
+
 .pdp-card .packages {
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 0;
   min-width: 0;
 }
 
@@ -3284,10 +3308,26 @@ ul {
 }
 
 .pdp-card .package-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
   white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
+  line-height: 1.25;
+}
+
+.pdp-card .package-sub {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
   line-height: 1.3;
+}
+
+.pdp-card .package-price {
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .pdp-card .id-row {
@@ -3835,7 +3875,7 @@ ul {
 
 .pdp-sticky-bar {
   position: fixed;
-  bottom: calc(61px + env(safe-area-inset-bottom));
+  bottom: calc(59px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   z-index: 28;
@@ -3845,7 +3885,7 @@ ul {
   gap: 12px;
   width: 100%;
   max-width: 480px;
-  padding: 10px 16px;
+  padding: 10px 16px 12px;
   background: var(--card);
   border-top: 1px solid var(--line-strong);
 }
