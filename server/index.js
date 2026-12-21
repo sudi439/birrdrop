@@ -20,7 +20,8 @@ import {
   saveReceiptProofRecord,
   setCategoriesInDb,
   setSupplierVisibilityInDb,
-  withRedisLock
+  withRedisLock,
+  withRedisLocks
 } from "./db.js";
 import { lookupAccount } from "./lookup.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
@@ -36,7 +37,13 @@ import {
   registerFazerCardsRoutes,
   resolveFazerCardsMapping
 } from "./fazercards.js";
-import { isLinksEtConfigured, normalizeReference, verifyDepositWithLinksEt } from "./linksEt.js";
+import {
+  extractCanonicalReferenceOffline,
+  extractReferenceTokens,
+  isLinksEtConfigured,
+  normalizeReference,
+  verifyDepositWithLinksEt
+} from "./linksEt.js";
 import { isGeminiAgentConfigured, registerAdminAgentRoutes } from "./adminAgent.js";
 import {
   detectAutoRedeemUrlForProduct,
@@ -1061,27 +1068,99 @@ function parseValidatedReceiptScreenshot(depositId, receiptImage) {
   const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
   const fileName = String(receiptImage.fileName || `receipt-${depositId}.${ext}`).slice(0, 120);
   const thumbDataUrl = typeof receiptImage.thumbDataUrl === "string" ? receiptImage.thumbDataUrl : null;
+  const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
 
-  return { buf, base64Body, mimeType, ext, fileName, thumbDataUrl };
+  return { buf, base64Body, mimeType, ext, fileName, thumbDataUrl, sha256 };
 }
 
-function findDuplicateDepositByReference(deposits, refs = []) {
-  const normalizedSet = new Set(refs.map(normalizeReference).filter(Boolean));
+function collectDepositReferenceTokens(deposit) {
+  if (!deposit || typeof deposit !== "object") return [];
+  const tokens = new Set();
+  const rawFields = [
+    deposit.referenceId,
+    deposit.submittedReference,
+    deposit.verifiedReference,
+    deposit.linksEtAudit?.reference
+  ];
+  for (const field of rawFields) {
+    for (const tok of extractReferenceTokens(field)) {
+      tokens.add(tok);
+    }
+  }
+  return [...tokens];
+}
+
+function getDepositImageHash(deposit) {
+  const h = String(deposit?.receiptImageSha256 || deposit?.receiptProof?.sha256 || "")
+    .trim()
+    .toLowerCase();
+  return /^[a-f0-9]{64}$/.test(h) ? h : "";
+}
+
+function buildDepositUniquenessLockKeys({ refs = [], imageSha256 = "", depositId = "" } = {}) {
+  const keys = [];
+  if (depositId) keys.push(`birrdrop:lock:deposit:${depositId}`);
+  const refTokens = new Set();
+  for (const r of refs) {
+    for (const tok of extractReferenceTokens(r)) {
+      refTokens.add(tok);
+    }
+  }
+  for (const tok of refTokens) {
+    const hash = crypto.createHash("sha256").update(tok).digest("hex").slice(0, 24);
+    keys.push(`birrdrop:lock:deposit:ref:${hash}`);
+  }
+  const cleanImg = String(imageSha256 || "").trim().toLowerCase();
+  if (/^[a-f0-9]{64}$/.test(cleanImg)) {
+    keys.push(`birrdrop:lock:deposit:img:${cleanImg.slice(0, 24)}`);
+  }
+  return keys;
+}
+
+function findDuplicateDepositByReference(
+  deposits,
+  refs = [],
+  { excludeDepositId = "", approvedOnly = false } = {}
+) {
+  const normalizedSet = new Set();
+  for (const r of refs) {
+    for (const tok of extractReferenceTokens(r)) {
+      normalizedSet.add(tok);
+    }
+  }
   if (normalizedSet.size === 0) return null;
 
   return (
     deposits.find((d) => {
-      // Block any duplicate against approved or pending/pending_review deposits.
-      if (d.status !== "approved" && !isPendingDepositStatus(d.status)) return false;
-      const existingRefs = [
-        d.referenceId,
-        d.submittedReference,
-        d.verifiedReference,
-        d.linksEtAudit?.reference
-      ]
-        .map(normalizeReference)
-        .filter(Boolean);
+      if (excludeDepositId && d.id === excludeDepositId) return false;
+      if (approvedOnly) {
+        if (d.status !== "approved") return false;
+      } else if (d.status !== "approved" && !isPendingDepositStatus(d.status)) {
+        return false;
+      }
+      const existingRefs = collectDepositReferenceTokens(d);
       return existingRefs.some((r) => normalizedSet.has(r));
+    }) || null
+  );
+}
+
+function findDuplicateDepositByImageHash(
+  deposits,
+  imageSha256 = "",
+  { excludeDepositId = "", approvedOnly = false } = {}
+) {
+  const target = String(imageSha256 || "").trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(target)) return null;
+
+  return (
+    deposits.find((d) => {
+      if (excludeDepositId && d.id === excludeDepositId) return false;
+      if (approvedOnly) {
+        if (d.status !== "approved") return false;
+      } else if (d.status !== "approved" && !isPendingDepositStatus(d.status)) {
+        return false;
+      }
+      return getDepositImageHash(d) === target;
     }) || null
   );
 }
@@ -1146,12 +1225,16 @@ app.post(
       }
     }
 
-    // 2. Load live DB snapshot for payment accounts + duplicate reference pre-check
-    const snapshot = await loadDb();
+    // 2. Load fresh DB snapshot for payment accounts + duplicate reference / image-hash pre-check
+    const snapshot = await loadDb({ bypassCache: true });
     const livePaymentAccounts = getPaymentAccountsFromDb(snapshot);
+    const offlineCanonicalRef = cleanRef ? extractCanonicalReferenceOffline(cleanRef) : "";
 
     if (cleanRef) {
-      const existing = findDuplicateDepositByReference(snapshot.deposits || [], [cleanRef]);
+      const existing = findDuplicateDepositByReference(snapshot.deposits || [], [
+        cleanRef,
+        offlineCanonicalRef
+      ]);
       if (existing) {
         metric("deposits.created", 1, { outcome: "duplicate", method });
         metric("deposits.duration_ms", performance.now() - startedAt);
@@ -1160,6 +1243,23 @@ app.post(
             existing.status === "approved"
               ? "This payment receipt has already been credited to a wallet."
               : "A deposit with this receipt reference is already under review."
+        });
+      }
+    }
+
+    if (parsedScreenshot?.sha256) {
+      const existingImg = findDuplicateDepositByImageHash(
+        snapshot.deposits || [],
+        parsedScreenshot.sha256
+      );
+      if (existingImg) {
+        metric("deposits.created", 1, { outcome: "duplicate_image", method });
+        metric("deposits.duration_ms", performance.now() - startedAt);
+        return res.status(409).json({
+          error:
+            existingImg.status === "approved"
+              ? "This receipt screenshot has already been credited to a wallet."
+              : "This exact receipt screenshot is already under review."
         });
       }
     }
@@ -1188,12 +1288,11 @@ app.post(
       });
     }
 
+    const candidateRefs = [cleanRef, offlineCanonicalRef, verification.canonicalReference].filter(Boolean);
+
     // Check duplicate on canonical verified reference before persisting screenshot
-    if (verification.canonicalReference) {
-      const existingCanon = findDuplicateDepositByReference(snapshot.deposits || [], [
-        cleanRef,
-        verification.canonicalReference
-      ]);
+    if (candidateRefs.length > 0) {
+      const existingCanon = findDuplicateDepositByReference(snapshot.deposits || [], candidateRefs);
       if (existingCanon) {
         metric("deposits.created", 1, { outcome: "duplicate", method });
         metric("deposits.duration_ms", performance.now() - startedAt);
@@ -1206,75 +1305,136 @@ app.post(
       }
     }
 
-    // Persist screenshot proof only after Phase 1 passed (or legitimate bank timeout/5xx)
-    let storedProof = null;
-    if (parsedScreenshot) {
-      storedProof = await saveReceiptProofRecord(depositId, parsedScreenshot);
-    }
+    // 4. Phase 2 Handoff — Acquire distributed Redis locks on reference tokens + image hash
+    //    to prevent concurrent duplicate submissions across serverless instances.
+    const depositLockKeys = buildDepositUniquenessLockKeys({
+      refs: candidateRefs,
+      imageSha256: parsedScreenshot?.sha256 || ""
+    });
 
-    // 4. Phase 2 Handoff — Save as pending_review (wallet balance UNCHANGED until Admin approves)
-    const result = await mutateDb((db) => {
-      let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
-      if (!user && (bodyUser || auth.verified)) {
-        user = upsertUser(db, { ...(bodyUser || {}), ...(auth.verified ? auth.user : {}), id: resolvedTelegramId }).user;
-      }
-      if (!user) {
-        return { save: false, status: 404, error: "User not found." };
-      }
-
-      const candidateRefs = [cleanRef, verification.canonicalReference].filter(Boolean);
-      const duplicate = findDuplicateDepositByReference(db.deposits || [], candidateRefs);
-      if (duplicate) {
+    const lockRes = await withRedisLocks(depositLockKeys, 15, async () => {
+      // Persist screenshot proof inside the lock only after passing duplicate checks on fresh DB
+      let storedProof = null;
+      const preCheckDb = await loadDb({ bypassCache: true });
+      const dupRefFresh = findDuplicateDepositByReference(preCheckDb.deposits || [], candidateRefs);
+      if (dupRefFresh) {
         return {
-          save: false,
           status: 409,
           error:
-            duplicate.status === "approved"
+            dupRefFresh.status === "approved"
               ? "This payment receipt has already been credited to a wallet."
               : "A deposit with this receipt reference is already under review."
         };
       }
+      if (parsedScreenshot?.sha256) {
+        const dupImgFresh = findDuplicateDepositByImageHash(
+          preCheckDb.deposits || [],
+          parsedScreenshot.sha256
+        );
+        if (dupImgFresh) {
+          return {
+            status: 409,
+            error:
+              dupImgFresh.status === "approved"
+                ? "This receipt screenshot has already been credited to a wallet."
+                : "This exact receipt screenshot is already under review."
+          };
+        }
+        storedProof = await saveReceiptProofRecord(depositId, parsedScreenshot);
+      }
 
-      const nowIso = new Date().toISOString();
-      const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
-      const phase1Passed = verification.state === "phase1_passed";
-      const effectiveVerificationStatus = verification.timedOut
-        ? "bank_timeout"
-        : verification.state;
-      const displayReference =
-        verification.canonicalReference ||
-        (cleanRef && !/^https?:\/\//i.test(cleanRef) ? cleanRef : "") ||
-        `RECEIPT-${depositId.slice(-6)}`;
+      return mutateDb((db) => {
+        let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
+        if (!user && (bodyUser || auth.verified)) {
+          user = upsertUser(db, {
+            ...(bodyUser || {}),
+            ...(auth.verified ? auth.user : {}),
+            id: resolvedTelegramId
+          }).user;
+        }
+        if (!user) {
+          return { save: false, status: 404, error: "User not found." };
+        }
 
-      const deposit = {
-        id: depositId,
-        telegramId: String(user.telegramId),
-        buyerName,
-        buyerUsername: user.username || "",
-        amount: roundedAmount,
-        settledAmount: phase1Passed ? verification.settledAmount || roundedAmount : null,
-        method,
-        referenceId: displayReference,
-        submittedReference: cleanRef || null,
-        verifiedReference: verification.canonicalReference || null,
-        status: "pending_review",
-        phase1Passed,
-        verificationStatus: effectiveVerificationStatus,
-        verificationMessage: verification.reason,
-        linksEtAudit: verification.audit || null,
-        receiptProof: storedProof,
-        createdAt: nowIso,
-        ...(phase1Passed ? { phase1VerifiedAt: nowIso } : {})
-      };
+        const duplicate = findDuplicateDepositByReference(db.deposits || [], candidateRefs);
+        if (duplicate) {
+          return {
+            save: false,
+            status: 409,
+            error:
+              duplicate.status === "approved"
+                ? "This payment receipt has already been credited to a wallet."
+                : "A deposit with this receipt reference is already under review."
+          };
+        }
 
-      // DO NOT credit user.walletBalance here — Phase 2 requires manual Admin approval
-      db.deposits.unshift(deposit);
-      return {
-        save: true,
-        deposit,
-        walletBalance: user.walletBalance
-      };
+        if (parsedScreenshot?.sha256) {
+          const dupImg = findDuplicateDepositByImageHash(db.deposits || [], parsedScreenshot.sha256);
+          if (dupImg) {
+            return {
+              save: false,
+              status: 409,
+              error:
+                dupImg.status === "approved"
+                  ? "This receipt screenshot has already been credited to a wallet."
+                  : "This exact receipt screenshot is already under review."
+            };
+          }
+        }
+
+        const nowIso = new Date().toISOString();
+        const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
+        const phase1Passed = verification.state === "phase1_passed";
+        const effectiveVerificationStatus = verification.timedOut
+          ? "bank_timeout"
+          : verification.state;
+        const displayReference =
+          verification.canonicalReference ||
+          offlineCanonicalRef ||
+          (cleanRef && !/^https?:\/\//i.test(cleanRef) ? cleanRef : "") ||
+          `RECEIPT-${depositId.slice(-6)}`;
+
+        const deposit = {
+          id: depositId,
+          telegramId: String(user.telegramId),
+          buyerName,
+          buyerUsername: user.username || "",
+          amount: roundedAmount,
+          settledAmount: phase1Passed ? verification.settledAmount || roundedAmount : null,
+          method,
+          referenceId: displayReference,
+          submittedReference: cleanRef || null,
+          verifiedReference: verification.canonicalReference || null,
+          receiptImageSha256: parsedScreenshot?.sha256 || null,
+          status: "pending_review",
+          phase1Passed,
+          verificationStatus: effectiveVerificationStatus,
+          verificationMessage: verification.reason,
+          linksEtAudit: verification.audit || null,
+          receiptProof: storedProof,
+          createdAt: nowIso,
+          ...(phase1Passed ? { phase1VerifiedAt: nowIso } : {})
+        };
+
+        // DO NOT credit user.walletBalance here — Phase 2 requires manual Admin approval
+        db.deposits.unshift(deposit);
+        return {
+          save: true,
+          deposit,
+          walletBalance: user.walletBalance
+        };
+      });
     });
+
+    if (!lockRes.locked) {
+      metric("deposits.created", 1, { outcome: "lock_conflict", method });
+      metric("deposits.duration_ms", performance.now() - startedAt);
+      return res.status(409).json({
+        error: "A deposit with this receipt is already being submitted. Please wait a moment and check your deposit history."
+      });
+    }
+
+    const result = lockRes.value;
 
     if (result.error) {
       metric("deposits.created", 1, { outcome: "rejected" });
@@ -2793,7 +2953,18 @@ app.post(
   requireAdmin,
   wrap(async (req, res) => {
     const depositId = String(req.params.id || "").trim();
-    const lockRes = await withRedisLock(`birrdrop:lock:deposit:${depositId}`, 15, () =>
+    const forceApproveUnverified = req.body?.forceApproveUnverified === true;
+
+    // Pre-read deposit to build composite Redis lock keys (depositId + canonical refs + image SHA-256)
+    const preDb = await loadDb({ bypassCache: true });
+    const preDeposit = (preDb.deposits || []).find((d) => d.id === depositId);
+    const approveLockKeys = buildDepositUniquenessLockKeys({
+      depositId,
+      refs: preDeposit ? collectDepositReferenceTokens(preDeposit) : [],
+      imageSha256: preDeposit ? getDepositImageHash(preDeposit) : ""
+    });
+
+    const lockRes = await withRedisLocks(approveLockKeys, 15, () =>
       mutateDb((db) => {
         const deposit = db.deposits.find((d) => d.id === depositId);
         if (!deposit) {
@@ -2807,6 +2978,55 @@ app.post(
           return { save: false, status: 400, error: "Invalid deposit amount." };
         }
 
+        // Security Fix 3: Explicit guard for unverified (phase1Passed === false) deposits
+        const phase1Ok = Boolean(
+          deposit.phase1Passed === true || deposit.verificationStatus === "phase1_passed"
+        );
+        if (!phase1Ok && !forceApproveUnverified) {
+          return {
+            save: false,
+            status: 409,
+            code: "UNVERIFIED_DEPOSIT_REQUIRES_CONFIRMATION",
+            requiresForceConfirm: true,
+            error:
+              "This deposit did not pass automated Phase 1 (links.et) verification. Confirm manual bank verification with forceApproveUnverified: true to approve."
+          };
+        }
+
+        // Security Fix 1: Re-check duplicate canonical references across ALL already-approved deposits
+        const depRefs = collectDepositReferenceTokens(deposit);
+        if (depRefs.length > 0) {
+          const dupApprovedRef = findDuplicateDepositByReference(db.deposits || [], depRefs, {
+            excludeDepositId: deposit.id,
+            approvedOnly: true
+          });
+          if (dupApprovedRef) {
+            return {
+              save: false,
+              status: 409,
+              code: "DUPLICATE_APPROVED_REFERENCE",
+              error: `Duplicate receipt reference: this payment reference was already credited on deposit ${dupApprovedRef.id}.`
+            };
+          }
+        }
+
+        // Security Fix 2: Re-check duplicate receipt screenshot SHA-256 across ALL already-approved deposits
+        const depImgHash = getDepositImageHash(deposit);
+        if (depImgHash) {
+          const dupApprovedImg = findDuplicateDepositByImageHash(db.deposits || [], depImgHash, {
+            excludeDepositId: deposit.id,
+            approvedOnly: true
+          });
+          if (dupApprovedImg) {
+            return {
+              save: false,
+              status: 409,
+              code: "DUPLICATE_APPROVED_IMAGE",
+              error: `Duplicate receipt screenshot: this exact image was already credited on deposit ${dupApprovedImg.id}.`
+            };
+          }
+        }
+
         const user = db.users.find((u) => String(u.telegramId) === String(deposit.telegramId));
         if (!user) {
           return { save: false, status: 404, error: "Associated user not found." };
@@ -2814,6 +3034,9 @@ app.post(
 
         deposit.status = "approved";
         deposit.approvedAt = new Date().toISOString();
+        if (!phase1Ok && forceApproveUnverified) {
+          deposit.approvedUnverifiedOverride = true;
+        }
         const prevBalance = Number.isFinite(Number(user.walletBalance)) ? Number(user.walletBalance) : 0;
         user.walletBalance = Number((prevBalance + creditAmount).toFixed(2));
         return { save: true, deposit, walletBalance: user.walletBalance };
@@ -2828,7 +3051,11 @@ app.post(
 
     const result = lockRes.value;
     if (result.error) {
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {}),
+        ...(result.requiresForceConfirm ? { requiresForceConfirm: true } : {})
+      });
     }
     metric("deposits.reviewed", 1, { status: "approved" });
     return res.json({ deposit: result.deposit, walletBalance: result.walletBalance });
@@ -3284,8 +3511,12 @@ app.post(
       return res.status(400).json({ ok: false, error: "referenceId or depositId is required." });
     }
 
-    const lockTarget = depositId || referenceId.toLowerCase();
-    const lockRes = await withRedisLock(`birrdrop:lock:deposit:${lockTarget}`, 15, () =>
+    const lockTarget = depositId || extractCanonicalReferenceOffline(referenceId) || referenceId.toLowerCase();
+    const webhookLockKeys = buildDepositUniquenessLockKeys({
+      depositId: lockTarget,
+      refs: referenceId ? [referenceId] : []
+    });
+    const lockRes = await withRedisLocks(webhookLockKeys, 15, () =>
       mutateDb((db) => {
         const deposit = db.deposits.find(
           (d) =>
@@ -3311,6 +3542,33 @@ app.post(
           deposit.rejectedAt = new Date().toISOString();
           return { save: true, status: 200, deposit };
         }
+
+        // Duplicate reference / image check before webhook crediting
+        const depRefs = collectDepositReferenceTokens(deposit);
+        const dupRef = findDuplicateDepositByReference(db.deposits || [], depRefs, {
+          excludeDepositId: deposit.id,
+          approvedOnly: true
+        });
+        if (dupRef) {
+          return {
+            save: false,
+            status: 409,
+            error: `Duplicate receipt reference already credited on deposit ${dupRef.id}.`
+          };
+        }
+        const depImg = getDepositImageHash(deposit);
+        const dupImg = findDuplicateDepositByImageHash(db.deposits || [], depImg, {
+          excludeDepositId: deposit.id,
+          approvedOnly: true
+        });
+        if (dupImg) {
+          return {
+            save: false,
+            status: 409,
+            error: `Duplicate receipt screenshot already credited on deposit ${dupImg.id}.`
+          };
+        }
+
         const user = db.users.find((u) => String(u.telegramId) === String(deposit.telegramId));
         if (!user) return { save: false, status: 404, error: "Associated user not found." };
 

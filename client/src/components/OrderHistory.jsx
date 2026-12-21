@@ -22,6 +22,7 @@ import {
   X
 } from "lucide-react";
 import { brandFor } from "../utils/brand.js";
+import { formatOrderDisplayName } from "../utils/cardFormat.js";
 import { parseDeliveredCredentials } from "../utils/credentials.js";
 import { DEFAULT_GEMINI_CDK_REDEEM_URL, detectAutoRedeemUrl } from "../utils/productDetails.js";
 import { copyText, formatEtb } from "../utils/telegram.js";
@@ -342,6 +343,9 @@ function OrderThumb({ order, matchedProduct }) {
 export default function OrderHistory({
   orders,
   products = [],
+  selectedOrderId: controlledOrderId = undefined,
+  onSelectOrderId = null,
+  hideBackButton = false,
   onViewProduct = null,
   onRefresh,
   refreshing = false,
@@ -350,7 +354,13 @@ export default function OrderHistory({
   onRefreshSupplierOrder = null,
   refreshingSupplierOrderId = null
 }) {
-  const [selectedOrderId, setSelectedOrderId] = useState(null);
+  const [internalOrderId, setInternalOrderId] = useState(null);
+  const selectedOrderId =
+    controlledOrderId !== undefined ? controlledOrderId : internalOrderId;
+  const setSelectedOrderId = (nextId) => {
+    if (onSelectOrderId) onSelectOrderId(nextId);
+    else setInternalOrderId(nextId);
+  };
   const [revealedIds, setRevealedIds] = useState(() => new Set());
   const [hiddenPasswordIds, setHiddenPasswordIds] = useState(() => new Set());
   const [copiedKey, setCopiedKey] = useState(null);
@@ -445,32 +455,46 @@ export default function OrderHistory({
     const supportHref = `https://t.me/BirrDropBot?start=help_${encodeURIComponent(activeOrder.id)}`;
     const copiedCode = copiedKey === `code:${activeOrder.id}`;
     const copiedId = copiedKey === `id:${activeOrder.id}`;
+    const isDelivered = activeOrder.status === "Delivered";
+    const displayProductName =
+      formatOrderDisplayName(activeOrder.productName) || activeOrder.productName;
+    const rawPkgDisplay = formatOrderDisplayName(activeOrder.packageLabel);
+    const displayPkgLabel =
+      rawPkgDisplay && rawPkgDisplay.toLowerCase() !== displayProductName.toLowerCase()
+        ? rawPkgDisplay
+        : activeOrder.deliveryType && !/instant/i.test(activeOrder.deliveryType)
+        ? activeOrder.deliveryType
+        : "Digital item";
 
     return (
       <div className="od-wrap" data-testid="order-details-view">
-        <div className="od-nav">
-          <button
-            type="button"
-            className="od-back-btn"
-            onClick={() => setSelectedOrderId(null)}
-            data-testid="order-details-back"
-          >
-            <ArrowLeft size={15} strokeWidth={2.4} aria-hidden="true" />
-            <span>All orders</span>
-          </button>
+        {(!hideBackButton || onRefresh) && (
+          <div className={`od-nav ${hideBackButton ? "end" : ""}`}>
+            {!hideBackButton && (
+              <button
+                type="button"
+                className="od-back-btn"
+                onClick={() => setSelectedOrderId(null)}
+                data-testid="order-details-back"
+              >
+                <ArrowLeft size={15} strokeWidth={2.4} aria-hidden="true" />
+                <span>All orders</span>
+              </button>
+            )}
 
-          {onRefresh && (
-            <button
-              type="button"
-              className="btn-small track-refresh"
-              disabled={refreshing}
-              onClick={onRefresh}
-            >
-              <RefreshCw size={13} className={refreshing ? "spin" : ""} />
-              <span>{refreshing ? "Syncing" : "Refresh"}</span>
-            </button>
-          )}
-        </div>
+            {onRefresh && (
+              <button
+                type="button"
+                className="btn-small track-refresh"
+                disabled={refreshing}
+                onClick={onRefresh}
+              >
+                <RefreshCw size={13} className={refreshing ? "spin" : ""} />
+                <span>{refreshing ? "Syncing" : "Refresh"}</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* 1. Status Tracker Header Card */}
         <section className="od-card od-status-card" data-testid="od-status-tracker">
@@ -631,10 +655,11 @@ export default function OrderHistory({
                 </span>
                 <span className="od-qty-pill">Qty: 1</span>
               </div>
-              <h3 className="od-prod-title">{activeOrder.productName}</h3>
-              <p className="od-prod-sub">{activeOrder.packageLabel}</p>
+              <h3 className="od-prod-title">{displayProductName}</h3>
+              <p className="od-prod-sub">{displayPkgLabel}</p>
               {activeOrder.targetAccount &&
                 activeOrder.targetAccount !== "Instant Code" &&
+                activeOrder.targetAccount !== "Instant Digital Delivery" &&
                 activeOrder.targetAccount !== "Redeem via /redeem" && (
                   <p className="od-prod-target">
                     Account: <strong>{activeOrder.targetAccount}</strong>
@@ -656,65 +681,64 @@ export default function OrderHistory({
             >
               <span>View product</span>
             </button>
-            <button
-              type="button"
-              className="od-action-btn accent"
-              disabled={!onViewProduct || !matchedProduct}
-              onClick={() =>
-                matchedProduct && onViewProduct?.(matchedProduct, activeOrder.packageId, true)
-              }
-              data-testid="od-write-review-btn"
-            >
-              <Star size={13} strokeWidth={2.2} aria-hidden="true" />
-              <span>Write a review</span>
-            </button>
+            {isDelivered && (
+              <button
+                type="button"
+                className="od-action-btn accent"
+                disabled={!onViewProduct || !matchedProduct}
+                onClick={() =>
+                  matchedProduct && onViewProduct?.(matchedProduct, activeOrder.packageId, true)
+                }
+                data-testid="od-write-review-btn"
+              >
+                <Star size={13} strokeWidth={2.2} aria-hidden="true" />
+                <span>Write a review</span>
+              </button>
+            )}
           </div>
         </section>
 
-        {/* 3. "Your digital item" Collapsible Privacy Card */}
-        <section className="od-card od-digital-card" data-testid="od-digital-item-card">
-          <div className="od-digital-head">
-            <div>
-              <div className="od-digital-title-row">
-                <h3>Your digital item</h3>
-                <span className="od-item-count">1 Item</span>
+        {/* 3. "Your digital item" Collapsible Privacy Card — only show "Show my items" once Delivered */}
+        {isDelivered && (
+          <section className="od-card od-digital-card" data-testid="od-digital-item-card">
+            <div className="od-digital-head">
+              <div>
+                <div className="od-digital-title-row">
+                  <h3>Your digital item</h3>
+                  <span className="od-item-count">1 Item</span>
+                </div>
+                <p className="od-digital-sub">Keep your codes and download details private.</p>
               </div>
-              <p className="od-digital-sub">Keep your codes and download details private.</p>
+              <button
+                type="button"
+                className={`od-reveal-btn ${isRevealed ? "open" : ""}`}
+                onClick={() => toggleReveal(activeOrder.id)}
+                aria-expanded={isRevealed}
+                data-testid="od-toggle-digital-btn"
+              >
+                {isRevealed ? (
+                  <>
+                    <EyeOff size={14} aria-hidden="true" />
+                    <span>Hide my items</span>
+                  </>
+                ) : (
+                  <>
+                    <Eye size={14} aria-hidden="true" />
+                    <span>Show my items</span>
+                  </>
+                )}
+              </button>
             </div>
-            <button
-              type="button"
-              className={`od-reveal-btn ${isRevealed ? "open" : ""}`}
-              onClick={() => toggleReveal(activeOrder.id)}
-              aria-expanded={isRevealed}
-              data-testid="od-toggle-digital-btn"
-            >
-              {isRevealed ? (
-                <>
-                  <EyeOff size={14} aria-hidden="true" />
-                  <span>Hide my items</span>
-                </>
-              ) : (
-                <>
-                  <Eye size={14} aria-hidden="true" />
-                  <span>Show my items</span>
-                </>
-              )}
-            </button>
-          </div>
 
-          {!isRevealed ? (
-            <div className="od-masked-preview" data-testid="od-digital-masked">
-              <Lock size={14} aria-hidden="true" />
-              <span>
-                {activeOrder.status === "Delivered"
-                  ? "Hidden for privacy · Tap “Show my items” to reveal your code and activation steps."
-                  : activeOrder.status === "Refunded"
-                  ? "This order was refunded and its digital item is disabled."
-                  : "Locked until admin approval & delivery completes."}
-              </span>
-            </div>
-          ) : (
-            <div className="od-digital-body" data-testid="od-digital-revealed">
+            {!isRevealed ? (
+              <div className="od-masked-preview" data-testid="od-digital-masked">
+                <Lock size={14} aria-hidden="true" />
+                <span>
+                  Hidden for privacy · Tap “Show my items” to reveal your code and activation steps.
+                </span>
+              </div>
+            ) : (
+              <div className="od-digital-body" data-testid="od-digital-revealed">
               {activeOrder.status === "Refunded" ? (
                 <p className="note warn">
                   This order was refunded ({formatEtb(activeOrder.priceEtb)} returned to wallet).
@@ -1100,6 +1124,7 @@ export default function OrderHistory({
             </div>
           )}
         </section>
+        )}
 
         {/* 4. Order Summary Footer Card */}
         <section className="od-card od-summary-card" data-testid="od-order-summary">
@@ -1241,9 +1266,16 @@ export default function OrderHistory({
                   <div className="od-list-main">
                     <OrderThumb order={order} matchedProduct={matchedProduct} />
                     <div className="od-list-info">
-                      <h3>{order.productName}</h3>
+                      <h3>{formatOrderDisplayName(order.productName) || order.productName}</h3>
                       <p>
-                        {order.packageLabel}
+                        {(() => {
+                          const cleanTitle =
+                            formatOrderDisplayName(order.productName) || order.productName;
+                          const cleanPkg = formatOrderDisplayName(order.packageLabel);
+                          return cleanPkg && cleanPkg.toLowerCase() !== cleanTitle.toLowerCase()
+                            ? cleanPkg
+                            : "Digital item";
+                        })()}
                         <span className="od-list-qty"> · Qty {order.quantity || 1}</span>
                       </p>
                     </div>

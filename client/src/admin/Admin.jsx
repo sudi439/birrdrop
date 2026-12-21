@@ -599,6 +599,23 @@ export default function Admin() {
   };
 
   const approve = (d) => {
+    const phase1Ok = Boolean(d.phase1Passed === true || d.verificationStatus === "phase1_passed");
+    if (!phase1Ok) {
+      const confirmed = window.confirm(
+        `⚠️ UNVERIFIED DEPOSIT — Phase 1 (links.et) did NOT verify this receipt.\n\n` +
+          `Buyer: ${d.userLabel} (ID: ${d.telegramId})\n` +
+          `Amount: ${etb(d.amount)} · Method: ${d.method}\n` +
+          `Ref: ${d.referenceId}\n\n` +
+          `Have you manually verified this exact transfer in your ${d.method} statement and confirmed it has not been credited before?`
+      );
+      if (!confirmed) return;
+      act(
+        d.id,
+        () => adminApi.approveDeposit(d.id, { forceApproveUnverified: true }),
+        "Unverified deposit manually confirmed & wallet credited."
+      );
+      return;
+    }
     if (!window.confirm(`Credit ${etb(d.amount)} to ${d.userLabel} (ID: ${d.telegramId})?\nRef: ${d.referenceId} (${d.method})`)) return;
     act(d.id, () => adminApi.approveDeposit(d.id), "Deposit approved, wallet credited.");
   };

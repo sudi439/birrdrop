@@ -18,6 +18,12 @@ import {
 } from "lucide-react";
 import { lookupAccount, recordProductView } from "../utils/api.js";
 import { brandFor } from "../utils/brand.js";
+import { normalizeDisplayTitle } from "../utils/cardFormat.js";
+import {
+  classifyProductGroup,
+  formatGroupedOptionLabel,
+  STOREFRONT_CATEGORIES
+} from "../utils/catalogGroups.js";
 import { getProductDetails, parseDescriptionBlocks } from "../utils/productDetails.js";
 import { formatEtb } from "../utils/telegram.js";
 import BrandWordmark from "./BrandWordmark.jsx";
@@ -172,7 +178,8 @@ function Stars({ value = 5, size = 13 }) {
 
 export default function ProductDetailPage({
   product,
-  initialPackageId,
+  group = null,
+  initialPackageId = null,
   focusReviews = false,
   walletBalance,
   submitting,
@@ -180,42 +187,78 @@ export default function ProductDetailPage({
   onToggleTheme,
   activeOrdersCount = 0,
   pendingDepositsCount = 0,
+  hideBackButton = false,
   onBack,
   onBuy,
   onOpenWallet,
   onOpenOrders
 }) {
-  const stock = Math.max(
-    0,
-    Math.floor(Number(product.availableStock ?? product.stock ?? 0) || 0)
+  const baseProduct = group?.representativeProduct || product;
+  const groupInfo = useMemo(
+    () =>
+      group
+        ? { categoryId: group.categoryId, title: group.title }
+        : classifyProductGroup(baseProduct),
+    [group, baseProduct]
   );
-  const productOutOfStock = stock <= 0 || product.inStock === false || product.supplierInStock === false;
 
-  const orderedPackages = useMemo(() => {
-    const list = [...(product.packages || [])].sort(
-      (a, b) => Number(a.priceEtb || 0) - Number(b.priceEtb || 0)
+  const categoryLabel = useMemo(() => {
+    const found = STOREFRONT_CATEGORIES.find((c) => c.id === groupInfo.categoryId);
+    return found ? found.label : baseProduct?.category || "Digital";
+  }, [groupInfo.categoryId, baseProduct]);
+
+  const orderedOptions = useMemo(() => {
+    if (group && Array.isArray(group.options) && group.options.length > 0) {
+      return group.options;
+    }
+    const pStock = Math.max(
+      0,
+      Math.floor(Number(baseProduct?.availableStock ?? baseProduct?.stock ?? 0) || 0)
     );
-    if (!initialPackageId) return list;
-    const idx = list.findIndex((p) => String(p.id) === String(initialPackageId));
-    if (idx <= 0) return list;
-    const [picked] = list.splice(idx, 1);
-    return [picked, ...list];
-  }, [product, initialPackageId]);
+    const pOos =
+      pStock <= 0 || baseProduct?.inStock === false || baseProduct?.supplierInStock === false;
+    return [...(baseProduct?.packages || [])]
+      .filter((k) => k && k.active !== false)
+      .map((pkg) => {
+        const oos = isPackageOutOfStock(pkg, pOos, pStock);
+        const formatted = formatGroupedOptionLabel(baseProduct, pkg, groupInfo.title);
+        return {
+          optionKey: `${baseProduct.id}::${pkg.id}`,
+          productId: baseProduct.id,
+          packageId: pkg.id,
+          sourceProduct: baseProduct,
+          sourcePkg: pkg,
+          label: formatted.label,
+          primary: formatted.primary,
+          delivery: formatted.delivery,
+          region: formatted.region,
+          priceEtb: Number(pkg.priceEtb || 0),
+          stock: oos ? 0 : getPackageStock(pkg, pStock),
+          outOfStock: oos
+        };
+      })
+      .sort((a, b) => {
+        if (a.outOfStock !== b.outOfStock) return a.outOfStock ? 1 : -1;
+        return a.priceEtb - b.priceEtb;
+      });
+  }, [group, baseProduct, groupInfo.title]);
 
-  const pickInitialPkgId = useCallback(
-    (list, prefId) => {
-      const pref = list.find(
-        (p) => String(p.id) === String(prefId) && !isPackageOutOfStock(p, productOutOfStock, stock)
+  const pickInitialOptionKey = useCallback((list, prefPkgId, prefProdId) => {
+    if (prefPkgId) {
+      const exact = list.find(
+        (o) =>
+          String(o.packageId) === String(prefPkgId) &&
+          (!prefProdId || String(o.productId) === String(prefProdId)) &&
+          !o.outOfStock
       );
-      if (pref) return pref.id;
-      const firstAvail = list.find((p) => !isPackageOutOfStock(p, productOutOfStock, stock));
-      return (firstAvail || list[0])?.id ?? "";
-    },
-    [productOutOfStock, stock]
-  );
+      if (exact) return exact.optionKey;
+    }
+    const firstAvail = list.find((o) => !o.outOfStock);
+    return (firstAvail || list[0])?.optionKey ?? "";
+  }, []);
 
-  const [selectedPkgId, setSelectedPkgId] = useState(() =>
-    pickInitialPkgId(orderedPackages, initialPackageId)
+  const [selectedOptKey, setSelectedOptKey] = useState(() =>
+    pickInitialOptionKey(orderedOptions, initialPackageId, product?.id)
   );
   const [targetAccount, setTargetAccount] = useState("");
   const [localError, setLocalError] = useState("");
@@ -225,7 +268,9 @@ export default function ProductDetailPage({
   const [verifying, setVerifying] = useState(false);
   const [verifiedAccount, setVerifiedAccount] = useState(null);
   const [verifyError, setVerifyError] = useState("");
+  const [idPulse, setIdPulse] = useState(false);
   const lookupSeqRef = useRef(0);
+  const idFieldRef = useRef(null);
   const idInputRef = useRef(null);
   const reviewsRef = useRef(null);
 
@@ -236,20 +281,28 @@ export default function ProductDetailPage({
   });
   const [notifOpen, setNotifOpen] = useState(false);
 
-  // SDK activation products (e.g. Gemini Pro 3 Months, CheapTools CDK items):
-  // never ask for Google password/2FA on the product page; buyer redeems via /redeem after approval.
+  const selectedOption =
+    orderedOptions.find((o) => o.optionKey === selectedOptKey) || orderedOptions[0] || null;
+  const activeProduct = selectedOption?.sourceProduct || baseProduct;
+  const selectedPkg = selectedOption?.sourcePkg || activeProduct?.packages?.[0] || null;
+
   const isSdkRedeemProduct = Boolean(
-    product.productType === "gemini-3m" ||
-      product.id === "gemini-pro-3m" ||
-      product.inputType === "gemini_account" ||
-      /\b(sdk|cdk)\b/i.test(`${product.name || ""} ${product.description || ""}`)
+    activeProduct?.productType === "gemini-3m" ||
+      activeProduct?.id === "gemini-pro-3m" ||
+      activeProduct?.inputType === "gemini_account" ||
+      /\b(sdk|cdk)\b/i.test(`${activeProduct?.name || ""} ${activeProduct?.description || ""}`)
   );
 
-  const brand = useMemo(() => brandFor(product), [product]);
-  const details = useMemo(() => getProductDetails(product), [product]);
+  const brand = useMemo(
+    () => brandFor(group?.representativeProduct || activeProduct),
+    [group, activeProduct]
+  );
+  const details = useMemo(() => getProductDetails(activeProduct), [activeProduct]);
+
+  const groupIdentityKey = group?.groupKey || baseProduct?.id || "";
 
   useEffect(() => {
-    setSelectedPkgId(pickInitialPkgId(orderedPackages, initialPackageId));
+    setSelectedOptKey(pickInitialOptionKey(orderedOptions, initialPackageId, product?.id));
     setBannerFailed(false);
     setImgFailed(false);
     setLocalError("");
@@ -260,20 +313,37 @@ export default function ProductDetailPage({
     } else {
       window.scrollTo({ top: 0 });
     }
-  }, [product, initialPackageId, focusReviews, orderedPackages, pickInitialPkgId]);
+  }, [groupIdentityKey, initialPackageId, focusReviews]);
+
+  // When switching between member SKUs inside a grouped card, clear stale verification
+  useEffect(() => {
+    lookupSeqRef.current++;
+    setVerifying(false);
+    setVerifiedAccount(null);
+    setVerifyError("");
+  }, [activeProduct?.id]);
 
   useEffect(() => {
-    recordProductView(product.id).catch(() => {});
-  }, [product.id]);
+    if (activeProduct?.id) {
+      recordProductView(activeProduct.id).catch(() => {});
+    }
+  }, [activeProduct?.id]);
 
-  const selectedPkg =
-    orderedPackages.find((pkg) => String(pkg.id) === String(selectedPkgId)) ||
-    orderedPackages[0];
-  const outOfStock = isPackageOutOfStock(selectedPkg, productOutOfStock, stock);
-  const lowStock = !productOutOfStock && stock > 0 && stock <= 5;
+  const allOptionsOutOfStock = orderedOptions.every((o) => o.outOfStock);
+  const totalAvailableStock = group
+    ? group.totalStock
+    : Math.max(
+        0,
+        Math.floor(Number(activeProduct?.availableStock ?? activeProduct?.stock ?? 0) || 0)
+      );
+  const showHeroStockBadge =
+    allOptionsOutOfStock || (totalAvailableStock > 0 && totalAvailableStock <= 10);
+
+  const outOfStock = !selectedOption || selectedOption.outOfStock;
   const needsId =
-    !isSdkRedeemProduct && Boolean(product.requiresId ?? product.inputType !== "none");
-  const priceEtb = selectedPkg?.priceEtb || 0;
+    !isSdkRedeemProduct &&
+    Boolean(activeProduct?.requiresId ?? activeProduct?.inputType !== "none");
+  const priceEtb = selectedOption?.priceEtb || selectedPkg?.priceEtb || 0;
   const insufficient = selectedPkg ? walletBalance < priceEtb : false;
   const isVerified =
     isSdkRedeemProduct ||
@@ -282,16 +352,30 @@ export default function ProductDetailPage({
   const isDark = theme === "dark";
   const totalAlerts = activeOrdersCount + pendingDepositsCount;
 
-  const stockLabel = productOutOfStock
-    ? "Out of Stock"
-    : `${stock.toLocaleString("en-US")} left`;
+  const focusPlayerIdField = useCallback(() => {
+    const targetEl = idFieldRef.current || idInputRef.current;
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    setIdPulse(true);
+    window.setTimeout(() => {
+      if (idInputRef.current) {
+        try {
+          idInputRef.current.focus({ preventScroll: true });
+        } catch {
+          idInputRef.current.focus();
+        }
+      }
+    }, 240);
+    window.setTimeout(() => setIdPulse(false), 1400);
+  }, []);
 
   const runLookup = useCallback(
     async (value) => {
       const clean = value.trim();
       if (!clean) {
         setVerifiedAccount(null);
-        setVerifyError(`Please enter your ${product.inputLabel || "Account ID"}.`);
+        setVerifyError(`Please enter your ${activeProduct?.inputLabel || "Account ID"}.`);
         return null;
       }
 
@@ -301,7 +385,7 @@ export default function ProductDetailPage({
       setVerifiedAccount(null);
 
       try {
-        const res = await lookupAccount(product.id, clean);
+        const res = await lookupAccount(activeProduct.id, clean);
         if (seq !== lookupSeqRef.current) return null;
         setVerifiedAccount(res.account);
         return res.account;
@@ -314,12 +398,12 @@ export default function ProductDetailPage({
         if (seq === lookupSeqRef.current) setVerifying(false);
       }
     },
-    [product.id, product.inputLabel]
+    [activeProduct?.id, activeProduct?.inputLabel]
   );
 
   // Automatically verify once the buyer pauses typing a valid-looking ID.
   useEffect(() => {
-    if (!needsId || outOfStock) return undefined;
+    if (!needsId || outOfStock || !activeProduct) return undefined;
     const clean = targetAccount.trim();
     if (!clean) {
       lookupSeqRef.current++;
@@ -328,14 +412,14 @@ export default function ProductDetailPage({
       setVerifyError("");
       return undefined;
     }
-    if (!isReadyForAutoLookup(product, clean)) {
+    if (!isReadyForAutoLookup(activeProduct, clean)) {
       return undefined;
     }
     const timer = window.setTimeout(() => {
       runLookup(clean);
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [needsId, outOfStock, product, targetAccount, runLookup]);
+  }, [needsId, outOfStock, activeProduct, targetAccount, runLookup]);
 
   const toggleSection = (key) => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -345,17 +429,16 @@ export default function ProductDetailPage({
     if (e) e.preventDefault();
     setLocalError("");
 
-    if (!selectedPkg || outOfStock) return;
+    if (!selectedPkg || !activeProduct || outOfStock) return;
 
     if (needsId && !targetAccount.trim()) {
-      setLocalError(`Please enter your ${product.inputLabel || "Account ID"} first.`);
-      idInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-      idInputRef.current?.focus();
+      setLocalError(`Please enter your ${activeProduct.inputLabel || "Player ID"} first.`);
+      focusPlayerIdField();
       return;
     }
 
     if (needsId && !isVerified) {
-      idInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      focusPlayerIdField();
       const verified = await runLookup(targetAccount);
       if (!verified) return;
       return;
@@ -368,7 +451,7 @@ export default function ProductDetailPage({
 
     try {
       await onBuy({
-        productId: product.id,
+        productId: activeProduct.id,
         packageId: selectedPkg.id,
         targetAccount: needsId ? targetAccount.trim() : "",
         verifiedNickname: needsId ? verifiedAccount?.nickname || "" : ""
@@ -378,7 +461,7 @@ export default function ProductDetailPage({
     }
   };
 
-  const shortInputLabel = product.inputType === "email" ? "Email" : "Player ID";
+  const shortInputLabel = activeProduct?.inputType === "email" ? "Email" : "Player ID";
 
   const stickyBtnLabel = outOfStock
     ? "Out of Stock"
@@ -393,20 +476,23 @@ export default function ProductDetailPage({
     : `Buy now — ${formatEtb(priceEtb)}`;
 
   const stickyDisabled = outOfStock || submitting || (needsId && verifying);
+  const displayTitle = group?.title || normalizeDisplayTitle(activeProduct?.name || "");
 
   return (
     <div className="pdp-page" data-testid="product-detail-page">
       {/* 1. Dedicated Full-Page Header & Navigation */}
-      <header className="pdp-top">
-        <button
-          type="button"
-          className="pdp-back"
-          onClick={onBack}
-          data-testid="pdp-back-btn"
-        >
-          <ArrowLeft size={16} strokeWidth={2.4} aria-hidden="true" />
-          <span>Back</span>
-        </button>
+      <header className={`pdp-top ${hideBackButton ? "no-back" : ""}`}>
+        {!hideBackButton && (
+          <button
+            type="button"
+            className="pdp-back"
+            onClick={onBack}
+            data-testid="pdp-back-btn"
+          >
+            <ArrowLeft size={16} strokeWidth={2.4} aria-hidden="true" />
+            <span>Back</span>
+          </button>
+        )}
 
         <BrandWordmark />
 
@@ -490,7 +576,7 @@ export default function ProductDetailPage({
                   {heroSrc && !imgFailed ? (
                     <img
                       src={heroSrc}
-                      alt={product.name}
+                      alt={displayTitle}
                       className={`pdp-image ${
                         isCenteredLogo
                           ? "pdp-image-logo"
@@ -511,30 +597,29 @@ export default function ProductDetailPage({
                       {brand.mark}
                     </span>
                   )}
-                  {isCenteredLogo && brand.badge && (
-                    <span className="brand-pill pdp-logo-pill">{brand.badge}</span>
-                  )}
                   {!isCenteredLogo && <span className="pdp-image-fade" aria-hidden="true" />}
-                  {productOutOfStock && <span className="oos-stamp">Out of Stock</span>}
+                  {allOptionsOutOfStock && <span className="oos-stamp">Out of Stock</span>}
                 </div>
               );
             })()}
           </div>
 
           <div className="pdp-meta-head">
-            <span className="pdp-cat-badge">{product.category}</span>
-            <span
-              className={`pdp-stat stock ${
-                productOutOfStock ? "out" : lowStock ? "low" : "in"
-              }`}
-              data-testid="pdp-stock-badge"
-            >
-              <i className="pdp-stock-dot" aria-hidden="true" />
-              {stockLabel}
-            </span>
+            <span className="pdp-cat-badge">{categoryLabel}</span>
+            {showHeroStockBadge && (
+              <span
+                className={`pdp-stat stock ${allOptionsOutOfStock ? "out" : "low"}`}
+                data-testid="pdp-stock-badge"
+              >
+                <i className="pdp-stock-dot" aria-hidden="true" />
+                {allOptionsOutOfStock
+                  ? "Out of Stock"
+                  : `${totalAvailableStock.toLocaleString("en-US")} left`}
+              </span>
+            )}
           </div>
 
-          <h1 className="pdp-title">{product.name}</h1>
+          <h1 className="pdp-title">{displayTitle}</h1>
 
           {details.reviewCount > 0 && details.rating !== null && (
             <div className="pdp-rating-row">
@@ -553,14 +638,18 @@ export default function ProductDetailPage({
                 <PackageCheck size={12} strokeWidth={2.2} aria-hidden="true" />
                 Delivery
               </span>
-              <strong className="pdp-spec-val">{details.deliveryTypeLabel}</strong>
+              <strong className="pdp-spec-val">
+                {selectedOption?.delivery || details.deliveryTypeLabel}
+              </strong>
             </div>
             <div className="pdp-spec-cell">
               <span className="pdp-spec-label">
                 <Globe size={12} strokeWidth={2.2} aria-hidden="true" />
                 Region
               </span>
-              <strong className="pdp-spec-val">{details.region}</strong>
+              <strong className="pdp-spec-val">
+                {selectedOption?.region || details.region}
+              </strong>
             </div>
             <div className="pdp-spec-cell">
               <span className="pdp-spec-label">
@@ -574,11 +663,8 @@ export default function ProductDetailPage({
           <div className="pdp-price-bar">
             <div className="pdp-price-main">
               <strong className="pdp-price">{formatEtb(priceEtb)}</strong>
-              {selectedPkg && (
-                <span className="pdp-selected-pill">
-                  {selectedPkg.label}
-                  {selectedPkg.tag && !/^standard$/i.test(selectedPkg.tag) ? ` · ${selectedPkg.tag}` : ""}
-                </span>
+              {selectedOption && (
+                <span className="pdp-selected-pill">{selectedOption.label}</span>
               )}
             </div>
             <button type="button" className="pdp-wallet-chip" onClick={onOpenWallet}>
@@ -588,63 +674,60 @@ export default function ProductDetailPage({
           </div>
         </section>
 
-        {/* 3. Package Selector & Smart Requirement Input */}
+        {/* 3. Option Selector & Smart Requirement Input */}
         <form className="pdp-card" onSubmit={handleCheckout} id="pdp-buy-form">
-          {productOutOfStock && (
+          {allOptionsOutOfStock && (
             <p className="note warn">
-              <strong>Out of Stock.</strong> This item is currently unavailable — check back soon.
+              <strong>Out of Stock.</strong> All options for this service are currently unavailable — check back soon.
             </p>
           )}
 
           <div className="pdp-section-head">
-            <h2>Select package</h2>
+            <h2>Select option</h2>
             <span className="pdp-section-meta">
-              {orderedPackages.length} {orderedPackages.length === 1 ? "option" : "options"}
+              {orderedOptions.length} {orderedOptions.length === 1 ? "option" : "options"}
             </span>
           </div>
 
-          <div className="packages" role="radiogroup" aria-label="Packages">
-            {orderedPackages.map((pkg) => {
-              const pkgStock = getPackageStock(pkg, stock);
-              const pkgOos = isPackageOutOfStock(pkg, productOutOfStock, stock);
-              const on = !pkgOos && String(pkg.id) === String(selectedPkg?.id);
+          <div className="packages" role="radiogroup" aria-label="Options">
+            {orderedOptions.map((opt) => {
+              const on = !opt.outOfStock && opt.optionKey === selectedOption?.optionKey;
+              const showOptLowStock = !opt.outOfStock && opt.stock > 0 && opt.stock <= 10;
               return (
                 <button
-                  key={pkg.id}
+                  key={opt.optionKey}
                   type="button"
                   role="radio"
                   aria-checked={on}
                   data-selected={on ? "true" : "false"}
-                  disabled={pkgOos}
-                  className={`package ${on ? "on" : ""} ${pkgOos ? "is-oos" : ""}`}
+                  disabled={opt.outOfStock}
+                  className={`package ${on ? "on" : ""} ${opt.outOfStock ? "is-oos" : ""}`}
                   onClick={() => {
-                    if (pkgOos) return;
-                    setSelectedPkgId(pkg.id);
+                    if (opt.outOfStock) return;
+                    setSelectedOptKey(opt.optionKey);
                     setLocalError("");
                   }}
+                  data-testid={`pdp-opt-${opt.packageId}`}
                 >
                   <span className="radio" aria-hidden="true" />
                   <span className="package-main">
-                    <span className="package-name">{pkg.label}</span>
-                    <span className="pdp-pkg-meta-row">
-                      {pkgOos ? (
-                        <span className="pdp-pkg-badge oos">Out of Stock</span>
-                      ) : (
-                        <>
-                          {pkg.tag && !/^standard$/i.test(pkg.tag) && (
-                            <span className="pdp-pkg-badge">{pkg.tag}</span>
-                          )}
+                    <span className="package-name">{opt.label}</span>
+                    {(opt.outOfStock || showOptLowStock) && (
+                      <span className="pdp-pkg-meta-row">
+                        {opt.outOfStock ? (
+                          <span className="pdp-pkg-badge oos">Out of Stock</span>
+                        ) : (
                           <span
-                            className={`pdp-pkg-stock ${pkgStock <= 5 ? "low" : ""}`}
-                            data-testid={`pdp-pkg-stock-${pkg.id}`}
+                            className="pdp-pkg-stock low"
+                            data-testid={`pdp-pkg-stock-${opt.packageId}`}
                           >
-                            {pkgStock.toLocaleString("en-US")} left
+                            {opt.stock.toLocaleString("en-US")} left
                           </span>
-                        </>
-                      )}
-                    </span>
+                        )}
+                      </span>
+                    )}
                   </span>
-                  <span className="package-price">{formatEtb(pkg.priceEtb)}</span>
+                  <span className="package-price">{formatEtb(opt.priceEtb)}</span>
                 </button>
               );
             })}
@@ -657,29 +740,33 @@ export default function ProductDetailPage({
                 <strong>Redeem via /redeem after checkout</strong>
               </div>
               <p>
-                No password or 2FA code needed here. After checkout and approval, your activation code and <code>/redeem</code> link appear in your <strong>Orders</strong> tab.
+                No password or 2FA code needed here. Delivered to your <strong>Orders</strong> tab after quick admin approval (usually 5–15 mins).
               </p>
             </div>
           ) : !needsId ? (
             <div className="pdp-code-note" data-testid="pdp-code-note">
               <Info size={14} strokeWidth={2.2} aria-hidden="true" />
-              <span>Code appears in your Orders tab right after checkout.</span>
+              <span>Delivered to your Orders tab after quick admin approval (usually 5–15 mins).</span>
             </div>
           ) : (
-            <div className="field pdp-id-field">
+            <div
+              ref={idFieldRef}
+              className={`field pdp-id-field ${idPulse ? "pdp-id-focus" : ""}`}
+            >
               <label className="label" htmlFor="pdp-target-account">
-                {product.inputLabel || (product.inputType === "email" ? "Account Email" : "Player ID (UID)")}
+                {activeProduct?.inputLabel ||
+                  (activeProduct?.inputType === "email" ? "Account Email" : "Player ID (UID)")}
               </label>
               <div className="id-row">
                 <input
                   ref={idInputRef}
                   id="pdp-target-account"
-                  type={product.inputType === "email" ? "email" : "text"}
+                  type={activeProduct?.inputType === "email" ? "email" : "text"}
                   className="input"
                   disabled={outOfStock}
                   placeholder={
-                    product.inputPlaceholder ||
-                    (product.inputType === "email" ? "you@example.com" : "e.g. 5123456789")
+                    activeProduct?.inputPlaceholder ||
+                    (activeProduct?.inputType === "email" ? "you@example.com" : "e.g. 5123456789")
                   }
                   value={targetAccount}
                   onChange={(e) => {
@@ -778,7 +865,7 @@ export default function ProductDetailPage({
             </button>
             {openSections.about && (
               <div className="pdp-acc-body">
-                <FormattedDescription text={details.overview} productName={product.name} />
+                <FormattedDescription text={details.overview} productName={activeProduct?.name} />
               </div>
             )}
           </div>

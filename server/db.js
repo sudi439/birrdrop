@@ -826,6 +826,40 @@ export async function withRedisLock(lockKey, ttlSecondsOrFn = 15, maybeFn) {
 }
 
 /**
+ * Acquire multiple Redis locks in deterministic sorted order to prevent deadlocks
+ * and eliminate cross-instance race conditions across composite keys (e.g., depositId + reference + imageHash).
+ */
+export async function withRedisLocks(lockKeys = [], ttlSeconds = 15, fn) {
+  const uniqueSorted = [...new Set((lockKeys || []).map((k) => String(k || "").trim()).filter(Boolean))].sort();
+  if (uniqueSorted.length === 0) {
+    const value = await fn();
+    return { locked: true, value };
+  }
+  const runAt = (idx) => {
+    if (idx >= uniqueSorted.length) {
+      return fn();
+    }
+    return withRedisLock(uniqueSorted[idx], ttlSeconds, () => runAt(idx + 1)).then((res) => {
+      if (!res.locked) {
+        const err = new Error("LOCK_BUSY");
+        err.__lockBusy = true;
+        throw err;
+      }
+      return res.value;
+    });
+  };
+  try {
+    const value = await runAt(0);
+    return { locked: true, value };
+  } catch (err) {
+    if (err && err.__lockBusy) {
+      return { locked: false, value: undefined };
+    }
+    throw err;
+  }
+}
+
+/**
  * Persist an uploaded receipt screenshot outside the main DB JSON blob so large
  * images never bloat Upstash Redis's main DB key, while staying durable across
  * serverless invocations.
@@ -833,9 +867,13 @@ export async function withRedisLock(lockKey, ttlSecondsOrFn = 15, maybeFn) {
  */
 export async function saveReceiptProofRecord(
   depositId,
-  { buf, base64Body, mimeType, ext, fileName, thumbDataUrl = null }
+  { buf, base64Body, mimeType, ext, fileName, thumbDataUrl = null, sha256 = null }
 ) {
   const uploadedAt = new Date().toISOString();
+  const imageSha256 =
+    typeof sha256 === "string" && sha256.trim()
+      ? sha256.trim().toLowerCase()
+      : crypto.createHash("sha256").update(buf).digest("hex");
   const dataUrl = `data:${mimeType};base64,${base64Body}`;
   const safeThumb =
     typeof thumbDataUrl === "string" &&
@@ -849,7 +887,7 @@ export async function saveReceiptProofRecord(
   if (upstash) {
     try {
       const key = `birrdrop:receipt:${depositId}`;
-      const payload = JSON.stringify({ dataUrl, mimeType, fileName, uploadedAt });
+      const payload = JSON.stringify({ dataUrl, mimeType, fileName, sha256: imageSha256, uploadedAt });
       const res = await fetch(upstash.url, {
         method: "POST",
         headers: {
@@ -866,6 +904,7 @@ export async function saveReceiptProofRecord(
           mimeType,
           fileName,
           sizeBytes: buf.length,
+          sha256: imageSha256,
           thumbDataUrl: safeThumb,
           uploadedAt
         };
@@ -892,6 +931,7 @@ export async function saveReceiptProofRecord(
         mimeType,
         fileName,
         sizeBytes: buf.length,
+        sha256: imageSha256,
         thumbDataUrl: safeThumb,
         uploadedAt
       };
@@ -907,6 +947,7 @@ export async function saveReceiptProofRecord(
     mimeType,
     fileName,
     sizeBytes: buf.length,
+    sha256: imageSha256,
     thumbDataUrl: safeThumb,
     uploadedAt
   };

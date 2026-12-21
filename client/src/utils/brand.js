@@ -4,7 +4,7 @@ import { isCardOutOfStock, sortOutOfStockLast } from "./cardFormat.js";
 // Game artwork lives in client/public/images/games/*.webp;
 // AI & Subscription official full-color vector logos live in client/public/images/brands/*.svg.
 const BRAND = {
-  "pubg-uc": { mark: "UC", badge: "PUBG", bg: "#141414", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp", bannerImage: "/images/games/banners/pubg-mobile.webp" },
+  "pubg-uc": { mark: "UC", badge: "PUBG MOBILE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/pubg-mobile.jpg", bannerImage: "/images/games/banners/pubg-mobile.jpg" },
   "ff-diamonds": { mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.webp" },
   "xbox-gpu": { mark: "XB", badge: "XBOX", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/xbox-gpu.webp" },
   "psn-10": { mark: "PS", badge: "PSN", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/psn-10.webp" },
@@ -17,7 +17,7 @@ const BRAND = {
 
 const KEYWORD_BRANDS = [
   // Curated Top 10 Games & Passes (card thumbnails in /images/games/, 16:9 PDP banners in /images/games/banners/)
-  { match: /\bpubg\b/i, mark: "UC", badge: "PUBG", bg: "#141414", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp", bannerImage: "/images/games/banners/pubg-mobile.webp" },
+  { match: /\bpubg\b/i, mark: "UC", badge: "PUBG MOBILE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/pubg-mobile.jpg", bannerImage: "/images/games/banners/pubg-mobile.jpg" },
   { match: /\bfree\s*fire\b/i, mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.webp" },
   { match: /\bmobile\s*legends\b/i, mark: "ML", badge: "MLBB", bg: "#141414", fg: "#ffffff", image: "/images/games/mobile-legends.webp", bannerImage: "/images/games/banners/mobile-legends.webp" },
   { match: /\bblood\s*strike\b/i, mark: "BS", badge: "STRIKE", bg: "#141414", fg: "#ffffff", image: "/images/games/blood-strike.webp", bannerImage: "/images/games/banners/blood-strike.webp" },
@@ -129,12 +129,12 @@ function toSquarePath(imgPath) {
   if (
     !imgPath ||
     (!imgPath.startsWith("/images/products/") && !imgPath.startsWith("/images/games/")) ||
-    !imgPath.endsWith(".webp")
+    (!imgPath.endsWith(".webp") && !imgPath.endsWith(".jpg"))
   ) {
     return imgPath || null;
   }
-  if (imgPath.endsWith("-square.webp")) return imgPath;
-  return imgPath.replace(/\.webp$/, "-square.webp");
+  if (imgPath.endsWith("-square.webp") || imgPath.endsWith("-square.jpg")) return imgPath;
+  return imgPath.replace(/\.(webp|jpg)$/, "-square.$1");
 }
 
 export function brandFor(product = {}) {
@@ -194,30 +194,30 @@ export const HERO_SLIDES = [
     image: "/images/hero/hero-games.jpg",
     bg: "#161820",
     accent: "#ffb300",
-    kicker: "Game credit",
+    kicker: "Game Top-Ups",
     title: "Top up with just a Player ID",
-    cta: "Shop games & passes",
-    category: "Games & Passes"
+    cta: "Shop Game Top-Ups",
+    category: "game-topups"
   },
   {
     id: "cards",
     image: "/images/hero/hero-cards.jpg",
     bg: "#16191e",
     accent: "#24b456",
-    kicker: "Gift cards & passes",
+    kicker: "Gift Cards",
     title: "Codes land in your Orders tab",
-    cta: "Shop gift cards",
-    category: "Games & Passes"
+    cta: "Shop Gift Cards",
+    category: "gift-cards"
   },
   {
     id: "subs",
     image: "/images/hero/hero-subs.jpg",
     bg: "#181822",
     accent: "#ff4d30",
-    kicker: "Subscriptions",
+    kicker: "AI Tools & Subscriptions",
     title: "Gemini, ChatGPT, Claude & more",
-    cta: "Shop subscriptions",
-    category: "Subscriptions"
+    cta: "Shop AI Tools",
+    category: "ai-tools"
   }
 ];
 

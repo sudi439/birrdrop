@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Header from "./components/Header.jsx";
 import Hero from "./components/Hero.jsx";
-import QuickFilterPills from "./components/QuickFilterPills.jsx";
+import CategoryGrid from "./components/CategoryGrid.jsx";
 import PackageShelf from "./components/PackageShelf.jsx";
 import ProductDetailPage from "./components/ProductDetailPage.jsx";
 import BottomNav from "./components/BottomNav.jsx";
@@ -25,16 +25,14 @@ import {
 } from "./utils/api.js";
 import { useTelegram } from "./context/TelegramContext.jsx";
 import {
-  buildFilterShelfItems,
-  buildGroupedRows,
-  buildShelves,
-  DEFAULT_STOREFRONT_FILTERS,
-  matchStorefrontFilterProducts,
-  STORE_CATEGORIES
-} from "./utils/brand.js";
+  buildCategoryRows,
+  buildGroupedCatalog,
+  buildPopularGroupedShelf,
+  classifyProductGroup,
+  sortGroupsOutOfStockLast,
+  STOREFRONT_CATEGORIES
+} from "./utils/catalogGroups.js";
 import { applyAppTheme } from "./utils/telegram.js";
-
-const DEFAULT_CATEGORIES = STORE_CATEGORIES;
 
 export default function App() {
   const telegram = useTelegram();
@@ -42,12 +40,9 @@ export default function App() {
   const [walletBalance, setWalletBalance] = useState(0);
   const [activeTab, setActiveTab] = useState("store");
 
-  const [activeCategory, setActiveCategory] = useState("All");
-  const [storeCategories, setStoreCategories] = useState(DEFAULT_CATEGORIES);
-  const [categoryRecords, setCategoryRecords] = useState([]);
-  const [storefrontFilters, setStorefrontFilters] = useState(DEFAULT_STOREFRONT_FILTERS);
-  const [activeFilterId, setActiveFilterId] = useState(null);
-  const [expandedShelf, setExpandedShelf] = useState(null);
+  const [activeCategoryId, setActiveCategoryId] = useState("all");
+  const [expandedCategoryId, setExpandedCategoryId] = useState(null);
+  const [selectedOrderId, setSelectedOrderId] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
@@ -60,6 +55,7 @@ export default function App() {
   const [allProducts, setAllProducts] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
 
+  const [selectedGroupKey, setSelectedGroupKey] = useState(null);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedPackageId, setSelectedPackageId] = useState(null);
   const [focusReviews, setFocusReviews] = useState(false);
@@ -278,22 +274,6 @@ export default function App() {
           }
           return p;
         });
-        if (Array.isArray(data.categories) && data.categories.length > 0) {
-          setStoreCategories(data.categories);
-          setActiveCategory((prev) => (data.categories.includes(prev) ? prev : "All"));
-        }
-        if (Array.isArray(data.categoryRecords)) {
-          setCategoryRecords(data.categoryRecords);
-        }
-        if (Array.isArray(data.storefrontFilters)) {
-          const visibleLive = data.storefrontFilters.filter((f) => f && f.visible !== false);
-          setStorefrontFilters(visibleLive);
-          setActiveFilterId((prev) =>
-            prev && visibleLive.some((f) => f.id === prev) ? prev : null
-          );
-        } else {
-          setStorefrontFilters(DEFAULT_STOREFRONT_FILTERS);
-        }
         setAllProducts(hydrated);
       } catch (err) {
         if (!cancelled) showToast(err.message, true);
@@ -379,6 +359,7 @@ export default function App() {
           });
         setAllProducts(updateStock);
       }
+      setSelectedGroupKey(null);
       setSelectedProduct(null);
       setSelectedPackageId(null);
       setActiveTab("orders");
@@ -429,6 +410,7 @@ export default function App() {
           );
         setAllProducts(updateStock);
       }
+      setSelectedGroupKey(null);
       setSelectedProduct(null);
       setSelectedPackageId(null);
       setActiveTab("orders");
@@ -515,7 +497,41 @@ export default function App() {
     await syncAccount({ manual: true });
   };
 
+  const groupedCatalog = useMemo(() => buildGroupedCatalog(allProducts), [allProducts]);
+
+  const popularGroups = useMemo(
+    () => buildPopularGroupedShelf(groupedCatalog, 8),
+    [groupedCatalog]
+  );
+
+  const categoryRows = useMemo(
+    () => buildCategoryRows(groupedCatalog),
+    [groupedCatalog]
+  );
+
+  const categoryCounts = useMemo(() => {
+    const map = {};
+    for (const cat of STOREFRONT_CATEGORIES) map[cat.id] = 0;
+    for (const g of groupedCatalog) {
+      map[g.categoryId] = (map[g.categoryId] || 0) + 1;
+    }
+    return map;
+  }, [groupedCatalog]);
+
+  const openGroup = (group, packageId = null, shouldFocusReviews = false) => {
+    if (!group) return;
+    setSelectedGroupKey(group.groupKey);
+    setSelectedProduct(group.representativeProduct || group.members?.[0] || null);
+    setSelectedPackageId(packageId);
+    setFocusReviews(Boolean(shouldFocusReviews));
+    window.scrollTo({ top: 0 });
+  };
+
   const openProduct = (product, packageId = null, shouldFocusReviews = false) => {
+    if (!product) return;
+    const { groupKey } = classifyProductGroup(product);
+    const matchingGroup = groupedCatalog.find((g) => g.groupKey === groupKey) || null;
+    setSelectedGroupKey(matchingGroup ? matchingGroup.groupKey : null);
     setSelectedProduct(product);
     setSelectedPackageId(packageId);
     setFocusReviews(Boolean(shouldFocusReviews));
@@ -523,6 +539,7 @@ export default function App() {
   };
 
   const closeProduct = () => {
+    setSelectedGroupKey(null);
     setSelectedProduct(null);
     setSelectedPackageId(null);
     setFocusReviews(false);
@@ -534,234 +551,57 @@ export default function App() {
     });
   };
 
-  const handleSelectAll = () => {
-    setActiveFilterId(null);
-    setActiveCategory("All");
-    setExpandedShelf(null);
+  const handleSelectCategory = (catId) => {
+    setSearchQuery("");
+    setExpandedCategoryId(null);
+    setActiveCategoryId(catId || "all");
+  };
+
+  const handleHeroPick = (catId) => {
+    setSearchQuery("");
+    setExpandedCategoryId(null);
+    setActiveCategoryId(catId || "all");
+    scrollToCatalog();
   };
 
   const handleBackFromExpanded = () => {
-    setExpandedShelf(null);
-    setActiveCategory("All");
+    setExpandedCategoryId(null);
+    setActiveCategoryId("all");
     scrollToCatalog();
   };
 
-  const handleSelectFilter = (filter) => {
-    const wasExpanded = Boolean(expandedShelf);
-    setExpandedShelf(null);
-    setActiveCategory("All");
-    if (!filter) {
-      setActiveFilterId(null);
-      return;
-    }
-    setActiveFilterId((prev) => (prev === filter.id && !wasExpanded ? null : filter.id));
-  };
-
-  const filteredBySearch = useMemo(() => {
+  const searchGridGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return allProducts;
-    return allProducts.filter(
-      (p) =>
-        String(p.name || "").toLowerCase().includes(q) ||
-        String(p.category || "").toLowerCase().includes(q) ||
-        (p.packages || []).some((pkg) => String(pkg.label || "").toLowerCase().includes(q))
+    if (!q) return [];
+    const matched = groupedCatalog.filter(
+      (g) =>
+        g.title.toLowerCase().includes(q) ||
+        g.members.some(
+          (m) =>
+            String(m.name || "").toLowerCase().includes(q) ||
+            String(m.category || "").toLowerCase().includes(q)
+        ) ||
+        g.options.some((o) => String(o.label || "").toLowerCase().includes(q))
     );
-  }, [allProducts, searchQuery]);
+    return sortGroupsOutOfStockLast(matched);
+  }, [groupedCatalog, searchQuery]);
 
-  // Placement controls whether an entry sits in the top bar beside "All" or down as a homepage shelf.
-  const isHomeShelfFilter = (f) =>
-    Boolean(f && (f.placement ? f.placement === "home_shelf" : f.type !== "category"));
-
-  const topBarFilters = useMemo(
-    () => storefrontFilters.filter((f) => f && f.visible !== false && !isHomeShelfFilter(f)),
-    [storefrontFilters]
-  );
-
-  const homeShelfFilterDefs = useMemo(
-    () => storefrontFilters.filter((f) => f && f.visible !== false && isHomeShelfFilter(f)),
-    [storefrontFilters]
-  );
-
-  const handleHeroPick = (category) => {
-    setSearchQuery("");
-    const targetLower = String(category || "").toLowerCase();
-    const matchingPill = topBarFilters.find((f) => {
-      const catName = String(f.config?.categoryName || "").toLowerCase();
-      const label = String(f.label || "").toLowerCase();
-      return (
-        catName === targetLower ||
-        label === targetLower ||
-        (targetLower === "subscriptions" && (catName === "subscriptions" || label.includes("subscription")))
-      );
-    });
-    if (matchingPill) {
-      setActiveCategory("All");
-      setActiveFilterId(matchingPill.id);
-      setExpandedShelf(null);
-      scrollToCatalog();
-      return;
-    }
-    setActiveFilterId(null);
-    setActiveCategory("All");
-    setExpandedShelf({
-      kind: "home_category",
-      category,
-      title: category === "Subscriptions" ? "AI & Subscriptions" : category
-    });
-    scrollToCatalog();
-  };
-
-  const homeShelfCollections = useMemo(
-    () =>
-      homeShelfFilterDefs
-        .map((filter) => ({
-          filter,
-          items: buildFilterShelfItems(allProducts, filter, categoryRecords, { compact: true })
-        }))
-        .filter((entry) => entry.items.length > 0),
-    [allProducts, homeShelfFilterDefs, categoryRecords]
-  );
-
-  const activeFilter = useMemo(
-    () => storefrontFilters.find((f) => f.id === activeFilterId) || null,
-    [storefrontFilters, activeFilterId]
-  );
-
-  // Deduplicate grouped category rows to 1 representative card per product so
-  // expanded category grids show every matching product cleanly without repeating packages.
-  const flattenRowsToProductCards = (rows) => {
-    if (!Array.isArray(rows) || !rows.length) return [];
-    const seenProd = new Set();
-    const out = [];
-    for (const row of rows) {
-      for (const item of row.items || []) {
-        const prod = item?.product;
-        if (!prod || seenProd.has(prod.id)) continue;
-        seenProd.add(prod.id);
-        const preferredPkg =
-          prod.packages?.find((k) => k.popular && k.active !== false) ||
-          prod.packages?.find((k) => k.active !== false) ||
-          item.pkg;
-        out.push({ product: prod, pkg: preferredPkg || item.pkg });
-      }
-    }
-    return out;
-  };
-
-  // Grouped horizontal shelves for an active top filter pill (same shelf + "See all" layout as All)
-  const activeFilterShelves = useMemo(() => {
-    if (!activeFilter) return [];
-    const pillProducts = matchStorefrontFilterProducts(allProducts, activeFilter, categoryRecords);
-    if (!pillProducts.length) return [];
-
-    const result = [];
-    const usedTitles = new Set();
-
-    // 1. Matching homepage highlight shelves scoped to this pill (e.g., Popular, Under 600 ETB, New Items)
-    for (const hf of homeShelfFilterDefs) {
-      if (hf.id === activeFilter.id) continue;
-      if (String(hf.label || "").toLowerCase() === String(activeFilter.label || "").toLowerCase()) {
-        continue;
-      }
-      const previewItems = buildFilterShelfItems(pillProducts, hf, categoryRecords, {
-        compact: true
-      });
-      if (!previewItems.length) continue;
-      const fullItems = buildFilterShelfItems(pillProducts, hf, categoryRecords, {
-        compact: false
-      });
-      const titleKey = String(hf.label || "").toLowerCase();
-      usedTitles.add(titleKey);
-      result.push({
-        key: `pill-hf-${hf.id}`,
-        title: hf.label,
-        previewItems,
-        fullItems: fullItems.length ? fullItems : previewItems
-      });
-    }
-
-    // 2. Brand / sub-group horizontal shelves (e.g., Gemini, ChatGPT, Netflix / PUBG, Free Fire)
-    const groupScope =
-      activeFilter.type === "category"
-        ? activeFilter.config?.categoryName || activeFilter.label
-        : "All";
-    const rows = buildGroupedRows(pillProducts, groupScope);
-    for (const row of rows) {
-      if (!row.items?.length) continue;
-      const titleKey = String(row.title || "").toLowerCase();
-      if (usedTitles.has(titleKey)) continue;
-      usedTitles.add(titleKey);
-      result.push({
-        key: `pill-row-${row.key}`,
-        title: row.title,
-        previewItems: row.items.slice(0, 12),
-        fullItems: row.items
-      });
-    }
-
-    return result;
-  }, [allProducts, activeFilter, categoryRecords, homeShelfFilterDefs]);
-
-  // Resolve the active expanded vertical grid when "See all" is tapped on any shelf
-  const expandedGridData = useMemo(() => {
-    if (!expandedShelf) return null;
-
-    if (expandedShelf.kind === "pill_shelf") {
-      const shelf = activeFilterShelves.find((s) => s.key === expandedShelf.key);
-      if (!shelf) return { title: expandedShelf.title, items: [] };
-      return { title: shelf.title, items: shelf.fullItems };
-    }
-
-    if (expandedShelf.kind === "home_filter") {
-      const filterObj = storefrontFilters.find((f) => f.id === expandedShelf.filterId);
-      if (!filterObj) return { title: expandedShelf.title, items: [] };
-      if (filterObj.type === "category") {
-        const matched = matchStorefrontFilterProducts(allProducts, filterObj, categoryRecords);
-        const catName = filterObj.config?.categoryName || filterObj.label;
-        const rows = buildGroupedRows(matched, catName);
-        return { title: filterObj.label, items: flattenRowsToProductCards(rows) };
-      }
-      const items = buildFilterShelfItems(allProducts, filterObj, categoryRecords, {
-        compact: false
-      });
-      return { title: filterObj.label, items };
-    }
-
-    if (expandedShelf.kind === "home_category") {
-      const rows = buildGroupedRows(allProducts, expandedShelf.category);
-      return {
-        title: expandedShelf.title,
-        items: flattenRowsToProductCards(rows)
-      };
-    }
-
-    return null;
-  }, [expandedShelf, activeFilterShelves, storefrontFilters, allProducts, categoryRecords]);
-
-  const shelves = useMemo(() => buildShelves(allProducts), [allProducts]);
-  const groupedRows = useMemo(
-    () => buildGroupedRows(filteredBySearch, searchQuery.trim() ? "All" : activeCategory),
-    [filteredBySearch, activeCategory, searchQuery]
-  );
-
-  const searchGridItems = useMemo(() => {
-    if (!searchQuery.trim()) return [];
-    const seenPkg = new Set();
-    const out = [];
-    for (const row of groupedRows) {
-      for (const item of row.items || []) {
-        const key = `${item.product?.id}:${item.pkg?.id}`;
-        if (!item.product || !item.pkg || seenPkg.has(key)) continue;
-        seenPkg.add(key);
-        out.push(item);
-      }
-    }
-    return out;
-  }, [groupedRows, searchQuery]);
+  const activeCategoryGrid = useMemo(() => {
+    const targetId = expandedCategoryId || (activeCategoryId !== "all" ? activeCategoryId : null);
+    if (!targetId) return null;
+    const meta = STOREFRONT_CATEGORIES.find((c) => c.id === targetId);
+    const items = sortGroupsOutOfStockLast(
+      groupedCatalog.filter((g) => g.categoryId === targetId)
+    );
+    return {
+      id: targetId,
+      title: meta?.label || targetId,
+      items
+    };
+  }, [expandedCategoryId, activeCategoryId, groupedCatalog]);
 
   const isSearching = Boolean(searchQuery.trim());
-  const showAllHighlights =
-    !activeFilter && !expandedShelf && !isSearching && !loadingProducts;
+  const showHomeShelves = !activeCategoryGrid && !isSearching && !loadingProducts;
 
   useEffect(() => {
     try {
@@ -798,12 +638,41 @@ export default function App() {
     }
   };
 
+  const activeGroup = useMemo(
+    () => (selectedGroupKey ? groupedCatalog.find((g) => g.groupKey === selectedGroupKey) || null : null),
+    [selectedGroupKey, groupedCatalog]
+  );
+
+  const activeProduct = selectedProduct
+    ? allProducts.find((p) => p.id === selectedProduct.id) || selectedProduct
+    : activeGroup?.representativeProduct || null;
+
+  const pdpOpen = Boolean(activeGroup || activeProduct);
+
+  // Unified Telegram Native BackButton across PDP, Order Details, Expanded "See all", and Category view
   useEffect(() => {
     const backBtn = telegram.isTelegram ? telegram.tg?.BackButton : null;
     if (!backBtn) return undefined;
 
-    if (selectedProduct) {
-      const onNativeBack = () => closeProduct();
+    const canGoBack =
+      pdpOpen ||
+      (activeTab === "orders" && Boolean(selectedOrderId)) ||
+      (activeTab === "store" && Boolean(expandedCategoryId || activeCategoryId !== "all"));
+
+    if (canGoBack) {
+      const onNativeBack = () => {
+        if (pdpOpen) {
+          closeProduct();
+          return;
+        }
+        if (activeTab === "orders" && selectedOrderId) {
+          setSelectedOrderId(null);
+          return;
+        }
+        if (expandedCategoryId || activeCategoryId !== "all") {
+          handleBackFromExpanded();
+        }
+      };
       backBtn.show();
       backBtn.onClick(onNativeBack);
       return () => {
@@ -814,21 +683,19 @@ export default function App() {
 
     backBtn.hide();
     return undefined;
-  }, [selectedProduct, telegram]);
+  }, [pdpOpen, activeTab, selectedOrderId, expandedCategoryId, activeCategoryId, telegram]);
 
   const goToTab = (tab) => {
+    setSelectedGroupKey(null);
     setSelectedProduct(null);
     setSelectedPackageId(null);
+    if (tab !== "orders") setSelectedOrderId(null);
     setActiveTab(tab);
     window.scrollTo({ top: 0 });
     if (tab === "orders" || tab === "wallet") {
       syncAccount().catch(() => {});
     }
   };
-
-  const activeProduct = selectedProduct
-    ? allProducts.find((p) => p.id === selectedProduct.id) || selectedProduct
-    : null;
   const activeOrdersCount = orders.filter(
     (o) =>
       o.status === "Pending Fulfillment" ||
@@ -852,8 +719,8 @@ export default function App() {
   };
 
   return (
-    <div className={`app-shell ${activeProduct ? "pdp-open" : ""}`}>
-      {!activeProduct && (
+    <div className={`app-shell ${pdpOpen ? "pdp-open" : ""}`}>
+      {!pdpOpen && (
         <Header
           walletBalance={walletBalance}
           onOpenWallet={() => goToTab("wallet")}
@@ -873,9 +740,10 @@ export default function App() {
         </div>
       )}
 
-      {activeProduct ? (
+      {pdpOpen ? (
         <ProductDetailPage
           product={activeProduct}
+          group={activeGroup}
           initialPackageId={selectedPackageId}
           focusReviews={focusReviews}
           walletBalance={walletBalance}
@@ -884,6 +752,7 @@ export default function App() {
           onToggleTheme={handleToggleTheme}
           activeOrdersCount={activeOrdersCount}
           pendingDepositsCount={pendingDepositsCount}
+          hideBackButton={telegram.isTelegram}
           onBack={closeProduct}
           onBuy={handleBuyPackage}
           onOpenWallet={() => goToTab("wallet")}
@@ -893,22 +762,22 @@ export default function App() {
         <main className="main">
           {activeTab === "store" ? (
             <>
-              {!searchQuery.trim() && <Hero onPick={handleHeroPick} />}
+              {/* 1. Promo Banner */}
+              {!isSearching && <Hero onPick={handleHeroPick} />}
 
+              {/* 2. Category Grid (All + 7 Categories) */}
               <div ref={catalogRef} className="catalog-anchor">
-                <QuickFilterPills
-                  filters={topBarFilters}
-                  activeFilterId={activeFilterId}
-                  isAllActive={!activeFilterId}
-                  onSelectAll={handleSelectAll}
-                  onSelectFilter={handleSelectFilter}
+                <CategoryGrid
+                  activeCategoryId={expandedCategoryId || activeCategoryId}
+                  counts={categoryCounts}
+                  onSelect={handleSelectCategory}
                 />
               </div>
 
               {isSearching && (
                 <div className="search-banner">
                   <span>
-                    Results for <strong>&ldquo;{searchQuery.trim()}&rdquo;</strong> ({filteredBySearch.length})
+                    Results for <strong>&ldquo;{searchQuery.trim()}&rdquo;</strong> ({searchGridGroups.length})
                   </span>
                   <button
                     type="button"
@@ -926,7 +795,7 @@ export default function App() {
               {loadingProducts ? (
                 <p className="empty">Loading catalog…</p>
               ) : isSearching ? (
-                searchGridItems.length === 0 ? (
+                searchGridGroups.length === 0 ? (
                   <div className="empty">
                     <strong>Nothing found</strong>
                     Try a different word or switch category.
@@ -936,155 +805,67 @@ export default function App() {
                     layout="grid"
                     title="Search results"
                     hideHeader
-                    items={searchGridItems}
-                    onSelect={openProduct}
+                    items={searchGridGroups}
+                    onSelect={openGroup}
                   />
                 )
-              ) : expandedGridData ? (
-                expandedGridData.items.length === 0 ? (
+              ) : activeCategoryGrid ? (
+                activeCategoryGrid.items.length === 0 ? (
                   <div className="empty">
-                    <strong>No items in &ldquo;{expandedGridData.title}&rdquo;</strong>
-                    Try another section or browse all products.
-                    <div style={{ marginTop: 12 }}>
-                      <button
-                        type="button"
-                        className="btn-small"
-                        onClick={handleBackFromExpanded}
-                      >
-                        ← Back
-                      </button>
-                    </div>
+                    <strong>No items in &ldquo;{activeCategoryGrid.title}&rdquo;</strong>
+                    Try another category or view all products.
+                    {!telegram.isTelegram && (
+                      <div style={{ marginTop: 12 }}>
+                        <button
+                          type="button"
+                          className="btn-small"
+                          onClick={handleBackFromExpanded}
+                        >
+                          ← Back
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <PackageShelf
                     layout="grid"
-                    title={expandedGridData.title}
-                    count={expandedGridData.items.length}
-                    backLabel="Back"
+                    title={activeCategoryGrid.title}
+                    count={activeCategoryGrid.items.length}
+                    backLabel="All"
                     onBack={handleBackFromExpanded}
-                    items={expandedGridData.items}
-                    onSelect={openProduct}
+                    hideBackButton={telegram.isTelegram}
+                    items={activeCategoryGrid.items}
+                    onSelect={openGroup}
                   />
                 )
-              ) : activeFilter ? (
-                activeFilterShelves.length === 0 ? (
-                  <div className="empty">
-                    <strong>No items in &ldquo;{activeFilter.label}&rdquo;</strong>
-                    Try another filter or browse all products.
-                  </div>
-                ) : (
-                  <>
-                    {activeFilterShelves.map((shelf) => (
-                      <PackageShelf
-                        key={shelf.key}
-                        layout="carousel"
-                        title={shelf.title}
-                        actionLabel="See all"
-                        onAction={() => {
-                          setExpandedShelf({
-                            kind: "pill_shelf",
-                            key: shelf.key,
-                            title: shelf.title
-                          });
-                          scrollToCatalog();
-                        }}
-                        items={shelf.previewItems}
-                        onSelect={openProduct}
-                      />
-                    ))}
-                  </>
-                )
-              ) : showAllHighlights ? (
+              ) : showHomeShelves ? (
                 <>
-                  {homeShelfCollections.map(({ filter, items }) => (
+                  {/* 3. Popular Shelf (max 8 in-stock items, mixed across categories) */}
+                  {popularGroups.length > 0 && (
                     <PackageShelf
-                      key={filter.id}
                       layout="carousel"
-                      title={filter.label}
+                      title="Popular"
+                      items={popularGroups}
+                      onSelect={openGroup}
+                    />
+                  )}
+
+                  {/* 4. One horizontal row per category */}
+                  {categoryRows.map((row) => (
+                    <PackageShelf
+                      key={row.id}
+                      layout="carousel"
+                      title={row.title}
                       actionLabel="See all"
                       onAction={() => {
-                        setExpandedShelf({
-                          kind: "home_filter",
-                          filterId: filter.id,
-                          title: filter.label
-                        });
+                        setExpandedCategoryId(row.id);
+                        setActiveCategoryId(row.id);
                         scrollToCatalog();
                       }}
-                      items={items}
-                      onSelect={openProduct}
+                      items={row.items}
+                      onSelect={openGroup}
                     />
                   ))}
-                  {storeCategories
-                    .filter((cat) => cat !== "All")
-                    .map((cat) => {
-                      if (cat === "Games & Passes") {
-                        return (
-                          <PackageShelf
-                            key={cat}
-                            layout="carousel"
-                            title="Games & Passes"
-                            actionLabel="See all"
-                            onAction={() => {
-                              setExpandedShelf({
-                                kind: "home_category",
-                                category: "Games & Passes",
-                                title: "Games & Passes"
-                              });
-                              scrollToCatalog();
-                            }}
-                            items={shelves.gameHighlights}
-                            onSelect={openProduct}
-                          />
-                        );
-                      }
-                      if (cat === "Subscriptions") {
-                        return (
-                          <PackageShelf
-                            key={cat}
-                            layout="carousel"
-                            title="AI & Subscriptions"
-                            actionLabel="See all"
-                            onAction={() => {
-                              setExpandedShelf({
-                                kind: "home_category",
-                                category: "Subscriptions",
-                                title: "AI & Subscriptions"
-                              });
-                              scrollToCatalog();
-                            }}
-                            items={shelves.subHighlights}
-                            onSelect={openProduct}
-                          />
-                        );
-                      }
-                      const customItems = [];
-                      for (const prod of allProducts) {
-                        if (prod.category !== cat || !prod.packages?.length) continue;
-                        if (customItems.length >= 12) break;
-                        const pickPkg =
-                          prod.packages.find((k) => k.popular) || prod.packages[0];
-                        if (pickPkg) customItems.push({ product: prod, pkg: pickPkg });
-                      }
-                      if (!customItems.length) return null;
-                      return (
-                        <PackageShelf
-                          key={cat}
-                          layout="carousel"
-                          title={cat}
-                          actionLabel="See all"
-                          onAction={() => {
-                            setExpandedShelf({
-                              kind: "home_category",
-                              category: cat,
-                              title: cat
-                            });
-                            scrollToCatalog();
-                          }}
-                          items={customItems}
-                          onSelect={openProduct}
-                        />
-                      );
-                    })}
                 </>
               ) : null}
             </>
@@ -1112,6 +893,9 @@ export default function App() {
               <OrderHistory
                 orders={orders}
                 products={allProducts}
+                selectedOrderId={selectedOrderId}
+                onSelectOrderId={setSelectedOrderId}
+                hideBackButton={telegram.isTelegram}
                 onViewProduct={(prod, pkgId, shouldFocusReviews) =>
                   openProduct(prod, pkgId, shouldFocusReviews)
                 }

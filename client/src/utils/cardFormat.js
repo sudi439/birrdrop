@@ -204,15 +204,15 @@ function extractRegionAndTags(rawName) {
 
   // Rule 7: Game fulfillment / tier tags
   if (/\(\s*auto\s*\)/i.test(text)) {
-    fulfillmentTag = "Instant Top-Up";
+    fulfillmentTag = "Standard UID Top-Up";
     text = text.replace(/\(\s*auto\s*\)/gi, " ");
   }
   if (/\(\s*manual\s*\)/i.test(text)) {
-    fulfillmentTag = "Manual Top-Up";
+    fulfillmentTag = "Manual UID Top-Up";
     text = text.replace(/\(\s*manual\s*\)/gi, " ");
   }
   if (/\(\s*reserve\s*\)/i.test(text)) {
-    fulfillmentTag = "Reserved Top-Up";
+    fulfillmentTag = "Queued UID Top-Up";
     text = text.replace(/\(\s*reserve\s*\)/gi, " ");
   }
   if (/\(\s*exclusive\s*\)/i.test(text)) {
@@ -246,22 +246,22 @@ function extractRegionAndTags(rawName) {
   }
 
   if (/\bcoupon\b/i.test(text)) {
-    formatTag = formatTag || "Coupon";
+    formatTag = formatTag || "Coupon Code";
     text = text.replace(/\bcoupon\b/gi, " ");
   }
 
   if (/\bdigital\s+code\b/i.test(text)) {
-    formatTag = formatTag || "Instant Code";
+    formatTag = formatTag || "Digital Code";
     text = text.replace(/\bdigital\s+code\b/gi, " ");
   }
 
   if (/\bgift\s+code\b/i.test(text)) {
-    formatTag = formatTag || "Instant Code";
+    formatTag = formatTag || "Gift Card Code";
     text = text.replace(/\bgift\s+code\b/gi, " ");
   }
 
   if (/\bvoucher\b/i.test(text)) {
-    formatTag = formatTag || "Instant Code";
+    formatTag = formatTag || "Gift Card Code";
     text = text.replace(/\bvoucher\b/gi, " ");
   }
 
@@ -272,15 +272,15 @@ function defaultDeliveryLabel(product) {
   const raw = String(product?.deliveryType || "").trim();
   const lower = raw.toLowerCase();
   if (lower.includes("uid") || lower.includes("top-up") || lower.includes("topup")) {
-    return "Instant Top-Up";
+    return "UID Top-Up";
   }
   if (lower.includes("instant") || lower.includes("code") || lower === "redeem_code") {
-    return "Instant Code";
+    return "Digital Code";
   }
   if (lower.includes("invite")) return "Account Invite";
   if (lower.includes("activation") || lower === "subscription") return "Activation";
   if (lower.includes("manual")) return "Manual Delivery";
-  return raw || "Instant Code";
+  return raw || "Digital Code";
 }
 
 function formatSpecialApiProduct(rawName) {
@@ -549,4 +549,36 @@ export function sortOutOfStockLast(items = []) {
     else inStock.push(entry);
   }
   return [...inStock, ...outOfStock];
+}
+
+/**
+ * UI-only clean brand/product name normalizer used on both Storefront and Orders page
+ * (fixes CapCut, ChatGPT, ExpressVPN, Surfshark, iLovePDF, LinkedIn, Warrnaty typo, etc.).
+ */
+export function normalizeDisplayTitle(rawName) {
+  const raw = String(rawName || "").trim();
+  if (!raw) return "";
+  const specialApi = formatSpecialApiProduct(raw);
+  if (specialApi) return specialApi.title;
+  const { text } = extractRegionAndTags(raw);
+  const dur = extractDuration(text);
+  let cleaned = stripInternalTags(text);
+  cleaned = removeDuration(cleaned, dur);
+  cleaned = cleaned.replace(/\bplan\b/gi, " ");
+  return cleanSpaces(normalizeBrandText(cleaned)) || cleanSpaces(normalizeBrandText(raw));
+}
+
+export function formatOrderDisplayName(rawText) {
+  const raw = String(rawText || "").trim();
+  if (!raw) return "";
+  const specialApi = formatSpecialApiProduct(raw);
+  if (specialApi) {
+    const dur = extractDuration(raw);
+    return dur ? `${specialApi.title} · ${dur.label}` : specialApi.title;
+  }
+  let cleaned = stripInternalTags(raw);
+  cleaned = cleaned.replace(/^\s*(?:cdk|promo)\b[\s:-]*/i, "");
+  cleaned = cleaned.replace(/^\s*slot\s*[-–—:]\s*/i, "");
+  cleaned = cleaned.replace(/\bnon[- ]?warr\w*\b/gi, "");
+  return cleanSpaces(normalizeBrandText(cleaned)) || raw;
 }

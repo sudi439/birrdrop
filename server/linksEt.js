@@ -45,6 +45,97 @@ export function normalizeReference(ref) {
     .toUpperCase();
 }
 
+const SYNTHETIC_REF_RE = /^(?:RECEIPT|SCREENSHOT)-[A-Z0-9-]+$/i;
+
+export function isSyntheticReference(ref) {
+  return SYNTHETIC_REF_RE.test(String(ref || "").trim());
+}
+
+/**
+ * Offline canonical reference extraction so URL vs. bare receipt ID duplicates
+ * are always caught even when links.et is unreachable or timed out.
+ */
+export function extractCanonicalReferenceOffline(rawRef) {
+  const raw = String(rawRef || "").trim();
+  if (!raw || isSyntheticReference(raw)) return "";
+
+  const urlMatch = raw.match(/https?:\/\/[^\s"'<>]+/i);
+  const candidateUrl =
+    urlMatch?.[0] ||
+    (/^(www\.)?(transactioninfo\.ethiotelecom\.et|apps\.cbe\.com\.et|mbreciept\.cbe\.com\.et|mb\.cbe\.com\.et|links\.et)\//i.test(
+      raw
+    )
+      ? `https://${raw.replace(/^www\./i, "")}`
+      : null);
+
+  if (candidateUrl) {
+    try {
+      const parsed = new URL(candidateUrl);
+      const host = parsed.hostname.toLowerCase();
+      const pathSegments = parsed.pathname.split("/").filter(Boolean);
+
+      // Telebirr: https://transactioninfo.ethiotelecom.et/receipt/DBR89FLAJE
+      if (host.includes("ethiotelecom.et")) {
+        const last = pathSegments[pathSegments.length - 1];
+        if (last) return normalizeReference(last);
+      }
+
+      // CBE: https://apps.cbe.com.et:100/?id=FT25123ABCDE12345678
+      const idParam = parsed.searchParams.get("id") || parsed.searchParams.get("ref") || parsed.searchParams.get("reference");
+      if (idParam && idParam.trim()) {
+        return normalizeReference(idParam);
+      }
+
+      // CBE mobile / short link / links.et: https://mbreciept.cbe.com.et/v2-abc123
+      if (pathSegments.length > 0) {
+        return normalizeReference(pathSegments[pathSegments.length - 1]);
+      }
+    } catch {
+      // Fall through to non-URL normalization
+    }
+  }
+
+  // CBE dashed or space-separated FT + 8 digits: FT00000ABCDE-12345678 -> FT00000ABCDE
+  const ftPair = raw.match(/^(FT[A-Z0-9]{6,})[\s,:/&-]+\d{8}$/i);
+  if (ftPair) {
+    return normalizeReference(ftPair[1]);
+  }
+
+  return normalizeReference(raw);
+}
+
+/**
+ * Return all non-synthetic normalized lookup tokens for a raw reference/URL so
+ * e.g. `https://apps.cbe.com.et:100/?id=FT25123ABCDE12345678`, `FT25123ABCDE12345678`,
+ * and `FT25123ABCDE` all intersect deterministically.
+ */
+export function extractReferenceTokens(rawRef) {
+  const raw = String(rawRef || "").trim();
+  if (!raw || isSyntheticReference(raw)) return [];
+
+  const tokens = new Set();
+  const canonical = extractCanonicalReferenceOffline(raw);
+  if (canonical && !isSyntheticReference(canonical)) {
+    tokens.add(canonical);
+    // For CBE combined FT + 8-digit account suffix, also emit the base FT token
+    const ftBase = canonical.match(/^(FT[A-Z0-9]{8,})\d{8}$/);
+    if (ftBase) {
+      tokens.add(ftBase[1]);
+    }
+  }
+
+  const normalizedRaw = normalizeReference(raw);
+  if (normalizedRaw && !isSyntheticReference(normalizedRaw) && !/^HTTPS?:\/\//i.test(normalizedRaw)) {
+    tokens.add(normalizedRaw);
+    const ftBaseRaw = normalizedRaw.match(/^(FT[A-Z0-9]{8,})\d{8}$/);
+    if (ftBaseRaw) {
+      tokens.add(ftBaseRaw[1]);
+    }
+  }
+
+  return [...tokens];
+}
+
 function digitsOnly(val) {
   return String(val || "").replace(/\D+/g, "");
 }

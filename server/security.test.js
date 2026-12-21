@@ -405,6 +405,8 @@ test("6. Concurrent double-credit deposit approval lock credits wallet exactly o
       amount: 1000,
       method: "Telebirr",
       referenceId: "TB-RACE-9200",
+      phase1Passed: true,
+      verificationStatus: "phase1_passed",
       status: "pending_review",
       createdAt: new Date().toISOString()
     });
@@ -1104,4 +1106,156 @@ test("16. Admin bulk products endpoint requires auth, updates visibility/categor
   assert.ok(snapRes.data.pricingRates);
   assert.ok(Number(snapRes.data.pricingRates.cheaptools) > 0);
   assert.ok(Number(snapRes.data.pricingRates.fazercards) > 0);
+});
+
+test("17. Deposit security hardening: offline canonical URL dedup, SHA-256 image dedup, unverified approve guard, and approve-time duplicate block", async () => {
+  const { extractCanonicalReferenceOffline, extractReferenceTokens } = await import("./linksEt.js");
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+
+  // Fix 4: Offline canonical reference extraction matches Telebirr & CBE URLs to bare IDs
+  assert.equal(
+    extractCanonicalReferenceOffline("https://transactioninfo.ethiotelecom.et/receipt/DBR89FLAJE"),
+    "DBR89FLAJE"
+  );
+  assert.equal(
+    extractCanonicalReferenceOffline("https://apps.cbe.com.et:100/?id=FT25123ABCDE12345678"),
+    "FT25123ABCDE12345678"
+  );
+  assert.ok(
+    extractReferenceTokens("https://apps.cbe.com.et:100/?id=FT25123ABCDE12345678").includes("FT25123ABCDE")
+  );
+  assert.deepEqual(extractReferenceTokens("RECEIPT-22-510"), []);
+
+  // Create a funded buyer session
+  const authRes = await api("/api/auth/telegram", {
+    method: "POST",
+    body: { user: { id: 9500, first_name: "SecDepBuyer", username: "sec_dep_buyer" } }
+  });
+  const sessionHeader = { "X-Buyer-Session": authRes.data.sessionToken };
+
+  // Fix 4 end-to-end: Submit bare ref while links.et key is unset (offline fallback), then re-submit full Telebirr URL -> blocked with 409!
+  const prevLinksKey = process.env.LINKS_ET_API_KEY;
+  delete process.env.LINKS_ET_API_KEY;
+  try {
+    const depBare = await api("/api/deposits", {
+      method: "POST",
+      headers: sessionHeader,
+      body: { amount: 500, method: "Telebirr", referenceId: "OFFLINE9988" }
+    });
+    assert.equal(depBare.status, 201);
+    assert.equal(depBare.data.deposit.referenceId, "OFFLINE9988");
+
+    const depUrlDup = await api("/api/deposits", {
+      method: "POST",
+      headers: sessionHeader,
+      body: {
+        amount: 500,
+        method: "Telebirr",
+        referenceId: "https://transactioninfo.ethiotelecom.et/receipt/OFFLINE9988"
+      }
+    });
+    assert.equal(depUrlDup.status, 409, "URL form of same bare ref must be blocked offline with 409");
+
+    // Fix 2 end-to-end: Same screenshot image SHA-256 submitted twice during offline/outage fallback -> 409!
+    const tinyPngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const imgPayload = {
+      dataUrl: `data:image/png;base64,${tinyPngBase64}`,
+      fileName: "shot1.png"
+    };
+    const depImg1 = await api("/api/deposits", {
+      method: "POST",
+      headers: sessionHeader,
+      body: { amount: 300, method: "Telebirr", receiptImage: imgPayload }
+    });
+    assert.equal(depImg1.status, 201);
+
+    const depImg2 = await api("/api/deposits", {
+      method: "POST",
+      headers: sessionHeader,
+      body: { amount: 300, method: "Telebirr", receiptImage: { ...imgPayload, fileName: "shot2.png" } }
+    });
+    assert.equal(depImg2.status, 409, "Identical receipt image SHA-256 must be blocked with 409");
+
+    // Fix 3: Approving an unverified (phase1Passed: false) deposit WITHOUT forceApproveUnverified -> 409!
+    const unverifiedId = depBare.data.deposit.id;
+    const blockedUnverified = await api(`/api/admin/deposits/${unverifiedId}/approve`, {
+      method: "POST",
+      headers: adminHeaders
+    });
+    assert.equal(blockedUnverified.status, 409);
+    assert.equal(blockedUnverified.data.requiresForceConfirm, true);
+
+    // Approving WITH explicit forceApproveUnverified: true succeeds and credits 500 ETB
+    const forcedOk = await api(`/api/admin/deposits/${unverifiedId}/approve`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: { forceApproveUnverified: true }
+    });
+    assert.equal(forcedOk.status, 200);
+    assert.equal(forcedOk.data.deposit.approvedUnverifiedOverride, true);
+    assert.equal(forcedOk.data.walletBalance, 500);
+
+    // Fix 1 & Fix 2 at approve time: Seed two pending deposits duplicating the already-approved ref & image hash -> both blocked with 409!
+    const approvedImgId = depImg1.data.deposit.id;
+    const approveImgOk = await api(`/api/admin/deposits/${approvedImgId}/approve`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: { forceApproveUnverified: true }
+    });
+    assert.equal(approveImgOk.status, 200);
+    const imgSha = approveImgOk.data.deposit.receiptImageSha256;
+    assert.ok(imgSha && imgSha.length === 64);
+
+    await mutateDb((db) => {
+      db.deposits.unshift(
+        {
+          id: "DEP-DUP-REF-9500",
+          telegramId: "9500",
+          buyerName: "SecDepBuyer",
+          amount: 500,
+          method: "Telebirr",
+          referenceId: "https://transactioninfo.ethiotelecom.et/receipt/OFFLINE9988",
+          phase1Passed: true,
+          verificationStatus: "phase1_passed",
+          status: "pending_review",
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: "DEP-DUP-IMG-9500",
+          telegramId: "9500",
+          buyerName: "SecDepBuyer",
+          amount: 300,
+          method: "Telebirr",
+          referenceId: "RECEIPT-99-999",
+          receiptImageSha256: imgSha,
+          phase1Passed: true,
+          verificationStatus: "phase1_passed",
+          status: "pending_review",
+          createdAt: new Date().toISOString()
+        }
+      );
+      return { save: true };
+    });
+
+    const dupRefApprove = await api("/api/admin/deposits/DEP-DUP-REF-9500/approve", {
+      method: "POST",
+      headers: adminHeaders
+    });
+    assert.equal(dupRefApprove.status, 409);
+    assert.equal(dupRefApprove.data.code, "DUPLICATE_APPROVED_REFERENCE");
+
+    const dupImgApprove = await api("/api/admin/deposits/DEP-DUP-IMG-9500/approve", {
+      method: "POST",
+      headers: adminHeaders
+    });
+    assert.equal(dupImgApprove.status, 409);
+    assert.equal(dupImgApprove.data.code, "DUPLICATE_APPROVED_IMAGE");
+
+    // Verify wallet balance was NOT double-credited (must stay 500 + 300 = 800 ETB)
+    const freshDb = await loadDb({ bypassCache: true });
+    assert.equal(freshDb.users.find((u) => String(u.telegramId) === "9500").walletBalance, 800);
+  } finally {
+    if (prevLinksKey !== undefined) process.env.LINKS_ET_API_KEY = prevLinksKey;
+  }
 });

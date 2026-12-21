@@ -74,15 +74,10 @@ function inferRegion(product = {}) {
   return "Global";
 }
 
-function inferDeliveryTime(product = {}, mode = "redeem_code") {
+function inferDeliveryTime(product = {}) {
   const explicit = String(product.deliveryTime || "").trim();
-  if (explicit) return explicit;
-
-  const name = String(product.name || "");
-  if (/\bmanual\b/i.test(name) || mode === "manual") return "5–15 mins";
-  if (mode === "redeem_code") return "Instant";
-  if (product.fulfillmentType === "auto_cheaptools") return "Instant";
-  if (mode === "uid_topup") return "5–15 mins";
+  // Mandatory Admin Approval Gate: never claim "Instant" when orders wait for admin approval
+  if (explicit && !/^instant$/i.test(explicit)) return explicit;
   return "5–15 mins";
 }
 
@@ -214,6 +209,22 @@ function inferDefaultImportantNotes(product = {}, mode = "redeem_code", region =
     notes.push(`Coverage: ${warranty}.`);
   }
 
+  if (/\bxiaomi\b/i.test(name)) {
+    notes.push("Xiaomi Promo Batch — follow the included activation link instructions carefully.");
+  }
+
+  if (/\(\s*exclusive\s*\)/i.test(name)) {
+    notes.push("Exclusive Server / Tier — verify your account matches this edition before checkout.");
+  } else if (/\(\s*special\s*\)/i.test(name)) {
+    notes.push("Special Edition / Tier — verify your account matches this edition before checkout.");
+  }
+
+  if (/\(\s*manual\s*\)/i.test(name)) {
+    notes.push("Manual UID Top-Up — fulfilled directly to your Player ID after admin approval.");
+  } else if (/\(\s*reserve\s*\)/i.test(name)) {
+    notes.push("Queued UID Top-Up — processed in queue order after admin approval.");
+  }
+
   if (/^(global|worldwide)/i.test(region)) {
     notes.push("Region: Global — compatible with accounts in Ethiopia.");
   } else {
@@ -231,7 +242,7 @@ function inferDefaultImportantNotes(product = {}, mode = "redeem_code", region =
   return notes;
 }
 
-function inferDefaultOverview(product = {}, mode = "redeem_code", region = "Global", speed = "Instant") {
+function inferDefaultOverview(product = {}, mode = "redeem_code", region = "Global", speed = "5–15 mins") {
   const raw = String(product.description || "").trim();
   const isGenericBoilerplate =
     !raw ||

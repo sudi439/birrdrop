@@ -147,7 +147,7 @@ export default function AccountTab({ user, walletBalance, orders, isMockUser = f
           <ul className="me-terms">
             <li>Deposits are added to your wallet after we confirm the payment. Deposits we can&rsquo;t match to a payment are rejected and not credited.</li>
             <li>Check your Player ID or email before paying. Once a top-up or code is delivered it can&rsquo;t be reversed.</li>
-            <li>Gift card and pass codes are delivered instantly and are final once shown. If a code doesn&rsquo;t work, contact support.</li>
+            <li>Gift card and pass codes are delivered within 5–15 mins after quick admin approval and are final once shown. If a code doesn&rsquo;t work, contact support.</li>
             <li>If we can&rsquo;t complete a pending top-up or subscription, the full price is refunded to your wallet.</li>
             <li>Wallet balance is for purchases in BirrDrop only.</li>
           </ul>

@@ -190,7 +190,7 @@ export default function PackageModal({
 
           {!needsId ? (
             <p className="note ok">
-              <strong>Instant.</strong> Your code appears in the Orders tab right after payment.
+              <strong>5–15 mins delivery.</strong> Delivered to your Orders tab after quick admin approval.
             </p>
           ) : (
             <div className="field">

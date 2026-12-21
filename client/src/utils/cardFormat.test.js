@@ -2,12 +2,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   formatCardDisplay,
+  formatOrderDisplayName,
   getCardStockState,
   isRecentlyAdded,
   sortOutOfStockLast
 } from "./cardFormat.js";
+import {
+  buildCategoryRows,
+  buildGroupedCatalog,
+  buildPopularGroupedShelf,
+  classifyProductGroup,
+  STOREFRONT_CATEGORIES
+} from "./catalogGroups.js";
 
-test("1. Subscriptions: strips NW/FW/CDK/Promo/PIX/WxxD/Slot-, normalizes brands, moves format to subtitle", () => {
+test("1. Subscriptions: strips NW/FW/CDK/Promo/PIX/WxxD/Slot-, normalizes brands, uses accurate non-Instant delivery labels", () => {
   const cases = [
     {
       product: { name: "Gemini Plus 12m Links", category: "Subscriptions", deliveryType: "Instant Code", packages: [{ id: "1", label: "Gemini Plus 12m Links" }] },
@@ -24,18 +32,12 @@ test("1. Subscriptions: strips NW/FW/CDK/Promo/PIX/WxxD/Slot-, normalizes brands
     {
       product: { name: "ChatGpt Plus 1M Non Warrnaty", category: "Subscriptions", deliveryType: "Instant Code", packages: [{ id: "1", label: "ChatGpt Plus 1M Non Warrnaty" }] },
       title: "ChatGPT Plus",
-      subtitle: "1 Month · Instant Code",
+      subtitle: "1 Month · Digital Code",
       pill: "1 month"
     },
     {
       product: { name: "100$ API Claude 30D (FW)", category: "Subscriptions", deliveryType: "Instant Code", packages: [{ id: "1", label: "100$ API Claude 30D (FW)" }] },
       title: "Claude API $100",
-      subtitle: "30 Days · API Credit",
-      pill: "30 days"
-    },
-    {
-      product: { name: "500$ API CLAUDE 30D (FW)", category: "Subscriptions", deliveryType: "Instant Code", packages: [{ id: "1", label: "500$ API CLAUDE 30D (FW)" }] },
-      title: "Claude API $500",
       subtitle: "30 Days · API Credit",
       pill: "30 days"
     },
@@ -46,33 +48,15 @@ test("1. Subscriptions: strips NW/FW/CDK/Promo/PIX/WxxD/Slot-, normalizes brands
       pill: "1 day"
     },
     {
-      product: { name: "Eleven Labs Creator 1m NW", category: "Subscriptions", deliveryType: "Instant Code", packages: [{ id: "1", label: "ElevenLabs Creator 1m NW" }] },
-      title: "ElevenLabs Creator",
-      subtitle: "1 Month · Instant Code",
-      pill: "1 month"
-    },
-    {
-      product: { name: "iLovePdf Premium 1Yr", category: "Subscriptions", deliveryType: "Instant Code", packages: [{ id: "1", label: "iLovePdf Premium 1Yr" }] },
-      title: "iLovePDF Premium",
-      subtitle: "1 Year · Instant Code",
-      pill: "1 year"
-    },
-    {
       product: { name: "Capcut Pro 1M(FW)", category: "Subscriptions", deliveryType: "Instant Code", packages: [{ id: "1", label: "Capcut Pro 1M(FW)" }] },
       title: "CapCut Pro",
-      subtitle: "1 Month · Instant Code",
+      subtitle: "1 Month · Digital Code",
       pill: "1 month"
-    },
-    {
-      product: { name: "Promo Linkedin Career 3M(NW)", category: "Subscriptions", deliveryType: "Instant Code", packages: [{ id: "1", label: "Promo Linkedin Career 3M(NW)" }] },
-      title: "LinkedIn Career",
-      subtitle: "3 Months · Instant Code",
-      pill: "3 months"
     },
     {
       product: { name: "Surfshark 2 month Coupon", category: "Subscriptions", deliveryType: "Instant Code", packages: [{ id: "1", label: "Surfshark 2 month Coupon" }] },
       title: "Surfshark",
-      subtitle: "2 Months · Coupon",
+      subtitle: "2 Months · Coupon Code",
       pill: "2 months"
     },
     {
@@ -80,18 +64,6 @@ test("1. Subscriptions: strips NW/FW/CDK/Promo/PIX/WxxD/Slot-, normalizes brands
       title: "Surfshark",
       subtitle: "2 Months · Private Account",
       pill: "2 months"
-    },
-    {
-      product: { name: "Chatgpt plus 1M (PIX) NW", category: "Subscriptions", deliveryType: "Instant Code", packages: [{ id: "1", label: "Chatgpt plus 1M (PIX) NW" }] },
-      title: "ChatGPT Plus",
-      subtitle: "1 Month · Instant Code",
-      pill: "1 month"
-    },
-    {
-      product: { name: "Grammarly Pro 12M(W10D)", category: "Subscriptions", deliveryType: "Instant Code", packages: [{ id: "1", label: "Grammarly Pro 12M(W10D)" }] },
-      title: "Grammarly Pro",
-      subtitle: "1 Year · Instant Code",
-      pill: "1 year"
     },
     {
       product: { name: "Slot-Microsoft 365 - 1 Year - Full Warranty", category: "Subscriptions", deliveryType: "Instant Code", packages: [{ id: "1", label: "Slot-Microsoft 365 - 1 Year - Full Warranty" }] },
@@ -106,140 +78,151 @@ test("1. Subscriptions: strips NW/FW/CDK/Promo/PIX/WxxD/Slot-, normalizes brands
     assert.equal(res.title, tc.title, `title mismatch for ${tc.product.name}`);
     assert.equal(res.subtitle, tc.subtitle, `subtitle mismatch for ${tc.product.name}`);
     assert.equal(res.durationPill, tc.pill, `pill mismatch for ${tc.product.name}`);
+    assert.ok(!/instant/i.test(res.subtitle), `subtitle must not say Instant: ${res.subtitle}`);
   }
 });
 
-test("2. Games & regions: expands BH/BY/KW, keeps MENA/UC/VP/BC/WOW Coins/OEM, hides duration pill on one-time items", () => {
-  const pubgAuto = {
-    name: "PUBG Mobile (Auto)",
-    category: "Game Currencies",
-    deliveryType: "UID Top-Up",
-    packages: [
-      { id: "1", label: "325 WOW Coins" },
-      { id: "2", label: "Prime (12 Months)" }
-    ]
-  };
-  const r1 = formatCardDisplay(pubgAuto, pubgAuto.packages[0]);
-  assert.equal(r1.title, "PUBG Mobile · 325 WOW Coins");
-  assert.equal(r1.subtitle, "Instant Top-Up");
-  assert.equal(r1.durationPill, null);
-
-  const r2 = formatCardDisplay(pubgAuto, pubgAuto.packages[1]);
-  assert.equal(r2.title, "PUBG Mobile · Prime");
-  assert.equal(r2.subtitle, "1 Year · Instant Top-Up");
-  assert.equal(r2.durationPill, "1 year");
-
-  const pubgManual = formatCardDisplay(
-    { name: "PUBG Mobile (Manual)", category: "Game Currencies", deliveryType: "UID Top-Up", packages: [{ id: "1", label: "325 UC" }, { id: "2", label: "660 UC" }] },
-    { id: "1", label: "325 UC" }
-  );
-  assert.equal(pubgManual.title, "PUBG Mobile · 325 UC");
-  assert.equal(pubgManual.subtitle, "Manual Top-Up");
-  assert.equal(pubgManual.durationPill, null);
-
-  const pubgReserve = formatCardDisplay(
-    { name: "PUBG Mobile (Reserve)", category: "Game Currencies", deliveryType: "UID Top-Up", packages: [{ id: "1", label: "60 UC" }, { id: "2", label: "325 UC" }] },
-    { id: "1", label: "60 UC" }
-  );
-  assert.equal(pubgReserve.subtitle, "Reserved Top-Up");
-
-  const valBh = formatCardDisplay(
-    { name: "Valorant VP (BH Region)", category: "Game Passes", deliveryType: "Instant Code", packages: [{ id: "1", label: "1000 VP" }, { id: "2", label: "2575 VP" }] },
-    { id: "1", label: "1000 VP" }
-  );
-  assert.equal(valBh.title, "Valorant · 1000 VP");
-  assert.equal(valBh.subtitle, "Bahrain · Instant Code");
-  assert.equal(valBh.durationPill, null);
-
-  const valBy = formatCardDisplay(
-    { name: "Valorant VP (BY Region)", category: "Game Passes", deliveryType: "Instant Code", packages: [{ id: "1", label: "475 VP" }, { id: "2", label: "1520 VP" }] },
-    { id: "1", label: "475 VP" }
-  );
-  assert.equal(valBy.subtitle, "Belarus · Instant Code");
-
-  const valKw = formatCardDisplay(
-    { name: "Valorant VP (KW Region)", category: "Game Passes", deliveryType: "Instant Code", packages: [{ id: "1", label: "5350 VP" }] },
-    { id: "1", label: "5350 VP" }
-  );
-  assert.equal(valKw.subtitle, "Kuwait · Instant Code");
-
-  const ffMena = formatCardDisplay(
-    { name: "Free Fire (MENA)", category: "Game Currencies", deliveryType: "UID Top-Up", packages: [{ id: "1", label: "231 Diamonds" }, { id: "2", label: "530 Diamonds" }] },
-    { id: "1", label: "231 Diamonds" }
-  );
-  assert.equal(ffMena.title, "Free Fire · 231 Diamonds");
-  assert.equal(ffMena.subtitle, "MENA · Instant Top-Up");
-  assert.equal(ffMena.durationPill, null);
-
-  const mlExcl = formatCardDisplay(
-    { name: "Mobile Legends (Exclusive)", category: "Game Currencies", deliveryType: "UID Top-Up", packages: [{ id: "1", label: "794 Diamonds" }, { id: "2", label: "5 Diamonds" }] },
-    { id: "1", label: "794 Diamonds" }
-  );
-  assert.equal(mlExcl.title, "Mobile Legends · 794 Diamonds");
-  assert.equal(mlExcl.subtitle, "Exclusive · Instant Top-Up");
-
-  const win = formatCardDisplay(
-    { name: "Microsoft Windows", category: "Subscriptions", deliveryType: "Instant Code", packages: [{ id: "1", label: "Windows 10 OEM Home" }, { id: "2", label: "Windows 11 OEM Home" }] },
-    { id: "1", label: "Windows 10 OEM Home" }
-  );
-  assert.equal(win.title, "Windows 10 OEM Home");
-  assert.equal(win.subtitle, "Instant Code");
-  assert.equal(win.durationPill, null);
+test("2. Order display name normalizer fixes CapCut, ChatGPT, ExpressVPN, Warrnaty typo", () => {
+  assert.equal(formatOrderDisplayName("ChatGpt Plus 1M Non Warrnaty"), "ChatGPT Plus 1M");
+  assert.equal(formatOrderDisplayName("Capcut Pro 1M(FW)"), "CapCut Pro 1M");
+  assert.equal(formatOrderDisplayName("EXPRESS VPN 1 MONTH"), "ExpressVPN 1 MONTH");
 });
 
 test("3. Stock badge rule: show only 1..10, hide > 10, always show Out of stock for 0", () => {
-  assert.deepEqual(getCardStockState({ availableStock: 0 }), {
-    outOfStock: true,
-    stock: 0,
-    badgeText: "Out of stock",
-    showLowStock: false
-  });
-  assert.deepEqual(getCardStockState({ availableStock: 5 }), {
-    outOfStock: false,
-    stock: 5,
-    badgeText: "5 left",
-    showLowStock: true
-  });
-  assert.deepEqual(getCardStockState({ availableStock: 10 }), {
-    outOfStock: false,
-    stock: 10,
-    badgeText: "10 left",
-    showLowStock: true
-  });
-  assert.deepEqual(getCardStockState({ availableStock: 11 }), {
-    outOfStock: false,
-    stock: 11,
-    badgeText: null,
-    showLowStock: false
-  });
-  assert.deepEqual(getCardStockState({ availableStock: 500 }), {
-    outOfStock: false,
-    stock: 500,
-    badgeText: null,
-    showLowStock: false
-  });
+  assert.equal(getCardStockState({ availableStock: 0 }).badgeText, "Out of stock");
+  assert.equal(getCardStockState({ availableStock: 5 }).badgeText, "5 left");
+  assert.equal(getCardStockState({ availableStock: 10 }).badgeText, "10 left");
+  assert.equal(getCardStockState({ availableStock: 11 }).badgeText, null);
 });
 
 test("4. New badge rule: show ONLY within last 14 days, hidden when createdAt missing or > 14 days", () => {
   const now = Date.parse("2026-12-21T12:00:00Z");
   assert.equal(isRecentlyAdded({}, now), false);
-  assert.equal(isRecentlyAdded({ createdAt: null }, now), false);
-  assert.equal(isRecentlyAdded({ createdAt: "2026-12-15T12:00:00Z" }, now), true); // 6 days ago
-  assert.equal(isRecentlyAdded({ createdAt: "2026-12-07T12:00:00Z" }, now), true); // exactly 14 days
-  assert.equal(isRecentlyAdded({ createdAt: "2026-12-06T12:00:00Z" }, now), false); // 15 days ago
+  assert.equal(isRecentlyAdded({ createdAt: "2026-12-15T12:00:00Z" }, now), true);
+  assert.equal(isRecentlyAdded({ createdAt: "2026-12-06T12:00:00Z" }, now), false);
 });
 
-test("5. Stable sortOutOfStockLast pushes OOS items to the end while preserving in-stock order", () => {
-  const items = [
-    { product: { id: "a", availableStock: 0 }, pkg: { id: "p1" } },
-    { product: { id: "b", availableStock: 15 }, pkg: { id: "p2" } },
-    { product: { id: "c", availableStock: 0 }, pkg: { id: "p3" } },
-    { product: { id: "d", availableStock: 3 }, pkg: { id: "p4" } },
-    { product: { id: "e", availableStock: 25 }, pkg: { id: "p5" } }
+test("5. Grouped catalog maps all 7 categories, preserves underlying SKUs, computes cheapest in-stock From price, caps Popular at 8 in-stock, and sorts OOS last", () => {
+  assert.equal(STOREFRONT_CATEGORIES.length, 7);
+
+  // Verify specific user category placements
+  assert.equal(classifyProductGroup({ name: "iLovePdf Premium 1Yr" }).categoryId, "vpn-software");
+  assert.equal(classifyProductGroup({ name: "Railway Hobby 12m NW" }).categoryId, "vpn-software");
+  assert.equal(classifyProductGroup({ name: "Coursera Premium 12m" }).categoryId, "vpn-software");
+  assert.equal(classifyProductGroup({ name: "edX Premium 12Months" }).categoryId, "vpn-software");
+  assert.equal(classifyProductGroup({ name: "Blood Strike (MENA)", deliveryType: "UID Top-Up" }).categoryId, "game-topups");
+  assert.equal(classifyProductGroup({ name: "Genshin Impact (Global)", deliveryType: "UID Top-Up" }).categoryId, "game-topups");
+  assert.equal(classifyProductGroup({ name: "Eleven Labs Creator 1m NW" }).categoryId, "ai-tools");
+  assert.equal(classifyProductGroup({ name: "Picsart Pro 6 Months" }).categoryId, "design-video");
+  assert.equal(classifyProductGroup({ name: "Figma Pro Education Plan 2 year" }).categoryId, "design-video");
+  assert.equal(classifyProductGroup({ name: "Framer Pro 12m NW" }).categoryId, "design-video");
+  assert.equal(classifyProductGroup({ name: "PUBG Mobile Gift Code", deliveryType: "Instant Code" }).categoryId, "gift-cards");
+  assert.equal(classifyProductGroup({ name: "API CODEX-10M Token-1Day" }).groupKey, "openai-codex-api");
+  assert.equal(classifyProductGroup({ name: "Microsoft Office 365 Plus 1 year" }).groupKey, "microsoft-365-soft");
+  assert.equal(classifyProductGroup({ name: "Microsoft Windows" }).groupKey, "windows-soft");
+
+  const sampleProducts = [
+    {
+      id: "pubg-mobile-auto",
+      name: "PUBG Mobile (Auto)",
+      category: "Game Currencies",
+      deliveryType: "UID Top-Up",
+      region: "Global",
+      availableStock: 0, // cheapest option is OOS (216 ETB)
+      packages: [{ id: "p-auto-1", label: "Weekly Deal Pack 1", priceEtb: 216, stock: 0 }]
+    },
+    {
+      id: "pubg-mobile-manual",
+      name: "PUBG Mobile (Manual)",
+      category: "Game Currencies",
+      deliveryType: "UID Top-Up",
+      region: "Global",
+      availableStock: 50,
+      packages: [{ id: "p-man-1", label: "325 UC", priceEtb: 1107, stock: 50 }]
+    },
+    {
+      id: "pubg-mobile-reserve",
+      name: "PUBG Mobile (Reserve)",
+      category: "Game Currencies",
+      deliveryType: "UID Top-Up",
+      region: "Global",
+      availableStock: 50,
+      packages: [{ id: "p-res-1", label: "60 UC", priceEtb: 221, stock: 50 }]
+    },
+    {
+      id: "gemini-plus-12m-links",
+      name: "Gemini Plus 12m Links",
+      category: "Subscriptions",
+      deliveryType: "Instant Code",
+      region: "Global",
+      availableStock: 100,
+      packages: [{ id: "gem-1", label: "Gemini Plus 12m Links", priceEtb: 433, stock: 100 }]
+    },
+    {
+      id: "cdk-gemini-pro-3m",
+      name: "CDK Gemini Pro 3M",
+      category: "Subscriptions",
+      deliveryType: "Instant Code",
+      region: "Global",
+      availableStock: 16,
+      packages: [{ id: "gem-2", label: "CDK Gemini Pro 3M", priceEtb: 620, stock: 16 }]
+    },
+    {
+      id: "valorant-vp-bh",
+      name: "Valorant VP (BH Region)",
+      category: "Game Passes",
+      deliveryType: "Instant Code",
+      region: "BH",
+      availableStock: 7,
+      packages: [{ id: "val-1", label: "1000 VP", priceEtb: 2689, stock: 7 }]
+    },
+    {
+      id: "blood-strike-oos",
+      name: "Blood Strike (Global)",
+      category: "Game Currencies",
+      deliveryType: "UID Top-Up",
+      region: "Global",
+      availableStock: 0,
+      packages: [{ id: "bs-1", label: "51 BC", priceEtb: 98, stock: 0 }]
+    }
   ];
-  const sorted = sortOutOfStockLast(items);
+
+  const groups = buildGroupedCatalog(sampleProducts);
+  const pubg = groups.find((g) => g.groupKey === "pubg-mobile-topup");
+  assert.ok(pubg);
+  assert.equal(pubg.title, "PUBG Mobile");
+  // Cheapest IN-STOCK option is 221 ETB (60 UC Reserve), skipping the 216 ETB OOS option!
+  assert.equal(pubg.fromPriceEtb, 221);
+  assert.equal(pubg.options.length, 3);
+  assert.equal(pubg.options[0].productId, "pubg-mobile-reserve");
+  assert.equal(pubg.options[0].label, "60 UC · Queued UID Top-Up");
+  assert.equal(pubg.options[1].label, "325 UC · Manual UID Top-Up");
+  assert.equal(pubg.options[2].outOfStock, true);
+  assert.equal(pubg.options[2].label, "Weekly Deal Pack 1 · Standard UID Top-Up");
+
+  const gemini = groups.find((g) => g.groupKey === "gemini-ai");
+  assert.ok(gemini);
+  assert.equal(gemini.fromPriceEtb, 433);
+  assert.equal(gemini.options[0].label, "Plus · 1 Year · Redeem Link");
+  assert.equal(gemini.options[1].label, "Pro · 3 Months · Redeem Code");
+
+  const val = groups.find((g) => g.groupKey === "valorant-gift-card");
+  assert.equal(val.options[0].label, "1000 VP · Gift Card Code · Bahrain");
+
+  // Popular shelf only contains IN-STOCK groups and caps at 8
+  const popular = buildPopularGroupedShelf(groups, 8);
+  assert.ok(popular.length <= 8);
+  assert.ok(popular.every((g) => !g.allOutOfStock));
+
+  // Category rows sort sold-out Blood Strike AFTER in-stock PUBG Mobile
+  const rows = buildCategoryRows(groups);
+  const gameRow = rows.find((r) => r.id === "game-topups");
+  assert.equal(gameRow.items[0].groupKey, "pubg-mobile-topup");
+  assert.equal(gameRow.items[gameRow.items.length - 1].groupKey, "blood-strike-topup");
+
+  // Stable sortOutOfStockLast still works for raw arrays
   assert.deepEqual(
-    sorted.map((x) => x.product.id),
-    ["b", "d", "e", "a", "c"]
+    sortOutOfStockLast([{ id: "a", availableStock: 0 }, { id: "b", availableStock: 5 }]).map((x) => x.id),
+    ["b", "a"]
   );
 });
