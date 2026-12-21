@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import {
   Gamepad2,
   Gift,
@@ -26,38 +27,57 @@ export default function CategoryGrid({
   counts = {},
   onSelect
 }) {
-  const tiles = [
-    { id: "all", label: "All", shortLabel: "All" },
+  const trackRef = useRef(null);
+
+  const chips = [
+    { id: "all", label: "All" },
     ...STOREFRONT_CATEGORIES
   ];
 
+  // Keep the active chip smoothly visible when switching via Hero CTA or BackButton
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const activeEl = track.querySelector('[aria-selected="true"]');
+    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+      activeEl.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+    }
+  }, [activeCategoryId]);
+
   return (
-    <section className="cat-grid-wrap" aria-label="Browse categories" data-testid="category-grid">
-      <div className="cat-grid" role="tablist" aria-label="Store categories">
-        {tiles.map((tile) => {
-          const Icon = CATEGORY_ICONS[tile.id] || LayoutGrid;
-          const active = activeCategoryId === tile.id;
-          const count = tile.id === "all" ? null : counts[tile.id];
-          const empty = tile.id !== "all" && count === 0;
+    <nav
+      className="cat-chips-bar"
+      aria-label="Browse categories"
+      data-testid="category-chips-bar"
+    >
+      <div
+        ref={trackRef}
+        className="cat-chips-track"
+        role="tablist"
+        aria-label="Store categories"
+      >
+        {chips.map((chip) => {
+          const Icon = CATEGORY_ICONS[chip.id] || LayoutGrid;
+          const active = activeCategoryId === chip.id;
+          const count = chip.id === "all" ? null : counts[chip.id];
+          const empty = chip.id !== "all" && count === 0;
           return (
             <button
-              key={tile.id}
+              key={chip.id}
               type="button"
               role="tab"
               aria-selected={active}
               disabled={empty}
-              className={`cat-tile ${active ? "active" : ""} ${empty ? "empty" : ""}`}
-              onClick={() => onSelect?.(tile.id)}
-              data-testid={`store-cat-${tile.id}`}
+              className={`cat-chip ${active ? "active" : ""} ${empty ? "empty" : ""}`}
+              onClick={() => onSelect?.(chip.id)}
+              data-testid={`store-cat-${chip.id}`}
             >
-              <span className="cat-tile-icon" aria-hidden="true">
-                <Icon size={16} strokeWidth={2} />
-              </span>
-              <span className="cat-tile-label">{tile.shortLabel || tile.label}</span>
+              <Icon size={14} strokeWidth={2.1} className="cat-chip-icon" aria-hidden="true" />
+              <span className="cat-chip-label">{chip.label}</span>
             </button>
           );
         })}
       </div>
-    </section>
+    </nav>
   );
 }

@@ -554,14 +554,18 @@ export default function App() {
   const handleSelectCategory = (catId) => {
     setSearchQuery("");
     setExpandedCategoryId(null);
-    setActiveCategoryId(catId || "all");
+    const nextId = catId || "all";
+    setActiveCategoryId(nextId);
+    if (nextId !== "all") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   };
 
   const handleHeroPick = (catId) => {
     setSearchQuery("");
     setExpandedCategoryId(null);
     setActiveCategoryId(catId || "all");
-    scrollToCatalog();
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const handleBackFromExpanded = () => {
@@ -762,17 +766,16 @@ export default function App() {
         <main className="main">
           {activeTab === "store" ? (
             <>
-              {/* 1. Promo Banner */}
-              {!isSearching && <Hero onPick={handleHeroPick} />}
+              {/* 1. Promo Banner — shown ONLY on Home ("All"), hidden inside specific categories */}
+              {!isSearching && !activeCategoryGrid && <Hero onPick={handleHeroPick} />}
 
-              {/* 2. Category Grid (All + 7 Categories) */}
-              <div ref={catalogRef} className="catalog-anchor">
-                <CategoryGrid
-                  activeCategoryId={expandedCategoryId || activeCategoryId}
-                  counts={categoryCounts}
-                  onSelect={handleSelectCategory}
-                />
-              </div>
+              {/* 2. Sticky single-row Category Chips (direct child of .main so sticky persists across entire scroll) */}
+              <div ref={catalogRef} className="catalog-anchor" aria-hidden="true" />
+              <CategoryGrid
+                activeCategoryId={expandedCategoryId || activeCategoryId}
+                counts={categoryCounts}
+                onSelect={handleSelectCategory}
+              />
 
               {isSearching && (
                 <div className="search-banner">
@@ -860,7 +863,7 @@ export default function App() {
                       onAction={() => {
                         setExpandedCategoryId(row.id);
                         setActiveCategoryId(row.id);
-                        scrollToCatalog();
+                        window.scrollTo({ top: 0, behavior: "smooth" });
                       }}
                       items={row.items}
                       onSelect={openGroup}

@@ -4,8 +4,8 @@ import { isCardOutOfStock, sortOutOfStockLast } from "./cardFormat.js";
 // Game artwork lives in client/public/images/games/*.webp;
 // AI & Subscription official full-color vector logos live in client/public/images/brands/*.svg.
 const BRAND = {
-  "pubg-uc": { mark: "UC", badge: "PUBG MOBILE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/pubg-mobile.jpg", bannerImage: "/images/games/banners/pubg-mobile.jpg" },
-  "ff-diamonds": { mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.webp" },
+  "pubg-uc": { mark: "UC", badge: "PUBG MOBILE", bg: "#0c1320", fg: "#fbf8f1", image: "/images/games/pubg-mobile.jpg", bannerImage: "/images/games/banners/pubg-mobile.jpg" },
+  "ff-diamonds": { mark: "FF", badge: "FREE FIRE", bg: "#101a2e", fg: "#fbf8f1", image: "/images/games/free-fire.jpg", bannerImage: "/images/games/banners/free-fire.jpg" },
   "xbox-gpu": { mark: "XB", badge: "XBOX", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/xbox-gpu.webp" },
   "psn-10": { mark: "PS", badge: "PSN", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/psn-10.webp" },
   "steam-10": { mark: "ST", badge: "STEAM", bg: "#141414", fg: "#f3ede2", image: "/images/games/steam-wallet.webp", bannerImage: "/images/games/banners/steam-wallet.webp" },
@@ -17,9 +17,9 @@ const BRAND = {
 
 const KEYWORD_BRANDS = [
   // Curated Top 10 Games & Passes (card thumbnails in /images/games/, 16:9 PDP banners in /images/games/banners/)
-  { match: /\bpubg\b/i, mark: "UC", badge: "PUBG MOBILE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/pubg-mobile.jpg", bannerImage: "/images/games/banners/pubg-mobile.jpg" },
-  { match: /\bfree\s*fire\b/i, mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.webp" },
-  { match: /\bmobile\s*legends\b/i, mark: "ML", badge: "MLBB", bg: "#141414", fg: "#ffffff", image: "/images/games/mobile-legends.webp", bannerImage: "/images/games/banners/mobile-legends.webp" },
+  { match: /\bpubg\b/i, mark: "UC", badge: "PUBG MOBILE", bg: "#0c1320", fg: "#fbf8f1", image: "/images/games/pubg-mobile.jpg", bannerImage: "/images/games/banners/pubg-mobile.jpg" },
+  { match: /\bfree\s*fire\b/i, mark: "FF", badge: "FREE FIRE", bg: "#101a2e", fg: "#fbf8f1", image: "/images/games/free-fire.jpg", bannerImage: "/images/games/banners/free-fire.jpg" },
+  { match: /\bmobile\s*legends\b/i, mark: "ML", badge: "MLBB", bg: "#152036", fg: "#ffffff", image: "/images/games/mobile-legends.jpg", bannerImage: "/images/games/banners/mobile-legends.jpg" },
   { match: /\bblood\s*strike\b/i, mark: "BS", badge: "STRIKE", bg: "#141414", fg: "#ffffff", image: "/images/games/blood-strike.webp", bannerImage: "/images/games/banners/blood-strike.webp" },
   { match: /\broblox\b/i, mark: "RB", badge: "ROBLOX", bg: "#141414", fg: "#ffffff", image: "/images/games/roblox.webp", bannerImage: "/images/games/banners/roblox.webp" },
   { match: /\bvalorant\b/i, mark: "VL", badge: "VALORANT", bg: "#141414", fg: "#ffffff", image: "/images/games/valorant.webp", bannerImage: "/images/games/banners/valorant.webp" },

@@ -19,7 +19,27 @@ export default function Header({
   theme,
   onToggleTheme
 }) {
+  const headerRef = useRef(null);
   const inputRef = useRef(null);
+
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof document === "undefined") return undefined;
+    const syncHeight = () => {
+      const h = Math.round(el.getBoundingClientRect().height);
+      if (h > 0) {
+        document.documentElement.style.setProperty("--header-h", `${h}px`);
+      }
+    };
+    syncHeight();
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(syncHeight);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener("resize", syncHeight);
+    return () => window.removeEventListener("resize", syncHeight);
+  }, [searchOpen]);
 
   useEffect(() => {
     if (searchOpen) {
@@ -44,7 +64,10 @@ export default function Header({
   };
 
   return (
-    <header className={`topbar ${USE_COMPACT_HEADER_WALLET ? "topbar--compact" : ""}`}>
+    <header
+      ref={headerRef}
+      className={`topbar ${USE_COMPACT_HEADER_WALLET ? "topbar--compact" : ""}`}
+    >
       <div className="topbar-row">
         <BrandWordmark />
 
