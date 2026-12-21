@@ -484,7 +484,7 @@ export default function ProductDetailPage({
               return (
                 <div
                   className={`pdp-image-box ${isCenteredLogo ? "pdp-image-box-logo" : ""}`}
-                  style={{ "--brand-bg": brand.bg }}
+                  style={{ "--brand-bg": isCenteredLogo ? "#FFFFFF" : brand.bg }}
                   data-testid="pdp-hero-banner"
                 >
                   {heroSrc && !imgFailed ? (

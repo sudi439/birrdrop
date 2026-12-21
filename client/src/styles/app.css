@@ -763,6 +763,7 @@ ul {
   display: flex;
   align-items: center;
   justify-content: center;
+  background: #ffffff;
   box-shadow: none;
 }
 
@@ -771,6 +772,24 @@ ul {
   height: 100%;
   object-fit: contain;
   padding: 22px 20px 24px;
+}
+
+.art.art-logo .brand-pill,
+.pdp-image-box-logo .brand-pill {
+  background: rgba(18, 18, 20, 0.88);
+  color: #f6f5f2;
+  border-color: rgba(18, 18, 20, 0.28);
+}
+
+.art.art-logo .pkg-stock-pill {
+  background: rgba(18, 18, 20, 0.88);
+  color: #f6f5f2;
+  border-color: rgba(18, 18, 20, 0.25);
+}
+
+.art.art-logo .pkg-stock-pill.low {
+  color: #ffd573;
+  border-color: rgba(255, 179, 0, 0.55);
 }
 
 .sheet-art.art-logo .art-logo-img,
@@ -782,6 +801,7 @@ ul {
   display: flex;
   align-items: center;
   justify-content: center;
+  background: #ffffff;
   padding: 8px;
 }
 
@@ -2877,7 +2897,7 @@ ul {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--brand-bg, #18181b);
+  background: #ffffff;
   padding: 24px;
   box-shadow: none;
 }

@@ -326,7 +326,10 @@ function OrderThumb({ order, matchedProduct }) {
   return (
     <div
       className={`od-thumb ${brand.isBrandLogo ? "od-thumb-logo" : ""}`}
-      style={{ "--brand-bg": brand.bg, background: brand.isBrandLogo ? brand.bg : undefined }}
+      style={{
+        "--brand-bg": brand.isBrandLogo ? "#FFFFFF" : brand.bg,
+        background: brand.isBrandLogo ? "#FFFFFF" : undefined
+      }}
     >
       {src && !failed ? (
         <img src={src} alt={order.productName} onError={() => setFailed(true)} />
