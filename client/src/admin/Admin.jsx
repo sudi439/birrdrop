@@ -770,6 +770,7 @@ export default function Admin() {
     let cheaptools = 0;
     let fazercards = 0;
     for (const p of products) {
+      if (p.visible === false) continue;
       if (p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0) {
         cheaptools++;
       } else if (p.fulfillmentType === "auto_fazercards" || String(p.fazercardsCategoryId || "").trim()) {
