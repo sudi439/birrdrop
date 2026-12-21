@@ -1326,3 +1326,165 @@ test("18. Admin summary activeProducts counts only storefront-visible, in-stock 
     });
   }
 });
+
+test("19. Per-game /api/lookup-account verifies PUBG, Free Fire, Mobile Legends (live FazerCards) and Genshin/Blood Strike (honest format-only fallback)", async () => {
+  await mutateDb((db) => {
+    db.products.push(
+      {
+        id: "uid-pubg-test",
+        name: "PUBG Mobile (Manual)",
+        category: "Game Currencies",
+        deliveryType: "UID Top-Up",
+        requiresId: true,
+        inputType: "uid",
+        region: "Global",
+        visible: true,
+        stock: 20,
+        packages: [{ id: "up-1", label: "60 UC", priceEtb: 220, stock: 20, active: true }]
+      },
+      {
+        id: "uid-ff-test",
+        name: "Free Fire (MENA)",
+        category: "Game Currencies",
+        deliveryType: "UID Top-Up",
+        requiresId: true,
+        inputType: "uid",
+        region: "MENA",
+        visible: true,
+        stock: 20,
+        packages: [{ id: "uf-1", label: "100 Diamonds", priceEtb: 200, stock: 20, active: true }]
+      },
+      {
+        id: "uid-mlbb-test",
+        name: "Mobile Legends (Global)",
+        category: "Game Currencies",
+        deliveryType: "UID Top-Up",
+        requiresId: true,
+        inputType: "uid",
+        fazercardsExtraFieldKey: "server_id",
+        region: "Global",
+        visible: true,
+        stock: 20,
+        packages: [{ id: "um-1", label: "86 Diamonds", priceEtb: 300, stock: 20, active: true }]
+      },
+      {
+        id: "uid-genshin-test",
+        name: "Genshin Impact (Global)",
+        category: "Game Currencies",
+        deliveryType: "UID Top-Up",
+        requiresId: true,
+        inputType: "uid",
+        fazercardsExtraFieldKey: "server",
+        region: "Global",
+        visible: true,
+        stock: 20,
+        packages: [{ id: "ug-1", label: "60 Genesis Crystals", priceEtb: 250, stock: 20, active: true }]
+      },
+      {
+        id: "uid-bs-test",
+        name: "Blood Strike (Global)",
+        category: "Game Currencies",
+        deliveryType: "UID Top-Up",
+        requiresId: true,
+        inputType: "uid",
+        region: "Global",
+        visible: true,
+        stock: 20,
+        packages: [{ id: "ub-1", label: "100 Gold", priceEtb: 210, stock: 20, active: true }]
+      }
+    );
+    return { save: true };
+  });
+
+  const prevFazerKey = process.env.FAZERCARDS_API_KEY;
+  const origFetch = global.fetch;
+  const capturedCalls = [];
+  process.env.FAZERCARDS_API_KEY = "test_fazer_key";
+
+  global.fetch = async (url, init) => {
+    const urlStr = String(url);
+    if (urlStr.includes("/topups/validate-id")) {
+      const body = JSON.parse(init.body);
+      capturedCalls.push(body);
+      if (body.category_id === "pubg_mobile" && body.fields.player_id === "5123456789") {
+        return new Response(JSON.stringify({ ok: true, valid: true, player_name: "SudaisPUBG", region: "Global" }), { status: 200 });
+      }
+      if (body.category_id === "pubg_mobile") {
+        return new Response(JSON.stringify({ ok: true, valid: false }), { status: 200 });
+      }
+      if (body.category_id === "free_fire" && body.fields.player_id === "2481920341") {
+        return new Response(JSON.stringify({ ok: true, valid: true, player_name: "KalebFF", region: "MENA" }), { status: 200 });
+      }
+      if (body.category_id === "mobile_legends" && body.fields.player_id === "123456789" && body.fields.zone_id === "1234") {
+        return new Response(JSON.stringify({ ok: true, valid: true, player_name: "AddisMLBB", region: "Global" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true, valid: false }), { status: 200 });
+    }
+    return origFetch(url, init);
+  };
+
+  try {
+    // 1. PUBG Mobile valid + invalid
+    const pubgOk = await api("/api/lookup-account", {
+      method: "POST",
+      body: { productId: "uid-pubg-test", userId: " 5123456789 " }
+    });
+    assert.equal(pubgOk.status, 200);
+    assert.equal(pubgOk.data.account.nickname, "SudaisPUBG");
+    assert.equal(pubgOk.data.account.formatOnly, false);
+
+    const pubgBad = await api("/api/lookup-account", {
+      method: "POST",
+      body: { productId: "uid-pubg-test", userId: "9999999999" }
+    });
+    assert.equal(pubgBad.status, 404);
+
+    // 2. Free Fire MENA valid (passes region)
+    const ffOk = await api("/api/lookup-account", {
+      method: "POST",
+      body: { productId: "uid-ff-test", userId: "2481920341", region: "MENA" }
+    });
+    assert.equal(ffOk.status, 200);
+    assert.equal(ffOk.data.account.nickname, "KalebFF");
+    const ffCall = capturedCalls.find((c) => c.category_id === "free_fire");
+    assert.equal(ffCall.fields.region, "MENA");
+
+    // 3. Mobile Legends (strips parentheses on zoneId & passes both player_id and zone_id)
+    const mlOk = await api("/api/lookup-account", {
+      method: "POST",
+      body: { productId: "uid-mlbb-test", userId: "123456789", zoneId: "(1234)" }
+    });
+    assert.equal(mlOk.status, 200);
+    assert.equal(mlOk.data.account.nickname, "AddisMLBB");
+    assert.equal(mlOk.data.account.accountId, "123456789 (1234)");
+
+    const mlBadZone = await api("/api/lookup-account", {
+      method: "POST",
+      body: { productId: "uid-mlbb-test", userId: "123456789", zoneId: "12" }
+    });
+    assert.equal(mlBadZone.status, 400);
+
+    // 4. Genshin Impact (format-only fallback, never fabricates fake nickname)
+    const giOk = await api("/api/lookup-account", {
+      method: "POST",
+      body: { productId: "uid-genshin-test", userId: "701234567", server: "Europe" }
+    });
+    assert.equal(giOk.status, 200);
+    assert.equal(giOk.data.account.formatOnly, true);
+    assert.equal(giOk.data.account.nickname, null);
+    assert.equal(giOk.data.account.accountId, "701234567 (Europe)");
+
+    // 5. Blood Strike (single User ID, format-only fallback)
+    const bsOk = await api("/api/lookup-account", {
+      method: "POST",
+      body: { productId: "uid-bs-test", userId: "1234567890" }
+    });
+    assert.equal(bsOk.status, 200);
+    assert.equal(bsOk.data.account.formatOnly, true);
+    assert.equal(bsOk.data.account.nickname, null);
+  } finally {
+    global.fetch = origFetch;
+    if (prevFazerKey === undefined) delete process.env.FAZERCARDS_API_KEY;
+    else process.env.FAZERCARDS_API_KEY = prevFazerKey;
+  }
+});

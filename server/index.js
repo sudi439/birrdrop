@@ -773,7 +773,7 @@ app.post(
 app.post(
   "/api/lookup-account",
   wrap(async (req, res) => {
-    const { productId, accountId } = req.body || {};
+    const { productId, accountId, userId, zoneId, server, region } = req.body || {};
     if (!productId) {
       return res.status(400).json({ error: "productId is required." });
     }
@@ -787,7 +787,13 @@ app.post(
       return res.status(400).json({ error: "This product does not require an account ID." });
     }
 
-    const result = await lookupAccount(product, accountId);
+    const result = await lookupAccount(product, {
+      accountId,
+      userId,
+      zoneId,
+      server,
+      region
+    });
     if (!result.ok) {
       return res.status(result.status).json({ error: result.error });
     }
@@ -811,9 +817,23 @@ app.post(
       productId,
       packageId,
       quantity,
-      targetAccount = "",
+      targetAccount: rawTargetAccount = "",
+      userId: bodyUserId = "",
+      zoneId: bodyZoneId = "",
+      server: bodyServer = "",
       verifiedNickname = ""
     } = req.body || {};
+
+    const cleanUid = String(bodyUserId || "").trim();
+    const cleanZone = String(bodyZoneId || "").replace(/[()\s]/g, "").trim();
+    const cleanServer = String(bodyServer || "").trim();
+    const targetAccount =
+      String(rawTargetAccount || "").trim() ||
+      (cleanUid && cleanZone
+        ? `${cleanUid} (${cleanZone})`
+        : cleanUid && cleanServer
+        ? `${cleanUid} (${cleanServer})`
+        : cleanUid);
 
     if (quantity !== undefined) {
       const qNum = Number(quantity);

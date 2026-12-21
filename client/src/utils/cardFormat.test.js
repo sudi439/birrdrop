@@ -15,6 +15,14 @@ import {
   groupPdpOptions,
   STOREFRONT_CATEGORIES
 } from "./catalogGroups.js";
+import {
+  buildCanonicalTargetAccount,
+  buildUidCompositeKey,
+  detectGenshinServer,
+  getGameUidConfig,
+  sanitizeZoneId,
+  validateUidInputs
+} from "./gameUidConfig.js";
 
 test("1. Subscriptions: strips NW/FW/CDK/Promo/PIX/WxxD/Slot-, normalizes brands, uses accurate non-Instant delivery labels", () => {
   const cases = [
@@ -423,4 +431,53 @@ test("7. Redundant game gift cards are hidden on storefront while other gift car
     wowSection.options.map((o) => o.primary),
     ["325 WOW Coins", "660 WOW Coins", "1000 WOW Coins"]
   );
+});
+
+test("8. Per-game UID configs, Genshin server auto-detect, Zone ID sanitization, and composite key invalidation", () => {
+  // PUBG Mobile
+  const pubgCfg = getGameUidConfig({ id: "pubg-uc", name: "PUBG Mobile (Manual)" });
+  assert.equal(pubgCfg.mode, "single");
+  assert.equal(pubgCfg.primaryLabel, "Character ID");
+  assert.equal(validateUidInputs(pubgCfg, "12345", "", "").ok, false);
+  assert.equal(validateUidInputs(pubgCfg, " 5123456789 ", "", "").ok, true);
+
+  // Free Fire
+  const ffCfg = getGameUidConfig({ id: "ff-diamonds", name: "Free Fire (MENA)" });
+  assert.equal(ffCfg.mode, "single");
+  assert.equal(ffCfg.primaryLabel, "Player UID");
+  assert.equal(validateUidInputs(ffCfg, "2481920341", "", "").ok, true);
+
+  // Mobile Legends (User ID + Zone ID, strips parentheses)
+  const mlCfg = getGameUidConfig({ id: "mlbb-global", name: "Mobile Legends (Global)" });
+  assert.equal(mlCfg.mode, "uid_zone");
+  assert.equal(sanitizeZoneId("(1234)"), "1234");
+  assert.equal(validateUidInputs(mlCfg, "123456789", "(1234)", "").ok, true);
+  assert.equal(validateUidInputs(mlCfg, "123456789", "12", "").ok, false);
+  assert.equal(buildCanonicalTargetAccount(mlCfg, "123456789", "(1234)", ""), "123456789 (1234)");
+  assert.notEqual(
+    buildUidCompositeKey(mlCfg, "123456789", "1234", ""),
+    buildUidCompositeKey(mlCfg, "123456789", "1235", "")
+  );
+
+  // Genshin Impact (UID + Server + prefix auto-detection)
+  const giCfg = getGameUidConfig({ id: "genshin-impact", name: "Genshin Impact (Global)" });
+  assert.equal(giCfg.mode, "uid_server");
+  assert.equal(detectGenshinServer("601234567"), "America");
+  assert.equal(detectGenshinServer("701234567"), "Europe");
+  assert.equal(detectGenshinServer("801234567"), "Asia");
+  assert.equal(detectGenshinServer("1801234567"), "Asia");
+  assert.equal(detectGenshinServer("901234567"), "TW, HK, MO");
+  assert.equal(validateUidInputs(giCfg, "701234567", "", "Europe").ok, true);
+  assert.equal(validateUidInputs(giCfg, "70123456", "", "Europe").ok, false);
+  assert.equal(buildCanonicalTargetAccount(giCfg, "701234567", "", "Europe"), "701234567 (Europe)");
+  assert.notEqual(
+    buildUidCompositeKey(giCfg, "701234567", "", "Europe"),
+    buildUidCompositeKey(giCfg, "701234567", "", "Asia")
+  );
+
+  // Blood Strike (single User ID)
+  const bsCfg = getGameUidConfig({ id: "blood-strike", name: "Blood Strike (Global)" });
+  assert.equal(bsCfg.mode, "single");
+  assert.equal(bsCfg.primaryLabel, "User ID");
+  assert.equal(validateUidInputs(bsCfg, "1234567890", "", "").ok, true);
 });

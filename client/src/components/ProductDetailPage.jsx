@@ -25,26 +25,16 @@ import {
   groupPdpOptions,
   STOREFRONT_CATEGORIES
 } from "../utils/catalogGroups.js";
+import {
+  buildCanonicalTargetAccount,
+  buildUidCompositeKey,
+  getGameUidConfig,
+  sanitizeZoneId,
+  validateUidInputs
+} from "../utils/gameUidConfig.js";
 import { getProductDetails, parseDescriptionBlocks } from "../utils/productDetails.js";
 import { formatEtb } from "../utils/telegram.js";
 import BrandWordmark from "./BrandWordmark.jsx";
-
-function isReadyForAutoLookup(product, value) {
-  const v = value.trim();
-  if (!v) return false;
-  if (product.inputType === "email") {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
-  }
-  if (product.fazercardsExtraFieldKey) {
-    return /^\d{5,15}\s*\([^)]+\)\s*$/.test(v) || /^\d{5,15}\s*[/|,]\s*\S+/.test(v);
-  }
-  const isGameUid =
-    product.category === "Game Currencies" || /uid|player\s*id/i.test(product.inputLabel || "");
-  if (isGameUid) {
-    return /^\d{6,15}$/.test(v.replace(/-/g, ""));
-  }
-  return v.length >= 3;
-}
 
 function getPackageStock(pkg, fallbackStock) {
   if (
@@ -268,6 +258,8 @@ export default function ProductDetailPage({
     pickInitialOptionKey(orderedOptions, initialPackageId, product?.id)
   );
   const [targetAccount, setTargetAccount] = useState("");
+  const [zoneId, setZoneId] = useState("");
+  const [server, setServer] = useState("Europe");
   const [localError, setLocalError] = useState("");
   const [bannerFailed, setBannerFailed] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
@@ -295,9 +287,9 @@ export default function ProductDetailPage({
 
   const isSdkRedeemProduct = Boolean(
     activeProduct?.productType === "gemini-3m" ||
-      activeProduct?.id === "gemini-pro-3m" ||
-      activeProduct?.inputType === "gemini_account" ||
-      /\b(sdk|cdk)\b/i.test(`${activeProduct?.name || ""} ${activeProduct?.description || ""}`)
+    activeProduct?.id === "gemini-pro-3m" ||
+    activeProduct?.inputType === "gemini_account" ||
+    /\b(sdk|cdk)\b/i.test(`${activeProduct?.name || ""} ${activeProduct?.description || ""}`)
   );
 
   const brand = useMemo(
@@ -305,11 +297,15 @@ export default function ProductDetailPage({
     [group, activeProduct]
   );
   const details = useMemo(() => getProductDetails(activeProduct), [activeProduct]);
+  const uidConfig = useMemo(() => getGameUidConfig(activeProduct), [activeProduct]);
 
   const groupIdentityKey = group?.groupKey || baseProduct?.id || "";
 
   useEffect(() => {
     setSelectedOptKey(pickInitialOptionKey(orderedOptions, initialPackageId, product?.id));
+    setTargetAccount("");
+    setZoneId("");
+    setServer("Europe");
     setBannerFailed(false);
     setImgFailed(false);
     setLocalError("");
@@ -332,7 +328,7 @@ export default function ProductDetailPage({
 
   useEffect(() => {
     if (activeProduct?.id) {
-      recordProductView(activeProduct.id).catch(() => {});
+      recordProductView(activeProduct.id).catch(() => { });
     }
   }, [activeProduct?.id]);
 
@@ -340,9 +336,9 @@ export default function ProductDetailPage({
   const totalAvailableStock = group
     ? group.totalStock
     : Math.max(
-        0,
-        Math.floor(Number(activeProduct?.availableStock ?? activeProduct?.stock ?? 0) || 0)
-      );
+      0,
+      Math.floor(Number(activeProduct?.availableStock ?? activeProduct?.stock ?? 0) || 0)
+    );
   const showHeroStockBadge =
     allOptionsOutOfStock || (totalAvailableStock > 0 && totalAvailableStock <= 10);
 
@@ -352,12 +348,21 @@ export default function ProductDetailPage({
     Boolean(activeProduct?.requiresId ?? activeProduct?.inputType !== "none");
   const priceEtb = selectedOption?.priceEtb || selectedPkg?.priceEtb || 0;
   const insufficient = selectedPkg ? walletBalance < priceEtb : false;
+  const currentCompositeKey = buildUidCompositeKey(uidConfig, targetAccount, zoneId, server);
   const isVerified =
     isSdkRedeemProduct ||
     !needsId ||
-    Boolean(verifiedAccount && verifiedAccount.accountId === targetAccount.trim());
+    Boolean(verifiedAccount && verifiedAccount.compositeKey === currentCompositeKey);
   const isDark = theme === "dark";
   const totalAlerts = activeOrdersCount + pendingDepositsCount;
+
+  const invalidateVerification = useCallback(() => {
+    lookupSeqRef.current++;
+    setVerifying(false);
+    setVerifiedAccount(null);
+    setVerifyError("");
+    setLocalError("");
+  }, []);
 
   const focusPlayerIdField = useCallback(() => {
     const targetEl = idFieldRef.current || idInputRef.current;
@@ -378,13 +383,21 @@ export default function ProductDetailPage({
   }, []);
 
   const runLookup = useCallback(
-    async (value) => {
-      const clean = value.trim();
-      if (!clean) {
+    async (rawUid = targetAccount, rawZone = zoneId, rawSrv = server) => {
+      const check = validateUidInputs(uidConfig, rawUid, rawZone, rawSrv);
+      if (!check.ok) {
         setVerifiedAccount(null);
-        setVerifyError(`Please enter your ${activeProduct?.inputLabel || "Account ID"}.`);
+        setVerifyError(check.error);
         return null;
       }
+
+      const canonicalAccountId = buildCanonicalTargetAccount(
+        uidConfig,
+        check.uid,
+        check.zone,
+        check.server
+      );
+      const compositeKey = buildUidCompositeKey(uidConfig, check.uid, check.zone, check.server);
 
       const seq = ++lookupSeqRef.current;
       setVerifying(true);
@@ -392,10 +405,17 @@ export default function ProductDetailPage({
       setVerifiedAccount(null);
 
       try {
-        const res = await lookupAccount(activeProduct.id, clean);
+        const res = await lookupAccount(activeProduct.id, {
+          accountId: canonicalAccountId,
+          userId: check.uid,
+          zoneId: check.zone || undefined,
+          server: check.server || undefined,
+          region: selectedOption?.region || activeProduct?.region || undefined
+        });
         if (seq !== lookupSeqRef.current) return null;
-        setVerifiedAccount(res.account);
-        return res.account;
+        const nextAccount = { ...res.account, compositeKey };
+        setVerifiedAccount(nextAccount);
+        return nextAccount;
       } catch (err) {
         if (seq !== lookupSeqRef.current) return null;
         setVerifiedAccount(null);
@@ -405,28 +425,36 @@ export default function ProductDetailPage({
         if (seq === lookupSeqRef.current) setVerifying(false);
       }
     },
-    [activeProduct?.id, activeProduct?.inputLabel]
+    [
+      activeProduct?.id,
+      activeProduct?.region,
+      selectedOption?.region,
+      uidConfig,
+      targetAccount,
+      zoneId,
+      server
+    ]
   );
 
-  // Automatically verify once the buyer pauses typing a valid-looking ID.
+  // Automatically verify once the buyer pauses typing a valid-looking ID (and Zone/Server if required).
   useEffect(() => {
     if (!needsId || outOfStock || !activeProduct) return undefined;
-    const clean = targetAccount.trim();
-    if (!clean) {
+    if (!targetAccount.trim()) {
       lookupSeqRef.current++;
       setVerifying(false);
       setVerifiedAccount(null);
       setVerifyError("");
       return undefined;
     }
-    if (!isReadyForAutoLookup(activeProduct, clean)) {
+    const check = validateUidInputs(uidConfig, targetAccount, zoneId, server);
+    if (!check.ok) {
       return undefined;
     }
     const timer = window.setTimeout(() => {
-      runLookup(clean);
+      runLookup(targetAccount, zoneId, server);
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [needsId, outOfStock, activeProduct, targetAccount, runLookup]);
+  }, [needsId, outOfStock, activeProduct, uidConfig, targetAccount, zoneId, server, runLookup]);
 
   const toggleSection = (key) => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -438,17 +466,19 @@ export default function ProductDetailPage({
 
     if (!selectedPkg || !activeProduct || outOfStock) return;
 
-    if (needsId && !targetAccount.trim()) {
-      setLocalError(`Please enter your ${activeProduct.inputLabel || "Player ID"} first.`);
-      focusPlayerIdField();
-      return;
-    }
-
-    if (needsId && !isVerified) {
-      focusPlayerIdField();
-      const verified = await runLookup(targetAccount);
-      if (!verified) return;
-      return;
+    if (needsId) {
+      const check = validateUidInputs(uidConfig, targetAccount, zoneId, server);
+      if (!check.ok) {
+        setLocalError(check.error);
+        focusPlayerIdField();
+        return;
+      }
+      if (!isVerified) {
+        focusPlayerIdField();
+        const verified = await runLookup(targetAccount, zoneId, server);
+        if (!verified) return;
+        return;
+      }
     }
 
     if (insufficient) {
@@ -456,11 +486,21 @@ export default function ProductDetailPage({
       return;
     }
 
+    const cleanUid = targetAccount.trim();
+    const cleanZone = uidConfig.mode === "uid_zone" ? sanitizeZoneId(zoneId) : "";
+    const cleanServer = uidConfig.mode === "uid_server" ? String(server || "").trim() : "";
+    const canonicalTarget = needsId
+      ? buildCanonicalTargetAccount(uidConfig, cleanUid, cleanZone, cleanServer)
+      : "";
+
     try {
       await onBuy({
         productId: activeProduct.id,
         packageId: selectedPkg.id,
-        targetAccount: needsId ? targetAccount.trim() : "",
+        targetAccount: canonicalTarget,
+        userId: needsId ? cleanUid : "",
+        zoneId: cleanZone || undefined,
+        server: cleanServer || undefined,
         verifiedNickname: needsId ? verifiedAccount?.nickname || "" : ""
       });
     } catch (err) {
@@ -468,19 +508,19 @@ export default function ProductDetailPage({
     }
   };
 
-  const shortInputLabel = activeProduct?.inputType === "email" ? "Email" : "Player ID";
+  const shortInputLabel = uidConfig.shortLabel || "Player ID";
 
   const stickyBtnLabel = outOfStock
     ? "Out of Stock"
     : submitting
-    ? "Placing order…"
-    : needsId && verifying
-    ? "Verifying…"
-    : needsId && !isVerified
-    ? `Verify ${shortInputLabel} to buy`
-    : insufficient
-    ? "Top up wallet"
-    : `Buy now — ${formatEtb(priceEtb)}`;
+      ? "Placing order…"
+      : needsId && verifying
+        ? "Verifying…"
+        : needsId && !isVerified
+          ? `Verify ${shortInputLabel} to buy`
+          : insufficient
+            ? "Top up wallet"
+            : `Buy now — ${formatEtb(priceEtb)}`;
 
   const stickyDisabled = outOfStock || submitting || (needsId && verifying);
   const displayTitle = group?.title || normalizeDisplayTitle(activeProduct?.name || "");
@@ -584,13 +624,12 @@ export default function ProductDetailPage({
                     <img
                       src={heroSrc}
                       alt={displayTitle}
-                      className={`pdp-image ${
-                        isCenteredLogo
-                          ? "pdp-image-logo"
-                          : usingBanner
+                      className={`pdp-image ${isCenteredLogo
+                        ? "pdp-image-logo"
+                        : usingBanner
                           ? "pdp-image-banner"
                           : "pdp-image-fallback"
-                      }`}
+                        }`}
                       onError={() => {
                         if (usingBanner) {
                           setBannerFailed(true);
@@ -776,41 +815,154 @@ export default function ProductDetailPage({
             <div
               ref={idFieldRef}
               className={`field pdp-id-field ${idPulse ? "pdp-id-focus" : ""}`}
+              data-testid="pdp-uid-section"
             >
-              <label className="label" htmlFor="pdp-target-account">
-                {activeProduct?.inputLabel ||
-                  (activeProduct?.inputType === "email" ? "Account Email" : "Player ID (UID)")}
-              </label>
-              <div className="id-row">
-                <input
-                  ref={idInputRef}
-                  id="pdp-target-account"
-                  type={activeProduct?.inputType === "email" ? "email" : "text"}
-                  className="input"
-                  disabled={outOfStock}
-                  placeholder={
-                    activeProduct?.inputPlaceholder ||
-                    (activeProduct?.inputType === "email" ? "you@example.com" : "e.g. 5123456789")
-                  }
-                  value={targetAccount}
-                  onChange={(e) => {
-                    setTargetAccount(e.target.value);
-                    setVerifiedAccount(null);
-                    setVerifyError("");
-                    setLocalError("");
-                  }}
-                />
-                <button
-                  type="button"
-                  className="btn-small pdp-verify-btn"
-                  disabled={outOfStock || verifying || !targetAccount.trim()}
-                  onClick={() => runLookup(targetAccount)}
-                >
-                  {verifying ? "Checking…" : "Verify"}
-                </button>
-              </div>
+              {uidConfig.mode === "uid_zone" ? (
+                <>
+                  <div className="uid-split-labels">
+                    <label className="label" htmlFor="pdp-target-account">
+                      {uidConfig.primaryLabel}
+                    </label>
+                    <label className="label" htmlFor="pdp-zone-id">
+                      {uidConfig.zoneLabel}
+                    </label>
+                  </div>
+                  <div className="uid-split-row uid-split-zone">
+                    <input
+                      ref={idInputRef}
+                      id="pdp-target-account"
+                      type="text"
+                      inputMode="numeric"
+                      className="input"
+                      disabled={outOfStock}
+                      placeholder={uidConfig.primaryPlaceholder}
+                      value={targetAccount}
+                      onChange={(e) => {
+                        setTargetAccount(e.target.value);
+                        invalidateVerification();
+                      }}
+                      data-testid="pdp-uid-input"
+                    />
+                    <input
+                      id="pdp-zone-id"
+                      type="text"
+                      inputMode="numeric"
+                      className="input"
+                      disabled={outOfStock}
+                      placeholder={uidConfig.zonePlaceholder}
+                      value={zoneId}
+                      onChange={(e) => {
+                        setZoneId(sanitizeZoneId(e.target.value));
+                        invalidateVerification();
+                      }}
+                      data-testid="pdp-zone-input"
+                    />
+                    <button
+                      type="button"
+                      className="btn-small pdp-verify-btn"
+                      disabled={outOfStock || verifying || !targetAccount.trim() || !zoneId.trim()}
+                      onClick={() => runLookup(targetAccount, zoneId, server)}
+                      data-testid="pdp-verify-btn"
+                    >
+                      {verifying ? "Checking…" : "Verify"}
+                    </button>
+                  </div>
+                </>
+              ) : uidConfig.mode === "uid_server" ? (
+                <>
+                  <div className="uid-split-labels uid-split-labels-server">
+                    <label className="label" htmlFor="pdp-target-account">
+                      {uidConfig.primaryLabel}
+                    </label>
+                    <label className="label" htmlFor="pdp-server-select">
+                      {uidConfig.serverLabel}
+                    </label>
+                  </div>
+                  <div className="uid-split-row uid-split-server">
+                    <input
+                      ref={idInputRef}
+                      id="pdp-target-account"
+                      type="text"
+                      inputMode="numeric"
+                      className="input"
+                      disabled={outOfStock}
+                      placeholder={uidConfig.primaryPlaceholder}
+                      value={targetAccount}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setTargetAccount(nextVal);
+                        if (uidConfig.autoDetectServer) {
+                          const detected = uidConfig.autoDetectServer(nextVal);
+                          if (detected) setServer(detected);
+                        }
+                        invalidateVerification();
+                      }}
+                      data-testid="pdp-uid-input"
+                    />
+                    <select
+                      id="pdp-server-select"
+                      className="input uid-select"
+                      disabled={outOfStock}
+                      value={server}
+                      onChange={(e) => {
+                        setServer(e.target.value);
+                        invalidateVerification();
+                      }}
+                      data-testid="pdp-server-select"
+                    >
+                      {(uidConfig.servers || []).map((srv) => (
+                        <option key={srv} value={srv}>
+                          {srv}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-small pdp-verify-btn"
+                      disabled={outOfStock || verifying || !targetAccount.trim()}
+                      onClick={() => runLookup(targetAccount, zoneId, server)}
+                      data-testid="pdp-verify-btn"
+                    >
+                      {verifying ? "Checking…" : "Verify"}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <label className="label" htmlFor="pdp-target-account">
+                    {uidConfig.primaryLabel}
+                  </label>
+                  <div className="id-row">
+                    <input
+                      ref={idInputRef}
+                      id="pdp-target-account"
+                      type={uidConfig.mode === "email" ? "email" : "text"}
+                      inputMode={uidConfig.numericOnly ? "numeric" : "text"}
+                      className="input"
+                      disabled={outOfStock}
+                      placeholder={uidConfig.primaryPlaceholder}
+                      value={targetAccount}
+                      onChange={(e) => {
+                        setTargetAccount(e.target.value);
+                        invalidateVerification();
+                      }}
+                      data-testid="pdp-uid-input"
+                    />
+                    <button
+                      type="button"
+                      className="btn-small pdp-verify-btn"
+                      disabled={outOfStock || verifying || !targetAccount.trim()}
+                      onClick={() => runLookup(targetAccount, zoneId, server)}
+                      data-testid="pdp-verify-btn"
+                    >
+                      {verifying ? "Checking…" : "Verify"}
+                    </button>
+                  </div>
+                </>
+              )}
+
               <p className="pdp-input-hint" data-testid="pdp-input-hint">
-                {details.inputHint}
+                {uidConfig.helperText || details.inputHint}
               </p>
 
               {verifying && (
@@ -821,22 +973,44 @@ export default function ProductDetailPage({
               )}
 
               {!verifying && verifiedAccount && (
-                <div className="verify-box" role="status" data-testid="verified-account">
+                <div
+                  className={`verify-box ${verifiedAccount.formatOnly ? "format-only" : ""}`}
+                  role="status"
+                  data-testid="verified-account"
+                >
                   <span className="verify-check" aria-hidden="true">
                     <Check size={13} />
                   </span>
                   <div className="verify-info">
-                    <span className="verify-kicker">Account verified</span>
-                    <strong className="verify-nick">{verifiedAccount.nickname}</strong>
-                    <span className="verify-sub">
-                      {verifiedAccount.provider}
-                      {verifiedAccount.region ? ` · ${verifiedAccount.region}` : ""}
-                    </span>
+                    {!verifiedAccount.formatOnly && verifiedAccount.nickname ? (
+                      <>
+                        <strong className="verify-nick">
+                          Verified: {verifiedAccount.nickname}
+                        </strong>
+                        <span className="verify-sub">
+                          {verifiedAccount.accountId}
+                          {verifiedAccount.region ? ` · ${verifiedAccount.region}` : ""}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <strong className="verify-nick">
+                          {verifiedAccount.note || "ID format valid — double-check before buying"}
+                        </strong>
+                        <span className="verify-sub">
+                          {verifiedAccount.accountId}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
 
-              {!verifying && verifyError && <p className="note warn verify-err">{verifyError}</p>}
+              {!verifying && verifyError && (
+                <p className="note warn verify-err" data-testid="pdp-verify-error">
+                  {verifyError}
+                </p>
+              )}
             </div>
           )}
 

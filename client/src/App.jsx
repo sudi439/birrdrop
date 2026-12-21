@@ -320,7 +320,15 @@ export default function App() {
     }
   };
 
-  const handleBuyPackage = async ({ productId, packageId, targetAccount, verifiedNickname }) => {
+  const handleBuyPackage = async ({
+    productId,
+    packageId,
+    targetAccount,
+    userId,
+    zoneId,
+    server,
+    verifiedNickname
+  }) => {
     setSubmittingOrder(true);
     try {
       const res = await createOrder({
@@ -329,6 +337,9 @@ export default function App() {
         productId,
         packageId,
         targetAccount,
+        ...(userId ? { userId } : {}),
+        ...(zoneId ? { zoneId } : {}),
+        ...(server ? { server } : {}),
         verifiedNickname
       });
       syncSeqRef.current++;

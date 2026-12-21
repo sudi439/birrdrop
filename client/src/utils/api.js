@@ -84,10 +84,14 @@ export function fetchProducts(category = "All", query = "") {
   return request(`/products${qs ? `?${qs}` : ""}`);
 }
 
-export function lookupAccount(productId, accountId) {
+export function lookupAccount(productId, accountIdOrPayload) {
+  const payload =
+    accountIdOrPayload && typeof accountIdOrPayload === "object"
+      ? { productId, ...accountIdOrPayload }
+      : { productId, accountId: accountIdOrPayload };
   return request("/lookup-account", {
     method: "POST",
-    body: JSON.stringify({ productId, accountId })
+    body: JSON.stringify(payload)
   });
 }
 
