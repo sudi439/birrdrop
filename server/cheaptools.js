@@ -26,43 +26,154 @@ function buildEndpointUrl(endpointPath, sandbox = false) {
   return `${base}${cleanPath}`;
 }
 
-function extractDeliveriesCode(deliveries) {
+const PENDING_ITEM_STATUSES = new Set([
+  "pending",
+  "processing",
+  "queued",
+  "paid",
+  "waiting",
+  "awaiting_delivery",
+  "in_progress"
+]);
+
+const SUPPLIER_META_KEYS = [
+  "item_id",
+  "delivered_code",
+  "delivery_payload",
+  "order_id",
+  "public_id",
+  "variant_id",
+  "product_id",
+  "status"
+];
+
+export function isRawSupplierJson(value) {
+  if (typeof value !== "string") return false;
+  const s = value.trim();
+  if (!((s.startsWith("{") && s.endsWith("}")) || (s.startsWith("[") && s.endsWith("]")))) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(s);
+    const checkObj = (obj) => {
+      if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+      const keys = Object.keys(obj);
+      return keys.some((k) => SUPPLIER_META_KEYS.includes(k));
+    };
+    if (Array.isArray(parsed)) {
+      return parsed.length === 0 || parsed.some((entry) => checkObj(entry));
+    }
+    return checkObj(parsed);
+  } catch {
+    return false;
+  }
+}
+
+function formatStructuredCredentials(obj) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return "";
+  const pick = (keys) => {
+    for (const k of keys) {
+      const val = obj[k];
+      if (typeof val === "string" && val.trim()) return val.trim();
+      if (typeof val === "number" && Number.isFinite(val)) return String(val);
+    }
+    return "";
+  };
+  const email = pick(["email", "login", "username", "account"]);
+  const password = pick(["password", "pass", "pwd"]);
+  if (!email || !password) return "";
+  const lines = [`Email: ${email}`, `Password: ${password}`];
+  const profile = pick(["profile", "profile_name", "slot"]);
+  const pin = pick(["pin", "profile_pin", "lock_pin"]);
+  const twoFactor = pick(["two_factor", "twoFactor", "2fa", "otp", "totp", "auth_key"]);
+  const note = pick(["note", "notes", "instructions"]);
+  if (profile) lines.push(`Profile: ${profile}`);
+  if (pin) lines.push(`PIN: ${pin}`);
+  if (twoFactor) lines.push(`2FA: ${twoFactor}`);
+  if (note) lines.push(`Note: ${note}`);
+  return lines.join("\n");
+}
+
+function extractSingleDeliveryCode(entry) {
+  if (!entry) return "";
+  if (typeof entry === "string") {
+    const clean = entry.trim();
+    if (!clean) return "";
+    if (isRawSupplierJson(clean)) {
+      try {
+        return extractDeliveriesCode(JSON.parse(clean));
+      } catch {
+        return "";
+      }
+    }
+    return clean;
+  }
+  if (typeof entry !== "object" || Array.isArray(entry)) {
+    return "";
+  }
+
+  // If this delivery item is explicitly pending/processing, never treat it as delivered
+  const itemStatus = String(entry.status || "").trim().toLowerCase();
+  if (itemStatus && PENDING_ITEM_STATUSES.has(itemStatus)) {
+    return "";
+  }
+
+  const candidateFields = [
+    entry.delivered_code,
+    entry.delivered_credentials,
+    entry.delivery_payload,
+    entry.credentials,
+    entry.credential,
+    entry.code,
+    entry.key,
+    entry.license_key,
+    entry.activation_code,
+    entry.voucher_code,
+    entry.pin,
+    entry.value
+  ];
+
+  for (const field of candidateFields) {
+    if (field === null || field === undefined) continue;
+    if (typeof field === "string") {
+      const clean = field.trim();
+      if (!clean) continue;
+      if (isRawSupplierJson(clean)) {
+        const nested = extractSingleDeliveryCode(clean);
+        if (nested) return nested;
+        continue;
+      }
+      return clean;
+    }
+    if (typeof field === "object") {
+      const nested = extractDeliveriesCode(field);
+      if (nested) return nested;
+    }
+  }
+
+  // Support structured account credentials objects ({ email, password, ... })
+  const formattedCreds = formatStructuredCredentials(entry);
+  if (formattedCreds) return formattedCreds;
+
+  // NEVER JSON.stringify a raw supplier metadata object into the customer code box
+  return "";
+}
+
+export function extractDeliveriesCode(deliveries) {
   if (!deliveries) return "";
-  if (typeof deliveries === "string") return deliveries.trim();
+  if (typeof deliveries === "string") {
+    return extractSingleDeliveryCode(deliveries);
+  }
   if (Array.isArray(deliveries)) {
     return deliveries
-      .map((item) => {
-        if (!item) return "";
-        if (typeof item === "string") return item.trim();
-        if (typeof item === "object") {
-          const direct =
-            item.delivered_code ??
-            item.delivery_payload ??
-            item.code ??
-            item.credential ??
-            item.key ??
-            item.pin ??
-            item.value;
-          if (typeof direct === "string" && direct.trim()) return direct.trim();
-          return JSON.stringify(item);
-        }
-        return String(item).trim();
-      })
+      .map((item) => extractSingleDeliveryCode(item))
       .filter(Boolean)
       .join("\n");
   }
   if (typeof deliveries === "object") {
-    const direct =
-      deliveries.delivered_code ??
-      deliveries.delivery_payload ??
-      deliveries.code ??
-      deliveries.credential ??
-      deliveries.key ??
-      deliveries.value;
-    if (typeof direct === "string" && direct.trim()) return direct.trim();
-    return JSON.stringify(deliveries);
+    return extractSingleDeliveryCode(deliveries);
   }
-  return String(deliveries).trim();
+  return "";
 }
 
 export async function callCheapToolsApi(
@@ -569,10 +680,32 @@ export function interpretCheapToolsResponse(apiRes) {
   );
   const costUsd = Number.isFinite(rawCostUsd) && rawCostUsd > 0 ? rawCostUsd : null;
 
+  const hasPendingItem = deliveries.some(
+    (item) =>
+      item &&
+      typeof item === "object" &&
+      (PENDING_ITEM_STATUSES.has(String(item.status || "").trim().toLowerCase()) ||
+        (Object.prototype.hasOwnProperty.call(item, "delivered_code") &&
+          (item.delivered_code === null || String(item.delivered_code).trim() === "") &&
+          !extractSingleDeliveryCode(item)))
+  );
+  const isStatusPending = PENDING_ITEM_STATUSES.has(rawStatus);
+  const isExplicitFailure = [
+    "failed",
+    "cancelled",
+    "canceled",
+    "rejected",
+    "error",
+    "refunded"
+  ].includes(rawStatus);
+
+  // Only mark delivered when actual non-empty credentials/code exist AND neither the order nor any item is pending
   const isFulfilled =
     succeeded &&
-    (Boolean(deliveredCode) ||
-      ["fulfilled", "completed", "delivered", "success"].includes(rawStatus));
+    !isExplicitFailure &&
+    !isStatusPending &&
+    !hasPendingItem &&
+    Boolean(deliveredCode);
 
   const rawResponse = {
     httpStatus: apiRes.status || 200,
@@ -604,11 +737,11 @@ export function interpretCheapToolsResponse(apiRes) {
     };
   }
 
-  if (succeeded && ["pending", "processing", "queued", "paid"].includes(rawStatus)) {
+  if (succeeded && !isExplicitFailure && (isStatusPending || hasPendingItem || !deliveredCode)) {
     return {
       outcome: "pending",
       orderId,
-      supplierStatus: rawStatus || "processing",
+      supplierStatus: rawStatus || (hasPendingItem ? "pending" : "processing"),
       deliveredCode: null,
       redeemUrl: supplierRedeemUrl,
       deliveries: [],
@@ -669,30 +802,49 @@ export function applyCheapToolsResultToOrder(
     order.supplierRedeemUrl = resolvedSupplierRedeemUrl;
   }
 
+  const cleanDeliveredCode =
+    interpreted.outcome === "delivered" &&
+    typeof interpreted.deliveredCode === "string" &&
+    interpreted.deliveredCode.trim() &&
+    !isRawSupplierJson(interpreted.deliveredCode)
+      ? interpreted.deliveredCode.trim()
+      : null;
+
+  const effectiveOutcome =
+    interpreted.outcome === "delivered" && !cleanDeliveredCode ? "pending" : interpreted.outcome;
+
+  const existingValidCode =
+    typeof order.cheaptools?.deliveredCode === "string" &&
+    order.cheaptools.deliveredCode.trim() &&
+    !isRawSupplierJson(order.cheaptools.deliveredCode)
+      ? order.cheaptools.deliveredCode.trim()
+      : null;
+
   order.cheaptools = {
     ...(order.cheaptools || {}),
     orderId: resolvedOrderId,
     costUsd: resolvedCostUsd,
     redeemUrl: resolvedSupplierRedeemUrl,
     status:
-      interpreted.outcome === "delivered"
+      effectiveOutcome === "delivered"
         ? "completed"
-        : interpreted.outcome === "pending"
+        : effectiveOutcome === "pending"
         ? interpreted.supplierStatus === "pending"
           ? "pending"
           : "processing"
         : "failed",
     sandbox: Boolean(interpreted.sandbox || order.cheaptools?.sandbox),
-    deliveredCode: interpreted.deliveredCode || order.cheaptools?.deliveredCode || null,
+    deliveredCode: cleanDeliveredCode || (effectiveOutcome === "pending" ? null : existingValidCode),
     error: interpreted.error || null,
     message: interpreted.message || null,
     httpStatus: interpreted.httpStatus || null,
     rawResponse: interpreted.rawResponse || order.cheaptools?.rawResponse || null,
     dispatchedAt: order.cheaptools?.dispatchedAt || nowIso,
+    lastPolledAt: nowIso,
     updatedAt: nowIso
   };
 
-  if (interpreted.outcome === "delivered") {
+  if (effectiveOutcome === "delivered" && cleanDeliveredCode) {
     order.status = "Delivered";
     order.fulfilledAt = order.fulfilledAt || nowIso;
     order.autoBuyFailed = false;
@@ -700,15 +852,13 @@ export function applyCheapToolsResultToOrder(
     if (autoBuyMode) {
       order.autoFulfilled = true;
     }
-    if (interpreted.deliveredCode) {
-      order.voucherCode = interpreted.deliveredCode;
-      if (
-        order.redemptionRequired ||
-        /\b(cdk|sdk|gemini\s*(?:ai\s*)?pro|google\s+ai\s+pro)\b/i.test(order.productName || "")
-      ) {
-        order.sdkCode = interpreted.deliveredCode;
-        order.redemptionRequired = true;
-      }
+    order.voucherCode = cleanDeliveredCode;
+    if (
+      order.redemptionRequired ||
+      /\b(cdk|sdk|gemini\s*(?:ai\s*)?pro|google\s+ai\s+pro)\b/i.test(order.productName || "")
+    ) {
+      order.sdkCode = cleanDeliveredCode;
+      order.redemptionRequired = true;
     }
     order.note = interpreted.sandbox
       ? "Delivered automatically via CheapTools (Sandbox)."
@@ -716,7 +866,7 @@ export function applyCheapToolsResultToOrder(
     return;
   }
 
-  if (interpreted.outcome === "pending") {
+  if (effectiveOutcome === "pending") {
     order.status = "Processing";
     order.processingAt = order.processingAt || nowIso;
     order.autoBuyFailed = false;
@@ -724,7 +874,10 @@ export function applyCheapToolsResultToOrder(
     if (autoBuyMode) {
       order.autoFulfilled = true;
     }
-    order.note = "Dispatched to CheapTools — awaiting credential delivery.";
+    // Never populate voucherCode/sdkCode while pending; scrub any legacy raw supplier JSON
+    if (isRawSupplierJson(order.voucherCode)) order.voucherCode = null;
+    if (isRawSupplierJson(order.sdkCode)) order.sdkCode = null;
+    order.note = "Order placed with supplier — awaiting delivery (usually 1–2 hours).";
     return;
   }
 
@@ -790,34 +943,112 @@ export async function executeCheapToolsFulfillmentForOrder(
   };
 }
 
+async function notifyTelegramOrderDelivered(order) {
+  if (!order || order.status !== "Delivered") return;
+  if (globalThis.__BIRRDROP_SKIP_TG_NOTIFY__) return;
+  const botToken = String(process.env.TELEGRAM_BOT_TOKEN || "").trim();
+  const chatId = String(order.telegramId || "").trim();
+  if (!botToken || !/^\d{5,}$/.test(chatId)) return;
+
+  const text = [
+    "Your BirrDrop order is ready!",
+    `Product: ${order.productName || "Digital Item"}`,
+    `Order ID: ${order.id}`,
+    "Open the BirrDrop app -> Orders to reveal your code/credentials."
+  ].join("\n");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text }),
+      signal: controller.signal
+    });
+  } catch {
+    // Non-blocking notification
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function syncBirrDropOrderWithCheapTools(publicId, explicitOrderId = null) {
   const statusRes = await getCheapToolsOrder(publicId);
   const interpreted = interpretCheapToolsResponse(statusRes);
 
   let updatedOrder = null;
+  let newlyDelivered = false;
   if (statusRes.ok || interpreted.outcome === "pending" || interpreted.outcome === "delivered") {
     const dbRes = await mutateDb((db) => {
       const target = db.orders.find(
         (o) =>
           (explicitOrderId && o.id === explicitOrderId) ||
+          (o.cheaptoolsOrderId && String(o.cheaptoolsOrderId) === String(publicId)) ||
           (o.cheaptools?.orderId && String(o.cheaptools.orderId) === String(publicId))
       );
-      if (!target) return { save: false, order: null };
+      if (!target) return { save: false, order: null, newlyDelivered: false };
+      const wasDelivered = target.status === "Delivered" && Boolean(target.voucherCode) && !isRawSupplierJson(target.voucherCode);
       if (interpreted.outcome === "delivered" || interpreted.outcome === "pending") {
         applyCheapToolsResultToOrder(target, interpreted);
-        return { save: true, order: target };
+        const nowDelivered = target.status === "Delivered" && Boolean(target.voucherCode);
+        return { save: true, order: target, newlyDelivered: !wasDelivered && nowDelivered };
       }
-      return { save: false, order: target };
+      return { save: false, order: target, newlyDelivered: false };
     });
     updatedOrder = dbRes.order;
+    newlyDelivered = Boolean(dbRes.newlyDelivered);
+  }
+
+  if (newlyDelivered && updatedOrder) {
+    notifyTelegramOrderDelivered(updatedOrder).catch(() => {});
   }
 
   return {
     httpStatus: statusRes.status,
     upstream: statusRes.data,
     interpreted,
-    birrDropOrder: updatedOrder
+    birrDropOrder: updatedOrder,
+    newlyDelivered
   };
+}
+
+/**
+ * Opportunistic background sync for Processing orders that have a CheapTools order ID.
+ * Throttled per order (`minIntervalMs`) so buyer/admin polling never hammers CheapTools.
+ */
+export async function syncPendingCheapToolsOrders({
+  telegramId = null,
+  maxOrders = 3,
+  minIntervalMs = 30_000
+} = {}) {
+  if (!getCheapToolsApiKey()) return { checked: 0, delivered: 0 };
+  const db = await loadDb();
+  const now = Date.now();
+  const candidates = (db.orders || []).filter((o) => {
+    if (!o || o.status !== "Processing") return false;
+    if (telegramId !== null && String(o.telegramId) !== String(telegramId)) return false;
+    const ctId = o.cheaptoolsOrderId || o.cheaptools?.orderId;
+    if (!ctId) return false;
+    const lastPolled = o.cheaptools?.lastPolledAt ? new Date(o.cheaptools.lastPolledAt).getTime() : 0;
+    if (Number.isFinite(lastPolled) && now - lastPolled < minIntervalMs) return false;
+    return true;
+  });
+
+  let checked = 0;
+  let delivered = 0;
+  for (const ord of candidates.slice(0, maxOrders)) {
+    const publicId = ord.cheaptoolsOrderId || ord.cheaptools?.orderId;
+    if (!publicId) continue;
+    checked++;
+    try {
+      const res = await syncBirrDropOrderWithCheapTools(publicId, ord.id);
+      if (res.newlyDelivered) delivered++;
+    } catch {
+      // Ignore transient poll errors
+    }
+  }
+  return { checked, delivered };
 }
 
 export function verifyCheapToolsWebhookSignature(rawBody, signatureHeader, secret) {
@@ -941,21 +1172,28 @@ export async function handleCheapToolsWebhook(req, res) {
     }
 
     if (event === "order.fulfilled" || event === "order.completed") {
+      const wasDelivered =
+        order.status === "Delivered" &&
+        Boolean(order.voucherCode) &&
+        !isRawSupplierJson(order.voucherCode);
+
       // Idempotency: if already delivered with the same credential, record eventId without overwriting timestamps
-      if (order.status === "Delivered" && order.voucherCode && (!deliveredCode || order.voucherCode === deliveredCode)) {
+      if (wasDelivered && (!deliveredCode || order.voucherCode === deliveredCode)) {
         order.cheaptools = {
           ...(order.cheaptools || {}),
           orderId: supplierOrderId || order.cheaptools?.orderId || null,
           processedEventIds: eventId ? [...seen.slice(-19), eventId] : seen
         };
-        return { save: true, found: true, duplicate: true, outcome: "delivered", order };
+        return { save: true, found: true, duplicate: true, outcome: "delivered", newlyDelivered: false, order };
       }
 
+      // Only mark Delivered if actual non-empty credentials/code exist
+      const hasValidCode = Boolean(deliveredCode && !isRawSupplierJson(deliveredCode));
       applyCheapToolsResultToOrder(order, {
-        outcome: "delivered",
+        outcome: hasValidCode ? "delivered" : "pending",
         orderId: supplierOrderId || order.cheaptools?.orderId || null,
-        supplierStatus: "fulfilled",
-        deliveredCode,
+        supplierStatus: hasValidCode ? "fulfilled" : "pending",
+        deliveredCode: hasValidCode ? deliveredCode : null,
         redeemUrl: webhookRedeemUrl,
         deliveries: [],
         sandbox: Boolean(supplierOrderId && supplierOrderId.startsWith("SBX-")),
@@ -963,14 +1201,25 @@ export async function handleCheapToolsWebhook(req, res) {
         message: null,
         httpStatus: 200
       });
-      if (eventId) {
+      if (eventId && hasValidCode) {
         order.cheaptools.processedEventIds = [...seen.slice(-19), eventId];
       }
-      return { save: true, found: true, duplicate: false, outcome: "delivered", order };
+      return {
+        save: true,
+        found: true,
+        duplicate: false,
+        outcome: hasValidCode ? "delivered" : "pending",
+        newlyDelivered: !wasDelivered && hasValidCode,
+        order
+      };
     }
 
-    return { save: false, found: true, outcome: "ignored", order };
+    return { save: false, found: true, outcome: "ignored", newlyDelivered: false, order };
   });
+
+  if (updated.newlyDelivered && updated.order) {
+    notifyTelegramOrderDelivered(updated.order).catch(() => {});
+  }
 
   metric("cheaptools.duration_ms", performance.now() - startedAt);
   metric("cheaptools.webhook_received", 1, {

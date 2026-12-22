@@ -788,11 +788,19 @@ export default function Admin() {
   };
 
   const refreshCheapToolsOrder = (o) => {
-    if (!o.cheaptools?.orderId) return;
+    const ctOrderId = o.cheaptoolsOrderId || o.cheaptools?.orderId;
+    if (!ctOrderId) return;
     act(
       o.id,
-      () => adminApi.cheaptoolsOrderStatus(o.cheaptools.orderId, o.id),
-      "Checked latest CheapTools order status."
+      async () => {
+        const res = await adminApi.cheaptoolsOrderStatus(ctOrderId, o.id);
+        if (res?.birrDropOrder?.status === "Delivered") {
+          setToast("Order delivered automatically via CheapTools!");
+        } else {
+          setToast("Checked CheapTools — still awaiting delivery.");
+        }
+      },
+      null
     );
   };
 
@@ -2094,7 +2102,7 @@ export default function Admin() {
                                     disabled={busyId === o.id}
                                     onClick={() => refreshCheapToolsOrder(o)}
                                   >
-                                    Check CheapTools
+                                    Check Status
                                   </button>
                                 )}
                                 {o.cheaptools?.variantId &&

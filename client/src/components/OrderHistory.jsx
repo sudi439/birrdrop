@@ -254,13 +254,49 @@ function getTrackingCaption(order) {
   return "";
 }
 
+function isRawSupplierJson(value) {
+  if (typeof value !== "string") return false;
+  const s = value.trim();
+  if (!((s.startsWith("{") && s.endsWith("}")) || (s.startsWith("[") && s.endsWith("]")))) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(s);
+    const metaKeys = [
+      "item_id",
+      "delivered_code",
+      "delivery_payload",
+      "order_id",
+      "public_id",
+      "variant_id",
+      "product_id",
+      "status"
+    ];
+    const isMeta = (obj) =>
+      obj &&
+      typeof obj === "object" &&
+      !Array.isArray(obj) &&
+      Object.keys(obj).some((k) => metaKeys.includes(k));
+    if (Array.isArray(parsed)) {
+      return parsed.length === 0 || parsed.some(isMeta);
+    }
+    return isMeta(parsed);
+  } catch {
+    return false;
+  }
+}
+
 function getOrderDigitalCode(order) {
-  return String(
-    order?.sdkCode ||
-      order?.voucherCode ||
-      order?.cheaptools?.deliveredCode ||
-      ""
-  ).trim();
+  if (!order || order.status !== "Delivered") return "";
+  const candidates = [order.sdkCode, order.voucherCode, order.cheaptools?.deliveredCode];
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const clean = raw.trim();
+    if (!clean) continue;
+    if (isRawSupplierJson(clean)) continue;
+    return clean;
+  }
+  return "";
 }
 
 function isOrderSdkRedeem(order) {
@@ -435,13 +471,21 @@ export default function OrderHistory({
     const tracker = getYeneSteps(activeOrder);
     const caption = getTrackingCaption(activeOrder);
     const digitalCode = getOrderDigitalCode(activeOrder);
-    const parsedCredentials = parseDeliveredCredentials(activeOrder);
+    const isDelivered = activeOrder.status === "Delivered";
+    const parsedCredentials = isDelivered ? parseDeliveredCredentials(activeOrder) : null;
+    const isUidTopUp =
+      activeOrder.deliveryType === "UID Top-Up" || Boolean(activeOrder.fazercards);
+    const hasValidDigitalCode = Boolean(parsedCredentials || digitalCode);
+    const isAwaitingDigitalItem =
+      !isUidTopUp &&
+      activeOrder.status !== "Refunded" &&
+      (isOpenStatus(activeOrder.status) || (isDelivered && !hasValidDigitalCode));
     const isPasswordHidden = hiddenPasswordIds.has(activeOrder.id);
     const isSdk = isOrderSdkRedeem(activeOrder);
     const isRevealed = revealedIds.has(activeOrder.id);
     const matchedProduct = productById.get(activeOrder.productId) || null;
     const externalRedeemUrl =
-      activeOrder.status === "Delivered"
+      isDelivered && (hasValidDigitalCode || isUidTopUp)
         ? resolveEffectiveRedeemUrl(activeOrder, matchedProduct)
         : null;
     const externalRedeemDomain = extractRedeemDomain(externalRedeemUrl);
@@ -455,7 +499,6 @@ export default function OrderHistory({
     const supportHref = `https://t.me/BirrDropBot?start=help_${encodeURIComponent(activeOrder.id)}`;
     const copiedCode = copiedKey === `code:${activeOrder.id}`;
     const copiedId = copiedKey === `id:${activeOrder.id}`;
-    const isDelivered = activeOrder.status === "Delivered";
     const displayProductName =
       formatOrderDisplayName(activeOrder.productName) || activeOrder.productName;
     const rawPkgDisplay = formatOrderDisplayName(activeOrder.packageLabel);
@@ -698,8 +741,31 @@ export default function OrderHistory({
           </div>
         </section>
 
-        {/* 3. "Your digital item" Collapsible Privacy Card — only show "Show my items" once Delivered */}
-        {isDelivered && (
+        {/* 3. "Your digital item" — flat dark preparing card while Processing or when no valid code exists yet */}
+        {isAwaitingDigitalItem && (
+          <section className="od-card od-digital-card" data-testid="od-digital-preparing-card">
+            <div className="od-digital-head">
+              <div>
+                <div className="od-digital-title-row">
+                  <h3>Your digital item</h3>
+                </div>
+              </div>
+            </div>
+            <div className="od-pending-lock" data-testid="od-preparing-status">
+              <Clock size={15} aria-hidden="true" />
+              <div>
+                <strong>Preparing your digital item</strong>
+                <p>
+                  Preparing your digital item — your code/credentials will appear here automatically
+                  once ready.
+                </p>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* 3b. "Your digital item" Collapsible Privacy Card — only show once Delivered with valid code/credentials or UID top-up */}
+        {isDelivered && (hasValidDigitalCode || isUidTopUp) && (
           <section className="od-card od-digital-card" data-testid="od-digital-item-card">
             <div className="od-digital-head">
               <div>

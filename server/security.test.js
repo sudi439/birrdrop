@@ -1962,3 +1962,124 @@ test("22. POST /api/admin/suppliers/unimport-hidden removes ONLY hidden supplier
   assert.ok(freshDb.products.find((p) => p.id === "unimp-fc-live"), "Live product must remain untouched");
   assert.equal(freshDb.orders.length, ordersBeforeCount, "Order history must never be deleted");
 });
+
+test("23. CheapTools Auto-Buy parser never marks pending/null-code items Delivered or leaks raw JSON, and sync flips to Delivered when code arrives", async () => {
+  const {
+    interpretCheapToolsResponse,
+    applyCheapToolsResultToOrder,
+    isRawSupplierJson,
+    syncBirrDropOrderWithCheapTools
+  } = await import("./cheaptools.js");
+
+  // 1. Pending / delayed CheapTools item even if top-level status says completed
+  const pendingInterpreted = interpretCheapToolsResponse({
+    ok: true,
+    status: 200,
+    sandbox: false,
+    data: {
+      success: true,
+      data: {
+        order_id: "CT-2612-Y2KDI",
+        status: "completed",
+        deliveries: [{ item_id: 799, status: "pending", delivered_code: null }]
+      }
+    }
+  });
+  assert.equal(pendingInterpreted.outcome, "pending");
+  assert.equal(pendingInterpreted.deliveredCode, null);
+  assert.equal(pendingInterpreted.orderId, "CT-2612-Y2KDI");
+
+  const pendingOrder = {
+    id: "ORD-CT-PENDING-1",
+    telegramId: "990023",
+    productName: "ChatGPT Plus 1M",
+    status: "Processing",
+    voucherCode: null,
+    cheaptoolsOrderId: null
+  };
+  applyCheapToolsResultToOrder(pendingOrder, pendingInterpreted, { autoBuyMode: true });
+  assert.equal(pendingOrder.status, "Processing");
+  assert.equal(pendingOrder.cheaptoolsOrderId, "CT-2612-Y2KDI");
+  assert.equal(pendingOrder.voucherCode, null);
+  assert.equal(pendingOrder.cheaptools.deliveredCode, null);
+  assert.equal(
+    pendingOrder.note,
+    "Order placed with supplier — awaiting delivery (usually 1–2 hours)."
+  );
+  assert.equal(
+    isRawSupplierJson('{"item_id":799,"status":"pending","delivered_code":null}'),
+    true
+  );
+
+  // 2. Instant / completed item with clean delivered_code
+  const instantInterpreted = interpretCheapToolsResponse({
+    ok: true,
+    status: 200,
+    sandbox: false,
+    data: {
+      success: true,
+      data: {
+        order_id: "CT-2612-INST1",
+        status: "completed",
+        deliveries: [{ item_id: 800, status: "delivered", delivered_code: "XXXX-YYYY" }]
+      }
+    }
+  });
+  assert.equal(instantInterpreted.outcome, "delivered");
+  assert.equal(instantInterpreted.deliveredCode, "XXXX-YYYY");
+
+  const instantOrder = {
+    id: "ORD-CT-INSTANT-1",
+    telegramId: "990023",
+    productName: "Canva Pro 3M",
+    status: "Processing",
+    voucherCode: null
+  };
+  applyCheapToolsResultToOrder(instantOrder, instantInterpreted, { autoBuyMode: true });
+  assert.equal(instantOrder.status, "Delivered");
+  assert.equal(instantOrder.voucherCode, "XXXX-YYYY");
+  assert.equal(instantOrder.note, "Delivered automatically via CheapTools.");
+
+  // 3. Poll / Sync flips pending order from Processing -> Delivered once delivered_code is populated
+  await mutateDb((db) => {
+    db.orders.push(pendingOrder);
+    return { save: true };
+  });
+
+  const prevCtKey = process.env.CHEAPTOOLS_API_KEY;
+  const origFetch = global.fetch;
+  globalThis.__BIRRDROP_SKIP_TG_NOTIFY__ = true;
+  process.env.CHEAPTOOLS_API_KEY = "ct_test_key";
+
+  global.fetch = async (url) => {
+    if (String(url).includes("/orders/CT-2612-Y2KDI")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            order_id: "CT-2612-Y2KDI",
+            status: "completed",
+            deliveries: [
+              { item_id: 799, status: "delivered", delivered_code: "CLEAN-CODE-9999" }
+            ]
+          }
+        }),
+        { status: 200 }
+      );
+    }
+    return origFetch(url);
+  };
+
+  try {
+    const synced = await syncBirrDropOrderWithCheapTools("CT-2612-Y2KDI", "ORD-CT-PENDING-1");
+    assert.equal(synced.birrDropOrder.status, "Delivered");
+    assert.equal(synced.birrDropOrder.voucherCode, "CLEAN-CODE-9999");
+    assert.equal(synced.birrDropOrder.note, "Delivered automatically via CheapTools.");
+    assert.equal(synced.newlyDelivered, true);
+  } finally {
+    global.fetch = origFetch;
+    globalThis.__BIRRDROP_SKIP_TG_NOTIFY__ = false;
+    if (prevCtKey === undefined) delete process.env.CHEAPTOOLS_API_KEY;
+    else process.env.CHEAPTOOLS_API_KEY = prevCtKey;
+  }
+});

@@ -32,7 +32,8 @@ import { registerGeminiRoutes, sanitizeOrder } from "./gemini.js";
 import { registerRedeemRoutes } from "./redeem.js";
 import {
   executeCheapToolsFulfillmentForOrder,
-  registerCheapToolsRoutes
+  registerCheapToolsRoutes,
+  syncPendingCheapToolsOrders
 } from "./cheaptools.js";
 import {
   executeFazerCardsFulfillmentForOrder,
@@ -1168,6 +1169,12 @@ app.get(
     const auth = resolveRequestTelegramUser(req, null, req.params.telegramId);
     if (auth.error) return res.status(auth.status).json({ error: auth.error });
     const targetId = String(auth.user.id);
+    // Opportunistically poll pending CheapTools orders (throttled per order)
+    await syncPendingCheapToolsOrders({
+      telegramId: targetId,
+      maxOrders: 3,
+      minIntervalMs: 30_000
+    }).catch(() => {});
     const db = await loadDb();
     res.json({ orders: getUserOrders(db, targetId) });
   })
