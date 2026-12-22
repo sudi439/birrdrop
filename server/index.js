@@ -751,12 +751,17 @@ app.get(
         : CATEGORIES.filter((c) => c !== "All"))
     ];
     const storefrontFilters = getStorefrontFiltersFromDb(db).filter((f) => f.visible !== false);
+    const automation = getAutomationSettingsFromDb(db);
 
     res.json({
       products: products.map((p) => stripWholesaleFieldsForPublic(attachProductStats(db, p))),
       categories: storefrontCategories,
       categoryRecords: visibleCategories,
       storefrontFilters,
+      launchPromo: {
+        enabled: Boolean(automation.launchPromoEnabled),
+        text: automation.launchPromoText
+      },
       filteredOutCount: hiddenRegionalCount
     });
   })
@@ -1873,6 +1878,8 @@ app.get(
       settings,
       autoApproveDeposits: settings.autoApproveDeposits,
       autoBuyOrders: settings.autoBuyOrders,
+      launchPromoEnabled: settings.launchPromoEnabled,
+      launchPromoText: settings.launchPromoText,
       updatedAt: settings.updatedAt
     });
   })
@@ -1885,9 +1892,12 @@ app.patch(
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const hasDep = typeof body.autoApproveDeposits === "boolean";
     const hasBuy = typeof body.autoBuyOrders === "boolean";
-    if (!hasDep && !hasBuy) {
+    const hasPromo = typeof body.launchPromoEnabled === "boolean";
+    const hasPromoText = typeof body.launchPromoText === "string";
+    if (!hasDep && !hasBuy && !hasPromo && !hasPromoText) {
       return res.status(400).json({
-        error: "Provide at least one boolean field: autoApproveDeposits or autoBuyOrders."
+        error:
+          "Provide at least one setting field: autoApproveDeposits, autoBuyOrders, launchPromoEnabled, or launchPromoText."
       });
     }
 
@@ -1898,7 +1908,7 @@ app.patch(
     invalidateDbCache();
 
     console.log(
-      `[admin-settings] updatedAt=${result.settings.updatedAt} autoApproveDeposits=${result.settings.autoApproveDeposits} autoBuyOrders=${result.settings.autoBuyOrders}`
+      `[admin-settings] updatedAt=${result.settings.updatedAt} autoApproveDeposits=${result.settings.autoApproveDeposits} autoBuyOrders=${result.settings.autoBuyOrders} launchPromoEnabled=${result.settings.launchPromoEnabled}`
     );
 
     return res.json({
@@ -1906,6 +1916,8 @@ app.patch(
       settings: result.settings,
       autoApproveDeposits: result.settings.autoApproveDeposits,
       autoBuyOrders: result.settings.autoBuyOrders,
+      launchPromoEnabled: result.settings.launchPromoEnabled,
+      launchPromoText: result.settings.launchPromoText,
       updatedAt: result.settings.updatedAt
     });
   })

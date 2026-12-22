@@ -166,19 +166,28 @@ export function setSupplierVisibilityInDb(db, updates = {}) {
   return next;
 }
 
+export const DEFAULT_LAUNCH_PROMO_TEXT =
+  "Launch Promo — Wholesale rates active for a limited time";
+
 export function getDefaultAutomationSettings() {
   return {
     autoApproveDeposits: false,
     autoBuyOrders: false,
+    launchPromoEnabled: true,
+    launchPromoText: DEFAULT_LAUNCH_PROMO_TEXT,
     updatedAt: null
   };
 }
 
 export function getAutomationSettingsFromDb(db) {
   const saved = db?.settings?.automation || {};
+  const rawText = typeof saved.launchPromoText === "string" ? saved.launchPromoText.trim() : "";
   return {
     autoApproveDeposits: Boolean(saved.autoApproveDeposits),
     autoBuyOrders: Boolean(saved.autoBuyOrders),
+    launchPromoEnabled:
+      typeof saved.launchPromoEnabled === "boolean" ? saved.launchPromoEnabled : true,
+    launchPromoText: rawText || DEFAULT_LAUNCH_PROMO_TEXT,
     updatedAt: saved.updatedAt || null
   };
 }
@@ -186,6 +195,10 @@ export function getAutomationSettingsFromDb(db) {
 export function setAutomationSettingsInDb(db, updates = {}) {
   if (!db.settings || typeof db.settings !== "object") db.settings = {};
   const prev = getAutomationSettingsFromDb(db);
+  const nextText =
+    typeof updates.launchPromoText === "string"
+      ? updates.launchPromoText.trim().slice(0, 160) || DEFAULT_LAUNCH_PROMO_TEXT
+      : prev.launchPromoText;
   const next = {
     autoApproveDeposits:
       typeof updates.autoApproveDeposits === "boolean"
@@ -195,6 +208,11 @@ export function setAutomationSettingsInDb(db, updates = {}) {
       typeof updates.autoBuyOrders === "boolean"
         ? updates.autoBuyOrders
         : prev.autoBuyOrders,
+    launchPromoEnabled:
+      typeof updates.launchPromoEnabled === "boolean"
+        ? updates.launchPromoEnabled
+        : prev.launchPromoEnabled,
+    launchPromoText: nextText,
     updatedAt: new Date().toISOString()
   };
   db.settings.automation = next;

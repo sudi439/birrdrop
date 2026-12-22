@@ -465,6 +465,8 @@ export default function Admin() {
   const [automationSettings, setAutomationSettings] = useState({
     autoApproveDeposits: false,
     autoBuyOrders: false,
+    launchPromoEnabled: true,
+    launchPromoText: "Launch Promo — Wholesale rates active for a limited time",
     updatedAt: null
   });
   const [savingAutomationKey, setSavingAutomationKey] = useState(null);
@@ -570,6 +572,13 @@ export default function Admin() {
         setAutomationSettings({
           autoApproveDeposits: Boolean(snap.automationSettings.autoApproveDeposits),
           autoBuyOrders: Boolean(snap.automationSettings.autoBuyOrders),
+          launchPromoEnabled:
+            typeof snap.automationSettings.launchPromoEnabled === "boolean"
+              ? snap.automationSettings.launchPromoEnabled
+              : true,
+          launchPromoText:
+            snap.automationSettings.launchPromoText ||
+            "Launch Promo — Wholesale rates active for a limited time",
           updatedAt: snap.automationSettings.updatedAt || null
         });
       }
@@ -683,11 +692,22 @@ export default function Admin() {
         setAutomationSettings({
           autoApproveDeposits: Boolean(res.settings.autoApproveDeposits),
           autoBuyOrders: Boolean(res.settings.autoBuyOrders),
+          launchPromoEnabled:
+            typeof res.settings.launchPromoEnabled === "boolean"
+              ? res.settings.launchPromoEnabled
+              : true,
+          launchPromoText:
+            res.settings.launchPromoText ||
+            "Launch Promo — Wholesale rates active for a limited time",
           updatedAt: res.settings.updatedAt || null
         });
       }
-      const label = field === "autoApproveDeposits" ? "Auto-Deposit" : "Auto-Buy";
-      flash(`${label} switched to ${nextVal ? "AUTO" : "MANUAL"}.`);
+      if (field === "launchPromoEnabled") {
+        flash(`Launch Promo Banner switched ${nextVal ? "ON" : "OFF"}.`);
+      } else {
+        const label = field === "autoApproveDeposits" ? "Auto-Deposit" : "Auto-Buy";
+        flash(`${label} switched to ${nextVal ? "AUTO" : "MANUAL"}.`);
+      }
     } catch (err) {
       setAutomationSettings(prev);
       if (err.status === 401) signOut();
@@ -1542,6 +1562,26 @@ export default function Admin() {
                   {automationSettings.autoBuyOrders ? "AUTO" : "MANUAL"}
                 </span>
                 <span className={`adm-switch-track ${automationSettings.autoBuyOrders ? "on" : ""}`} aria-hidden="true">
+                  <span className="adm-switch-thumb" />
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={automationSettings.launchPromoEnabled}
+              className={`adm-auto-item ${automationSettings.launchPromoEnabled ? "on" : ""}`}
+              disabled={savingAutomationKey === "launchPromoEnabled"}
+              onClick={() => handleToggleAutomation("launchPromoEnabled")}
+              data-testid="toggle-launch-promo"
+            >
+              <span className="adm-auto-label">Launch Promo Banner</span>
+              <span className="adm-auto-right">
+                <span className={`adm-auto-pill ${automationSettings.launchPromoEnabled ? "auto" : "manual"}`}>
+                  {automationSettings.launchPromoEnabled ? "ON" : "OFF"}
+                </span>
+                <span className={`adm-switch-track ${automationSettings.launchPromoEnabled ? "on" : ""}`} aria-hidden="true">
                   <span className="adm-switch-thumb" />
                 </span>
               </span>

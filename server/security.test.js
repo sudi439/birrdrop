@@ -2135,10 +2135,74 @@ test("24. roundToNiceEtb and supplier USD->ETB pricing round up cleanly across a
   assert.equal(roundToNiceEtb(0), 0);
   assert.equal(roundToNiceEtb(-50), 0);
 
-  // USD -> ETB with rate 200 + percent / flat markup
+  // USD -> ETB with rate 200 + 0% / percent / flat markup
+  assert.equal(calculateNiceEtbPrice(1.89, { rate: 200, markupValue: 0 }), 380);
   assert.equal(calculateNiceEtbPrice(0.905, { rate: 200, markupMode: "percent", markupValue: 0 }), 190);
   assert.equal(calculateNiceEtbPrice(3.06, { rate: 200, markupMode: "percent", markupValue: 0 }), 650);
   assert.equal(calculateNiceEtbPrice(22.6, { rate: 200, markupMode: "percent", markupValue: 0 }), 4600);
+  assert.equal(computeEtbPrice(1.89, { exchangeRateEtb: 200, markupMode: "percent", markupValue: 0 }), 380);
   assert.equal(computeEtbPrice(2.5, { exchangeRateEtb: 200, markupMode: "percent", markupValue: 25 }), 650);
   assert.equal(computeEtbPrice(1.0, { exchangeRateEtb: 200, markupMode: "flat", markupValue: 55 }), 260);
+
+  // Verify 0% markup persists cleanly on both CheapTools & FazerCards Save & Reprice All
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+  await mutateDb((db) => {
+    db.products.push({
+      id: "zero-markup-ct-test",
+      name: "Zero Markup CT Item",
+      category: "Subscriptions",
+      fulfillmentType: "auto_cheaptools",
+      cheaptoolsVariantId: 99901,
+      visible: true,
+      stock: 5,
+      priceEtb: 999,
+      packages: [{ id: "zm-ct-1", label: "1M", priceEtb: 999, wholesaleUsd: 1.89, stock: 5, active: true }]
+    });
+    return { save: true };
+  });
+
+  const ctCfg = await api("/api/admin/cheaptools/config", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { exchangeRateEtb: 200, markupMode: "percent", markupValue: 0, recalculatePrices: true }
+  });
+  assert.equal(ctCfg.status, 200);
+  assert.equal(ctCfg.data.pricingConfig.markupValue, 0);
+  assert.ok(ctCfg.data.repricedPackages >= 1);
+
+  const dbAfterCt = await loadDb({ bypassCache: true });
+  const repricedCt = dbAfterCt.products.find((p) => p.id === "zero-markup-ct-test");
+  assert.equal(repricedCt.packages[0].priceEtb, 380);
+  assert.equal(repricedCt.priceEtb, 380);
+
+  const fcCfg = await api("/api/admin/fazercards/config", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { exchangeRateEtb: 200, markupMode: "percent", markupValue: 0, recalculatePrices: true }
+  });
+  assert.equal(fcCfg.status, 200);
+  assert.equal(fcCfg.data.config.markupValue, 0);
+  assert.equal(fcCfg.data.config.profitMarginPct, 0);
+
+  // Verify Launch Promo Banner toggle persists in /api/admin/settings and reflects in /api/products
+  const prodDefault = await api("/api/products");
+  assert.equal(prodDefault.data.launchPromo?.enabled, true);
+
+  const promoOff = await api("/api/admin/settings", {
+    method: "PATCH",
+    headers: adminHeaders,
+    body: { launchPromoEnabled: false }
+  });
+  assert.equal(promoOff.status, 200);
+  assert.equal(promoOff.data.launchPromoEnabled, false);
+
+  const prodOff = await api("/api/products");
+  assert.equal(prodOff.data.launchPromo?.enabled, false);
+
+  // Restore Launch Promo ON
+  await api("/api/admin/settings", {
+    method: "PATCH",
+    headers: adminHeaders,
+    body: { launchPromoEnabled: true }
+  });
 });

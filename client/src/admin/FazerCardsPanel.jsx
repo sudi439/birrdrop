@@ -36,7 +36,12 @@ function roundToNiceEtb(amount) {
 function computePreviewEtb(usdPrice, rate, markupMode, markupValue) {
   const usd = Number(usdPrice);
   const r = Number(rate) > 0 ? Number(rate) : 200;
-  const m = Number.isFinite(Number(markupValue)) && Number(markupValue) >= 0 ? Number(markupValue) : 25;
+  const m =
+    markupValue === "" || markupValue === null || markupValue === undefined
+      ? 0
+      : Number.isFinite(Number(markupValue)) && Number(markupValue) >= 0
+      ? Number(markupValue)
+      : 0;
   if (!Number.isFinite(usd) || usd <= 0) return 0;
   const raw = markupMode === "flat" ? usd * r + m : usd * r * (1 + m / 100);
   return roundToNiceEtb(raw);

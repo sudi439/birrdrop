@@ -413,23 +413,32 @@ export default function CheapToolsCatalogPanel({
     return out;
   };
 
-  const handleSavePricingDefaults = async () => {
+  const handleSavePricingDefaults = async (recalculatePrices = false) => {
     setSavingConfig(true);
     try {
       const res = await adminApi.cheaptoolsSaveConfig({
         exchangeRateEtb: numericRate,
         markupMode,
-        markupValue: numericMarkup
+        markupValue: numericMarkup,
+        recalculatePrices
       });
       if (res.pricingConfig) {
         setExchangeRateEtb(String(res.pricingConfig.exchangeRateEtb));
         setMarkupMode(res.pricingConfig.markupMode);
-        setMarkupValue(String(res.pricingConfig.markupValue));
+        setMarkupValue(String(res.pricingConfig.markupValue ?? 0));
+      }
+      if (recalculatePrices) {
+        await onBulkImported?.();
+        await loadCatalog();
       }
       onFlash?.(
-        `Saved CheapTools pricing defaults (${numericRate} ETB/USD · ${
-          markupMode === "flat" ? `+${numericMarkup} ETB` : `+${numericMarkup}%`
-        }).`
+        recalculatePrices
+          ? `Saved & repriced ${res.repricedPackages ?? 0} CheapTools package(s) (${numericRate} ETB/USD · ${
+              markupMode === "flat" ? `+${numericMarkup} ETB` : `+${numericMarkup}%`
+            }).`
+          : `Saved CheapTools pricing defaults (${numericRate} ETB/USD · ${
+              markupMode === "flat" ? `+${numericMarkup} ETB` : `+${numericMarkup}%`
+            }).`
       );
     } catch (err) {
       if (err.status === 401) onUnauthorized?.();
@@ -1308,10 +1317,20 @@ export default function CheapToolsCatalogPanel({
                 type="button"
                 className="btn-small"
                 disabled={savingConfig}
-                onClick={handleSavePricingDefaults}
+                onClick={() => handleSavePricingDefaults(false)}
               >
                 <Save size={12} aria-hidden="true" />
                 <span>{savingConfig ? "Saving…" : "Save Defaults"}</span>
+              </button>
+              <button
+                type="button"
+                className="btn-small primary"
+                disabled={savingConfig}
+                onClick={() => handleSavePricingDefaults(true)}
+                data-testid="ct-save-reprice-btn"
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                <span>{savingConfig ? "Repricing…" : "Save & Reprice All"}</span>
               </button>
               {overrideCount > 0 && (
                 <button

@@ -54,6 +54,10 @@ export default function App() {
     }
   });
   const [allProducts, setAllProducts] = useState([]);
+  const [launchPromo, setLaunchPromo] = useState({
+    enabled: true,
+    text: "Launch Promo — Wholesale rates active for a limited time"
+  });
   const [loadingProducts, setLoadingProducts] = useState(true);
 
   const [selectedGroupKey, setSelectedGroupKey] = useState(null);
@@ -237,6 +241,14 @@ export default function App() {
           fetchCheapToolsCatalog().catch(() => null)
         ]);
         if (cancelled) return;
+        if (data?.launchPromo && typeof data.launchPromo === "object") {
+          setLaunchPromo({
+            enabled: Boolean(data.launchPromo.enabled),
+            text:
+              String(data.launchPromo.text || "").trim() ||
+              "Launch Promo — Wholesale rates active for a limited time"
+          });
+        }
         const ctMap = new Map();
         if (cheaptoolsCat?.ok && Array.isArray(cheaptoolsCat.products)) {
           for (const item of cheaptoolsCat.products) {
@@ -831,6 +843,14 @@ export default function App() {
         <main className="main">
           {activeTab === "store" ? (
             <>
+              {/* 0. Slim Launch Promo Banner (toggleable from Admin Settings) */}
+              {!isSearching && launchPromo.enabled && (
+                <div className="launch-promo-bar" role="status" data-testid="launch-promo-banner">
+                  <span className="launch-promo-pill">PROMO</span>
+                  <span className="launch-promo-text">{launchPromo.text}</span>
+                </div>
+              )}
+
               {/* 1. Promo Banner — visible across All and every category view (hidden only while searching) */}
               {!isSearching && <Hero onPick={handleHeroPick} />}
 

@@ -2928,12 +2928,18 @@ export function registerFazerCardsRoutes(
       }
 
       const result = await mutateDb((db) => {
+        const safeMarginPct =
+          markupMode === "percent"
+            ? markupValRaw
+            : Number.isFinite(marginPct) && marginPct >= 0
+            ? marginPct
+            : 25;
         db.fazercardsConfig = {
           ...(db.fazercardsConfig || {}),
           exchangeRateEtb: Number(rate.toFixed(2)),
           markupMode,
           markupValue: Number(markupValRaw.toFixed(2)),
-          profitMarginPct: Number((markupMode === "percent" ? markupValRaw : marginPct || 25).toFixed(2)),
+          profitMarginPct: Number(safeMarginPct.toFixed(2)),
           webhookSecret:
             webhookSecret !== undefined
               ? String(webhookSecret || "").trim()
@@ -2941,20 +2947,41 @@ export function registerFazerCardsRoutes(
         };
 
         let repricedPackages = 0;
+        let repricedProducts = 0;
         if (recalculatePrices) {
           for (const product of db.products) {
-            if (product.manualPriceLock) continue;
+            if (product.manualPriceLock === true) continue;
+            let productChanged = false;
+            let minPkgPrice = Infinity;
             for (const pkg of product.packages || []) {
-              if (pkg.manualPriceLock) continue;
+              if (pkg.manualPriceLock === true) {
+                if (Number(pkg.priceEtb) > 0 && Number(pkg.priceEtb) < minPkgPrice) {
+                  minPkgPrice = Number(pkg.priceEtb);
+                }
+                continue;
+              }
               const usd = Number(pkg.wholesaleUsd);
               if (Number.isFinite(usd) && usd > 0 && (pkg.fazercardsCardId || product.fazercardsCategoryId)) {
                 const nextEtb = computeEtbPrice(usd, db.fazercardsConfig);
                 if (nextEtb > 0 && pkg.priceEtb !== nextEtb) {
                   pkg.priceEtb = nextEtb;
                   repricedPackages++;
+                  productChanged = true;
                 }
               }
+              if (Number(pkg.priceEtb) > 0 && Number(pkg.priceEtb) < minPkgPrice) {
+                minPkgPrice = Number(pkg.priceEtb);
+              }
             }
+            if (
+              productChanged &&
+              Number.isFinite(minPkgPrice) &&
+              product.priceEtb !== undefined &&
+              product.priceEtb !== minPkgPrice
+            ) {
+              product.priceEtb = minPkgPrice;
+            }
+            if (productChanged) repricedProducts++;
           }
         }
 
@@ -2962,12 +2989,15 @@ export function registerFazerCardsRoutes(
           save: true,
           config: {
             exchangeRateEtb: db.fazercardsConfig.exchangeRateEtb,
+            markupMode: db.fazercardsConfig.markupMode,
+            markupValue: db.fazercardsConfig.markupValue,
             profitMarginPct: db.fazercardsConfig.profitMarginPct,
             hasWebhookSecret: Boolean(
               (process.env.FAZERCARDS_WEBHOOK_SECRET || db.fazercardsConfig.webhookSecret || "").trim()
             )
           },
-          repricedPackages
+          repricedPackages,
+          repricedProducts
         };
       });
 
