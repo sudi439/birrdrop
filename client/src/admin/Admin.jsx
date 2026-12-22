@@ -2095,7 +2095,10 @@ export default function Admin() {
                                       Send to FazerCards
                                     </button>
                                   )}
-                                {(o.cheaptoolsOrderId || o.cheaptools?.orderId) && o.status === "Processing" && (
+                                {(o.cheaptoolsOrderId || o.cheaptools?.orderId) &&
+                                  (o.status === "Processing" ||
+                                    (o.status === "Delivered" &&
+                                      (!o.voucherCode || /^\s*[\[{]/.test(String(o.voucherCode))))) && (
                                   <button
                                     type="button"
                                     className="btn-small"

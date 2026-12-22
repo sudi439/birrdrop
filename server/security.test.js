@@ -2076,6 +2076,31 @@ test("23. CheapTools Auto-Buy parser never marks pending/null-code items Deliver
     assert.equal(synced.birrDropOrder.voucherCode, "CLEAN-CODE-9999");
     assert.equal(synced.birrDropOrder.note, "Delivered automatically via CheapTools.");
     assert.equal(synced.newlyDelivered, true);
+
+    // 4. Security: /api/cheaptools/order-status blocks unauthenticated requests (401)
+    const unauthStatus = await api("/api/cheaptools/order-status?publicId=CT-2612-Y2KDI");
+    assert.equal(unauthStatus.status, 401);
+
+    // 5. Legacy recovery: an order stuck in Delivered with raw JSON voucherCode is still polled by syncPendingCheapToolsOrders
+    const { syncPendingCheapToolsOrders } = await import("./cheaptools.js");
+    await mutateDb((db) => {
+      db.orders.push({
+        id: "ORD-CT-LEGACY-JSON",
+        telegramId: "990023",
+        productName: "Legacy Item",
+        status: "Delivered",
+        voucherCode: '{"item_id":799,"status":"pending","delivered_code":null}',
+        cheaptoolsOrderId: "CT-2612-Y2KDI",
+        cheaptools: { orderId: "CT-2612-Y2KDI" }
+      });
+      return { save: true };
+    });
+    const bg = await syncPendingCheapToolsOrders({ telegramId: "990023", minIntervalMs: 0 });
+    assert.ok(bg.checked >= 1);
+    const dbAfter = await loadDb({ bypassCache: true });
+    const recovered = dbAfter.orders.find((o) => o.id === "ORD-CT-LEGACY-JSON");
+    assert.equal(recovered.status, "Delivered");
+    assert.equal(recovered.voucherCode, "CLEAN-CODE-9999");
   } finally {
     global.fetch = origFetch;
     globalThis.__BIRRDROP_SKIP_TG_NOTIFY__ = false;

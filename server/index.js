@@ -4067,7 +4067,9 @@ registerGeminiRoutes(app, {
 
 registerCheapToolsRoutes(app, {
   wrap,
-  requireAdmin
+  requireAdmin,
+  isAdminRequest,
+  resolveRequestTelegramUser
 });
 
 registerRedeemRoutes(app, {

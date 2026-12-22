@@ -946,7 +946,7 @@ export async function executeCheapToolsFulfillmentForOrder(
 async function notifyTelegramOrderDelivered(order) {
   if (!order || order.status !== "Delivered") return;
   if (globalThis.__BIRRDROP_SKIP_TG_NOTIFY__) return;
-  const botToken = String(process.env.TELEGRAM_BOT_TOKEN || "").trim();
+  const botToken = String(process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || "").trim();
   const chatId = String(order.telegramId || "").trim();
   if (!botToken || !/^\d{5,}$/.test(chatId)) return;
 
@@ -981,12 +981,13 @@ export async function syncBirrDropOrderWithCheapTools(publicId, explicitOrderId 
   let newlyDelivered = false;
   if (statusRes.ok || interpreted.outcome === "pending" || interpreted.outcome === "delivered") {
     const dbRes = await mutateDb((db) => {
-      const target = db.orders.find(
-        (o) =>
-          (explicitOrderId && o.id === explicitOrderId) ||
-          (o.cheaptoolsOrderId && String(o.cheaptoolsOrderId) === String(publicId)) ||
-          (o.cheaptools?.orderId && String(o.cheaptools.orderId) === String(publicId))
-      );
+      const target =
+        (explicitOrderId ? db.orders.find((o) => o.id === explicitOrderId) : null) ||
+        db.orders.find(
+          (o) =>
+            (o.cheaptoolsOrderId && String(o.cheaptoolsOrderId) === String(publicId)) ||
+            (o.cheaptools?.orderId && String(o.cheaptools.orderId) === String(publicId))
+        );
       if (!target) return { save: false, order: null, newlyDelivered: false };
       const wasDelivered = target.status === "Delivered" && Boolean(target.voucherCode) && !isRawSupplierJson(target.voucherCode);
       if (interpreted.outcome === "delivered" || interpreted.outcome === "pending") {
@@ -1026,7 +1027,11 @@ export async function syncPendingCheapToolsOrders({
   const db = await loadDb();
   const now = Date.now();
   const candidates = (db.orders || []).filter((o) => {
-    if (!o || o.status !== "Processing") return false;
+    if (!o) return false;
+    const isNeedsSync =
+      o.status === "Processing" ||
+      (o.status === "Delivered" && (!o.voucherCode || isRawSupplierJson(o.voucherCode)));
+    if (!isNeedsSync) return false;
     if (telegramId !== null && String(o.telegramId) !== String(telegramId)) return false;
     const ctId = o.cheaptoolsOrderId || o.cheaptools?.orderId;
     if (!ctId) return false;
@@ -1716,7 +1721,11 @@ export async function handleCheapToolsCatalog(req, res) {
   return res.status(result.status).json(result.body);
 }
 
-export async function handleCheapToolsOrderStatus(req, res) {
+export async function handleCheapToolsOrderStatus(
+  req,
+  res,
+  { isAdminRequest = null, resolveRequestTelegramUser = null } = {}
+) {
   if (req.method !== "GET") {
     res.setHeader("Allow", "GET");
     return res.status(405).json({ ok: false, error: "Method not allowed." });
@@ -1726,6 +1735,31 @@ export async function handleCheapToolsOrderStatus(req, res) {
   if (!publicId) {
     return res.status(400).json({ ok: false, error: "publicId query parameter is required." });
   }
+
+  const isAdmin = typeof isAdminRequest === "function" && Boolean(isAdminRequest(req));
+  if (!isAdmin) {
+    if (typeof resolveRequestTelegramUser !== "function") {
+      return res.status(401).json({ ok: false, error: "Authentication required." });
+    }
+    const auth = resolveRequestTelegramUser(req, null, null);
+    if (auth.error) {
+      return res.status(auth.status || 401).json({ ok: false, error: auth.error });
+    }
+    const db = await loadDb();
+    const matchedOrder = (db.orders || []).find(
+      (o) =>
+        (orderId && o.id === orderId) ||
+        (o.cheaptoolsOrderId && String(o.cheaptoolsOrderId) === publicId) ||
+        (o.cheaptools?.orderId && String(o.cheaptools.orderId) === publicId)
+    );
+    if (!matchedOrder) {
+      return res.status(404).json({ ok: false, error: "Order not found." });
+    }
+    if (String(matchedOrder.telegramId) !== String(auth.user.id)) {
+      return res.status(403).json({ ok: false, error: "Forbidden." });
+    }
+  }
+
   const synced = await syncBirrDropOrderWithCheapTools(publicId, orderId);
   res.setHeader("Cache-Control", "no-store");
   return res.status(synced.httpStatus || 200).json({
@@ -1876,7 +1910,10 @@ export async function syncAllCheapToolsOrderStatuses() {
   };
 }
 
-export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
+export function registerCheapToolsRoutes(
+  app,
+  { wrap, requireAdmin, isAdminRequest = null, resolveRequestTelegramUser = null }
+) {
   app.get(
     "/api/cheaptools/catalog",
     wrap(async (req, res) => handleCheapToolsCatalog(req, res))
@@ -1929,7 +1966,9 @@ export function registerCheapToolsRoutes(app, { wrap, requireAdmin }) {
 
   app.get(
     "/api/cheaptools/order-status",
-    wrap(async (req, res) => handleCheapToolsOrderStatus(req, res))
+    wrap(async (req, res) =>
+      handleCheapToolsOrderStatus(req, res, { isAdminRequest, resolveRequestTelegramUser })
+    )
   );
 
   app.post(

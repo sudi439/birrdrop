@@ -23,3 +23,6 @@ server/db.json.tmp
 .DS_Store
 Thumbs.db
 *.log
+
+.vercel
+.env*
