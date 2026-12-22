@@ -5,6 +5,7 @@ import CategoryGrid from "./components/CategoryGrid.jsx";
 import PackageShelf from "./components/PackageShelf.jsx";
 import ProductDetailPage from "./components/ProductDetailPage.jsx";
 import BottomNav from "./components/BottomNav.jsx";
+import SupportFab from "./components/SupportFab.jsx";
 import WalletTab from "./components/WalletTab.jsx";
 import AccountTab from "./components/AccountTab.jsx";
 import OrderHistory from "./components/OrderHistory.jsx";
@@ -978,6 +979,10 @@ export default function App() {
             </>
           )}
         </main>
+      )}
+
+      {!pdpOpen && (
+        <SupportFab orderId={activeTab === "orders" ? selectedOrderId : null} />
       )}
 
       <BottomNav active={activeTab} onChange={goToTab} hasActiveOrders={hasActiveOrders} />
