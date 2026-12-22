@@ -524,3 +524,29 @@ test("10. isTelegramMiniApp detects real Telegram WebView vs standalone web brow
   assert.equal(isTelegramMiniApp({ Telegram: { WebApp: { initData: "", platform: "ios" } } }), true);
   assert.equal(isTelegramMiniApp({ Telegram: { WebApp: { initData: "", platform: "android" } } }), true);
 });
+
+test("11. Product Details sanitizer strips HTML & supplier names, fixes punctuation spacing, and builds clean metadata fallback", async () => {
+  const { sanitizeCustomerDescription, getProductDetails } = await import("./productDetails.js");
+
+  const cleaned = sanitizeCustomerDescription(
+    "<p>Instant delivery after purchase.Under 1 Hour warranty via CheapTools.</p><p>Use https://2fa.live and email@example.com cleanly.</p>"
+  );
+  assert.ok(!cleaned.includes("<p>"));
+  assert.ok(!/cheaptools/i.test(cleaned));
+  assert.ok(cleaned.includes("purchase. Under 1 Hour warranty by BirrDrop."));
+  assert.ok(cleaned.includes("https://2fa.live"));
+  assert.ok(cleaned.includes("email@example.com"));
+
+  const fallback = getProductDetails({
+    id: "canva-test",
+    name: "Canva Business 3M",
+    category: "Design & Video",
+    region: "Global",
+    deliveryType: "Instant Code",
+    description: ""
+  });
+  assert.ok(fallback.overview.includes("Category: Design & Video"));
+  assert.ok(fallback.overview.includes("Region: Global"));
+  assert.ok(fallback.overview.includes("Delivery Type:"));
+  assert.ok(fallback.overview.includes("Warranty:"));
+});

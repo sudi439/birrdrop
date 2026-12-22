@@ -3341,6 +3341,13 @@ app.put(
       }
 
       const updated = { ...existing, ...parsed.data, id: existing.id };
+      if (
+        typeof req.body?.description === "string" &&
+        req.body.description.trim() &&
+        req.body.description.trim() !== String(existing.description || "").trim()
+      ) {
+        updated.manualDescriptionLock = true;
+      }
       const bodyHasExplicitPkgStocks =
         Array.isArray(req.body?.packages) &&
         req.body.packages.some(

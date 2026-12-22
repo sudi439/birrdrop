@@ -8,7 +8,7 @@ import {
   CURATED_GAME_SLUGS,
   isGameCategory
 } from "./gamesCurated.js";
-import { executeCheapToolsFulfillmentForOrder } from "./cheaptools.js";
+import { executeCheapToolsFulfillmentForOrder, sanitizeSupplierDescription } from "./cheaptools.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
 import { restoreProductStockOnRefund, syncOutOfStockTimestamps } from "./stock.js";
 import { calculateNiceEtbPrice } from "./pricing.js";
@@ -2468,8 +2468,8 @@ export async function bulkImportFazerCardsCatalog({
         voucherPrefix: null,
         imageUrl: null,
         description:
-          cat.note ||
-          `${cat.name} — automated FazerCards delivery directly to your ${
+          sanitizeSupplierDescription(cat.note || cat.description || "") ||
+          `${cat.name} — automated BirrDrop delivery directly to your ${
             cat.kind === "topup" ? "Player ID" : "BirrDrop Orders tab"
           }.`,
         packages
@@ -3158,8 +3158,8 @@ export function registerFazerCardsRoutes(
           voucherPrefix: null,
           imageUrl: null,
           description:
-            String(body.description || "").trim() ||
-            `${categoryName} — automated FazerCards delivery directly to your ${
+            sanitizeSupplierDescription(String(body.description || "")) ||
+            `${categoryName} — automated BirrDrop delivery directly to your ${
               kind === "topup" ? "Player ID" : "BirrDrop Orders tab"
             }.`,
           packages: builtPackages

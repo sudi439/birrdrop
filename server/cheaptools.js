@@ -271,11 +271,57 @@ function decodeHtmlEntities(str) {
     .replace(/&#(\d+);/g, (_m, num) => String.fromCodePoint(parseInt(num, 10)));
 }
 
+export function sanitizeSupplierDescription(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  let text = raw
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n")
+    .replace(/<\/li>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "- ")
+    .replace(/<[^>]+>/g, "");
+  text = decodeHtmlEntities(text)
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t]+\n/g, "\n");
+
+  // Sanitize out upstream supplier names/domains
+  text = text
+    .replace(/https?:\/\/(?:www\.|reseller\.)?(?:cheaptools\.shop|fazercards\.com)[^\s)"]*/gi, "")
+    .replace(/\bvia\s+(?:CheapTools|FazerCards)\b/gi, "by BirrDrop")
+    .replace(/\b(?:CheapTools|FazerCards)\b/gi, "BirrDrop");
+
+  // Fix missing spaces after sentence-ending punctuation (e.g. "purchase.Under" -> "purchase. Under")
+  // while leaving URLs, domains (2fa.live), emails, and decimals untouched.
+  text = text
+    .split("\n")
+    .map((line) =>
+      line
+        .split(/(\s+)/)
+        .map((tok) => {
+          if (!tok || /^\s+$/.test(tok)) return tok;
+          if (/^https?:\/\//i.test(tok) || tok.includes("@") || /\.[a-z]{2,4}(?:\/|$)/i.test(tok)) {
+            return tok;
+          }
+          return tok.replace(/([a-z0-9])([.!?])([A-Z])/g, "$1$2 $3");
+        })
+        .join("")
+        .replace(/[ \t]{2,}/g, " ")
+        .trimEnd()
+    )
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return text;
+}
+
 export function isTruncatedDescription(text) {
   const clean = String(text || "").trim();
   if (!clean) return true;
   const withoutWarranty = clean.replace(/\n•\s*Warranty:[^\n]*$/i, "").trim();
-  return /(?:\.{3}|…)\s*$/.test(withoutWarranty);
+  if (!withoutWarranty) return true;
+  if (/(?:\.{3}|…)\s*$/.test(withoutWarranty)) return true;
+  // Also catch any mid-sentence truncation ending a line with "..." or "…"
+  return withoutWarranty.split("\n").some((line) => /[A-Za-z0-9](?:\.{3}|…)\s*$/.test(line.trim()));
 }
 
 /**
@@ -302,23 +348,13 @@ export async function fetchCheapToolsFullDescription(slug, { timeoutMs = 10000 }
     });
     if (!res.ok) return null;
     const html = await res.text();
-    const match = html.match(
-      /<div[^>]*class="[^"]*pdp-overview-text[^"]*"[^>]*>([\s\S]*?)<\/div>/i
-    );
+    const match =
+      html.match(/<div[^>]*class="[^"]*pdp-overview-text[^"]*"[^>]*>([\s\S]*?)<\/div>/i) ||
+      html.match(/<div[^>]*class="[^"]*product-description[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
     if (!match || !match[1]) return null;
 
-    const raw = match[1]
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/p>/gi, "\n")
-      .replace(/<\/li>/gi, "\n")
-      .replace(/<li[^>]*>/gi, "- ")
-      .replace(/<[^>]+>/g, "");
-    const decoded = decodeHtmlEntities(raw)
-      .replace(/\r\n/g, "\n")
-      .replace(/[ \t]+\n/g, "\n")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
-    return decoded || null;
+    const cleaned = sanitizeSupplierDescription(match[1]);
+    return cleaned || null;
   } catch {
     return null;
   } finally {
@@ -334,8 +370,16 @@ export function flattenCheapToolsProducts(rawProducts = []) {
     const productName = cleanTitle(prod.name ?? prod.title ?? `Product #${productId}`);
     const slug = String(prod.slug || "").trim();
     const rawCategory = prod.category ? String(prod.category).trim() : null;
-    const subtitle = prod.subtitle ? String(prod.subtitle).trim() : "";
-    const description = prod.description ? String(prod.description).trim() : subtitle;
+    const subtitle = prod.subtitle ? sanitizeSupplierDescription(String(prod.subtitle)) : "";
+    const extraParts = [
+      prod.description,
+      prod.instructions,
+      prod.format ? `Format: ${prod.format}` : "",
+      prod.notes
+    ]
+      .map((part) => sanitizeSupplierDescription(String(part || "")))
+      .filter(Boolean);
+    const description = extraParts.length > 0 ? extraParts.join("\n\n") : subtitle;
     const deliveryType = String(prod.delivery_type || "supplier_api").trim();
     const hasWarranty = Boolean(prod.has_warranty);
     const warrantyDurationDays = Number.isFinite(Number(prod.warranty_duration_days))
@@ -1401,17 +1445,28 @@ export async function syncImportedCheapToolsStockAndPrices({
         changed = true;
       }
 
-      // Never overwrite prod.imageUrl or prod.name!
+      // Never overwrite prod.imageUrl, prod.name, or manually edited admin descriptions!
       // Only replace truncated "..." supplier descriptions (or when explicitly refreshing descriptions).
       const fetchedFull = live.slug ? fullDescBySlug.get(live.slug) : null;
-      if (fetchedFull && (refreshDescriptions || isTruncatedDescription(prod.description))) {
+      if (
+        !prod.manualDescriptionLock &&
+        fetchedFull &&
+        (refreshDescriptions || isTruncatedDescription(prod.description))
+      ) {
         const warrantyLine =
           live.has_warranty && live.warranty_duration_days > 0 && !/warranty/i.test(fetchedFull)
             ? `\n• Warranty: ${live.warranty_duration_days} days included`
             : "";
-        const nextDesc = `${fetchedFull}${warrantyLine}`;
-        if (prod.description !== nextDesc) {
+        const nextDesc = sanitizeSupplierDescription(`${fetchedFull}${warrantyLine}`);
+        if (nextDesc && prod.description !== nextDesc) {
           prod.description = nextDesc;
+          descriptionsUpdatedCount++;
+          changed = true;
+        }
+      } else if (!prod.manualDescriptionLock && prod.description) {
+        const cleanedExisting = sanitizeSupplierDescription(prod.description);
+        if (cleanedExisting && cleanedExisting !== prod.description) {
+          prod.description = cleanedExisting;
           descriptionsUpdatedCount++;
           changed = true;
         }

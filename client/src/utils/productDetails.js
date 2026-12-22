@@ -242,24 +242,88 @@ function inferDefaultImportantNotes(product = {}, mode = "redeem_code", region =
   return notes;
 }
 
-function inferDefaultOverview(product = {}, mode = "redeem_code", region = "Global", speed = "5–15 mins") {
-  const raw = String(product.description || "").trim();
+export function sanitizeCustomerDescription(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  let text = raw
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n")
+    .replace(/<\/li>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "- ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/\r\n/g, "\n");
+
+  // Never expose upstream supplier names or domains to customers
+  text = text
+    .replace(/https?:\/\/(?:www\.|reseller\.)?(?:cheaptools\.shop|fazercards\.com)[^\s)"]*/gi, "")
+    .replace(/\bvia\s+(?:CheapTools|FazerCards)\b/gi, "by BirrDrop")
+    .replace(/\b(?:CheapTools|FazerCards)\b/gi, "BirrDrop");
+
+  // Fix missing spaces after sentence-ending punctuation (e.g., "purchase.Under" -> "purchase. Under")
+  // while leaving URLs, domains (2fa.live), emails, and decimals untouched.
+  text = text
+    .split("\n")
+    .map((line) =>
+      line
+        .split(/(\s+)/)
+        .map((tok) => {
+          if (!tok || /^\s+$/.test(tok)) return tok;
+          if (/^https?:\/\//i.test(tok) || tok.includes("@") || /\.[a-z]{2,4}(?:\/|$)/i.test(tok)) {
+            return tok;
+          }
+          return tok.replace(/([a-z0-9])([.!?])([A-Z])/g, "$1$2 $3");
+        })
+        .join("")
+        .replace(/[ \t]{2,}/g, " ")
+        .trimEnd()
+    )
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return text;
+}
+
+function inferDefaultOverview(
+  product = {},
+  mode = "redeem_code",
+  region = "Global",
+  speed = "5–15 mins",
+  warranty = "Fulfillment guarantee"
+) {
+  const raw = sanitizeCustomerDescription(String(product.description || ""));
   const isGenericBoilerplate =
     !raw ||
     /^.+\s+delivered\s+via\s+.+\.?$/i.test(raw) ||
-    /^.+\s+—\s+automated\s+fazercards\s+delivery/i.test(raw);
+    /^.+\s+—\s+automated\s+(?:fazercards|birrdrop)\s+delivery/i.test(raw);
   if (!isGenericBoilerplate) return raw;
 
+  const categoryLine = product.category ? `Category: ${product.category}` : null;
+  const deliveryLabel = DELIVERY_MODE_LABELS[mode] || "Digital Delivery";
+  const metaLines = [
+    categoryLine,
+    `Delivery Type: ${deliveryLabel} (${speed})`,
+    `Region: ${region}`,
+    `Warranty: ${warranty}`
+  ]
+    .filter(Boolean)
+    .join("\n");
+
   if (mode === "uid_topup") {
-    return `${product.name} direct UID top-up (${region}). Enter your Player ID, verify your nickname, and receive credits straight to your account (${speed}) with no password needed.`;
+    return `${product.name} direct UID top-up (${region}). Enter your Player ID, verify your nickname, and receive credits straight to your account with no password needed.\n\n${metaLines}`;
   }
   if (mode === "redeem_code") {
-    return `${product.name} digital redeem code (${region}). Delivered directly to your BirrDrop Orders tab (${speed}) ready to copy and redeem.`;
+    return `${product.name} digital redeem code (${region}). Delivered directly to your BirrDrop Orders tab ready to copy and redeem.\n\n${metaLines}`;
   }
   if (mode === "subscription") {
-    return `${product.name} (${region}) delivered cleanly in Ethiopian Birr with live status tracking in your BirrDrop Orders tab (${speed}).`;
+    return `${product.name} (${region}) delivered cleanly in Ethiopian Birr with live status tracking in your BirrDrop Orders tab.\n\n${metaLines}`;
   }
-  return `${product.name} (${region}) fulfilled directly through BirrDrop with live order tracking (${speed}).`;
+  return `${product.name} (${region}) fulfilled directly through BirrDrop with live order tracking.\n\n${metaLines}`;
 }
 
 const SECTION_HEADING_EXACT = new Set([
@@ -448,7 +512,7 @@ export function getProductDetails(product = {}) {
         .filter(Boolean)
     : inferDefaultImportantNotes(product, deliveryMode, region, warranty);
 
-  const overview = inferDefaultOverview(product, deliveryMode, region, deliveryTime);
+  const overview = inferDefaultOverview(product, deliveryMode, region, deliveryTime, warranty);
   const inputHint = inferInputHint(product, deliveryMode);
 
   const liveStats = product?.stats || null;
