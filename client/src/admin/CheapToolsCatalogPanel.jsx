@@ -38,6 +38,15 @@ function formatShortWhen(iso) {
   }
 }
 
+function roundToNiceEtb(amount) {
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  const clean = Math.round(n * 1e6) / 1e6;
+  if (clean < 500) return Math.ceil(clean / 10) * 10;
+  if (clean < 3000) return Math.ceil(clean / 50) * 50;
+  return Math.ceil(clean / 100) * 100;
+}
+
 function computeRetailEtb(usdPrice, rate, markupMode, markupValue) {
   const usd = Number(usdPrice);
   const r = Number(rate);
@@ -45,10 +54,8 @@ function computeRetailEtb(usdPrice, rate, markupMode, markupValue) {
   if (!Number.isFinite(usd) || usd <= 0 || !Number.isFinite(r) || r <= 0) return 250;
   const baseEtb = usd * r;
   const safeM = Number.isFinite(m) && m >= 0 ? m : 0;
-  if (markupMode === "flat") {
-    return Math.max(1, Math.ceil(baseEtb + safeM));
-  }
-  return Math.max(1, Math.ceil(baseEtb * (1 + safeM / 100)));
+  const raw = markupMode === "flat" ? baseEtb + safeM : baseEtb * (1 + safeM / 100);
+  return roundToNiceEtb(raw);
 }
 
 function normalizeCategoryLabel(raw) {

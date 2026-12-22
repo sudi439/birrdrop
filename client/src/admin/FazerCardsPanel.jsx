@@ -24,15 +24,22 @@ const FC_ORDER_STATUS_TONE = {
   refunded: "bad"
 };
 
+function roundToNiceEtb(amount) {
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  const clean = Math.round(n * 1e6) / 1e6;
+  if (clean < 500) return Math.ceil(clean / 10) * 10;
+  if (clean < 3000) return Math.ceil(clean / 50) * 50;
+  return Math.ceil(clean / 100) * 100;
+}
+
 function computePreviewEtb(usdPrice, rate, markupMode, markupValue) {
   const usd = Number(usdPrice);
   const r = Number(rate) > 0 ? Number(rate) : 200;
   const m = Number.isFinite(Number(markupValue)) && Number(markupValue) >= 0 ? Number(markupValue) : 25;
   if (!Number.isFinite(usd) || usd <= 0) return 0;
-  if (markupMode === "flat") {
-    return Math.max(1, Math.ceil(usd * r + m));
-  }
-  return Math.max(1, Math.ceil(usd * r * (1 + m / 100)));
+  const raw = markupMode === "flat" ? usd * r + m : usd * r * (1 + m / 100);
+  return roundToNiceEtb(raw);
 }
 
 function formatShortWhen(iso) {

@@ -2108,3 +2108,37 @@ test("23. CheapTools Auto-Buy parser never marks pending/null-code items Deliver
     else process.env.CHEAPTOOLS_API_KEY = prevCtKey;
   }
 });
+
+test("24. roundToNiceEtb and supplier USD->ETB pricing round up cleanly across all 3 tiers", async () => {
+  const { roundToNiceEtb, calculateNiceEtbPrice } = await import("./pricing.js");
+  const { computeEtbPrice } = await import("./fazercards.js");
+
+  // Under 500 ETB -> nearest 10 ETB (up)
+  assert.equal(roundToNiceEtb(181), 190);
+  assert.equal(roundToNiceEtb(342), 350);
+  assert.equal(roundToNiceEtb(200), 200);
+  assert.equal(roundToNiceEtb(491), 500);
+
+  // 500 to 2,999 ETB -> nearest 50 ETB (up)
+  assert.equal(roundToNiceEtb(500), 500);
+  assert.equal(roundToNiceEtb(612), 650);
+  assert.equal(roundToNiceEtb(1230), 1250);
+  assert.equal(roundToNiceEtb(2960), 3000);
+
+  // 3,000 ETB and above -> nearest 100 ETB (up)
+  assert.equal(roundToNiceEtb(3000), 3000);
+  assert.equal(roundToNiceEtb(4520), 4600);
+  assert.equal(roundToNiceEtb(7840), 7900);
+
+  // Floating point noise does not over-round exact multiples
+  assert.equal(roundToNiceEtb(1.1 * 200), 220);
+  assert.equal(roundToNiceEtb(0), 0);
+  assert.equal(roundToNiceEtb(-50), 0);
+
+  // USD -> ETB with rate 200 + percent / flat markup
+  assert.equal(calculateNiceEtbPrice(0.905, { rate: 200, markupMode: "percent", markupValue: 0 }), 190);
+  assert.equal(calculateNiceEtbPrice(3.06, { rate: 200, markupMode: "percent", markupValue: 0 }), 650);
+  assert.equal(calculateNiceEtbPrice(22.6, { rate: 200, markupMode: "percent", markupValue: 0 }), 4600);
+  assert.equal(computeEtbPrice(2.5, { exchangeRateEtb: 200, markupMode: "percent", markupValue: 25 }), 650);
+  assert.equal(computeEtbPrice(1.0, { exchangeRateEtb: 200, markupMode: "flat", markupValue: 55 }), 260);
+});

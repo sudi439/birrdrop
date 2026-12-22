@@ -11,6 +11,7 @@ import {
 import { executeCheapToolsFulfillmentForOrder } from "./cheaptools.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
 import { restoreProductStockOnRefund, syncOutOfStockTimestamps } from "./stock.js";
+import { calculateNiceEtbPrice } from "./pricing.js";
 
 const DEFAULT_FAZERCARDS_BASE = "https://reseller.fazercards.com/api/v2";
 const CATALOG_CACHE_TTL_MS = 3 * 60 * 1000;
@@ -32,10 +33,11 @@ export function computeEtbPrice(usdPrice, config = {}) {
       : Number(config?.profitMarginPct);
   const markupVal = Number.isFinite(rawMarkup) && rawMarkup >= 0 ? rawMarkup : 25;
   if (!Number.isFinite(usd) || usd <= 0) return 0;
-  if (markupMode === "flat") {
-    return Math.max(1, Math.ceil(usd * rate + markupVal));
-  }
-  return Math.max(1, Math.ceil(usd * rate * (1 + markupVal / 100)));
+  return calculateNiceEtbPrice(usd, {
+    rate,
+    markupMode,
+    markupValue: markupVal
+  });
 }
 
 function getCache(key) {
@@ -2177,7 +2179,7 @@ export async function syncImportedFazerCardsStockAndPrices({
             pkg.tag = nextPkgTag;
             changed = true;
           }
-          if (recalculatePrices && liveOffer.price_usd > 0) {
+          if (recalculatePrices && liveOffer.price_usd > 0 && !prod.manualPriceLock && !pkg.manualPriceLock) {
             const nextEtb = computeEtbPrice(liveOffer.price_usd, cfg);
             if (nextEtb > 0 && pkg.priceEtb !== nextEtb) {
               pkg.priceEtb = nextEtb;
@@ -2941,7 +2943,9 @@ export function registerFazerCardsRoutes(
         let repricedPackages = 0;
         if (recalculatePrices) {
           for (const product of db.products) {
+            if (product.manualPriceLock) continue;
             for (const pkg of product.packages || []) {
+              if (pkg.manualPriceLock) continue;
               const usd = Number(pkg.wholesaleUsd);
               if (Number.isFinite(usd) && usd > 0 && (pkg.fazercardsCardId || product.fazercardsCategoryId)) {
                 const nextEtb = computeEtbPrice(usd, db.fazercardsConfig);

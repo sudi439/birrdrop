@@ -4,6 +4,7 @@ import { loadDb, mutateDb } from "./db.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
 import { syncOutOfStockTimestamps } from "./stock.js";
+import { calculateNiceEtbPrice } from "./pricing.js";
 
 const DEFAULT_CHEAPTOOLS_BASE = "https://www.cheaptools.shop/api/v1";
 
@@ -1276,11 +1277,11 @@ function normalizePricingConfig(raw = {}, fallback = {}) {
 function suggestEtbPrice(usdPrice, rate = 200, marginPct = 25, markupMode = "percent") {
   const n = Number(usdPrice);
   if (!Number.isFinite(n) || n <= 0) return 250;
-  const baseEtb = n * rate;
-  if (markupMode === "flat") {
-    return Math.max(1, Math.ceil(baseEtb + marginPct));
-  }
-  return Math.max(1, Math.ceil(baseEtb * (1 + marginPct / 100)));
+  return calculateNiceEtbPrice(n, {
+    rate,
+    markupMode: markupMode === "flat" ? "flat" : "percent",
+    markupValue: marginPct
+  });
 }
 
 export async function syncImportedCheapToolsStockAndPrices({
@@ -1442,7 +1443,7 @@ export async function syncImportedCheapToolsStockAndPrices({
           pkg.inStock = isInStock;
           changed = true;
         }
-        if (recalculatePrices) {
+        if (recalculatePrices && !prod.manualPriceLock && !pkg.manualPriceLock) {
           const nextEtb = suggestEtbPrice(
             live.price_usd,
             pricing.exchangeRateEtb,
