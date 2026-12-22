@@ -607,7 +607,10 @@ export async function placeCheapToolsPurchase({
   return res;
 }
 
-export async function getCheapToolsOrder(publicId, { sandboxOverride = null } = {}) {
+export async function getCheapToolsOrder(
+  publicId,
+  { sandboxOverride = null, timeoutMs = 12000 } = {}
+) {
   const startedAt = performance.now();
   const cleanId = String(publicId || "").trim();
   const sandbox = isCheapToolsSandbox(sandboxOverride);
@@ -621,7 +624,7 @@ export async function getCheapToolsOrder(publicId, { sandboxOverride = null } = 
   }
   const res = await callCheapToolsApi(`/orders/${encodeURIComponent(cleanId)}`, {
     method: "GET",
-    timeoutMs: 12000,
+    timeoutMs,
     requireAuth: true,
     sandboxOverride: sandbox
   });
@@ -973,8 +976,12 @@ async function notifyTelegramOrderDelivered(order) {
   }
 }
 
-export async function syncBirrDropOrderWithCheapTools(publicId, explicitOrderId = null) {
-  const statusRes = await getCheapToolsOrder(publicId);
+export async function syncBirrDropOrderWithCheapTools(
+  publicId,
+  explicitOrderId = null,
+  { timeoutMs = 12000 } = {}
+) {
+  const statusRes = await getCheapToolsOrder(publicId, { timeoutMs });
   const interpreted = interpretCheapToolsResponse(statusRes);
 
   let updatedOrder = null;
@@ -1047,7 +1054,7 @@ export async function syncPendingCheapToolsOrders({
     if (!publicId) continue;
     checked++;
     try {
-      const res = await syncBirrDropOrderWithCheapTools(publicId, ord.id);
+      const res = await syncBirrDropOrderWithCheapTools(publicId, ord.id, { timeoutMs: 4500 });
       if (res.newlyDelivered) delivered++;
     } catch {
       // Ignore transient poll errors

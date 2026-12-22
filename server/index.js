@@ -1343,8 +1343,8 @@ app.post(
     if (!Number.isFinite(numericAmount) || roundedAmount <= 0) {
       return res.status(400).json({ error: "Deposit amount must be greater than 0 ETB." });
     }
-    if (!["Telebirr", "CBE"].includes(method)) {
-      return res.status(400).json({ error: "Payment method must be Telebirr or CBE." });
+    if (method !== "Telebirr") {
+      return res.status(400).json({ error: "Only Telebirr deposits are supported right now." });
     }
     if (!cleanRef && !hasScreenshot) {
       return res.status(400).json({
@@ -1597,13 +1597,20 @@ app.post(
           `RECEIPT-${depositId.slice(-6)}`;
 
         const liveAutoApprove = Boolean(getAutomationSettingsFromDb(db).autoApproveDeposits);
-        const shouldAutoCredit = liveAutoApprove && phase1Passed;
+        const hasVerifiedTxRef = Boolean(
+          verification.canonicalReference || offlineCanonicalRef || cleanRef
+        );
+        const shouldAutoCredit = liveAutoApprove && phase1Passed && hasVerifiedTxRef;
         const creditAmount = shouldAutoCredit
           ? Number(verification.settledAmount || roundedAmount)
           : null;
 
         const manualReviewReason =
-          liveAutoApprove && !phase1Passed ? deriveManualReviewReason(verification) : null;
+          liveAutoApprove && !shouldAutoCredit
+            ? phase1Passed && !hasVerifiedTxRef
+              ? "TX not found"
+              : deriveManualReviewReason(verification)
+            : null;
 
         const deposit = {
           id: depositId,

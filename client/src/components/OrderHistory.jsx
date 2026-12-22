@@ -26,6 +26,7 @@ import { formatOrderDisplayName } from "../utils/cardFormat.js";
 import { parseDeliveredCredentials } from "../utils/credentials.js";
 import { DEFAULT_GEMINI_CDK_REDEEM_URL, detectAutoRedeemUrl } from "../utils/productDetails.js";
 import { copyText, formatEtb } from "../utils/telegram.js";
+import { openSupportChat } from "./SupportFab.jsx";
 
 function isGeminiCdkOrder(order, matchedProduct = null) {
   if (!order) return false;
@@ -1236,6 +1237,10 @@ export default function OrderHistory({
             title={`Get help with order ${activeOrder.id}`}
             data-testid="od-help-link"
             aria-label={`Get help with order ${activeOrder.id} (${supportText})`}
+            onClick={(e) => {
+              e.preventDefault();
+              openSupportChat(activeOrder.id);
+            }}
           >
             <HelpCircle size={15} aria-hidden="true" />
             <span>Get help with this order →</span>

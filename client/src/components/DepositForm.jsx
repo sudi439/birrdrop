@@ -19,11 +19,6 @@ const FALLBACK_PAYMENT_ACCOUNTS = {
     label: "Telebirr",
     accountName: "BirrDrop Digital ET",
     accountNumber: "0911 24 88 90"
-  },
-  CBE: {
-    label: "Commercial Bank of Ethiopia",
-    accountName: "BirrDrop Digital Trading",
-    accountNumber: "1000482910457"
   }
 };
 
@@ -146,14 +141,6 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
             accountNumber:
               String(pa.telebirr?.phoneNumber || "").trim() ||
               FALLBACK_PAYMENT_ACCOUNTS.Telebirr.accountNumber
-          },
-          CBE: {
-            label: "Commercial Bank of Ethiopia",
-            accountName:
-              String(pa.cbe?.accountName || "").trim() || FALLBACK_PAYMENT_ACCOUNTS.CBE.accountName,
-            accountNumber:
-              String(pa.cbe?.accountNumber || "").trim() ||
-              FALLBACK_PAYMENT_ACCOUNTS.CBE.accountNumber
           }
         });
       })
