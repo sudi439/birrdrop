@@ -496,7 +496,7 @@ export default function OrderHistory({
     const supportText = encodeURIComponent(
       `Hi BirrDrop Support, I need help with order ${activeOrder.id} (${activeOrder.productName}).`
     );
-    const supportHref = `https://t.me/BirrDropBot?start=help_${encodeURIComponent(activeOrder.id)}`;
+    const supportHref = `https://t.me/Sudywork?text=${supportText}`;
     const copiedCode = copiedKey === `code:${activeOrder.id}`;
     const copiedId = copiedKey === `id:${activeOrder.id}`;
     const displayProductName =

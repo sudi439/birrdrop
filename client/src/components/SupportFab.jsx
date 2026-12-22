@@ -3,7 +3,7 @@ import { isTelegramMiniApp } from "../utils/telegram.js";
 
 // Set VITE_SUPPORT_USERNAME in client/.env (or Vercel env vars) to customize the Telegram support handle.
 export const SUPPORT_USERNAME = String(
-  import.meta.env.VITE_SUPPORT_USERNAME || "sudais_et"
+  import.meta.env.VITE_SUPPORT_USERNAME || "Sudywork"
 ).replace(/^@/, "");
 
 export const SUPPORT_TELEGRAM_URL = `https://t.me/${SUPPORT_USERNAME}`;

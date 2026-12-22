@@ -3,7 +3,7 @@ import { ChevronDown, CircleHelp, Send, ShieldCheck } from "lucide-react";
 import { formatEtb } from "../utils/telegram.js";
 
 // Set VITE_SUPPORT_USERNAME in client/.env (or Vercel env vars) to your support handle.
-const SUPPORT_USERNAME = String(import.meta.env.VITE_SUPPORT_USERNAME || "sudais_et").replace(/^@/, "");
+const SUPPORT_USERNAME = String(import.meta.env.VITE_SUPPORT_USERNAME || "Sudywork").replace(/^@/, "");
 
 function openSupport() {
   const url = `https://t.me/${SUPPORT_USERNAME}`;
