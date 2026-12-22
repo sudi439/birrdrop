@@ -1,0 +1,248 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      font-family: "Inter", sans-serif;
+      color: #ffffff;
+    }
+    .pay-stage {
+      position: absolute;
+      left: 192px;
+      top: 300px;
+      width: 696px;
+      height: 536px;
+      background: #18181b;
+      border: 1px solid #2a2a2e;
+      border-radius: 16px;
+      padding: 26px 28px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .pay-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid #2a2a2e;
+      padding-bottom: 16px;
+    }
+    .pay-header-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .pay-step {
+      padding: 5px 10px;
+      background: #ff4d2e;
+      color: #121214;
+      border-radius: 6px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 18px;
+      font-weight: 800;
+    }
+    .pay-title {
+      font-family: "Outfit", sans-serif;
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+    }
+    .pay-tg-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      background: #121214;
+      border: 1px solid #2a2a2e;
+      border-radius: 6px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 17px;
+      font-weight: 600;
+      color: #e4e4e7;
+    }
+    .pay-tg-pill img {
+      width: 20px;
+      height: 20px;
+    }
+    .pay-amount-box {
+      background: #121214;
+      border: 1px solid #2a2a2e;
+      border-radius: 12px;
+      padding: 18px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .pay-amount-label {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 18px;
+      color: #a1a1aa;
+      letter-spacing: 0.04em;
+    }
+    .pay-amount-val {
+      font-family: "Outfit", sans-serif;
+      font-size: 38px;
+      font-weight: 800;
+      color: #ffffff;
+    }
+    .pay-amount-val span {
+      color: #ff4d2e;
+    }
+    .pay-methods {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    .pay-card {
+      background: #121214;
+      border: 1px solid #2a2a2e;
+      border-radius: 12px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .pay-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .pay-mono-badge {
+      padding: 5px 10px;
+      background: #18181b;
+      border: 1px solid #2a2a2e;
+      border-radius: 6px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 17px;
+      font-weight: 700;
+      color: #ff4d2e;
+    }
+    .pay-radio {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 2px solid #52525b;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .pay-radio-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #ff4d2e;
+      opacity: 0;
+    }
+    .pay-card-name {
+      font-family: "Outfit", sans-serif;
+      font-size: 30px;
+      font-weight: 800;
+      color: #ffffff;
+    }
+    .pay-card-sub {
+      font-family: "Inter", sans-serif;
+      font-size: 19px;
+      color: #a1a1aa;
+    }
+    .pay-confirm-bar {
+      position: absolute;
+      left: 300px;
+      top: 864px;
+      width: 480px;
+      background: #ff4d2e;
+      border: 1px solid #ff4d2e;
+      border-radius: 10px;
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      font-family: "Outfit", sans-serif;
+      font-size: 24px;
+      font-weight: 800;
+      color: #121214;
+      letter-spacing: 0.01em;
+    }
+    .pay-confirm-bar svg {
+      width: 24px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+  </style>
+
+  <div id="root" data-composition-id="payment" data-width="1080" data-height="1920">
+    <div id="pay-stage" class="pay-stage">
+      <div class="pay-header">
+        <div class="pay-header-left">
+          <span class="pay-step">03</span>
+          <h2 class="pay-title">Instant ETB Deposit</h2>
+        </div>
+        <span class="pay-tg-pill">
+          <img src="assets/images/telegram.svg" alt="Telegram" />
+          <span>MINI APP</span>
+        </span>
+      </div>
+
+      <div id="pay-amount" class="pay-amount-box">
+        <span class="pay-amount-label">WALLET TOP-UP</span>
+        <div class="pay-amount-val">INSTANT <span>ETB</span></div>
+      </div>
+
+      <div class="pay-methods">
+        <div id="pay-telebirr" class="pay-card">
+          <div class="pay-card-top">
+            <span class="pay-mono-badge">MOBILE MONEY</span>
+            <span id="radio-tb" class="pay-radio"><span id="dot-tb" class="pay-radio-dot"></span></span>
+          </div>
+          <div class="pay-card-name">Telebirr</div>
+          <div class="pay-card-sub">Instant ETB transfer</div>
+        </div>
+
+        <div id="pay-cbe" class="pay-card">
+          <div class="pay-card-top">
+            <span class="pay-mono-badge">BANK TRANSFER</span>
+            <span id="radio-cbe" class="pay-radio"><span id="dot-cbe" class="pay-radio-dot"></span></span>
+          </div>
+          <div class="pay-card-name">CBE</div>
+          <div class="pay-card-sub">Commercial Bank of Ethiopia</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="pay-confirm" class="pay-confirm-bar">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M21.5 4.2L2.9 11.4c-.9.35-.89 1.63.02 1.96l4.64 1.66 1.82 5.47c.29.87 1.44 1.07 2.02.36l2.63-3.22 4.86 3.55c.73.53 1.77.13 1.95-.76l2.8-14.23c.2-.99-.75-1.8-1.64-1.99z" fill="#121214"/>
+      </svg>
+      <span>CREDITED INSIDE TELEGRAM</span>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Scene opens at abs 13.40s
+    tl.fromTo("#pay-stage", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.22, ease: "power3.out" }, 0);
+    tl.set("#pay-confirm", { opacity: 0, y: 14, scale: 0.96 }, 0);
+
+    // "Telebirr" lands at abs ~14.53s -> local 1.08s
+    tl.to("#pay-telebirr", { borderColor: "#ff4d2e", scale: 1.02, duration: 0.14, ease: "power2.out" }, 1.06);
+    tl.to("#radio-tb", { borderColor: "#ff4d2e", duration: 0.1 }, 1.06);
+    tl.to("#dot-tb", { opacity: 1, duration: 0.1 }, 1.06);
+    tl.to("#pay-telebirr", { scale: 1, duration: 0.12 }, 1.24);
+
+    // "CBE" lands at abs ~15.21s -> local 1.76s
+    tl.to("#pay-cbe", { borderColor: "#ff4d2e", scale: 1.02, duration: 0.14, ease: "power2.out" }, 1.74);
+    tl.to("#radio-cbe", { borderColor: "#ff4d2e", duration: 0.1 }, 1.74);
+    tl.to("#dot-cbe", { opacity: 1, duration: 0.1 }, 1.74);
+    tl.to("#pay-cbe", { scale: 1, duration: 0.12 }, 1.92);
+
+    // "right inside Telegram" lands at abs ~15.87s -> enter slightly earlier for >1.2s dwell
+    tl.fromTo("#pay-confirm", { opacity: 0, y: 14, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.2, ease: "back.out(1.8)" }, 2.12);
+
+    // Exit just before 3.55s
+    tl.to(["#pay-stage", "#pay-confirm"], { opacity: 0, y: -14, duration: 0.16, ease: "power2.in" }, 3.36);
+
+    window.__timelines["payment"] = tl;
+  </script>
+</template>

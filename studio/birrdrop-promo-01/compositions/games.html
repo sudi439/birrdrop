@@ -1,0 +1,232 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      font-family: "Inter", sans-serif;
+      color: #ffffff;
+    }
+    .games-stage {
+      position: absolute;
+      left: 192px;
+      top: 300px;
+      width: 696px;
+      height: 536px;
+      background: #18181b;
+      border: 1px solid #2a2a2e;
+      border-radius: 16px;
+      padding: 26px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .games-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid #2a2a2e;
+      padding-bottom: 16px;
+    }
+    .games-header-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .games-step {
+      padding: 5px 10px;
+      background: #ff4d2e;
+      color: #121214;
+      border-radius: 6px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 18px;
+      font-weight: 800;
+    }
+    .games-title {
+      font-family: "Outfit", sans-serif;
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+    }
+    .games-badge {
+      padding: 6px 12px;
+      background: #121214;
+      border: 1px solid #2a2a2e;
+      border-radius: 6px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 18px;
+      font-weight: 600;
+      color: #a1a1aa;
+    }
+    .games-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      flex: 1;
+    }
+    .game-card {
+      background: #121214;
+      border: 1px solid #2a2a2e;
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .game-card-active {
+      border-color: #ff4d2e;
+    }
+    .game-thumb {
+      width: 84px;
+      height: 84px;
+      border-radius: 10px;
+      border: 1px solid #2a2a2e;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    .game-info {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .game-name {
+      font-family: "Outfit", sans-serif;
+      font-size: 26px;
+      font-weight: 700;
+      color: #ffffff;
+      line-height: 1.1;
+    }
+    .game-meta {
+      font-family: "Inter", sans-serif;
+      font-size: 19px;
+      font-weight: 500;
+      color: #a1a1aa;
+    }
+    .game-pill {
+      display: inline-block;
+      margin-top: 4px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 16px;
+      font-weight: 700;
+      color: #ff4d2e;
+    }
+    .games-footer-pill {
+      position: absolute;
+      left: 300px;
+      top: 864px;
+      width: 480px;
+      background: #18181b;
+      border: 1px solid #ff4d2e;
+      border-radius: 10px;
+      padding: 16px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .games-footer-label {
+      font-family: "Outfit", sans-serif;
+      font-size: 24px;
+      font-weight: 700;
+      color: #ffffff;
+    }
+    .games-footer-speed {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 20px;
+      font-weight: 700;
+      color: #ff4d2e;
+    }
+  </style>
+
+  <div id="root" data-composition-id="games" data-width="1080" data-height="1920">
+    <div id="games-stage" class="games-stage">
+      <div class="games-header">
+        <div class="games-header-left">
+          <span class="games-step">01</span>
+          <h2 class="games-title">Game Top-Ups</h2>
+        </div>
+        <span class="games-badge">ETB · DIRECT ID</span>
+      </div>
+
+      <div class="games-grid">
+        <div id="game-pubg" class="game-card game-card-active">
+          <img class="game-thumb" src="assets/images/pubg-mobile-square.webp" alt="PUBG Mobile" />
+          <div class="game-info">
+            <div class="game-name">PUBG Mobile</div>
+            <div class="game-meta">UC Top-Up</div>
+            <div class="game-pill">INSTANT</div>
+          </div>
+        </div>
+
+        <div id="game-ff" class="game-card">
+          <img class="game-thumb" src="assets/images/free-fire-square.webp" alt="Free Fire" />
+          <div class="game-info">
+            <div class="game-name">Free Fire</div>
+            <div class="game-meta">Diamonds</div>
+            <div class="game-pill">INSTANT</div>
+          </div>
+        </div>
+
+        <div id="game-mlbb" class="game-card">
+          <img class="game-thumb" src="assets/images/mobile-legends-square.webp" alt="Mobile Legends" />
+          <div class="game-info">
+            <div class="game-name">Mobile Legends</div>
+            <div class="game-meta">Diamonds</div>
+            <div class="game-pill">INSTANT</div>
+          </div>
+        </div>
+
+        <div id="game-8bp" class="game-card">
+          <img class="game-thumb" src="assets/images/8-ball-pool-square.webp" alt="8 Ball Pool" />
+          <div class="game-info">
+            <div class="game-name">8 Ball Pool</div>
+            <div class="game-meta">Cash &amp; Coins</div>
+            <div class="game-pill">INSTANT</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="games-footer" class="games-footer-pill">
+      <span class="games-footer-label">Delivered to Player ID</span>
+      <span class="games-footer-speed">IN SECONDS</span>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Stage snaps in cleanly at scene start (abs 3.90s)
+    tl.fromTo(
+      "#games-stage",
+      { opacity: 0, y: 20 },
+      { opacity: 1, y: 0, duration: 0.22, ease: "power3.out" },
+      0
+    );
+
+    tl.set(["#game-pubg", "#game-ff", "#game-mlbb", "#game-8bp", "#games-footer"], { opacity: 0, y: 14, scale: 0.95 }, 0);
+
+    // Synced to exact Whisper word timestamps (relative to scene start 3.90s):
+    // PUBG Mobile (abs ~4.27s -> local 0.32s)
+    tl.fromTo("#game-pubg", { opacity: 0, y: 14, scale: 0.95 }, { opacity: 1, y: 0, scale: 1, duration: 0.18, ease: "power3.out" }, 0.28);
+
+    // Free Fire (abs ~5.20s -> local 1.24s)
+    tl.fromTo("#game-ff", { opacity: 0, y: 14, scale: 0.95 }, { opacity: 1, y: 0, scale: 1, duration: 0.18, ease: "power3.out" }, 1.2);
+    tl.to("#game-ff", { borderColor: "#ff4d2e", duration: 0.12 }, 1.25);
+
+    // Mobile Legends (abs ~5.95s -> local 1.94s)
+    tl.fromTo("#game-mlbb", { opacity: 0, y: 14, scale: 0.95 }, { opacity: 1, y: 0, scale: 1, duration: 0.18, ease: "power3.out" }, 1.9);
+    tl.to("#game-mlbb", { borderColor: "#ff4d2e", duration: 0.12 }, 1.95);
+
+    // 8 Ball Pool (abs ~6.77s -> local 2.78s)
+    tl.fromTo("#game-8bp", { opacity: 0, y: 14, scale: 0.95 }, { opacity: 1, y: 0, scale: 1, duration: 0.18, ease: "power3.out" }, 2.74);
+    tl.to("#game-8bp", { borderColor: "#ff4d2e", duration: 0.12 }, 2.78);
+
+    // "in seconds" (abs ~7.30s -> local 3.35s)
+    tl.fromTo("#games-footer", { opacity: 0, y: 14, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.2, ease: "power3.out" }, 3.32);
+
+    // Exit just before 4.15s
+    tl.to(["#games-stage", "#games-footer"], { opacity: 0, y: -14, duration: 0.15, ease: "power2.in" }, 3.98);
+
+    window.__timelines["games"] = tl;
+  </script>
+</template>

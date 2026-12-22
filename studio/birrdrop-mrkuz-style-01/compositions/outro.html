@@ -1,0 +1,118 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      font-family: "Inter", sans-serif;
+      color: #ffffff;
+    }
+    .outro-backdrop {
+      position: absolute;
+      inset: 0;
+      background: #121214;
+    }
+    .outro-wrap {
+      position: absolute;
+      left: 144px;
+      top: 455px;
+      width: 792px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+    /* Seamless transparent BirrDrop logo directly on #121214 */
+    .outro-logo-wrap {
+      width: 540px;
+      height: 180px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .outro-logo {
+      width: 540px;
+      height: 180px;
+      object-fit: contain;
+      display: block;
+    }
+    /* Clean large typographic Telegram handle — ZERO non-clickable button/pill styling */
+    .outro-handle {
+      margin-top: 34px;
+      font-family: "Outfit", sans-serif;
+      font-size: 74px;
+      font-weight: 800;
+      line-height: 1.05;
+      letter-spacing: -0.03em;
+      color: #ff4d2e;
+    }
+    .outro-cta-sub {
+      margin-top: 22px;
+      font-family: "Inter", sans-serif;
+      font-size: 36px;
+      font-weight: 600;
+      color: #ffffff;
+      letter-spacing: -0.01em;
+    }
+    .outro-foot {
+      margin-top: 18px;
+      font-family: "Inter", sans-serif;
+      font-size: 28px;
+      font-weight: 500;
+      color: #a1a1aa;
+    }
+  </style>
+
+  <div id="root" data-composition-id="outro" data-width="1080" data-height="1920">
+    <div id="outro-backdrop" class="outro-backdrop"></div>
+    <div class="outro-wrap">
+      <div id="outro-logo-wrap" class="outro-logo-wrap">
+        <img id="outro-logo" class="outro-logo" src="assets/images/birrdrop-logo-transparent.svg" alt="BirrDrop Logo" />
+      </div>
+
+      <div id="outro-handle" class="outro-handle" data-var-text="telegram_handle">@BirrDropBot</div>
+
+      <div id="outro-cta-sub" class="outro-cta-sub">Search on Telegram · Link in bio</div>
+
+      <div id="outro-foot" class="outro-foot">Delivered in minutes · Pay in Birr</div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    tl.fromTo("#outro-backdrop", { opacity: 0 }, { opacity: 1, duration: 0.24, ease: "power2.out" }, 0);
+    tl.fromTo(
+      "#outro-logo-wrap",
+      { opacity: 0, scale: 0.9, y: 18, filter: "blur(8px)" },
+      { opacity: 1, scale: 1, y: 0, filter: "blur(0px)", duration: 0.4, ease: "power4.out" },
+      0.06
+    );
+    tl.fromTo(
+      "#outro-logo",
+      { clipPath: "inset(0 100% 0 0)" },
+      { clipPath: "inset(0 0% 0 0)", duration: 0.42, ease: "power3.out" },
+      0.12
+    );
+    tl.fromTo(
+      "#outro-handle",
+      { opacity: 0, y: 18, filter: "blur(8px)" },
+      { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.36, ease: "power4.out" },
+      0.34
+    );
+    tl.fromTo(
+      "#outro-cta-sub",
+      { opacity: 0, y: 14, filter: "blur(6px)" },
+      { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.32, ease: "power4.out" },
+      0.56
+    );
+    tl.fromTo(
+      "#outro-foot",
+      { opacity: 0, y: 10 },
+      { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" },
+      0.78
+    );
+
+    window.__timelines["outro"] = tl;
+  </script>
+</template>

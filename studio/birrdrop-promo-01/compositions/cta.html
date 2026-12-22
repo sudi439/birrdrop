@@ -1,0 +1,117 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      font-family: "Inter", sans-serif;
+      color: #ffffff;
+    }
+    .cta-card {
+      position: absolute;
+      left: 192px;
+      top: 320px;
+      width: 696px;
+      height: 500px;
+      background: #18181b;
+      border: 1px solid #2a2a2e;
+      border-radius: 16px;
+      padding: 40px 36px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      text-align: center;
+    }
+    .cta-logo-wrap {
+      width: 100%;
+      background: #111214;
+      border: 1px solid #2a2a2e;
+      border-radius: 12px;
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .cta-logo {
+      width: 480px;
+      height: 160px;
+      object-fit: contain;
+    }
+    .cta-handle-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 18px 34px;
+      background: #ff4d2e;
+      border-radius: 12px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 38px;
+      font-weight: 800;
+      color: #121214;
+      letter-spacing: -0.01em;
+    }
+    .cta-handle-pill svg {
+      width: 34px;
+      height: 34px;
+      flex-shrink: 0;
+    }
+    .cta-sub {
+      font-family: "Inter", sans-serif;
+      font-size: 28px;
+      font-weight: 600;
+      color: #e4e4e7;
+    }
+    .cta-rails {
+      position: absolute;
+      left: 300px;
+      top: 856px;
+      width: 480px;
+      background: #18181b;
+      border: 1px solid #2a2a2e;
+      border-radius: 10px;
+      padding: 14px 18px;
+      text-align: center;
+      font-family: "Outfit", sans-serif;
+      font-size: 28px;
+      font-weight: 700;
+      color: #e4e4e7;
+      letter-spacing: 0.01em;
+    }
+    .cta-rails span {
+      color: #ff4d2e;
+    }
+  </style>
+
+  <div id="root" data-composition-id="cta" data-width="1080" data-height="1920">
+    <div id="cta-card" class="cta-card">
+      <div id="cta-logo-wrap" class="cta-logo-wrap">
+        <img class="cta-logo" src="assets/images/birrdrop-logo-dark.svg" alt="BirrDrop Logo" />
+      </div>
+
+      <div id="cta-handle" class="cta-handle-pill">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M21.5 4.2L2.9 11.4c-.9.35-.89 1.63.02 1.96l4.64 1.66 1.82 5.47c.29.87 1.44 1.07 2.02.36l2.63-3.22 4.86 3.55c.73.53 1.77.13 1.95-.76l2.8-14.23c.2-.99-.75-1.8-1.64-1.99z" fill="#121214"/>
+        </svg>
+        <span data-var-text="telegram_handle">@BirrDropBot</span>
+      </div>
+
+      <div id="cta-sub" class="cta-sub">Open on Telegram · Instant Delivery</div>
+    </div>
+
+    <div id="cta-rails" class="cta-rails">
+      <span>ETB</span> · <span>Telebirr</span> &amp; <span>CBE</span>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Scene opens at abs 16.95s, holds cleanly to 20.00s
+    tl.fromTo("#cta-card", { opacity: 0, scale: 0.94, y: 16 }, { opacity: 1, scale: 1, y: 0, duration: 0.24, ease: "power3.out" }, 0);
+    tl.fromTo("#cta-handle", { opacity: 0, scale: 0.88, y: 10 }, { opacity: 1, scale: 1, y: 0, duration: 0.22, ease: "back.out(2.0)" }, 0.22);
+    tl.fromTo("#cta-rails", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.2, ease: "power3.out" }, 0.36);
+
+    window.__timelines["cta"] = tl;
+  </script>
+</template>

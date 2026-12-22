@@ -1,0 +1,200 @@
+<!doctype html>
+<html
+  lang="en"
+  data-composition-variables='[
+    {"id":"brand_accent","type":"color","label":"Brand Accent","default":"#ff4d2e"},
+    {"id":"surface_bg","type":"color","label":"Background Surface","default":"#121214"},
+    {"id":"telegram_handle","type":"string","label":"Telegram Handle","default":"@BirrDropBot"}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>BirrDrop — 23s Pain-Point Hook & Live Journey Promo</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root {
+        --brand_accent: #ff4d2e;
+        --surface_bg: #121214;
+        --ink: #ffffff;
+        --font-display: "Outfit", sans-serif;
+        --font-ui: "Inter", sans-serif;
+        --font-mono: "JetBrains Mono", monospace;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background: var(--surface_bg);
+        color: var(--ink);
+        font-family: var(--font-ui);
+        -webkit-font-smoothing: antialiased;
+      }
+      #root {
+        position: relative;
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+      }
+      #bg-surface {
+        position: absolute;
+        inset: 0;
+        background: var(--surface_bg);
+        z-index: 0;
+      }
+      .bg-hairline-v1,
+      .bg-hairline-v2 {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 1px;
+        background: #1b1b20;
+        pointer-events: none;
+      }
+      .bg-hairline-v1 { left: 194px; }
+      .bg-hairline-v2 { right: 194px; }
+      #hook {
+        position: absolute;
+        inset: 0;
+        z-index: 15;
+      }
+      #journey {
+        position: absolute;
+        inset: 0;
+        z-index: 10;
+      }
+      #outro {
+        position: absolute;
+        inset: 0;
+        z-index: 20;
+      }
+      #captions {
+        position: absolute;
+        inset: 0;
+        z-index: 40;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="23"
+      data-width="1080"
+      data-height="1920"
+      data-fps="60"
+    >
+      <div id="bg-surface">
+        <div class="bg-hairline-v1"></div>
+        <div class="bg-hairline-v2"></div>
+      </div>
+
+      <!-- 1. Pain-Point Hook (0:00 -> 0:04) -> Sharp snap into Storefront -->
+      <div
+        id="hook"
+        class="clip"
+        data-composition-id="hook"
+        data-composition-src="compositions/hook.html"
+        data-start="0"
+        data-duration="4"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+      ></div>
+
+      <!-- 2. Close-Up Live UI Journey with Selective 1.15x Punch-Ins (0:04 -> 0:19) -->
+      <div
+        id="journey"
+        class="clip"
+        data-composition-id="journey"
+        data-composition-src="compositions/journey.html"
+        data-start="4"
+        data-duration="15.15"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+      ></div>
+
+      <!-- 3. Clean Non-Button Outro CTA (0:19 -> 0:23) -->
+      <div
+        id="outro"
+        class="clip"
+        data-composition-id="outro"
+        data-composition-src="compositions/outro.html"
+        data-start="19"
+        data-duration="4"
+        data-track-index="2"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+      ></div>
+
+      <!-- 4. TikTok Safe-Zone Top Captions (~12% down from top edge, strictly above phone bezel) -->
+      <div
+        id="captions"
+        class="clip"
+        data-composition-id="captions"
+        data-composition-src="compositions/captions.html"
+        data-start="0"
+        data-duration="23"
+        data-track-index="3"
+        data-track-kind="captions"
+        data-width="1080"
+        data-height="1920"
+      ></div>
+
+      <!-- 5. Warm Natural East African English Voiceover (5 Timed Segments) -->
+      <audio id="vo-1" class="clip" src="assets/audio/vo-1-hook.mp3" data-start="0.04" data-duration="3.95" data-track-index="4" data-volume="1"></audio>
+      <audio id="vo-2" class="clip" src="assets/audio/vo-2-store.mp3" data-start="4.22" data-duration="2.72" data-track-index="4" data-volume="1"></audio>
+      <audio id="vo-3" class="clip" src="assets/audio/vo-3-topup.mp3" data-start="8.22" data-duration="4.88" data-track-index="4" data-volume="1"></audio>
+      <audio id="vo-4" class="clip" src="assets/audio/vo-4-order.mp3" data-start="14.22" data-duration="3.51" data-track-index="4" data-volume="1"></audio>
+      <audio id="vo-5" class="clip" src="assets/audio/vo-5-outro.mp3" data-start="19.22" data-duration="3.06" data-track-index="4" data-volume="1"></audio>
+
+      <!-- 6. Subtle UI SFX Layer underneath voiceover -->
+      <audio id="sfx-snap-store" class="clip" src="assets/audio/whoosh-1.wav" data-start="3.94" data-duration="0.26" data-track-index="5" data-volume="0.32"></audio>
+      <audio id="sfx-tap-gemini" class="clip" src="assets/audio/click-1.wav" data-start="5.42" data-duration="0.042" data-track-index="5" data-volume="0.38"></audio>
+      <audio id="sfx-cut-pdp" class="clip" src="assets/audio/whoosh-2.wav" data-start="5.96" data-duration="0.24" data-track-index="5" data-volume="0.28"></audio>
+      <audio id="sfx-tap-topup" class="clip" src="assets/audio/click-1.wav" data-start="7.46" data-duration="0.042" data-track-index="5" data-volume="0.38"></audio>
+      <audio id="sfx-cut-wallet" class="clip" src="assets/audio/whoosh-1.wav" data-start="7.94" data-duration="0.26" data-track-index="5" data-volume="0.28"></audio>
+      <audio id="sfx-tap-1000" class="clip" src="assets/audio/click-1.wav" data-start="8.98" data-duration="0.042" data-track-index="5" data-volume="0.36"></audio>
+      <audio id="sfx-type-1" class="clip" src="assets/audio/pop-1.wav" data-start="10.22" data-duration="0.09" data-track-index="5" data-volume="0.24"></audio>
+      <audio id="sfx-type-2" class="clip" src="assets/audio/pop-2.wav" data-start="10.48" data-duration="0.085" data-track-index="5" data-volume="0.24"></audio>
+      <audio id="sfx-type-3" class="clip" src="assets/audio/pop-1.wav" data-start="10.72" data-duration="0.09" data-track-index="5" data-volume="0.24"></audio>
+      <audio id="sfx-tap-submit" class="clip" src="assets/audio/click-1.wav" data-start="11.16" data-duration="0.042" data-track-index="5" data-volume="0.38"></audio>
+      <audio id="sfx-verified-chime" class="clip" src="assets/audio/chime.wav" data-start="12.26" data-duration="0.65" data-track-index="5" data-volume="0.42"></audio>
+      <audio id="sfx-cut-funded" class="clip" src="assets/audio/whoosh-2.wav" data-start="13.94" data-duration="0.24" data-track-index="5" data-volume="0.28"></audio>
+      <audio id="sfx-tap-buy" class="clip" src="assets/audio/click-1.wav" data-start="15.42" data-duration="0.042" data-track-index="5" data-volume="0.38"></audio>
+      <audio id="sfx-cut-orders" class="clip" src="assets/audio/whoosh-1.wav" data-start="15.96" data-duration="0.26" data-track-index="5" data-volume="0.28"></audio>
+      <audio id="sfx-delivered-chime" class="clip" src="assets/audio/chime.wav" data-start="16.34" data-duration="0.65" data-track-index="5" data-volume="0.44"></audio>
+      <audio id="sfx-cut-outro" class="clip" src="assets/audio/whoosh-2.wav" data-start="18.92" data-duration="0.24" data-track-index="5" data-volume="0.28"></audio>
+
+      <!-- 7. Very Light Background Rhythm Bed (strictly subtle under warm voiceover) -->
+      <audio
+        id="bgm-light"
+        class="clip"
+        src="assets/audio/bgm-tech.mp3"
+        data-start="0"
+        data-duration="18"
+        data-track-index="6"
+        data-volume="0.08"
+        data-fade-out="1.8"
+      ></audio>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

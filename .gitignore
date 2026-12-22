@@ -24,5 +24,10 @@ server/db.json.tmp
 Thumbs.db
 *.log
 
+# Video studio working & output folders (never commit or deploy)
+raw-videos/
+style-reference/
+export/
+
 .vercel
 .env*
