@@ -1090,9 +1090,7 @@ export function applyFazerCardsOutcome(
     if (interpreted.deliveredCode) {
       order.voucherCode = interpreted.deliveredCode;
     }
-    order.note = interpreted.deliveredCode
-      ? "Delivered automatically via FazerCards — copy your code below."
-      : "Top-up delivered automatically to your Player ID via FazerCards.";
+    order.note = "Delivered automatically by BirrDrop.";
     return { refunded: false, walletBalance: null };
   }
 
@@ -1104,11 +1102,11 @@ export function applyFazerCardsOutcome(
     if (autoBuyMode) {
       order.autoFulfilled = true;
     }
-    order.note = "Order sent to FazerCards — live delivery status will update automatically.";
+    order.note = "Order confirmed — preparing your digital item.";
     return { refunded: false, walletBalance: null };
   }
 
-  // In autoBuyMode: leave failed supplier submission in Processing with Auto-Buy Failed badge
+  // In autoBuyMode: leave failed supplier submission in Processing with Auto-Buy Failed badge (Admin only)
   // so Admin can click Retry Auto-Buy or Refund without silently dropping visibility.
   if (autoBuyMode) {
     const reasonText = String(interpreted.error || "Supplier API error").slice(0, 220);
@@ -1116,7 +1114,7 @@ export function applyFazerCardsOutcome(
     order.processingAt = order.processingAt || nowIso;
     order.autoBuyFailed = true;
     order.autoBuyError = reasonText;
-    order.note = `Auto-Buy Failed: ${reasonText}`;
+    order.note = "Unable to complete automatically — our team is reviewing your order.";
     const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
     return { refunded: false, walletBalance: user ? user.walletBalance : null };
   }
@@ -1143,7 +1141,7 @@ export function applyFazerCardsOutcome(
 
   order.status = "Refunded";
   order.refundedAt = order.refundedAt || nowIso;
-  order.note = `Automated delivery failed (${interpreted.error || "supplier error"}). ${Number(
+  order.note = `Unable to complete automatically — ${Number(
     order.priceEtb || 0
   ).toLocaleString("en-US")} ETB has been refunded to your BirrDrop wallet.`;
   return { refunded: refundedNow, walletBalance };

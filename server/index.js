@@ -357,18 +357,69 @@ function upsertUser(db, tgUser) {
   return { user, changed };
 }
 
+export function sanitizeCustomerOrderNote(rawNote) {
+  if (!rawNote || typeof rawNote !== "string") return rawNote || "";
+  let s = rawNote.trim();
+  if (!s) return "";
+
+  if (/auto-?buy\s+failed|dispatch\s+failed|supplier\s+(?:issue|error|api)/i.test(s)) {
+    return "Unable to complete automatically — our team is reviewing your order.";
+  }
+  if (
+    /order\s+placed\s+with\s+supplier|dispatched\s+to\s+cheaptools|order\s+sent\s+to\s+fazercards|submitting\s+order\s+to\s+(?:cheaptools|fazercards)/i.test(
+      s
+    )
+  ) {
+    return "Order confirmed — preparing your digital item.";
+  }
+
+  s = s
+    .replace(/\bvia\s+CheapTools\s*\(Sandbox\)/gi, "by BirrDrop")
+    .replace(/\bvia\s+CheapTools\b/gi, "by BirrDrop")
+    .replace(/\bvia\s+FazerCards\b/gi, "by BirrDrop")
+    .replace(/\bvia\s+supplier\b/gi, "by BirrDrop")
+    .replace(/\b(?:CheapTools|FazerCards)\b/gi, "BirrDrop")
+    .replace(/\b(?:CT|SBX|FC)-[A-Z0-9-]{4,}\b/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  return s;
+}
+
+function sanitizeOrderForCustomer(order, product = null) {
+  const base = sanitizeOrder(order);
+  if (!base || typeof base !== "object") return base;
+  const {
+    cheaptoolsOrderId,
+    fazercardsOrderId,
+    wholesaleUsd,
+    supplierRedeemUrl,
+    autoBuyFailed,
+    autoBuyError,
+    cheaptools,
+    fazercards,
+    ...publicFields
+  } = base;
+
+  const canRefreshStatus = Boolean(
+    base.status === "Processing" && (cheaptoolsOrderId || cheaptools?.orderId)
+  );
+  const isUidDirect = Boolean(fazercards || base.deliveryType === "UID Top-Up");
+
+  return {
+    ...publicFields,
+    note: sanitizeCustomerOrderNote(publicFields.note),
+    canRefreshStatus,
+    ...(isUidDirect ? { isUidTopUp: true } : {}),
+    redeemUrl: resolveRedeemUrl(base, product)
+  };
+}
+
 const getUserOrders = (db, telegramId) => {
   const productById = new Map((db.products || []).map((p) => [p.id, p]));
   return db.orders
     .filter((o) => String(o.telegramId) === String(telegramId))
-    .map((o) => {
-      const sanitized = sanitizeOrder(o);
-      const prod = productById.get(o.productId) || null;
-      return {
-        ...sanitized,
-        redeemUrl: resolveRedeemUrl(sanitized, prod)
-      };
-    })
+    .map((o) => sanitizeOrderForCustomer(o, productById.get(o.productId) || null))
     .sort(newestFirst);
 };
 
@@ -979,7 +1030,7 @@ app.post(
         if (autoBuyEnabled) {
           if (isAutoCheapTools) {
             initialStatus = "Processing";
-            initialNote = "Auto-Buy enabled — submitting order to CheapTools.";
+            initialNote = "Order confirmed — preparing your digital item.";
             autoBuyDispatch = {
               vendor: "cheaptools",
               variantId: Number(product.cheaptoolsVariantId),
@@ -987,7 +1038,7 @@ app.post(
             };
           } else if (isAutoFazerCards) {
             initialStatus = "Processing";
-            initialNote = "Auto-Buy enabled — submitting order to FazerCards.";
+            initialNote = "Order confirmed — preparing your digital item.";
             autoBuyDispatch = {
               vendor: "fazercards",
               fazercardsMap,
@@ -1133,10 +1184,7 @@ app.post(
         }
       );
       if (fulfilledCt.order) {
-        result.body.order = {
-          ...sanitizeOrder(fulfilledCt.order),
-          redeemUrl: resolveRedeemUrl(fulfilledCt.order, result.productSnapshot)
-        };
+        result.body.order = sanitizeOrderForCustomer(fulfilledCt.order, result.productSnapshot);
       }
       if (typeof fulfilledCt.walletBalance === "number") {
         result.body.walletBalance = fulfilledCt.walletBalance;
@@ -1149,10 +1197,7 @@ app.post(
         { autoBuyMode: true }
       );
       if (fulfilledFc.order) {
-        result.body.order = {
-          ...sanitizeOrder(fulfilledFc.order),
-          redeemUrl: resolveRedeemUrl(fulfilledFc.order, result.productSnapshot)
-        };
+        result.body.order = sanitizeOrderForCustomer(fulfilledFc.order, result.productSnapshot);
       }
       if (typeof fulfilledFc.walletBalance === "number") {
         result.body.walletBalance = fulfilledFc.walletBalance;

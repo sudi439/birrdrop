@@ -464,31 +464,33 @@ export default function App() {
   };
 
   const handleRefreshCheapToolsOrder = async (order) => {
-    const ctId = order?.cheaptools?.orderId;
-    if (!ctId) return;
+    if (!order?.id) return;
     setRefreshingSupplierOrderId(order.id);
     try {
-      const res = await fetchCheapToolsOrderStatus(ctId, order.id);
-      if (res.birrDropOrder) {
-        setOrders((prev) =>
-          prev.map((o) => (o.id === order.id ? res.birrDropOrder : o))
-        );
-        setLastSyncedAt(new Date());
-        if (res.birrDropOrder.status === "Delivered") {
-          showToast(
-            res.birrDropOrder.voucherCode
-              ? "Delivered! Tap Copy to grab your credential."
-              : "Order delivered!"
+      const ctId = order?.cheaptools?.orderId;
+      if (ctId) {
+        const res = await fetchCheapToolsOrderStatus(ctId, order.id);
+        if (res.birrDropOrder) {
+          setOrders((prev) =>
+            prev.map((o) => (o.id === order.id ? res.birrDropOrder : o))
           );
-        } else {
-          showToast("Still preparing your code — check again in a few seconds.");
+          setLastSyncedAt(new Date());
+          if (res.birrDropOrder.status === "Delivered") {
+            showToast(
+              res.birrDropOrder.voucherCode
+                ? "Delivered! Tap Copy to grab your credential."
+                : "Order delivered!"
+            );
+          } else {
+            showToast("Still preparing your code — check again in a few seconds.");
+          }
+          return;
         }
-      } else {
-        await syncAccount();
-        showToast("Checked latest CheapTools order status.");
       }
+      await syncAccount();
+      showToast("Checked latest order status.");
     } catch (err) {
-      showToast(err.message || "Could not check CheapTools order status.", true);
+      showToast(err.message || "Could not check order status.", true);
     } finally {
       setRefreshingSupplierOrderId(null);
     }

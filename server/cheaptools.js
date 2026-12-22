@@ -864,9 +864,7 @@ export function applyCheapToolsResultToOrder(
       order.sdkCode = cleanDeliveredCode;
       order.redemptionRequired = true;
     }
-    order.note = interpreted.sandbox
-      ? "Delivered automatically via CheapTools (Sandbox)."
-      : "Delivered automatically via CheapTools.";
+    order.note = "Delivered automatically by BirrDrop.";
     return;
   }
 
@@ -881,28 +879,23 @@ export function applyCheapToolsResultToOrder(
     // Never populate voucherCode/sdkCode while pending; scrub any legacy raw supplier JSON
     if (isRawSupplierJson(order.voucherCode)) order.voucherCode = null;
     if (isRawSupplierJson(order.sdkCode)) order.sdkCode = null;
-    order.note = "Order placed with supplier — awaiting delivery (usually 1–2 hours).";
+    order.note = "Order confirmed — preparing your digital item.";
     return;
   }
 
-  // Failed supplier call -> in autoBuyMode leave in Processing with clear Auto-Buy Failed badge
+  // Failed supplier call -> in autoBuyMode leave in Processing with clear Auto-Buy Failed badge (Admin only)
   const reasonText = interpreted.message || interpreted.error || "Supplier API error";
   if (autoBuyMode) {
     order.status = "Processing";
     order.processingAt = order.processingAt || nowIso;
     order.autoBuyFailed = true;
     order.autoBuyError = String(reasonText).slice(0, 220);
-    order.note = `Auto-Buy Failed: ${order.autoBuyError}`;
+    order.note = "Unable to complete automatically — our team is reviewing your order.";
     return;
   }
 
   order.status = failureStatus;
-  order.note =
-    failureStatus === "approved_failed"
-      ? `Approved, but CheapTools dispatch failed (${interpreted.error || "error"}): ${
-          interpreted.message || "Retry or fulfill manually."
-        }`
-      : "Payment confirmed. Automated delivery hit a supplier issue and has been queued for fast admin review or refund.";
+  order.note = "Unable to complete automatically — our team is reviewing your order.";
 }
 
 export async function executeCheapToolsFulfillmentForOrder(

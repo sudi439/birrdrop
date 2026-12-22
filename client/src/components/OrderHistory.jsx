@@ -211,6 +211,31 @@ function getYeneSteps(order) {
   };
 }
 
+function sanitizeCustomerNote(rawNote) {
+  if (!rawNote || typeof rawNote !== "string") return "";
+  let s = rawNote.trim();
+  if (!s) return "";
+  if (/auto-?buy\s+failed|dispatch\s+failed|supplier\s+(?:issue|error|api)/i.test(s)) {
+    return "Unable to complete automatically — our team is reviewing your order.";
+  }
+  if (
+    /order\s+placed\s+with\s+supplier|dispatched\s+to\s+cheaptools|order\s+sent\s+to\s+fazercards|submitting\s+order\s+to\s+(?:cheaptools|fazercards)/i.test(
+      s
+    )
+  ) {
+    return "Order confirmed — preparing your digital item.";
+  }
+  return s
+    .replace(/\bvia\s+CheapTools\s*\(Sandbox\)/gi, "by BirrDrop")
+    .replace(/\bvia\s+CheapTools\b/gi, "by BirrDrop")
+    .replace(/\bvia\s+FazerCards\b/gi, "by BirrDrop")
+    .replace(/\bvia\s+supplier\b/gi, "by BirrDrop")
+    .replace(/\b(?:CheapTools|FazerCards)\b/gi, "BirrDrop")
+    .replace(/\b(?:CT|SBX|FC)-[A-Z0-9-]{4,}\b/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 function getTrackingCaption(order) {
   if (order.gemini) {
     const gs = order.gemini.status;
@@ -237,8 +262,8 @@ function getTrackingCaption(order) {
     return "Payment received — our fulfillment team is completing your delivery shortly.";
   }
   if (order.status === "Processing") {
-    return order.cheaptools?.orderId
-      ? "Preparing your digital credential — status updates automatically or tap Refresh Status."
+    return order.canRefreshStatus || order.cheaptools?.orderId
+      ? "Preparing your digital item — status updates automatically or tap Refresh Status."
       : "Your top-up or digital item is actively being processed now.";
   }
   if (order.status === "Delivered") {
@@ -329,7 +354,7 @@ function getHowToUseBullets(order, isSdk, hasCredentials = false) {
       "Track live activation progress on /redeem. All submitted credentials are permanently deleted once activation finishes."
     ];
   }
-  if (order.deliveryType === "UID Top-Up" || order.fazercards) {
+  if (order.deliveryType === "UID Top-Up" || order.isUidTopUp || order.fazercards) {
     return [
       `Top-up package: ${order.packageLabel || order.productName}.`,
       order.targetAccount
@@ -475,7 +500,9 @@ export default function OrderHistory({
     const isDelivered = activeOrder.status === "Delivered";
     const parsedCredentials = isDelivered ? parseDeliveredCredentials(activeOrder) : null;
     const isUidTopUp =
-      activeOrder.deliveryType === "UID Top-Up" || Boolean(activeOrder.fazercards);
+      activeOrder.deliveryType === "UID Top-Up" ||
+      Boolean(activeOrder.isUidTopUp) ||
+      Boolean(activeOrder.fazercards);
     const hasValidDigitalCode = Boolean(parsedCredentials || digitalCode);
     const isAwaitingDigitalItem =
       !isUidTopUp &&
@@ -582,7 +609,7 @@ export default function OrderHistory({
 
           {activeOrder.note && !(activeOrder.gemini && activeOrder.gemini.status === "failed") && (
             <p className="order-note od-admin-note">
-              <strong>Update:</strong> {activeOrder.note}
+              <strong>Update:</strong> {sanitizeCustomerNote(activeOrder.note)}
             </p>
           )}
 
@@ -657,22 +684,22 @@ export default function OrderHistory({
             </div>
           )}
 
-          {/* CheapTools pending refresh */}
-          {activeOrder.cheaptools?.orderId &&
+          {/* Pending automated delivery status refresh (no supplier IDs exposed) */}
+          {(activeOrder.canRefreshStatus || activeOrder.cheaptools?.orderId) &&
             activeOrder.status === "Processing" &&
             onRefreshSupplierOrder && (
-              <div className="gemini-live-box" data-testid={`cheaptools-pending-${activeOrder.id}`}>
+              <div className="gemini-live-box" data-testid={`order-pending-refresh-${activeOrder.id}`}>
                 <div className="gemini-live-head">
                   <span className="gemini-live-title">
                     <Clock size={13} aria-hidden="true" />
-                    <span>Automated Delivery · {activeOrder.cheaptools.orderId}</span>
+                    <span>Automated Delivery</span>
                   </span>
                   <button
                     type="button"
                     className="btn-small"
                     disabled={refreshingSupplierOrderId === activeOrder.id}
                     onClick={() => onRefreshSupplierOrder(activeOrder)}
-                    data-testid="cheaptools-refresh-btn"
+                    data-testid="order-refresh-status-btn"
                   >
                     <RefreshCw
                       size={12}

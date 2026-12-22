@@ -1861,9 +1861,13 @@ test("21. Admin Automation toggles: persisted GET/PATCH /api/admin/settings, Aut
     assert.equal(ordOk.status, 201);
     assert.equal(ordOk.data.order.status, "Delivered");
     assert.equal(ordOk.data.order.autoFulfilled, true);
-    assert.equal(ordOk.data.order.fazercards.orderId, "FC-AUTO-999");
+    assert.equal(ordOk.data.order.fazercards, undefined, "Customer response must not expose supplier metadata");
+    assert.equal(ordOk.data.order.note, "Delivered automatically by BirrDrop.");
+    const dbAfterOk = await loadDb({ bypassCache: true });
+    const storedOk = dbAfterOk.orders.find((o) => o.id === ordOk.data.order.id);
+    assert.equal(storedOk.fazercards.orderId, "FC-AUTO-999");
 
-    // 4B. Auto-Buy ON + supplier failure -> stays in Processing with autoBuyFailed: true + Retry Auto-Buy works
+    // 4B. Auto-Buy ON + supplier failure -> stays in Processing with autoBuyFailed: true in DB (hidden from buyer) + Retry Auto-Buy works
     fcMode = "fail";
     const ordFail = await api("/api/orders", {
       method: "POST",
@@ -1872,8 +1876,16 @@ test("21. Admin Automation toggles: persisted GET/PATCH /api/admin/settings, Aut
     });
     assert.equal(ordFail.status, 201);
     assert.equal(ordFail.data.order.status, "Processing");
-    assert.equal(ordFail.data.order.autoBuyFailed, true);
-    assert.match(ordFail.data.order.autoBuyError, /balance|supplier/i);
+    assert.equal(ordFail.data.order.autoBuyFailed, undefined);
+    assert.equal(
+      ordFail.data.order.note,
+      "Unable to complete automatically — our team is reviewing your order."
+    );
+    const dbAfterFail = await loadDb({ bypassCache: true });
+    const storedFail = dbAfterFail.orders.find((o) => o.id === ordFail.data.order.id);
+    assert.equal(storedFail.autoBuyFailed, true);
+    assert.equal(ordFail.data.order.autoBuyError, undefined);
+    assert.match(storedFail.autoBuyError, /balance|supplier/i);
 
     // Retry Auto-Buy once supplier recovers
     fcMode = "success";
@@ -2002,10 +2014,7 @@ test("23. CheapTools Auto-Buy parser never marks pending/null-code items Deliver
   assert.equal(pendingOrder.cheaptoolsOrderId, "CT-2612-Y2KDI");
   assert.equal(pendingOrder.voucherCode, null);
   assert.equal(pendingOrder.cheaptools.deliveredCode, null);
-  assert.equal(
-    pendingOrder.note,
-    "Order placed with supplier — awaiting delivery (usually 1–2 hours)."
-  );
+  assert.equal(pendingOrder.note, "Order confirmed — preparing your digital item.");
   assert.equal(
     isRawSupplierJson('{"item_id":799,"status":"pending","delivered_code":null}'),
     true
@@ -2038,7 +2047,7 @@ test("23. CheapTools Auto-Buy parser never marks pending/null-code items Deliver
   applyCheapToolsResultToOrder(instantOrder, instantInterpreted, { autoBuyMode: true });
   assert.equal(instantOrder.status, "Delivered");
   assert.equal(instantOrder.voucherCode, "XXXX-YYYY");
-  assert.equal(instantOrder.note, "Delivered automatically via CheapTools.");
+  assert.equal(instantOrder.note, "Delivered automatically by BirrDrop.");
 
   // 3. Poll / Sync flips pending order from Processing -> Delivered once delivered_code is populated
   await mutateDb((db) => {
@@ -2074,7 +2083,7 @@ test("23. CheapTools Auto-Buy parser never marks pending/null-code items Deliver
     const synced = await syncBirrDropOrderWithCheapTools("CT-2612-Y2KDI", "ORD-CT-PENDING-1");
     assert.equal(synced.birrDropOrder.status, "Delivered");
     assert.equal(synced.birrDropOrder.voucherCode, "CLEAN-CODE-9999");
-    assert.equal(synced.birrDropOrder.note, "Delivered automatically via CheapTools.");
+    assert.equal(synced.birrDropOrder.note, "Delivered automatically by BirrDrop.");
     assert.equal(synced.newlyDelivered, true);
 
     // 4. Security: /api/cheaptools/order-status blocks unauthenticated requests (401)
@@ -2101,6 +2110,25 @@ test("23. CheapTools Auto-Buy parser never marks pending/null-code items Deliver
     const recovered = dbAfter.orders.find((o) => o.id === "ORD-CT-LEGACY-JSON");
     assert.equal(recovered.status, "Delivered");
     assert.equal(recovered.voucherCode, "CLEAN-CODE-9999");
+
+    // 6. Legacy customer order note sanitization removes CheapTools/FazerCards/supplier IDs on customer endpoints
+    const { sanitizeCustomerOrderNote } = await import("./index.js");
+    assert.equal(
+      sanitizeCustomerOrderNote("Delivered automatically via CheapTools."),
+      "Delivered automatically by BirrDrop."
+    );
+    assert.equal(
+      sanitizeCustomerOrderNote("Delivered automatically via FazerCards — copy your code below."),
+      "Delivered automatically by BirrDrop — copy your code below."
+    );
+    assert.equal(
+      sanitizeCustomerOrderNote("Order placed with supplier — awaiting delivery (usually 1–2 hours)."),
+      "Order confirmed — preparing your digital item."
+    );
+    assert.equal(
+      sanitizeCustomerOrderNote("Auto-Buy Failed: CheapTools balance low"),
+      "Unable to complete automatically — our team is reviewing your order."
+    );
   } finally {
     global.fetch = origFetch;
     globalThis.__BIRRDROP_SKIP_TG_NOTIFY__ = false;
