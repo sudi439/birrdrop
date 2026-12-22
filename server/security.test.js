@@ -1511,18 +1511,18 @@ test("19. Per-game /api/lookup-account verifies PUBG, Free Fire, Mobile Legends 
   }
 });
 
-test("20. Automated 24h Out-of-Stock tracking: 0-24h grace period stays visible, 24h+ auto-hides from storefront (stays in Admin), restock restores automatically without overwriting manual hide", async () => {
+test("20. Out-of-stock products stay visible on storefront (no 24h auto-hide), restock flips back to In Stock, and visible FazerCards games (8 Ball Pool) appear on storefront", async () => {
   const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
   const { syncOutOfStockTimestamps } = await import("./stock.js");
 
-  const t0 = Date.now() - 2 * 60 * 60 * 1000; // 2 hours ago (inside 24h grace)
-  const t26h = Date.now() - 26 * 60 * 60 * 1000; // 26 hours ago (past 24h -> autoHidden)
+  const t0 = Date.now() - 2 * 60 * 60 * 1000;
+  const t26h = Date.now() - 26 * 60 * 60 * 1000;
 
   await mutateDb((db) => {
     db.products.push(
       {
         id: "oos-lifecycle-item",
-        name: "Spotify 24h Lifecycle Test",
+        name: "Spotify OOS Visibility Test",
         category: "Subscriptions",
         deliveryType: "Instant Code",
         requiresId: false,
@@ -1543,12 +1543,26 @@ test("20. Automated 24h Out-of-Stock tracking: 0-24h grace period stays visible,
         outOfStockSince: new Date(t26h).toISOString(),
         autoHidden: true,
         packages: [{ id: "oos-mh-1", label: "1 Month", priceEtb: 350, stock: 0, inStock: false, active: true }]
+      },
+      {
+        id: "8-ball-pool-test",
+        name: "8 Ball Pool",
+        category: "Game Currencies",
+        fulfillmentType: "auto_fazercards",
+        fazercardsKind: "topup",
+        fazercardsCategoryId: "8_ball_pool",
+        deliveryType: "UID Top-Up",
+        requiresId: true,
+        inputType: "uid",
+        visible: true,
+        stock: 50,
+        packages: [{ id: "8bp-t1", label: "50 Cash", priceEtb: 400, stock: 50, inStock: true, active: true }]
       }
     );
     return { save: true };
   });
 
-  // State 1: Product drops to Out of Stock -> outOfStockSince is set & stays visible on storefront (0-24h grace)
+  // State 1: Product drops to Out of Stock -> stays visible on storefront with autoHidden: false
   await mutateDb((db) => {
     const p = db.products.find((x) => x.id === "oos-lifecycle-item");
     p.stock = 0;
@@ -1556,47 +1570,43 @@ test("20. Automated 24h Out-of-Stock tracking: 0-24h grace period stays visible,
     p.packages[0].stock = 0;
     p.packages[0].inStock = false;
     syncOutOfStockTimestamps(p, { inStock: false, nowMs: t0, db });
-    // Second sync 1 hour later must NOT reset outOfStockSince!
     syncOutOfStockTimestamps(p, { inStock: false, nowMs: t0 + 60 * 60 * 1000, db });
     return { save: true };
   });
 
-  const [storeGrace, snapGrace] = await Promise.all([
-    api("/api/products"),
-    api("/api/admin/snapshot", { headers: adminHeaders })
-  ]);
-  const storeP1 = storeGrace.data.products.find((p) => p.id === "oos-lifecycle-item");
-  const adminP1 = snapGrace.data.products.find((p) => p.id === "oos-lifecycle-item");
-  assert.ok(storeP1, "Product inside 24h grace period must remain visible on storefront");
+  const store1 = await api("/api/products");
+  const storeP1 = store1.data.products.find((p) => p.id === "oos-lifecycle-item");
+  assert.ok(storeP1, "OOS product must stay visible on storefront");
   assert.equal(storeP1.inStock, false);
   assert.equal(storeP1.autoHidden, false);
-  assert.equal(storeP1.outOfStockSince, new Date(t0).toISOString());
-  assert.ok(adminP1.oosHoursRemaining >= 21 && adminP1.oosHoursRemaining <= 23);
 
-  // State 2: Simulate outOfStockSince > 24 hours ago -> disappears from storefront, remains in Admin as Auto-Hidden
+  // Visible FazerCards game outside the old 21-slug allowlist (8 Ball Pool) must appear on storefront!
+  const store8bp = store1.data.products.find((p) => p.id === "8-ball-pool-test");
+  assert.ok(store8bp, "Visible 8 Ball Pool game must appear on storefront /api/products");
+  assert.equal(store8bp.availableStock, 50);
+
+  // State 2: Even after 26 hours OOS (with stale autoHidden: true), product MUST remain visible on storefront
   await mutateDb((db) => {
     const p = db.products.find((x) => x.id === "oos-lifecycle-item");
     p.outOfStockSince = new Date(t26h).toISOString();
+    p.autoHidden = true;
     p.packages[0].outOfStockSince = new Date(t26h).toISOString();
+    p.packages[0].autoHidden = true;
     return { save: true };
   });
 
-  const [storeHidden, snapHidden] = await Promise.all([
+  const [store26h, snap26h] = await Promise.all([
     api("/api/products"),
     api("/api/admin/snapshot", { headers: adminHeaders })
   ]);
-  assert.equal(
-    storeHidden.data.products.find((p) => p.id === "oos-lifecycle-item"),
-    undefined,
-    "Product OOS for 24h+ must be auto-hidden from storefront at read time"
-  );
-  const adminP2 = snapHidden.data.products.find((p) => p.id === "oos-lifecycle-item");
-  assert.ok(adminP2, "Auto-hidden product must stay visible in Admin Dashboard");
-  assert.equal(adminP2.autoHidden, true);
-  assert.equal(adminP2.visible, true, "Manual visible flag stays untouched");
+  const storeP2 = store26h.data.products.find((p) => p.id === "oos-lifecycle-item");
+  assert.ok(storeP2, "24h+ OOS product must remain visible on storefront with Out of Stock badge");
+  assert.equal(storeP2.inStock, false);
+  assert.equal(storeP2.autoHidden, false);
+  const adminP2 = snap26h.data.products.find((p) => p.id === "oos-lifecycle-item");
+  assert.equal(adminP2.autoHidden, false);
 
-  // State 3: Supplier restocks -> outOfStockSince clears & product automatically reappears on storefront,
-  // while manually hidden product stays hidden (visible: false preserved)
+  // State 3: Supplier restocks -> flips cleanly back to In Stock, while manually hidden stays hidden
   await mutateDb((db) => {
     const p = db.products.find((x) => x.id === "oos-lifecycle-item");
     p.stock = 12;
@@ -1619,7 +1629,7 @@ test("20. Automated 24h Out-of-Stock tracking: 0-24h grace period stays visible,
     api("/api/admin/snapshot", { headers: adminHeaders })
   ]);
   const storeP3 = storeRestocked.data.products.find((p) => p.id === "oos-lifecycle-item");
-  assert.ok(storeP3, "Restocked product must automatically reappear on storefront");
+  assert.ok(storeP3, "Restocked product must be visible on storefront");
   assert.equal(storeP3.inStock, true);
   assert.equal(storeP3.outOfStockSince, null);
   assert.equal(storeP3.autoHidden, false);

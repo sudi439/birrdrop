@@ -71,6 +71,12 @@ export function classifyProductGroup(product = {}) {
   const isGiftCode = isCodeLikeGame(product);
 
   // 1. Game Top-Ups vs Gift Cards
+  // Check New State BEFORE PUBG Mobile so "PUBG: New State" never merges into PUBG Mobile
+  if (/\bnew\s*state\b/i.test(name) || id.includes("new-state")) {
+    return isGiftCode
+      ? { categoryId: "gift-cards", groupKey: "new-state-gift-card", title: "New State Mobile" }
+      : { categoryId: "game-topups", groupKey: "pubg-new-state-topup", title: "PUBG: New State" };
+  }
   if (/\bpubg\b/i.test(name) || id.startsWith("pubg")) {
     return isGiftCode
       ? { categoryId: "gift-cards", groupKey: "pubg-mobile-gift-card", title: "PUBG Mobile Gift Card" }
@@ -93,6 +99,42 @@ export function classifyProductGroup(product = {}) {
   }
   if (/\bgenshin\b/i.test(name) || id.includes("genshin")) {
     return { categoryId: "game-topups", groupKey: "genshin-impact-topup", title: "Genshin Impact" };
+  }
+  if (/\b8\s*ball\s*pool\b/i.test(name) || id.includes("8-ball-pool")) {
+    return { categoryId: "game-topups", groupKey: "8-ball-pool-topup", title: "8 Ball Pool" };
+  }
+  if (/\bclash\s*royale\b/i.test(name) || id.includes("clash-royale")) {
+    return { categoryId: "game-topups", groupKey: "clash-royale-topup", title: "Clash Royale" };
+  }
+  if (/\byalla\s*ludo\b/i.test(name) || id.includes("yalla-ludo")) {
+    return isGiftCode
+      ? { categoryId: "gift-cards", groupKey: "yalla-ludo-gift-card", title: "Yalla Ludo" }
+      : { categoryId: "game-topups", groupKey: "yalla-ludo-topup", title: "Yalla Ludo" };
+  }
+  if (/\bhonor\s*of\s*kings\b/i.test(name) || id.includes("honor-of-kings")) {
+    return isGiftCode
+      ? { categoryId: "gift-cards", groupKey: "honor-of-kings-gift-card", title: "Honor of Kings" }
+      : { categoryId: "game-topups", groupKey: "honor-of-kings-topup", title: "Honor of Kings" };
+  }
+  if (/\bdelta\s*force\b/i.test(name) || id.includes("delta-force")) {
+    return isGiftCode
+      ? { categoryId: "gift-cards", groupKey: "delta-force-gift-card", title: "Delta Force" }
+      : { categoryId: "game-topups", groupKey: "delta-force-topup", title: "Delta Force" };
+  }
+  if (/\barena\s*breakout\b/i.test(name) || id.includes("arena-breakout")) {
+    const isInf = /infinite/i.test(name) || id.includes("infinite");
+    return isInf
+      ? { categoryId: "game-topups", groupKey: "arena-breakout-infinite-topup", title: "Arena Breakout: Infinite" }
+      : { categoryId: "game-topups", groupKey: "arena-breakout-topup", title: "Arena Breakout" };
+  }
+  if (/\bexit\s*lag\b/i.test(name) || id.includes("exitlag")) {
+    return { categoryId: "gift-cards", groupKey: "exitlag-gift-card", title: "ExitLag" };
+  }
+  if (/\bgear\s*up\b/i.test(name) || id.includes("gearup")) {
+    return { categoryId: "gift-cards", groupKey: "gearup-booster-gift-card", title: "GearUP Booster" };
+  }
+  if (/\boverwatch\b/i.test(name) || id.includes("overwatch")) {
+    return { categoryId: "gift-cards", groupKey: "overwatch-gift-card", title: "Overwatch Coins" };
   }
 
   // 2. Dedicated Gift Cards
@@ -578,38 +620,19 @@ function getEffectivePkgStock(product, pkg) {
   return Math.max(0, Math.floor(Number(product?.availableStock ?? product?.stock ?? 0) || 0));
 }
 
-const OOS_AUTO_HIDE_MS = 24 * 60 * 60 * 1000;
-
-function isAutoHiddenBy24hOos(entity, isOos, nowMs) {
-  if (!isOos) return false;
-  if (entity?.autoHidden === true) return true;
-  if (!entity?.outOfStockSince) return false;
-  const ts = Date.parse(String(entity.outOfStockSince));
-  return Number.isFinite(ts) && ts > 0 && nowMs - ts >= OOS_AUTO_HIDE_MS;
-}
-
 /**
  * Group an array of raw active products into clean GroupedCard objects
  * (one card per game or service) with all options mapped back to original SKUs.
+ * Out-of-stock products always remain visible with an "Out of Stock" badge.
  */
 export function buildGroupedCatalog(products = [], nowMs = Date.now()) {
   const byKey = new Map();
 
   for (const product of products || []) {
     if (!product || product.visible === false) continue;
-    const prodOos =
-      product.inStock === false ||
-      product.supplierInStock === false ||
-      Number(product.availableStock ?? product.stock ?? 0) <= 0;
-    if (isAutoHiddenBy24hOos(product, prodOos, nowMs)) continue;
 
     const pkgs = Array.isArray(product.packages)
-      ? product.packages.filter((k) => {
-          if (!k || k.active === false) return false;
-          const pkgOos = isCardOutOfStock(product, k);
-          if (isAutoHiddenBy24hOos(k, pkgOos, nowMs)) return false;
-          return true;
-        })
+      ? product.packages.filter((k) => Boolean(k) && k.active !== false)
       : [];
     if (!pkgs.length) continue;
 

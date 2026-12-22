@@ -2779,23 +2779,6 @@ export default function Admin() {
                                   Supplier Hidden
                                 </span>
                               )}
-                              {p.autoHidden ? (
-                                <span
-                                  className="adm-oos-auto-badge"
-                                  title="Automatically hidden from storefront after 24h+ out of stock; restores automatically on supplier restock"
-                                  data-testid={`prod-auto-hidden-${p.id}`}
-                                >
-                                  Auto-Hidden (24h+ OOS)
-                                </span>
-                              ) : stockCount === 0 && typeof p.oosHoursRemaining === "number" ? (
-                                <span
-                                  className="adm-oos-grace-badge"
-                                  title="Visible on storefront as Out of Stock during the 24h grace period"
-                                  data-testid={`prod-oos-grace-${p.id}`}
-                                >
-                                  Out of Stock ({p.oosHoursRemaining}h left)
-                                </span>
-                              ) : null}
                             </div>
                           </td>
                           <td className="adm-actions">

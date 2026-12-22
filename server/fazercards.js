@@ -2126,6 +2126,8 @@ export async function syncImportedFazerCardsStockAndPrices({
           prod.badge = "Out of Stock";
           for (const pkg of prod.packages || []) {
             pkg.tag = "Out of Stock";
+            pkg.stock = 0;
+            pkg.inStock = false;
           }
           if (wasInStock) newlyOutOfStockCount++;
           changed = true;

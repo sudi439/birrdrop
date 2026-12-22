@@ -15,10 +15,11 @@ function parseTimestampMs(ts) {
 }
 
 /**
- * Compute read-time 24-hour OOS grace state for a product or package.
- * Works reliably on Vercel serverless even between scheduled supplier sync runs.
+ * Out-of-stock timestamp state helper.
+ * The 24-hour OOS auto-hide rule is disabled: curated products always remain visible
+ * on the storefront with an "Out of Stock" badge until restocked by supplier sync.
  */
-export function computeOosGraceState(entity, inStock, nowMs = Date.now()) {
+export function computeOosGraceState(entity, inStock) {
   if (inStock) {
     return {
       outOfStockSince: null,
@@ -28,29 +29,17 @@ export function computeOosGraceState(entity, inStock, nowMs = Date.now()) {
   }
   const tsRaw = entity?.outOfStockSince ?? null;
   const tsMs = parseTimestampMs(tsRaw);
-  if (tsMs === null) {
-    return {
-      outOfStockSince: null,
-      autoHidden: Boolean(entity?.autoHidden),
-      oosHoursRemaining: null
-    };
-  }
-  const elapsedMs = Math.max(0, nowMs - tsMs);
-  const autoHidden = elapsedMs >= OOS_AUTO_HIDE_MS;
-  const oosHoursRemaining = autoHidden
-    ? 0
-    : Math.max(1, Math.ceil((OOS_AUTO_HIDE_MS - elapsedMs) / (60 * 60 * 1000)));
   return {
-    outOfStockSince: typeof tsRaw === "string" ? tsRaw : new Date(tsMs).toISOString(),
-    autoHidden,
-    oosHoursRemaining
+    outOfStockSince: tsMs !== null ? (typeof tsRaw === "string" ? tsRaw : new Date(tsMs).toISOString()) : null,
+    autoHidden: false,
+    oosHoursRemaining: null
   };
 }
 
 /**
- * Mutate `outOfStockSince` and `autoHidden` on a product and its packages during
- * supplier sync or stock mutations without ever modifying manual `product.visible`.
- * Returns `true` if any timestamp/flag changed.
+ * Update `outOfStockSince` on a product and its packages during supplier sync
+ * without ever auto-hiding or modifying manual `product.visible`.
+ * Clears any legacy `autoHidden: true` flags so OOS items stay visible with an Out of Stock badge.
  */
 export function syncOutOfStockTimestamps(product, { inStock, nowMs = Date.now(), db = null } = {}) {
   if (!product || typeof product !== "object") return false;
@@ -60,7 +49,7 @@ export function syncOutOfStockTimestamps(product, { inStock, nowMs = Date.now(),
   const computed = computeProductAvailableStock(product, db);
   const effectiveInStock = typeof inStock === "boolean" ? inStock : computed.inStock;
 
-  // 1. Update per-package OOS timestamps
+  // 1. Update per-package OOS timestamps (never auto-hide)
   for (const pkg of product.packages || []) {
     if (!pkg || pkg.active === false) continue;
     const pkgMeta = computed.packageStocks.get(pkg.id);
@@ -70,48 +59,34 @@ export function syncOutOfStockTimestamps(product, { inStock, nowMs = Date.now(),
         : pkg.inStock !== false && (pkg.stock === undefined || Number(pkg.stock) > 0)
       : false;
 
+    if (pkg.autoHidden) {
+      pkg.autoHidden = false;
+      changed = true;
+    }
     if (!pkgInStock) {
       if (!pkg.outOfStockSince) {
         pkg.outOfStockSince = nowIso;
         changed = true;
       }
-      const grace = computeOosGraceState(pkg, false, nowMs);
-      if (Boolean(pkg.autoHidden) !== grace.autoHidden) {
-        pkg.autoHidden = grace.autoHidden;
-        changed = true;
-      }
-    } else {
-      if (pkg.outOfStockSince !== null && pkg.outOfStockSince !== undefined) {
-        pkg.outOfStockSince = null;
-        changed = true;
-      }
-      if (pkg.autoHidden) {
-        pkg.autoHidden = false;
-        changed = true;
-      }
+    } else if (pkg.outOfStockSince !== null && pkg.outOfStockSince !== undefined) {
+      pkg.outOfStockSince = null;
+      changed = true;
     }
   }
 
-  // 2. Update parent product OOS timestamp (NEVER overwrites manual `product.visible`)
+  // 2. Update parent product OOS timestamp (NEVER auto-hide or overwrite manual `product.visible`)
+  if (product.autoHidden) {
+    product.autoHidden = false;
+    changed = true;
+  }
   if (!effectiveInStock) {
     if (!product.outOfStockSince) {
       product.outOfStockSince = nowIso;
       changed = true;
     }
-    const prodGrace = computeOosGraceState(product, false, nowMs);
-    if (Boolean(product.autoHidden) !== prodGrace.autoHidden) {
-      product.autoHidden = prodGrace.autoHidden;
-      changed = true;
-    }
-  } else {
-    if (product.outOfStockSince !== null && product.outOfStockSince !== undefined) {
-      product.outOfStockSince = null;
-      changed = true;
-    }
-    if (product.autoHidden) {
-      product.autoHidden = false;
-      changed = true;
-    }
+  } else if (product.outOfStockSince !== null && product.outOfStockSince !== undefined) {
+    product.outOfStockSince = null;
+    changed = true;
   }
 
   return changed;
@@ -341,28 +316,20 @@ export function decorateProductWithStock(
     ? rawPkgs.filter((pkg) => pkg && pkg.active !== false)
     : rawPkgs;
 
-  const allNormalizedPackages = filteredPkgs.map((pkg) => {
+  const normalizedPackages = filteredPkgs.map((pkg) => {
     const meta = packageStocks.get(pkg.id) || { stock: 0, inStock: false };
-    const pkgGrace = computeOosGraceState(pkg, meta.inStock, nowMs);
+    const pkgGrace = computeOosGraceState(pkg, meta.inStock);
     return {
       ...pkg,
       stock: meta.stock,
       inStock: meta.inStock,
       outOfStockSince: pkgGrace.outOfStockSince,
-      autoHidden: pkgGrace.autoHidden,
-      oosHoursRemaining: pkgGrace.oosHoursRemaining
+      autoHidden: false,
+      oosHoursRemaining: null
     };
   });
 
-  const prodGrace = computeOosGraceState(product, inStock, nowMs);
-  const activeDecorated = allNormalizedPackages.filter((pkg) => pkg && pkg.active !== false);
-  const allActivePkgsAutoHidden =
-    activeDecorated.length > 0 && activeDecorated.every((pkg) => !pkg.inStock && pkg.autoHidden);
-  const effectiveAutoHidden = !inStock && (prodGrace.autoHidden || allActivePkgsAutoHidden);
-
-  const normalizedPackages = hideAutoHiddenPackages
-    ? allNormalizedPackages.filter((pkg) => pkg.inStock || !pkg.autoHidden)
-    : allNormalizedPackages;
+  const prodGrace = computeOosGraceState(product, inStock);
 
   return {
     ...product,
@@ -371,8 +338,8 @@ export function decorateProductWithStock(
     inStock,
     stockSource,
     outOfStockSince: prodGrace.outOfStockSince,
-    autoHidden: effectiveAutoHidden,
-    oosHoursRemaining: effectiveAutoHidden ? 0 : prodGrace.oosHoursRemaining,
+    autoHidden: false,
+    oosHoursRemaining: null,
     packages: normalizedPackages
   };
 }

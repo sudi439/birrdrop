@@ -79,11 +79,12 @@ export function isBlockedLoginSku(product) {
 }
 
 /**
- * Curates storefront products:
+ * Orders storefront products:
  * - Leaves ALL non-game products (Subscriptions / AI / software tools) 100% untouched.
- * - Filters "Game Currencies" & "Game Passes" strictly to the 21 Top-10 FazerCards slugs.
- * - Excludes all Auto Via Login SKUs and all other gaming titles.
- * - Normalizes region labels on titles and orders games by Ethiopia demand (1..10).
+ * - Excludes Auto Via Login (password-based) SKUs.
+ * - Keeps EVERY visible game product imported in Admin (never drops visible games like 8 Ball Pool).
+ * - Applies normalized flagship titles/regions and Ethiopia demand ordering (1..21) for top games,
+ *   followed by all other visible Admin-imported games.
  */
 export function curateStorefrontProducts(products = []) {
   const curatedGames = [];
@@ -105,18 +106,21 @@ export function curateStorefrontProducts(products = []) {
 
     const slug = String(p.fazercardsCategoryId || "").trim().toLowerCase();
     const spec = CURATED_GAME_MAP.get(slug);
-    if (!spec) {
-      hiddenGamesCount++;
-      continue;
+    if (spec) {
+      curatedGames.push({
+        ...p,
+        name: spec.displayName || p.name,
+        region: spec.region || p.region || "Global",
+        curatedTier: spec.tier,
+        curatedOrder: spec.order
+      });
+    } else {
+      curatedGames.push({
+        ...p,
+        region: p.region || "Global",
+        curatedOrder: 900
+      });
     }
-
-    curatedGames.push({
-      ...p,
-      name: spec.displayName || p.name,
-      region: spec.region || p.region || "Global",
-      curatedTier: spec.tier,
-      curatedOrder: spec.order
-    });
   }
 
   curatedGames.sort((a, b) => (a.curatedOrder || 999) - (b.curatedOrder || 999));

@@ -650,11 +650,8 @@ function getStorefrontVisibleProducts(db) {
       continue;
     }
     const decorated = decorateProductWithStock(p, db, {
-      onlyActivePackages: true,
-      hideAutoHiddenPackages: true
+      onlyActivePackages: true
     });
-    // 24-hour OOS auto-hide rule (read-time filter for serverless reliability between syncs)
-    if (decorated.autoHidden) continue;
     if (Array.isArray(p.packages) && p.packages.length > 0 && decorated.packages.length === 0) {
       continue;
     }

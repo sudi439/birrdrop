@@ -483,37 +483,68 @@ test("8. Per-game UID configs, Genshin server auto-detect, Zone ID sanitization,
   assert.equal(validateUidInputs(bsCfg, "1234567890", "", "").ok, true);
 });
 
-test("9. Grouped catalog hides 24h+ OOS variants/products while keeping 0-24h grace OOS visible", () => {
+test("9. Grouped catalog keeps ALL OOS products visible (no 24h auto-hide) and includes 8 Ball Pool & PUBG New State cleanly", () => {
   const now = Date.parse("2026-12-21T20:00:00Z");
   const twoHoursAgo = new Date(now - 2 * 60 * 60 * 1000).toISOString();
   const thirtyHoursAgo = new Date(now - 30 * 60 * 60 * 1000).toISOString();
 
-  const groups = buildGroupedCatalog(
-    [
-      {
-        id: "grace-item",
-        name: "Spotify Premium 3 Months",
-        category: "Subscriptions",
-        availableStock: 0,
-        inStock: false,
-        outOfStockSince: twoHoursAgo,
-        packages: [{ id: "g-1", label: "3 Months", priceEtb: 373, stock: 0, inStock: false, outOfStockSince: twoHoursAgo }]
-      },
-      {
-        id: "expired-item",
-        name: "Crunchyroll 1 Month Link",
-        category: "Subscriptions",
-        availableStock: 0,
-        inStock: false,
-        outOfStockSince: thirtyHoursAgo,
-        packages: [{ id: "e-1", label: "1 Month", priceEtb: 208, stock: 0, inStock: false, outOfStockSince: thirtyHoursAgo }]
-      }
-    ],
-    now
-  );
+  const groups = buildGroupedCatalog([
+    {
+      id: "grace-item",
+      name: "Spotify Premium 3 Months",
+      category: "Subscriptions",
+      availableStock: 0,
+      inStock: false,
+      outOfStockSince: twoHoursAgo,
+      packages: [{ id: "g-1", label: "3 Months", priceEtb: 373, stock: 0, inStock: false, outOfStockSince: twoHoursAgo }]
+    },
+    {
+      id: "expired-item",
+      name: "Crunchyroll 1 Month Link",
+      category: "Subscriptions",
+      availableStock: 0,
+      inStock: false,
+      autoHidden: true,
+      outOfStockSince: thirtyHoursAgo,
+      packages: [{ id: "e-1", label: "1 Month", priceEtb: 208, stock: 0, inStock: false, autoHidden: true, outOfStockSince: thirtyHoursAgo }]
+    },
+    {
+      id: "8-ball-pool",
+      name: "8 Ball Pool",
+      category: "Game Currencies",
+      fazercardsKind: "topup",
+      fazercardsCategoryId: "8_ball_pool",
+      deliveryType: "UID Top-Up",
+      availableStock: 50,
+      inStock: true,
+      packages: [{ id: "8bp-1", label: "50 Cash", priceEtb: 400, stock: 50, inStock: true }]
+    },
+    {
+      id: "pubg-new-state",
+      name: "PUBG: New State",
+      category: "Game Currencies",
+      fazercardsKind: "topup",
+      fazercardsCategoryId: "pubg_new_state",
+      deliveryType: "UID Top-Up",
+      availableStock: 50,
+      inStock: true,
+      packages: [{ id: "ns-1", label: "300 NC", priceEtb: 350, stock: 50, inStock: true }]
+    }
+  ]);
 
-  assert.ok(groups.find((g) => g.groupKey === "spotify-sub"), "0-24h OOS product stays visible");
-  assert.equal(groups.find((g) => g.groupKey === "crunchyroll-sub"), undefined, "24h+ OOS product is hidden");
+  assert.ok(groups.find((g) => g.groupKey === "spotify-sub"), "Recent OOS product stays visible");
+  const crunchy = groups.find((g) => g.groupKey === "crunchyroll-sub");
+  assert.ok(crunchy, "24h+ OOS product stays visible on storefront (auto-hide disabled)");
+  assert.equal(crunchy.allOutOfStock, true);
+
+  const eightBall = groups.find((g) => g.groupKey === "8-ball-pool-topup");
+  assert.ok(eightBall, "8 Ball Pool appears in Game Top-Ups");
+  assert.equal(eightBall.categoryId, "game-topups");
+  assert.equal(eightBall.title, "8 Ball Pool");
+
+  const newState = groups.find((g) => g.groupKey === "pubg-new-state-topup");
+  assert.ok(newState, "PUBG: New State gets its own card and does not collide with PUBG Mobile");
+  assert.equal(groups.find((g) => g.groupKey === "pubg-mobile-topup"), undefined);
 });
 
 test("10. isTelegramMiniApp detects real Telegram WebView vs standalone web browser accurately", () => {
