@@ -19,9 +19,18 @@ function formatMargin(marginEtb, marginPct) {
   return `${etbPart} (${pctSign}${Number(marginPct).toFixed(1)}%)`;
 }
 
-function formatStock(stock) {
-  const n = Math.max(0, Math.floor(Number(stock) || 0));
-  return n === 0 ? "0 (OOS)" : n.toLocaleString("en-US");
+function formatStatusAndStock(row) {
+  const visLabel = row.visible === false ? "Hidden" : "Live";
+  const n = Math.max(0, Math.floor(Number(row.stock) || 0));
+  const stockLabel = n === 0 ? "Out of Stock" : `In Stock (${n.toLocaleString("en-US")})`;
+  return `${visLabel} · ${stockLabel}`;
+}
+
+function formatMarkupLabel(cfg) {
+  if (!cfg) return "0%";
+  const val = Number(cfg.value ?? 0);
+  if (cfg.mode === "flat") return `+${val} ETB`;
+  return `${val}%`;
 }
 
 function formatDateStamp(iso) {
@@ -81,8 +90,10 @@ export async function downloadSourcePricesPdf(report) {
   const summary = report?.summary || {};
   const groups = Array.isArray(report?.groups) ? report.groups : [];
   const supplierFilter = report?.supplierFilter || "all";
+  const visibilityFilter = report?.visibilityFilter === "live" ? "live" : "all";
   const generatedAt = report?.generatedAt || new Date().toISOString();
   const filterLabel = FILTER_LABELS[supplierFilter] || "All Suppliers";
+  const visFilterLabel = visibilityFilter === "live" ? "Live Products Only" : "All Products";
 
   // Top flat accent bar
   doc.setFillColor(255, 77, 46); // #ff4d2e
@@ -93,7 +104,7 @@ export async function downloadSourcePricesPdf(report) {
   doc.setFont("helvetica", "bold");
   doc.setFontSize(16);
   doc.setTextColor(15, 23, 42); // #0f172a
-  doc.text("BirrDrop — Imported Catalog & Source Prices", marginX, cursorY);
+  doc.text("BirrDrop — Product & Price List", marginX, cursorY);
 
   // Meta subtitle line
   cursorY += 5.5;
@@ -104,10 +115,16 @@ export async function downloadSourcePricesPdf(report) {
   const fcRate = summary.exchangeRates?.fazercards ?? 200;
   const rateText =
     ctRate === fcRate
-      ? `Exchange Rate: ${ctRate} ETB/USD`
-      : `Rates: CheapTools ${ctRate} ETB/USD · FazerCards ${fcRate} ETB/USD`;
+      ? `Rate: ${ctRate} ETB/USD`
+      : `Rates: CT ${ctRate} · FC ${fcRate} ETB/USD`;
+  const ctMarkup = formatMarkupLabel(summary.markups?.cheaptools);
+  const fcMarkup = formatMarkupLabel(summary.markups?.fazercards);
+  const markupText =
+    ctMarkup === fcMarkup
+      ? `Markup: ${ctMarkup}`
+      : `Markup: CT ${ctMarkup} · FC ${fcMarkup}`;
   doc.text(
-    `Exported: ${formatPrettyDateTime(generatedAt)}   |   Scope: ${filterLabel}   |   ${rateText}`,
+    `Exported: ${formatPrettyDateTime(generatedAt)}   |   ${visFilterLabel} · ${filterLabel}   |   ${rateText}   |   ${markupText}`,
     marginX,
     cursorY
   );
@@ -118,10 +135,10 @@ export async function downloadSourcePricesPdf(report) {
   const boxWidth = (contentWidth - boxGap * 3) / 4;
   const boxHeight = 15;
   const stats = [
-    { label: "IMPORTED PRODUCTS", value: String(summary.totalProducts ?? 0) },
-    { label: "ACTIVE IN STOCK", value: String(summary.activeProducts ?? 0), color: [22, 163, 74] },
+    { label: "LIVE PRODUCTS", value: String(summary.liveProducts ?? summary.totalProducts ?? 0) },
+    { label: "IN STOCK", value: String(summary.activeProducts ?? 0), color: [22, 163, 74] },
     { label: "OUT OF STOCK", value: String(summary.outOfStockProducts ?? 0), color: [220, 38, 38] },
-    { label: "CATALOG ROWS (PACKAGES)", value: String(summary.totalRows ?? 0) }
+    { label: "VARIANTS / PACKAGES", value: String(summary.totalRows ?? 0) }
   ];
 
   stats.forEach((stat, idx) => {
@@ -182,11 +199,12 @@ export async function downloadSourcePricesPdf(report) {
 
       const bodyRows = group.rows.map((row) => [
         row.displayName || row.productName,
+        row.category || "—",
         row.supplierLabel,
         formatUsd(row.wholesaleUsd),
         formatEtb(row.retailEtb),
         formatMargin(row.marginEtb, row.marginPct),
-        formatStock(row.stock)
+        formatStatusAndStock(row)
       ]);
 
       autoTable(doc, {
@@ -196,20 +214,21 @@ export async function downloadSourcePricesPdf(report) {
         rowPageBreak: "avoid",
         head: [
           [
-            "Product / Package",
+            "Product & Variant / Package",
+            "Category",
             "Supplier",
-            "Source (USD)",
-            "Retail (ETB)",
-            "Est. Margin (ETB / %)",
-            "Live Stock"
+            "Cost (USD)",
+            "Selling (ETB)",
+            "Est. Margin (ETB)",
+            "Status / Stock"
           ]
         ],
         body: bodyRows,
         theme: "grid",
         styles: {
           font: "helvetica",
-          fontSize: 8.2,
-          cellPadding: { top: 2.4, right: 2.8, bottom: 2.4, left: 2.8 },
+          fontSize: 8.0,
+          cellPadding: { top: 2.3, right: 2.6, bottom: 2.3, left: 2.6 },
           textColor: [15, 23, 42],
           lineColor: [226, 232, 240],
           lineWidth: 0.2,
@@ -220,36 +239,43 @@ export async function downloadSourcePricesPdf(report) {
           fillColor: [24, 24, 27], // #18181b
           textColor: [255, 255, 255],
           fontStyle: "bold",
-          fontSize: 7.6,
+          fontSize: 7.4,
           halign: "left"
         },
         alternateRowStyles: {
           fillColor: [248, 250, 252]
         },
         columnStyles: {
-          0: { cellWidth: 104, halign: "left" },
-          1: { cellWidth: 30, halign: "left", textColor: [71, 85, 105] },
-          2: { cellWidth: 32, halign: "right", font: "courier", fontStyle: "bold" },
-          3: { cellWidth: 33, halign: "right", font: "courier", fontStyle: "bold" },
-          4: { cellWidth: 44, halign: "right", font: "courier" },
-          5: { cellWidth: 26, halign: "right", font: "courier", fontStyle: "bold" }
+          0: { cellWidth: 82, halign: "left" },
+          1: { cellWidth: 32, halign: "left", textColor: [71, 85, 105] },
+          2: { cellWidth: 25, halign: "left", textColor: [71, 85, 105] },
+          3: { cellWidth: 25, halign: "right", font: "courier", fontStyle: "bold" },
+          4: { cellWidth: 28, halign: "right", font: "courier", fontStyle: "bold" },
+          5: { cellWidth: 41, halign: "right", font: "courier" },
+          6: { cellWidth: 36, halign: "right", font: "courier", fontStyle: "bold" }
         },
         didParseCell: (hookData) => {
-          if (hookData.section === "head" && hookData.column.index >= 2) {
+          if (hookData.section === "head" && hookData.column.index >= 3) {
             hookData.cell.styles.halign = "right";
           }
           if (hookData.section === "body") {
             const rawRow = group.rows[hookData.row.index];
             if (!rawRow) return;
             // Margin column color coding
-            if (hookData.column.index === 4 && rawRow.marginEtb !== null) {
+            if (hookData.column.index === 5 && rawRow.marginEtb !== null) {
               hookData.cell.styles.textColor =
                 rawRow.marginEtb < 0 ? [220, 38, 38] : [21, 128, 61];
             }
-            // Stock column color coding
-            if (hookData.column.index === 5) {
+            // Status / Stock column color coding
+            if (hookData.column.index === 6) {
               hookData.cell.styles.textColor =
-                rawRow.stock <= 0 ? [220, 38, 38] : rawRow.stock <= 5 ? [180, 83, 9] : [15, 23, 42];
+                rawRow.visible === false
+                  ? [100, 116, 139]
+                  : rawRow.stock <= 0
+                  ? [220, 38, 38]
+                  : rawRow.stock <= 5
+                  ? [180, 83, 9]
+                  : [21, 128, 61];
             }
           }
         }
@@ -281,8 +307,9 @@ export async function downloadSourcePricesPdf(report) {
   }
 
   const dateStamp = formatDateStamp(generatedAt);
-  const suffix = supplierFilter === "all" ? "" : `-${supplierFilter}`;
-  const filename = `birrdrop-source-prices${suffix}-${dateStamp}.pdf`;
+  const visSuffix = visibilityFilter === "live" ? "-live" : "";
+  const supSuffix = supplierFilter === "all" ? "" : `-${supplierFilter}`;
+  const filename = `birrdrop-price-list${visSuffix}${supSuffix}-${dateStamp}.pdf`;
   doc.save(filename);
   return { filename, totalProducts: summary.totalProducts ?? 0, totalRows: summary.totalRows ?? 0 };
 }

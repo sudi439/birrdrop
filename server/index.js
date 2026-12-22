@@ -3066,6 +3066,8 @@ app.get(
     const supplierFilter = ["all", "cheaptools", "fazercards", "manual"].includes(rawFilter)
       ? rawFilter
       : "all";
+    const rawVis = String(req.query?.visibility || "all").trim().toLowerCase();
+    const visibilityFilter = rawVis === "live" ? "live" : "all";
 
     const db = await loadDb({ bypassCache: true });
     const fazercardsRate =
@@ -3076,6 +3078,11 @@ app.get(
       Number(db.cheaptoolsConfig?.exchangeRateEtb) > 0
         ? Number(db.cheaptoolsConfig.exchangeRateEtb)
         : fazercardsRate;
+    const fcMarkupMode = db.fazercardsConfig?.markupMode === "flat" ? "flat" : "percent";
+    const fcMarkupValue =
+      db.fazercardsConfig?.markupValue ?? db.fazercardsConfig?.profitMarginPct ?? 25;
+    const ctMarkupMode = db.cheaptoolsConfig?.markupMode === "flat" ? "flat" : "percent";
+    const ctMarkupValue = db.cheaptoolsConfig?.markupValue ?? 25;
 
     const groupDefs = [
       { key: "cheaptools", label: "CheapTools" },
@@ -3087,6 +3094,7 @@ app.get(
     );
 
     let totalProducts = 0;
+    let liveProducts = 0;
     let activeProducts = 0;
     let outOfStockProducts = 0;
     let totalRows = 0;
@@ -3094,9 +3102,11 @@ app.get(
     for (const rawProd of db.products || []) {
       const supplier = classifyProductSupplier(rawProd);
       if (supplierFilter !== "all" && supplier.key !== supplierFilter) continue;
+      if (visibilityFilter === "live" && rawProd.visible === false) continue;
 
       const prod = decorateProductWithStock(rawProd, db);
       totalProducts++;
+      if (prod.visible !== false) liveProducts++;
       if (prod.availableStock > 0) activeProducts++;
       else outOfStockProducts++;
 
@@ -3161,14 +3171,20 @@ app.get(
     return res.json({
       generatedAt: new Date().toISOString(),
       supplierFilter,
+      visibilityFilter,
       summary: {
         totalProducts,
+        liveProducts,
         activeProducts,
         outOfStockProducts,
         totalRows,
         exchangeRates: {
           cheaptools: cheaptoolsRate,
           fazercards: fazercardsRate
+        },
+        markups: {
+          cheaptools: { mode: ctMarkupMode, value: Number(ctMarkupValue) },
+          fazercards: { mode: fcMarkupMode, value: Number(fcMarkupValue) }
         }
       },
       groups

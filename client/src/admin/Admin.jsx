@@ -449,6 +449,7 @@ export default function Admin() {
   const [productSort, setProductSort] = useState("default"); // default | name_asc | price_asc | price_desc | stock_asc | stock_desc
   const [exportSupplier, setExportSupplier] = useState("all");
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportVisibility, setExportVisibility] = useState("live");
   const [pricingRates, setPricingRates] = useState({ cheaptools: 200, fazercards: 200 });
   const [selectedProductIds, setSelectedProductIds] = useState(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -465,8 +466,6 @@ export default function Admin() {
   const [automationSettings, setAutomationSettings] = useState({
     autoApproveDeposits: false,
     autoBuyOrders: false,
-    launchPromoEnabled: true,
-    launchPromoText: "Launch Promo — Wholesale rates active for a limited time",
     updatedAt: null
   });
   const [savingAutomationKey, setSavingAutomationKey] = useState(null);
@@ -572,13 +571,6 @@ export default function Admin() {
         setAutomationSettings({
           autoApproveDeposits: Boolean(snap.automationSettings.autoApproveDeposits),
           autoBuyOrders: Boolean(snap.automationSettings.autoBuyOrders),
-          launchPromoEnabled:
-            typeof snap.automationSettings.launchPromoEnabled === "boolean"
-              ? snap.automationSettings.launchPromoEnabled
-              : true,
-          launchPromoText:
-            snap.automationSettings.launchPromoText ||
-            "Launch Promo — Wholesale rates active for a limited time",
           updatedAt: snap.automationSettings.updatedAt || null
         });
       }
@@ -692,22 +684,11 @@ export default function Admin() {
         setAutomationSettings({
           autoApproveDeposits: Boolean(res.settings.autoApproveDeposits),
           autoBuyOrders: Boolean(res.settings.autoBuyOrders),
-          launchPromoEnabled:
-            typeof res.settings.launchPromoEnabled === "boolean"
-              ? res.settings.launchPromoEnabled
-              : true,
-          launchPromoText:
-            res.settings.launchPromoText ||
-            "Launch Promo — Wholesale rates active for a limited time",
           updatedAt: res.settings.updatedAt || null
         });
       }
-      if (field === "launchPromoEnabled") {
-        flash(`Launch Promo Banner switched ${nextVal ? "ON" : "OFF"}.`);
-      } else {
-        const label = field === "autoApproveDeposits" ? "Auto-Deposit" : "Auto-Buy";
-        flash(`${label} switched to ${nextVal ? "AUTO" : "MANUAL"}.`);
-      }
+      const label = field === "autoApproveDeposits" ? "Auto-Deposit" : "Auto-Buy";
+      flash(`${label} switched to ${nextVal ? "AUTO" : "MANUAL"}.`);
     } catch (err) {
       setAutomationSettings(prev);
       if (err.status === 401) signOut();
@@ -1054,12 +1035,12 @@ export default function Admin() {
   const handleExportSourcePricesPdf = async () => {
     setExportingPdf(true);
     try {
-      const report = await adminApi.exportSourcePrices(exportSupplier);
+      const report = await adminApi.exportSourcePrices(exportSupplier, exportVisibility);
       const { filename, totalProducts, totalRows } = await downloadSourcePricesPdf(report);
       flash(`Exported ${filename} (${totalProducts} products · ${totalRows} rows).`);
     } catch (err) {
       if (err.status === 401) signOut();
-      else flash(err.message || "Failed to export Source Prices PDF.", true);
+      else flash(err.message || "Failed to export Price List PDF.", true);
     } finally {
       setExportingPdf(false);
     }
@@ -1562,26 +1543,6 @@ export default function Admin() {
                   {automationSettings.autoBuyOrders ? "AUTO" : "MANUAL"}
                 </span>
                 <span className={`adm-switch-track ${automationSettings.autoBuyOrders ? "on" : ""}`} aria-hidden="true">
-                  <span className="adm-switch-thumb" />
-                </span>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={automationSettings.launchPromoEnabled}
-              className={`adm-auto-item ${automationSettings.launchPromoEnabled ? "on" : ""}`}
-              disabled={savingAutomationKey === "launchPromoEnabled"}
-              onClick={() => handleToggleAutomation("launchPromoEnabled")}
-              data-testid="toggle-launch-promo"
-            >
-              <span className="adm-auto-label">Launch Promo Banner</span>
-              <span className="adm-auto-right">
-                <span className={`adm-auto-pill ${automationSettings.launchPromoEnabled ? "auto" : "manual"}`}>
-                  {automationSettings.launchPromoEnabled ? "ON" : "OFF"}
-                </span>
-                <span className={`adm-switch-track ${automationSettings.launchPromoEnabled ? "on" : ""}`} aria-hidden="true">
                   <span className="adm-switch-thumb" />
                 </span>
               </span>
@@ -2385,6 +2346,17 @@ export default function Admin() {
                   <div className="adm-export-group" data-testid="admin-source-prices-export">
                     <select
                       className="adm-export-select"
+                      value={exportVisibility}
+                      onChange={(e) => setExportVisibility(e.target.value)}
+                      disabled={exportingPdf}
+                      aria-label="Export product visibility filter"
+                      data-testid="admin-export-visibility-select"
+                    >
+                      <option value="live">Live Products Only</option>
+                      <option value="all">All Products</option>
+                    </select>
+                    <select
+                      className="adm-export-select"
                       value={exportSupplier}
                       onChange={(e) => setExportSupplier(e.target.value)}
                       disabled={exportingPdf}
@@ -2408,7 +2380,7 @@ export default function Admin() {
                       ) : (
                         <FileDown size={13} aria-hidden="true" />
                       )}
-                      <span>{exportingPdf ? "Exporting…" : "Export Source Prices (PDF)"}</span>
+                      <span>{exportingPdf ? "Exporting…" : "Export Price List (PDF)"}</span>
                     </button>
                   </div>
                 </div>

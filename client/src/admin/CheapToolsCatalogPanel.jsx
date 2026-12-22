@@ -1297,7 +1297,7 @@ export default function CheapToolsCatalogPanel({
                     className={markupMode === "flat" ? "on" : ""}
                     onClick={() => {
                       setMarkupMode("flat");
-                      if (Number(markupValue) <= 50) setMarkupValue("200");
+                      if (markupValue === "") setMarkupValue("0");
                     }}
                   >
                     ETB
@@ -1318,9 +1318,10 @@ export default function CheapToolsCatalogPanel({
                 className="btn-small"
                 disabled={savingConfig}
                 onClick={() => handleSavePricingDefaults(false)}
+                data-testid="ct-save-btn"
               >
                 <Save size={12} aria-hidden="true" />
-                <span>{savingConfig ? "Saving…" : "Save Defaults"}</span>
+                <span>{savingConfig ? "Saving…" : "Save"}</span>
               </button>
               <button
                 type="button"

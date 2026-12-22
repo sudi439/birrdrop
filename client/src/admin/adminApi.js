@@ -80,8 +80,12 @@ export const adminApi = {
   orders: () => call("/orders"),
   users: () => call("/users"),
   products: () => call("/products"),
-  exportSourcePrices: (supplier = "all") =>
-    call(`/products/source-prices?supplier=${encodeURIComponent(supplier || "all")}`),
+  exportSourcePrices: (supplier = "all", visibility = "all") =>
+    call(
+      `/products/source-prices?supplier=${encodeURIComponent(supplier || "all")}&visibility=${encodeURIComponent(
+        visibility || "all"
+      )}`
+    ),
   getSupplierVisibility: () => call("/supplier-visibility"),
   setSupplierVisibility: (payload) => post("/supplier-visibility", payload),
   unimportHiddenSuppliers: (supplier = "all") => post("/suppliers/unimport-hidden", { supplier }),
