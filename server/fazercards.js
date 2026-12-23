@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { metric } from "@vercel/functions";
-import { loadDb, mutateDb } from "./db.js";
+import { getAutomationSettingsFromDb, loadDb, mutateDb, withRedisLock as defaultWithRedisLock } from "./db.js";
 import { sanitizeOrder } from "./gemini.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
 import {
@@ -11,7 +11,7 @@ import {
 import { executeCheapToolsFulfillmentForOrder, sanitizeSupplierDescription } from "./cheaptools.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
 import { restoreProductStockOnRefund, syncOutOfStockTimestamps } from "./stock.js";
-import { calculateNiceEtbPrice } from "./pricing.js";
+import { calculateNiceEtbPrice, resolveCustomerSellingPrice } from "./pricing.js";
 
 const DEFAULT_FAZERCARDS_BASE = "https://reseller.fazercards.com/api/v2";
 const CATALOG_CACHE_TTL_MS = 3 * 60 * 1000;
@@ -1106,20 +1106,13 @@ export function applyFazerCardsOutcome(
     return { refunded: false, walletBalance: null };
   }
 
-  // In autoBuyMode: leave failed supplier submission in Processing with Auto-Buy Failed badge (Admin only)
-  // so Admin can click Retry Auto-Buy or Refund without silently dropping visibility.
+  // Failed (including autoBuyMode) -> log supplier error for admin review, mark Refunded,
+  // and refund ETB wallet atomically ONCE (idempotent via walletRefunded)
   if (autoBuyMode) {
-    const reasonText = String(interpreted.error || "Supplier API error").slice(0, 220);
-    order.status = "Processing";
-    order.processingAt = order.processingAt || nowIso;
     order.autoBuyFailed = true;
-    order.autoBuyError = reasonText;
-    order.note = "Unable to complete automatically — our team is reviewing your order.";
-    const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
-    return { refunded: false, walletBalance: user ? user.walletBalance : null };
+    order.autoBuyError = String(interpreted.error || "Supplier API error").slice(0, 220);
   }
 
-  // Failed -> Mark Refunded and refund ETB wallet atomically (idempotent via walletRefunded)
   let walletBalance = null;
   let refundedNow = false;
   if (!order.walletRefunded) {
@@ -1178,7 +1171,7 @@ export async function executeFazerCardsFulfillmentForOrder(
   birrDropOrderId,
   mapping,
   targetAccount,
-  { autoBuyMode = false } = {}
+  { autoBuyMode = false, telegramId = null } = {}
 ) {
   const apiRes = await placeFazerCardsOrder({
     birrDropOrderId,
@@ -1193,21 +1186,40 @@ export async function executeFazerCardsFulfillmentForOrder(
 
   const interpreted = interpretFazerCardsOrderResponse(apiRes);
 
-  const finalized = await mutateDb((db) => {
-    const order = db.orders.find((o) => o.id === birrDropOrderId);
-    if (!order) return { save: false, order: null, walletBalance: null, refunded: false };
-    const outcome = applyFazerCardsOutcome(db, order, interpreted, {
-      source: "submit",
-      autoBuyMode
+  const applyUpdate = () =>
+    mutateDb((db) => {
+      const order = db.orders.find((o) => o.id === birrDropOrderId);
+      if (!order) return { save: false, order: null, walletBalance: null, refunded: false };
+      const outcome = applyFazerCardsOutcome(db, order, interpreted, {
+        source: "submit",
+        autoBuyMode
+      });
+      const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
+      return {
+        save: true,
+        order,
+        refunded: outcome.refunded,
+        walletBalance: user ? user.walletBalance : outcome.walletBalance
+      };
     });
-    const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
-    return {
-      save: true,
-      order,
-      refunded: outcome.refunded,
-      walletBalance: user ? user.walletBalance : outcome.walletBalance
-    };
-  });
+
+  let finalized;
+  if (interpreted.outcome === "failed") {
+    let targetTgId = telegramId ? String(telegramId) : "";
+    if (!targetTgId) {
+      const snap = await loadDb({ bypassCache: true }).catch(() => null);
+      const found = snap?.orders?.find((o) => o.id === birrDropOrderId);
+      if (found) targetTgId = String(found.telegramId || "");
+    }
+    if (targetTgId) {
+      const lockRes = await defaultWithRedisLock(`birrdrop:lock:wallet:${targetTgId}`, 15, applyUpdate);
+      finalized = lockRes.locked ? lockRes.value : await applyUpdate();
+    } else {
+      finalized = await applyUpdate();
+    }
+  } else {
+    finalized = await applyUpdate();
+  }
 
   metric("fazercards.order_fulfilled", 1, {
     outcome: interpreted.outcome === "failed" ? "refunded" : interpreted.outcome,
@@ -1224,11 +1236,11 @@ export async function executeFazerCardsFulfillmentForOrder(
 }
 
 /**
- * Verify FazerCards HMAC-SHA256 webhook signature when a secret is configured.
+ * Verify FazerCards HMAC-SHA256 webhook signature (fails closed when secret is unset or invalid).
  */
 export function verifyFazerCardsWebhookSignature(rawBody, signatureHeader, secret) {
   const cleanSecret = String(secret || "").trim();
-  if (!cleanSecret) return { verified: true, enforced: false };
+  if (!cleanSecret) return { verified: false, enforced: true, missingSecret: true };
   const sig = String(signatureHeader || "").trim();
   if (!sig) return { verified: false, enforced: true };
 
@@ -1636,6 +1648,16 @@ export async function handleOrderFulfill(
 
   const runCheckout = () =>
     mutateDb((db) => {
+      const automationSettings = getAutomationSettingsFromDb(db);
+      if (automationSettings.maintenanceMode) {
+        return {
+          save: false,
+          status: 503,
+          code: "MAINTENANCE_MODE",
+          error: "Store is currently in Maintenance Mode. New orders are temporarily paused."
+        };
+      }
+
       let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
       if (!user && upsertUser && authVerified) {
         user = upsertUser(db, {
@@ -1645,6 +1667,14 @@ export async function handleOrderFulfill(
       }
       if (!user) {
         return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
+      }
+      if (user.isBlocked) {
+        return {
+          save: false,
+          status: 403,
+          code: "USER_BLOCKED",
+          error: "Your account is currently blocked from placing orders. Please contact support."
+        };
       }
 
       const product = db.products.find((p) => p.id === productId);
@@ -1674,7 +1704,7 @@ export async function handleOrderFulfill(
       if (pkg.active === false) {
         return { save: false, status: 400, error: "Selected package is currently unavailable." };
       }
-      const serverPriceEtb = Number(pkg.priceEtb);
+      const serverPriceEtb = resolveCustomerSellingPrice(product, pkg).priceEtb;
       if (!Number.isFinite(serverPriceEtb) || serverPriceEtb <= 0) {
         return { save: false, status: 400, error: "Product pricing is invalid. Please contact support." };
       }
@@ -1706,6 +1736,8 @@ export async function handleOrderFulfill(
         };
       }
 
+      const autoBuyEnabled = Boolean(automationSettings.autoBuyOrders);
+
       // Atomic wallet deduction + stock decrement
       user.walletBalance = Number((currentBalance - serverPriceEtb).toFixed(2));
       product.stock = Math.max(0, (product.stock ?? 0) - 1);
@@ -1714,7 +1746,7 @@ export async function handleOrderFulfill(
       const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
       const cleanNick = String(verifiedNickname || "").trim().slice(0, 80);
       const order = {
-        id: `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+        id: `ORD-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
         telegramId: String(user.telegramId),
         buyerName,
         buyerUsername: user.username || "",
@@ -1735,23 +1767,31 @@ export async function handleOrderFulfill(
             : "Instant Digital Delivery",
         verifiedNickname:
           !isAutoCheapTools && mapping.kind === "topup" && cleanNick ? cleanNick : null,
-        status: "Processing",
+        status: autoBuyEnabled ? "Processing" : "pending_approval",
+        autoFulfilled: false,
+        autoBuyFailed: false,
+        autoBuyError: null,
         voucherCode: null,
         walletRefunded: false,
         createdAt: nowIso,
-        processingAt: nowIso,
+        approvedAt: autoBuyEnabled ? nowIso : null,
+        processingAt: autoBuyEnabled ? nowIso : null,
         fulfilledAt: null,
+        note: autoBuyEnabled
+          ? "Order confirmed — preparing your digital item."
+          : "Payment held safely — awaiting admin approval before dispatch.",
         ...(isAutoCheapTools
           ? {
               cheaptools: {
                 variantId: Number(product.cheaptoolsVariantId),
                 productId: product.cheaptoolsProductId ? Number(product.cheaptoolsProductId) : null,
                 quantity: 1,
-                status: "processing",
+                status: autoBuyEnabled ? "processing" : "pending",
                 orderId: null,
                 deliveredCode: null,
                 error: null,
                 message: null,
+                dispatchedAt: autoBuyEnabled ? nowIso : null,
                 updatedAt: nowIso
               }
             }
@@ -1763,7 +1803,7 @@ export async function handleOrderFulfill(
                 fieldKey: mapping.fieldKey,
                 idempotencyKey: null,
                 orderId: null,
-                status: "submitting",
+                status: autoBuyEnabled ? "submitting" : "pending_approval",
                 error: null,
                 updatedAt: nowIso
               }
@@ -1776,8 +1816,11 @@ export async function handleOrderFulfill(
 
       return {
         save: true,
+        autoBuyEnabled,
         vendor: isAutoCheapTools ? "cheaptools" : "fazercards",
         orderId: order.id,
+        order,
+        walletBalance: user.walletBalance,
         cheaptoolsVariantId: isAutoCheapTools ? Number(product.cheaptoolsVariantId) : null,
         mapping: !isAutoCheapTools ? mapping : null,
         targetAccount: trimmedTarget,
@@ -1789,6 +1832,12 @@ export async function handleOrderFulfill(
   if (withRedisLock) {
     const lockRes = await withRedisLock(`birrdrop:lock:wallet:${resolvedTelegramId}`, 15, runCheckout);
     if (!lockRes.locked) {
+      if (lockRes.unavailable) {
+        return res.status(503).json({
+          ok: false,
+          error: "Storage temporarily busy, please retry."
+        });
+      }
       return res.status(409).json({
         ok: false,
         error: "Another wallet transaction is already in progress. Please wait a moment and try again."
@@ -1800,7 +1849,22 @@ export async function handleOrderFulfill(
   }
 
   if (created.error) {
-    return res.status(created.status || 400).json({ ok: false, error: created.error });
+    return res.status(created.status || 400).json({
+      ok: false,
+      error: created.error,
+      ...(created.code ? { code: created.code } : {})
+    });
+  }
+
+  if (!created.autoBuyEnabled) {
+    return res.status(201).json({
+      ok: true,
+      vendor: created.vendor,
+      outcome: "pending_approval",
+      order: sanitizeOrder(created.order),
+      walletBalance: created.walletBalance,
+      productStock: created.productStock
+    });
   }
 
   if (created.vendor === "cheaptools") {
@@ -1811,13 +1875,16 @@ export async function handleOrderFulfill(
       {
         quantity: 1,
         customerEmail: requestedEmail,
-        sandboxScenario: body.sandbox_scenario || body.sandboxScenario || null
+        sandboxScenario: body.sandbox_scenario || body.sandboxScenario || null,
+        autoBuyMode: true,
+        telegramId: resolvedTelegramId
       }
     );
     return res.status(201).json({
       ok: fulfilledCt.interpreted.outcome !== "manual_review",
       vendor: "cheaptools",
       outcome: fulfilledCt.interpreted.outcome,
+      refunded: Boolean(fulfilledCt.refunded),
       order: sanitizeOrder(fulfilledCt.order),
       walletBalance: fulfilledCt.walletBalance,
       productStock: created.productStock,
@@ -1828,7 +1895,8 @@ export async function handleOrderFulfill(
   const fulfilled = await executeFazerCardsFulfillmentForOrder(
     created.orderId,
     created.mapping,
-    created.targetAccount
+    created.targetAccount,
+    { autoBuyMode: true, telegramId: resolvedTelegramId }
   );
 
   return res.status(201).json({
@@ -1856,10 +1924,8 @@ export async function handleFazerCardsWebhook(req, res) {
   }
 
   const startedAt = performance.now();
-  const db = await loadDb();
-  const secret = String(
-    process.env.FAZERCARDS_WEBHOOK_SECRET || db.fazercardsConfig?.webhookSecret || ""
-  ).trim();
+  // Read webhook secret strictly from server-side environment variables
+  const secret = String(process.env.FAZERCARDS_WEBHOOK_SECRET || "").trim();
 
   const rawBody =
     typeof req.rawBody === "string"
@@ -2683,6 +2749,7 @@ export function registerFazerCardsRoutes(
 ) {
   app.get(
     "/api/fazercards/catalog",
+    requireAdmin,
     wrap(async (req, res) => handleFazerCardsCatalog(req, res, { isAdminRequest }))
   );
 
@@ -2897,9 +2964,7 @@ export function registerFazerCardsRoutes(
           markupMode: db.fazercardsConfig?.markupMode === "flat" ? "flat" : "percent",
           markupValue: db.fazercardsConfig?.markupValue ?? db.fazercardsConfig?.profitMarginPct ?? 25,
           profitMarginPct: db.fazercardsConfig?.profitMarginPct ?? 25,
-          hasWebhookSecret: Boolean(
-            (process.env.FAZERCARDS_WEBHOOK_SECRET || db.fazercardsConfig?.webhookSecret || "").trim()
-          )
+          hasWebhookSecret: Boolean(String(process.env.FAZERCARDS_WEBHOOK_SECRET || "").trim())
         }
       });
     })
@@ -2992,9 +3057,7 @@ export function registerFazerCardsRoutes(
             markupMode: db.fazercardsConfig.markupMode,
             markupValue: db.fazercardsConfig.markupValue,
             profitMarginPct: db.fazercardsConfig.profitMarginPct,
-            hasWebhookSecret: Boolean(
-              (process.env.FAZERCARDS_WEBHOOK_SECRET || db.fazercardsConfig.webhookSecret || "").trim()
-            )
+            hasWebhookSecret: Boolean(String(process.env.FAZERCARDS_WEBHOOK_SECRET || "").trim())
           },
           repricedPackages,
           repricedProducts

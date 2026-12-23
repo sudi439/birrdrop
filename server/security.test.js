@@ -1881,7 +1881,8 @@ test("21. Admin Automation toggles: persisted GET/PATCH /api/admin/settings, Aut
     const storedOk = dbAfterOk.orders.find((o) => o.id === ordOk.data.order.id);
     assert.equal(storedOk.fazercards.orderId, "FC-AUTO-999");
 
-    // 4B. Auto-Buy ON + supplier failure -> stays in Processing with autoBuyFailed: true in DB (hidden from buyer) + Retry Auto-Buy works
+    // 4B. Auto-Buy ON + supplier failure -> auto-refunds exact ETB, restores stock, marks Refunded with autoBuyError logged for admin
+    const balBeforeFail = ordOk.data.walletBalance;
     fcMode = "fail";
     const ordFail = await api("/api/orders", {
       method: "POST",
@@ -1889,28 +1890,26 @@ test("21. Admin Automation toggles: persisted GET/PATCH /api/admin/settings, Aut
       body: { productId: "autobuy-fc-test", packageId: "ab-60uc", userId: "5123456789" }
     });
     assert.equal(ordFail.status, 201);
-    assert.equal(ordFail.data.order.status, "Processing");
+    assert.equal(ordFail.data.order.status, "Refunded");
+    assert.equal(ordFail.data.refunded, true);
+    assert.equal(ordFail.data.walletBalance, balBeforeFail, "Exact ETB deducted must be auto-refunded on supplier failure");
     assert.equal(ordFail.data.order.autoBuyFailed, undefined);
-    assert.equal(
-      ordFail.data.order.note,
-      "Unable to complete automatically — our team is reviewing your order."
-    );
+    assert.match(ordFail.data.order.note, /refunded to your BirrDrop wallet/i);
     const dbAfterFail = await loadDb({ bypassCache: true });
     const storedFail = dbAfterFail.orders.find((o) => o.id === ordFail.data.order.id);
+    assert.equal(storedFail.status, "Refunded");
+    assert.equal(storedFail.walletRefunded, true);
     assert.equal(storedFail.autoBuyFailed, true);
     assert.equal(ordFail.data.order.autoBuyError, undefined);
     assert.match(storedFail.autoBuyError, /balance|supplier/i);
 
-    // Retry Auto-Buy once supplier recovers
+    // Retry Auto-Buy safely rejects an already-refunded order (cannot deliver free product)
     fcMode = "success";
     const retryRes = await api(`/api/admin/orders/${ordFail.data.order.id}/retry-autobuy`, {
       method: "POST",
       headers: adminHeaders
     });
-    assert.equal(retryRes.status, 200);
-    assert.equal(retryRes.data.order.status, "Delivered");
-    assert.equal(retryRes.data.order.autoBuyFailed, false);
-    assert.equal(retryRes.data.order.autoFulfilled, true);
+    assert.equal(retryRes.status, 400);
   } finally {
     global.fetch = origFetch;
     if (prevLinksKey === undefined) delete process.env.LINKS_ET_API_KEY;
@@ -3064,4 +3063,344 @@ test("Internal Profit Report PDF computes Buy USD, Buy ETB, Selling ETB, Profit 
   assert.equal(nf210.formattedBuyEtb, "252 ETB");
   assert.equal(nf210.formattedProfitEtb, "+48 ETB");
   assert.equal(nf210.formattedMarginPct, "16.0%");
+});
+
+test("Audit fixes: locked supplier catalogs, fail-closed env webhooks, salePriceEtb checkout, secondary checkout guards, CheapTools auto-refund, hex order IDs, prod auth fail-closed, and 503 on Redis outage", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+  const prevCtSecret = process.env.CHEAPTOOLS_WEBHOOK_SECRET;
+  const prevFcSecret = process.env.FAZERCARDS_WEBHOOK_SECRET;
+  const prevCtKey = process.env.CHEAPTOOLS_API_KEY;
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevVercelEnv = process.env.VERCEL_ENV;
+  const prevBotToken = process.env.TELEGRAM_BOT_TOKEN;
+  const prevBotToken2 = process.env.BOT_TOKEN;
+  const prevUpstashUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const prevUpstashToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const origFetch = global.fetch;
+
+  try {
+    // 1A. Supplier catalog routes require Admin auth
+    const ctPub = await api("/api/cheaptools/catalog");
+    assert.equal(ctPub.status, 401);
+    const fcPub = await api("/api/fazercards/catalog");
+    assert.equal(fcPub.status, 401);
+
+    // 1B. Webhooks fail closed (401) when env secret is unset (even if DB has a legacy fazercardsConfig.webhookSecret)
+    delete process.env.CHEAPTOOLS_WEBHOOK_SECRET;
+    delete process.env.FAZERCARDS_WEBHOOK_SECRET;
+    await mutateDb((db) => {
+      db.fazercardsConfig = { ...(db.fazercardsConfig || {}), webhookSecret: "legacy-db-secret-must-be-ignored" };
+      return { save: true };
+    });
+
+    const ctWhNoSecret = await api("/api/webhooks/cheaptools", {
+      method: "POST",
+      body: { event: "webhook.test" }
+    });
+    assert.equal(ctWhNoSecret.status, 401);
+
+    const fcWhNoSecret = await api("/api/webhooks/fazercards", {
+      method: "POST",
+      body: { event: "webhook.test" }
+    });
+    assert.equal(fcWhNoSecret.status, 401);
+
+    // Valid env secret + valid HMAC succeeds; invalid signature returns 401
+    process.env.CHEAPTOOLS_WEBHOOK_SECRET = "ct-env-secret-test";
+    process.env.FAZERCARDS_WEBHOOK_SECRET = "fc-env-secret-test";
+    const testBodyStr = JSON.stringify({ event: "webhook.test" });
+    const ctSig = "sha256=" + crypto.createHmac("sha256", "ct-env-secret-test").update(testBodyStr, "utf8").digest("hex");
+    const fcSig = "sha256=" + crypto.createHmac("sha256", "fc-env-secret-test").update(testBodyStr, "utf8").digest("hex");
+
+    const ctWhBad = await api("/api/webhooks/cheaptools", {
+      method: "POST",
+      headers: { "x-webhook-signature": "sha256=0000" },
+      body: { event: "webhook.test" }
+    });
+    assert.equal(ctWhBad.status, 401);
+    const ctWhOk = await api("/api/webhooks/cheaptools", {
+      method: "POST",
+      headers: { "x-webhook-signature": ctSig },
+      body: { event: "webhook.test" }
+    });
+    assert.equal(ctWhOk.status, 200);
+
+    const fcWhBad = await api("/api/webhooks/fazercards", {
+      method: "POST",
+      headers: { "x-webhook-signature": "sha256=0000" },
+      body: { event: "webhook.test" }
+    });
+    assert.equal(fcWhBad.status, 401);
+    const fcWhOk = await api("/api/webhooks/fazercards", {
+      method: "POST",
+      headers: { "x-webhook-signature": fcSig },
+      body: { event: "webhook.test" }
+    });
+    assert.equal(fcWhOk.status, 200);
+
+    // 2A. POST /api/orders charges salePriceEtb & generates hex Order ID
+    const buyerAuth = await api("/api/auth/telegram", {
+      method: "POST",
+      body: { user: { id: 881234, first_name: "AuditBuyer", username: "audit_buyer" } }
+    });
+    assert.equal(buyerAuth.status, 200);
+    const buyerHeaders = { "x-buyer-session": buyerAuth.data.sessionToken };
+
+    await mutateDb((db) => {
+      const u = db.users.find((x) => String(x.telegramId) === "881234");
+      u.walletBalance = 1000;
+      u.isBlocked = false;
+      db.products = db.products.filter(
+        (p) => !["audit-sale-prod", "audit-ct-autobuy", "audit-fc-fulfill", "audit-gemini-prod"].includes(p.id)
+      );
+      db.products.push(
+        {
+          id: "audit-sale-prod",
+          name: "Sale Item Test",
+          category: "Subscriptions",
+          visible: true,
+          stock: 5,
+          requiresId: false,
+          inputType: "none",
+          deliveryType: "Instant Code",
+          fulfillmentType: "manual",
+          packages: [{ id: "sale-1m", label: "1 Month", priceEtb: 500, salePriceEtb: 320, active: true }]
+        },
+        {
+          id: "audit-ct-autobuy",
+          name: "CheapTools Fail Refund Test",
+          category: "Subscriptions",
+          visible: true,
+          stock: 4,
+          supplierStock: 4,
+          supplierInStock: true,
+          requiresId: false,
+          inputType: "none",
+          deliveryType: "Instant Code",
+          fulfillmentType: "auto_cheaptools",
+          cheaptoolsVariantId: 778899,
+          packages: [{ id: "ct-1m", label: "1 Month", priceEtb: 250, active: true }]
+        },
+        {
+          id: "audit-fc-fulfill",
+          name: "PUBG Mobile",
+          category: "Games & Passes",
+          visible: true,
+          stock: 4,
+          supplierInStock: true,
+          requiresId: true,
+          inputType: "uid",
+          deliveryType: "UID Top-Up",
+          fulfillmentType: "auto_fazercards",
+          fazercardsKind: "topup",
+          fazercardsCategoryId: "pubg_mobile",
+          fazercardsFieldKey: "player_id",
+          packages: [
+            { id: "fc-60", label: "60 UC", priceEtb: 200, salePriceEtb: 170, fazercardsCardId: "pubg-60", active: true }
+          ]
+        },
+        {
+          id: "audit-gemini-prod",
+          name: "Gemini Pro 3M",
+          category: "Subscriptions",
+          productType: "gemini-3m",
+          visible: true,
+          stock: 3,
+          packages: [{ id: "gem-3m", label: "3 Months", priceEtb: 600, salePriceEtb: 500, active: true }]
+        }
+      );
+      db.geminiConfig = { ...(db.geminiConfig || {}), simulationMode: true, simulatedUses: 3 };
+      return { save: true };
+    });
+
+    const saleOrder = await api("/api/orders", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: { productId: "audit-sale-prod", packageId: "sale-1m" }
+    });
+    assert.equal(saleOrder.status, 201);
+    assert.equal(saleOrder.data.order.priceEtb, 320, "Must charge salePriceEtb (320), not raw priceEtb (500)");
+    assert.equal(saleOrder.data.walletBalance, 680);
+    assert.match(saleOrder.data.order.id, /^ORD-\d+-[0-9A-F]{6}$/);
+
+    // 2B. POST /api/orders/fulfill respects autoBuyOrders: false -> stays pending_approval & charges salePriceEtb
+    await api("/api/admin/settings", {
+      method: "PATCH",
+      headers: adminHeaders,
+      body: { autoBuyOrders: false, maintenanceMode: false }
+    });
+    const fulfillPending = await api("/api/orders/fulfill", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: { productId: "audit-fc-fulfill", packageId: "fc-60", targetAccount: "5123456789" }
+    });
+    assert.equal(fulfillPending.status, 201);
+    assert.equal(fulfillPending.data.outcome, "pending_approval");
+    assert.equal(fulfillPending.data.order.status, "pending_approval");
+    assert.equal(fulfillPending.data.order.priceEtb, 170);
+    assert.equal(fulfillPending.data.walletBalance, 510);
+    assert.match(fulfillPending.data.order.id, /^ORD-\d+-[0-9A-F]{6}$/);
+
+    // 2C. maintenanceMode blocks POST /api/orders/fulfill and POST /api/gemini/submit with 503
+    await api("/api/admin/settings", {
+      method: "PATCH",
+      headers: adminHeaders,
+      body: { maintenanceMode: true }
+    });
+    const fcMaint = await api("/api/orders/fulfill", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: { productId: "audit-fc-fulfill", packageId: "fc-60", targetAccount: "5123456789" }
+    });
+    assert.equal(fcMaint.status, 503);
+    assert.equal(fcMaint.data.code, "MAINTENANCE_MODE");
+
+    const gemMaint = await api("/api/gemini/submit", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: {
+        productId: "audit-gemini-prod",
+        packageId: "gem-3m",
+        email: "demo@gmail.com",
+        password: "Password123!",
+        verification_method: "backup_code",
+        backup_code_1: "12345678",
+        backup_code_2: "87654321"
+      }
+    });
+    assert.equal(gemMaint.status, 503);
+    assert.equal(gemMaint.data.code, "MAINTENANCE_MODE");
+
+    await api("/api/admin/settings", {
+      method: "PATCH",
+      headers: adminHeaders,
+      body: { maintenanceMode: false }
+    });
+
+    // 2D. Blocked user rejected with 403 USER_BLOCKED on POST /api/orders/fulfill & POST /api/gemini/submit
+    await api("/api/admin/users/881234/status", {
+      method: "POST",
+      headers: adminHeaders,
+      body: { isBlocked: true }
+    });
+    const fcBlocked = await api("/api/orders/fulfill", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: { productId: "audit-fc-fulfill", packageId: "fc-60", targetAccount: "5123456789" }
+    });
+    assert.equal(fcBlocked.status, 403);
+    assert.equal(fcBlocked.data.code, "USER_BLOCKED");
+
+    const gemBlocked = await api("/api/gemini/submit", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: {
+        productId: "audit-gemini-prod",
+        packageId: "gem-3m",
+        email: "demo@gmail.com",
+        password: "Password123!",
+        verification_method: "backup_code",
+        backup_code_1: "12345678",
+        backup_code_2: "87654321"
+      }
+    });
+    assert.equal(gemBlocked.status, 403);
+    assert.equal(gemBlocked.data.code, "USER_BLOCKED");
+
+    await api("/api/admin/users/881234/status", {
+      method: "POST",
+      headers: adminHeaders,
+      body: { isBlocked: false }
+    });
+
+    // 4. CheapTools Auto-Buy timeout/error automatically refunds exact ETB & restores stock
+    process.env.CHEAPTOOLS_API_KEY = "ct-test-key";
+    await api("/api/admin/settings", {
+      method: "PATCH",
+      headers: adminHeaders,
+      body: { autoBuyOrders: true }
+    });
+    global.fetch = async (url, init) => {
+      if (String(url).includes("cheaptools.shop")) {
+        const abortErr = new Error("Aborted");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+      return origFetch(url, init);
+    };
+
+    const ctTimeoutOrder = await api("/api/orders", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: { productId: "audit-ct-autobuy", packageId: "ct-1m" }
+    });
+    assert.equal(ctTimeoutOrder.status, 201);
+    assert.equal(ctTimeoutOrder.data.order.status, "Refunded");
+    assert.equal(ctTimeoutOrder.data.refunded, true);
+    assert.equal(ctTimeoutOrder.data.walletBalance, 510, "Full 250 ETB must be auto-refunded on CheapTools timeout");
+    const dbAfterCt = await loadDb({ bypassCache: true });
+    const storedCt = dbAfterCt.orders.find((o) => o.id === ctTimeoutOrder.data.order.id);
+    assert.equal(storedCt.walletRefunded, true);
+    assert.equal(storedCt.autoBuyFailed, true);
+    assert.match(storedCt.autoBuyError, /timed out|timeout/i);
+    const ctProdAfter = dbAfterCt.products.find((p) => p.id === "audit-ct-autobuy");
+    assert.equal(ctProdAfter.stock, 4, "Stock must be restored on auto-refund");
+    global.fetch = origFetch;
+
+    // 5B. POST /api/auth/telegram fails closed with 503 in production when TELEGRAM_BOT_TOKEN is missing
+    delete process.env.TELEGRAM_BOT_TOKEN;
+    delete process.env.BOT_TOKEN;
+    process.env.NODE_ENV = "production";
+    const prodNoBot = await api("/api/auth/telegram", {
+      method: "POST",
+      body: { user: { id: 999888, first_name: "Spoof" } }
+    });
+    assert.equal(prodNoBot.status, 503);
+    assert.equal(prodNoBot.data.sessionToken, undefined);
+
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+
+    // 3B. Transient Upstash Redis lock outage returns 503 (not 409)
+    process.env.UPSTASH_REDIS_REST_URL = "https://upstash.invalid.local";
+    process.env.UPSTASH_REDIS_REST_TOKEN = "fake-token";
+    global.fetch = async (url, init) => {
+      if (String(url).includes("upstash.invalid.local")) {
+        throw new Error("ECONNRESET");
+      }
+      return origFetch(url, init);
+    };
+    const redisOutageRes = await api("/api/orders", {
+      method: "POST",
+      headers: buyerHeaders,
+      body: { productId: "audit-sale-prod", packageId: "sale-1m" }
+    });
+    assert.equal(redisOutageRes.status, 503);
+    assert.match(redisOutageRes.data.error, /Storage temporarily busy/i);
+  } finally {
+    global.fetch = origFetch;
+    if (prevCtSecret === undefined) delete process.env.CHEAPTOOLS_WEBHOOK_SECRET;
+    else process.env.CHEAPTOOLS_WEBHOOK_SECRET = prevCtSecret;
+    if (prevFcSecret === undefined) delete process.env.FAZERCARDS_WEBHOOK_SECRET;
+    else process.env.FAZERCARDS_WEBHOOK_SECRET = prevFcSecret;
+    if (prevCtKey === undefined) delete process.env.CHEAPTOOLS_API_KEY;
+    else process.env.CHEAPTOOLS_API_KEY = prevCtKey;
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+    if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = prevVercelEnv;
+    if (prevBotToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+    else process.env.TELEGRAM_BOT_TOKEN = prevBotToken;
+    if (prevBotToken2 === undefined) delete process.env.BOT_TOKEN;
+    else process.env.BOT_TOKEN = prevBotToken2;
+    if (prevUpstashUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+    else process.env.UPSTASH_REDIS_REST_URL = prevUpstashUrl;
+    if (prevUpstashToken === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    else process.env.UPSTASH_REDIS_REST_TOKEN = prevUpstashToken;
+    await api("/api/admin/settings", {
+      method: "PATCH",
+      headers: adminHeaders,
+      body: { autoBuyOrders: false, maintenanceMode: false }
+    });
+  }
 });

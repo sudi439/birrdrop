@@ -515,6 +515,17 @@ function resolveRequestTelegramUser(
     return { error: "Telegram initData is required.", status: 401 };
   }
 
+  // Fail closed in production when TELEGRAM_BOT_TOKEN is missing — never mint
+  // sessions from unverified initDataUnsafe / req.body.user in production.
+  const isProduction =
+    process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
+  if (isProduction) {
+    return {
+      error: "Telegram authentication is unavailable: TELEGRAM_BOT_TOKEN is not configured.",
+      status: 503
+    };
+  }
+
   // Web-only / dev fallback when TELEGRAM_BOT_TOKEN is not configured:
   // Always verify signed X-Buyer-Session header when present and NEVER allow raw telegramId spoofing.
   if (sessionToken) {
@@ -576,7 +587,7 @@ app.post(
     }
     const resolvedUser = auth.user;
 
-    let db = await loadDb();
+    let db = await loadDb({ bypassCache: true });
     const telegramId = String(resolvedUser.id);
     const existing = db.users.find((u) => String(u.telegramId) === telegramId);
     const needsMutation =
@@ -1028,7 +1039,7 @@ app.post(
         if (pkgStockInfo && (!pkgStockInfo.inStock || pkgStockInfo.stock <= 0)) {
           return { save: false, status: 400, error: "Selected package is currently out of stock." };
         }
-        const serverPriceEtb = Number(pkg.priceEtb);
+        const serverPriceEtb = resolveCustomerSellingPrice(product, pkg).priceEtb;
         if (!isStrictPositiveFiniteNumber(serverPriceEtb)) {
           return { save: false, status: 400, error: "Product pricing is invalid. Please contact support." };
         }
@@ -1117,7 +1128,7 @@ app.post(
         }
 
         const order = {
-          id: `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`,
+          id: `ORD-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
           telegramId: String(user.telegramId),
           buyerName,
           buyerUsername: user.username || "",
@@ -1210,8 +1221,13 @@ app.post(
     );
 
     if (!lockRes.locked) {
-      metric("orders.created", 1, { outcome: "lock_conflict" });
+      metric("orders.created", 1, { outcome: lockRes.unavailable ? "storage_busy" : "lock_conflict" });
       metric("orders.duration_ms", performance.now() - startedAt);
+      if (lockRes.unavailable) {
+        return res.status(503).json({
+          error: "Storage temporarily busy, please retry."
+        });
+      }
       return res.status(409).json({
         error: "Another wallet transaction is already in progress. Please wait a moment and try again."
       });
@@ -1236,7 +1252,8 @@ app.post(
           quantity: 1,
           customerEmail: result.autoBuyDispatch.customerEmail,
           failureStatus: "Processing",
-          autoBuyMode: true
+          autoBuyMode: true,
+          telegramId: resolvedTelegramId
         }
       );
       if (fulfilledCt.order) {
@@ -1245,18 +1262,24 @@ app.post(
       if (typeof fulfilledCt.walletBalance === "number") {
         result.body.walletBalance = fulfilledCt.walletBalance;
       }
+      if (fulfilledCt.refunded) {
+        result.body.refunded = true;
+      }
     } else if (result.autoBuyDispatch?.vendor === "fazercards") {
       const fulfilledFc = await executeFazerCardsFulfillmentForOrder(
         result.body.order.id,
         result.autoBuyDispatch.fazercardsMap,
         result.autoBuyDispatch.targetAccount,
-        { autoBuyMode: true }
+        { autoBuyMode: true, telegramId: resolvedTelegramId }
       );
       if (fulfilledFc.order) {
         result.body.order = sanitizeOrderForCustomer(fulfilledFc.order, result.productSnapshot);
       }
       if (typeof fulfilledFc.walletBalance === "number") {
         result.body.walletBalance = fulfilledFc.walletBalance;
+      }
+      if (fulfilledFc.refunded) {
+        result.body.refunded = true;
       }
     }
 
@@ -1281,7 +1304,7 @@ app.get(
       maxOrders: 3,
       minIntervalMs: 30_000
     }).catch(() => {});
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
     res.json({ orders: getUserOrders(db, targetId) });
   })
 );
@@ -1778,8 +1801,13 @@ app.post(
     });
 
     if (!lockRes.locked) {
-      metric("deposits.created", 1, { outcome: "lock_conflict", method });
+      metric("deposits.created", 1, { outcome: lockRes.unavailable ? "storage_busy" : "lock_conflict", method });
       metric("deposits.duration_ms", performance.now() - startedAt);
+      if (lockRes.unavailable) {
+        return res.status(503).json({
+          error: "Storage temporarily busy, please retry."
+        });
+      }
       return res.status(409).json({
         error: "A deposit with this receipt is already being submitted. Please wait a moment and check your deposit history."
       });
@@ -1838,7 +1866,7 @@ app.get(
     const auth = resolveRequestTelegramUser(req, null, req.params.telegramId);
     if (auth.error) return res.status(auth.status).json({ error: auth.error });
     const targetId = String(auth.user.id);
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
     res.json({ deposits: getUserDeposits(db, targetId) });
   })
 );
@@ -2438,8 +2466,14 @@ app.post(
       });
 
       if (!locked.locked) {
-        metric("admin.launch_reset", 1, { outcome: "locked" });
+        metric("admin.launch_reset", 1, { outcome: locked.unavailable ? "storage_busy" : "locked" });
         metric("admin.launch_reset_duration_ms", performance.now() - startedAt);
+        if (locked.unavailable) {
+          return res.status(503).json({
+            ok: false,
+            error: "Storage temporarily busy, please retry."
+          });
+        }
         return res.status(409).json({
           ok: false,
           error: "A launch reset is already in progress. Please wait a moment and try again."
@@ -4384,7 +4418,7 @@ app.get(
   "/api/admin/deposits",
   requireAdmin,
   wrap(async (req, res) => {
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
     let deposits = buildAdminDeposits(db);
     if (req.query.status) {
       deposits =
@@ -4400,7 +4434,7 @@ app.get(
   "/api/admin/deposits/:id/proof",
   requireAdmin,
   wrap(async (req, res) => {
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
     const deposit = db.deposits.find((d) => d.id === req.params.id);
     if (!deposit || !deposit.receiptProof) {
       return res.status(404).json({ error: "No receipt screenshot attached to this deposit." });
@@ -4511,6 +4545,11 @@ app.post(
     );
 
     if (!lockRes.locked) {
+      if (lockRes.unavailable) {
+        return res.status(503).json({
+          error: "Storage temporarily busy, please retry."
+        });
+      }
       return res.status(409).json({
         error: "This deposit is already being processed. Please wait a moment and refresh."
       });
@@ -4552,6 +4591,11 @@ app.post(
     );
 
     if (!lockRes.locked) {
+      if (lockRes.unavailable) {
+        return res.status(503).json({
+          error: "Storage temporarily busy, please retry."
+        });
+      }
       return res.status(409).json({
         error: "This deposit is already being processed. Please wait a moment and refresh."
       });
@@ -4574,7 +4618,7 @@ app.get(
   "/api/admin/orders",
   requireAdmin,
   wrap(async (req, res) => {
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
     let orders = buildAdminOrders(db);
     if (req.query.status) orders = orders.filter((o) => o.status === req.query.status);
     res.json({ orders });
@@ -4788,6 +4832,9 @@ app.post(
     );
 
     if (!lockRes.locked) {
+      if (lockRes.unavailable) {
+        return res.status(503).json({ error: "Storage temporarily busy, please retry." });
+      }
       return res.status(409).json({ error: "Order refund is already in progress. Please wait." });
     }
 
@@ -4798,6 +4845,7 @@ app.post(
         ...(result.code ? { code: result.code } : {})
       });
     }
+    invalidateDbCache();
     metric("orders.status_changed", 1, { status: "rejected_refunded" });
     return res.json({ ok: true, order: sanitizeOrder(result.order), walletBalance: result.walletBalance });
   })
@@ -4914,6 +4962,9 @@ app.post(
     );
 
     if (!lockRes.locked) {
+      if (lockRes.unavailable) {
+        return res.status(503).json({ error: "Storage temporarily busy, please retry." });
+      }
       return res.status(409).json({ error: "Order refund is already in progress. Please wait." });
     }
 
@@ -5068,6 +5119,9 @@ app.post(
     );
 
     if (!lockRes.locked) {
+      if (lockRes.unavailable) {
+        return res.status(503).json({ ok: false, error: "Storage temporarily busy, please retry." });
+      }
       return res.status(409).json({ ok: false, error: "Deposit confirmation is already in progress." });
     }
 
@@ -5075,6 +5129,7 @@ app.post(
     if (result.error) {
       return res.status(result.status).json({ ok: false, error: result.error });
     }
+    invalidateDbCache();
     metric("deposits.reviewed", 1, { status: result.deposit.status, source: "webhook" });
     return res.status(200).json({
       ok: true,
@@ -5170,7 +5225,13 @@ app.post(
     );
 
     if (!lockRes.locked) {
-      metric("admin.user_balance_adjusted", 1, { outcome: "locked", type });
+      metric("admin.user_balance_adjusted", 1, { outcome: lockRes.unavailable ? "storage_busy" : "locked", type });
+      if (lockRes.unavailable) {
+        return res.status(503).json({
+          ok: false,
+          error: "Storage temporarily busy, please retry."
+        });
+      }
       return res.status(409).json({
         ok: false,
         error: "Wallet is busy with another operation. Please try again."
@@ -5234,6 +5295,12 @@ app.post(
     );
 
     if (!lockRes.locked) {
+      if (lockRes.unavailable) {
+        return res.status(503).json({
+          ok: false,
+          error: "Storage temporarily busy, please retry."
+        });
+      }
       return res.status(409).json({
         ok: false,
         error: "User status update already in progress. Please try again."
@@ -5304,6 +5371,12 @@ app.use((err, _req, res, _next) => {
   }
   if (err && err.type === "entity.too.large") {
     return res.status(413).json({ error: "Request payload is too large." });
+  }
+  if (err && (err.status === 503 || err.code === "STORAGE_BUSY")) {
+    return res.status(503).json({
+      error: "Storage temporarily busy, please retry.",
+      code: "STORAGE_BUSY"
+    });
   }
   // Never expose stack traces, raw internal error messages, or environment variables in API responses.
   const safeMsg = String(err?.message || "Unhandled error").replace(

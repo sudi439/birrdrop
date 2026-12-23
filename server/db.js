@@ -774,16 +774,48 @@ export async function saveDb(db) {
 }
 
 /**
- * Serialize database read-modify-write mutations within the current server instance.
+ * Serialize database read-modify-write mutations within the current server instance,
+ * and across Vercel serverless instances via a short global Upstash Redis lock (`birrdrop:lock:db`).
  */
 export function mutateDb(mutator) {
-  const run = async () => {
+  const runLocal = async () => {
     const db = await loadDb({ bypassCache: true });
     const out = await mutator(db);
     if (out?.save !== false) {
       await saveDb(db);
     }
     return out;
+  };
+
+  const run = async () => {
+    const upstash = getUpstashConfig();
+    if (!upstash) {
+      return runLocal();
+    }
+
+    const deadline = Date.now() + 4500;
+    let attempt = 0;
+    while (true) {
+      const lockRes = await withRedisLock("birrdrop:lock:db", 10, runLocal);
+      if (lockRes.locked) {
+        return lockRes.value;
+      }
+      if (lockRes.unavailable) {
+        const err = new Error("Storage temporarily busy, please retry.");
+        err.status = 503;
+        err.code = "STORAGE_BUSY";
+        throw err;
+      }
+      if (Date.now() >= deadline) {
+        const err = new Error("Storage temporarily busy, please retry.");
+        err.status = 503;
+        err.code = "STORAGE_BUSY";
+        throw err;
+      }
+      attempt++;
+      const delayMs = Math.min(120, 30 + attempt * 10 + crypto.randomInt(0, 25));
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
   };
   const next = writeChain.then(run, run);
   writeChain = next.catch(() => {});
@@ -965,6 +997,7 @@ export async function withRedisLocks(lockKeys = [], ttlSeconds = 15, fn) {
       if (!res.locked) {
         const err = new Error("LOCK_BUSY");
         err.__lockBusy = true;
+        err.__lockUnavailable = Boolean(res.unavailable);
         throw err;
       }
       return res.value;
@@ -975,7 +1008,11 @@ export async function withRedisLocks(lockKeys = [], ttlSeconds = 15, fn) {
     return { locked: true, value };
   } catch (err) {
     if (err && err.__lockBusy) {
-      return { locked: false, value: undefined };
+      return {
+        locked: false,
+        ...(err.__lockUnavailable ? { unavailable: true } : {}),
+        value: undefined
+      };
     }
     throw err;
   }

@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { metric } from "@vercel/functions";
-import { loadDb, mutateDb } from "./db.js";
+import { getAutomationSettingsFromDb, loadDb, mutateDb } from "./db.js";
+import { resolveCustomerSellingPrice } from "./pricing.js";
 
 const DEFAULT_API_BASE = "https://bullshit.services/api/v1/gemini-3m";
 
@@ -907,8 +908,14 @@ export function registerGeminiRoutes(
         return withRedisLock(`birrdrop:lock:wallet:${resolvedTelegramId}`, 15, fn);
       };
 
-      // Pre-flight check: Simulation Mode OR live maintenance & active CDK
-      const preDb = await loadDb();
+      // Pre-flight check: store maintenance mode, Simulation Mode OR live maintenance & active CDK
+      const preDb = await loadDb({ bypassCache: true });
+      if (getAutomationSettingsFromDb(preDb).maintenanceMode) {
+        return res.status(503).json({
+          code: "MAINTENANCE_MODE",
+          error: "Store is currently in Maintenance Mode. New orders are temporarily paused."
+        });
+      }
       const simCfg = getGeminiConfig(preDb);
 
       if (simCfg.simulationMode) {
@@ -920,6 +927,14 @@ export function registerGeminiRoutes(
 
         const simLock = await runWithWalletLock(() =>
           mutateDb((db) => {
+            if (getAutomationSettingsFromDb(db).maintenanceMode) {
+              return {
+                save: false,
+                status: 503,
+                code: "MAINTENANCE_MODE",
+                error: "Store is currently in Maintenance Mode. New orders are temporarily paused."
+              };
+            }
             const cfg = getGeminiConfig(db);
             if (!cfg.simulationMode || cfg.simulatedUses <= 0) {
               return { save: false, status: 503, error: "Simulation mode unavailable." };
@@ -931,6 +946,14 @@ export function registerGeminiRoutes(
             if (!user) {
               return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
             }
+            if (user.isBlocked) {
+              return {
+                save: false,
+                status: 403,
+                code: "USER_BLOCKED",
+                error: "Your account is currently blocked from placing orders. Please contact support."
+              };
+            }
             const product = db.products.find((p) => p.id === productId);
             if (!product) {
               return { save: false, status: 404, error: "Product not found." };
@@ -939,7 +962,7 @@ export function registerGeminiRoutes(
             if (!pkg) {
               return { save: false, status: 404, error: "Selected package not found." };
             }
-            const serverPriceEtb = Number(pkg.priceEtb);
+            const serverPriceEtb = resolveCustomerSellingPrice(product, pkg).priceEtb;
             if (!Number.isFinite(serverPriceEtb) || serverPriceEtb <= 0) {
               return { save: false, status: 400, error: "Product pricing is invalid." };
             }
@@ -956,7 +979,7 @@ export function registerGeminiRoutes(
             db.geminiConfig.simulatedUses = Math.max(0, cfg.simulatedUses - 1);
 
             const nowIso = new Date().toISOString();
-            const orderId = `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`;
+            const orderId = `ORD-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
             const taskId = `sim_tsk_${crypto.randomBytes(4).toString("hex")}`;
             const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
 
@@ -1012,6 +1035,11 @@ export function registerGeminiRoutes(
         );
 
         if (!simLock.locked) {
+          if (simLock.unavailable) {
+            return res.status(503).json({
+              error: "Storage temporarily busy, please retry."
+            });
+          }
           return res.status(409).json({
             error: "Another wallet transaction is already in progress. Please wait a moment and try again."
           });
@@ -1021,7 +1049,10 @@ export function registerGeminiRoutes(
         if (simCreate.error) {
           metric("gemini.task_submitted", 1, { outcome: "rejected" });
           metric("gemini.duration_ms", performance.now() - startedAt);
-          return res.status(simCreate.status).json({ error: simCreate.error });
+          return res.status(simCreate.status).json({
+            error: simCreate.error,
+            ...(simCreate.code ? { code: simCreate.code } : {})
+          });
         }
 
         metric("gemini.task_submitted", 1, { outcome: "simulated" });
@@ -1051,6 +1082,14 @@ export function registerGeminiRoutes(
       // Atomically deduct wallet balance, decrement product stock, and persist pending order
       const createLock = await runWithWalletLock(() =>
         mutateDb((db) => {
+          if (getAutomationSettingsFromDb(db).maintenanceMode) {
+            return {
+              save: false,
+              status: 503,
+              code: "MAINTENANCE_MODE",
+              error: "Store is currently in Maintenance Mode. New orders are temporarily paused."
+            };
+          }
           ensureEnvCdk(db);
           const cdkRec = pickActiveCdk(db);
           if (!cdkRec) {
@@ -1064,6 +1103,14 @@ export function registerGeminiRoutes(
           if (!user) {
             return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
           }
+          if (user.isBlocked) {
+            return {
+              save: false,
+              status: 403,
+              code: "USER_BLOCKED",
+              error: "Your account is currently blocked from placing orders. Please contact support."
+            };
+          }
 
           const product = db.products.find((p) => p.id === productId);
           if (!product) {
@@ -1076,7 +1123,7 @@ export function registerGeminiRoutes(
           if (!pkg) {
             return { save: false, status: 404, error: "Selected package not found." };
           }
-          const serverPriceEtb = Number(pkg.priceEtb);
+          const serverPriceEtb = resolveCustomerSellingPrice(product, pkg).priceEtb;
           if (!Number.isFinite(serverPriceEtb) || serverPriceEtb <= 0) {
             return { save: false, status: 400, error: "Product pricing is invalid." };
           }
@@ -1093,7 +1140,7 @@ export function registerGeminiRoutes(
           product.stock = Math.max(0, (product.stock ?? 0) - 1);
 
           const nowIso = new Date().toISOString();
-          const orderId = `ORD-${Date.now()}-${crypto.randomInt(100, 999)}`;
+          const orderId = `ORD-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
           const idempotencyKey = `birrdrop-order-${orderId}`;
           const buyerName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Buyer";
 
@@ -1145,6 +1192,11 @@ export function registerGeminiRoutes(
       );
 
       if (!createLock.locked) {
+        if (createLock.unavailable) {
+          return res.status(503).json({
+            error: "Storage temporarily busy, please retry."
+          });
+        }
         return res.status(409).json({
           error: "Another wallet transaction is already in progress. Please wait a moment and try again."
         });
@@ -1154,7 +1206,10 @@ export function registerGeminiRoutes(
       if (createRes.error) {
         metric("gemini.task_submitted", 1, { outcome: "rejected" });
         metric("gemini.duration_ms", performance.now() - startedAt);
-        return res.status(createRes.status).json({ error: createRes.error });
+        return res.status(createRes.status).json({
+          error: createRes.error,
+          ...(createRes.code ? { code: createRes.code } : {})
+        });
       }
 
       // Now submit to Reseller API with Idempotency-Key: birrdrop-order-<orderId>

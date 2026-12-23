@@ -1,9 +1,9 @@
 import crypto from "crypto";
 import { metric } from "@vercel/functions";
-import { loadDb, mutateDb } from "./db.js";
+import { loadDb, mutateDb, withRedisLock } from "./db.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
-import { syncOutOfStockTimestamps } from "./stock.js";
+import { restoreProductStockOnRefund, syncOutOfStockTimestamps } from "./stock.js";
 import { calculateNiceEtbPrice } from "./pricing.js";
 
 const DEFAULT_CHEAPTOOLS_BASE = "https://www.cheaptools.shop/api/v1";
@@ -825,7 +825,7 @@ export function interpretCheapToolsResponse(apiRes) {
 export function applyCheapToolsResultToOrder(
   order,
   interpreted,
-  { failureStatus = "Manual Review", autoBuyMode = false } = {}
+  { db = null, failureStatus = "Manual Review", autoBuyMode = false } = {}
 ) {
   const nowIso = new Date().toISOString();
   order.fulfillmentType = "auto_cheaptools";
@@ -927,19 +927,44 @@ export function applyCheapToolsResultToOrder(
     return;
   }
 
-  // Failed supplier call -> in autoBuyMode leave in Processing with clear Auto-Buy Failed badge (Admin only)
+  // Failed or timed-out supplier call in autoBuyMode -> automatically refund deducted ETB once
   const reasonText = interpreted.message || interpreted.error || "Supplier API error";
   if (autoBuyMode) {
-    order.status = "Processing";
-    order.processingAt = order.processingAt || nowIso;
     order.autoBuyFailed = true;
     order.autoBuyError = String(reasonText).slice(0, 220);
-    order.note = "Unable to complete automatically — our team is reviewing your order.";
-    return;
+
+    let refundedNow = false;
+    let walletBalance = null;
+    if (db) {
+      const user = (db.users || []).find((u) => String(u.telegramId) === String(order.telegramId));
+      if (!order.walletRefunded) {
+        if (user) {
+          const prevBal = Number.isFinite(Number(user.walletBalance)) ? Number(user.walletBalance) : 0;
+          user.walletBalance = Number((prevBal + Number(order.priceEtb || 0)).toFixed(2));
+          walletBalance = user.walletBalance;
+          order.walletRefunded = true;
+          refundedNow = true;
+        }
+        const product = (db.products || []).find((p) => p.id === order.productId);
+        if (product) {
+          restoreProductStockOnRefund(product, order.packageId, db);
+        }
+      } else {
+        walletBalance = user ? user.walletBalance : null;
+      }
+    }
+
+    order.status = "Refunded";
+    order.refundedAt = order.refundedAt || nowIso;
+    order.note = `Unable to complete automatically — ${Number(
+      order.priceEtb || 0
+    ).toLocaleString("en-US")} ETB has been refunded to your BirrDrop wallet.`;
+    return { refunded: refundedNow, walletBalance };
   }
 
   order.status = failureStatus;
   order.note = "Unable to complete automatically — our team is reviewing your order.";
+  return { refunded: false, walletBalance: null };
 }
 
 export async function executeCheapToolsFulfillmentForOrder(
@@ -951,7 +976,8 @@ export async function executeCheapToolsFulfillmentForOrder(
     sandboxScenario = null,
     sandboxOverride = null,
     failureStatus = "Manual Review",
-    autoBuyMode = false
+    autoBuyMode = false,
+    telegramId = null
   } = {}
 ) {
   const apiRes = await placeCheapToolsPurchase({
@@ -964,21 +990,46 @@ export async function executeCheapToolsFulfillmentForOrder(
   });
   const interpreted = interpretCheapToolsResponse(apiRes);
 
-  const finalized = await mutateDb((db) => {
-    const target = db.orders.find((o) => o.id === birrDropOrderId);
-    if (!target) return { save: false, order: null, walletBalance: null };
-    applyCheapToolsResultToOrder(target, interpreted, { failureStatus, autoBuyMode });
-    const user = db.users.find((u) => String(u.telegramId) === String(target.telegramId));
-    return {
-      save: true,
-      order: target,
-      walletBalance: user ? user.walletBalance : null
-    };
-  });
+  const applyUpdate = () =>
+    mutateDb((db) => {
+      const target = db.orders.find((o) => o.id === birrDropOrderId);
+      if (!target) return { save: false, order: null, walletBalance: null, refunded: false };
+      const outcome = applyCheapToolsResultToOrder(target, interpreted, {
+        db,
+        failureStatus,
+        autoBuyMode
+      });
+      const user = db.users.find((u) => String(u.telegramId) === String(target.telegramId));
+      return {
+        save: true,
+        order: target,
+        refunded: Boolean(outcome?.refunded),
+        walletBalance: user ? user.walletBalance : outcome?.walletBalance ?? null
+      };
+    });
+
+  let finalized;
+  if (autoBuyMode && interpreted.outcome === "manual_review") {
+    let targetTgId = telegramId ? String(telegramId) : "";
+    if (!targetTgId) {
+      const snap = await loadDb({ bypassCache: true }).catch(() => null);
+      const found = snap?.orders?.find((o) => o.id === birrDropOrderId);
+      if (found) targetTgId = String(found.telegramId || "");
+    }
+    if (targetTgId) {
+      const lockRes = await withRedisLock(`birrdrop:lock:wallet:${targetTgId}`, 15, applyUpdate);
+      finalized = lockRes.locked ? lockRes.value : await applyUpdate();
+    } else {
+      finalized = await applyUpdate();
+    }
+  } else {
+    finalized = await applyUpdate();
+  }
 
   return {
     order: finalized.order,
     walletBalance: finalized.walletBalance,
+    refunded: Boolean(finalized.refunded),
     interpreted,
     upstreamStatus: apiRes.status
   };
@@ -1103,7 +1154,7 @@ export async function syncPendingCheapToolsOrders({
 
 export function verifyCheapToolsWebhookSignature(rawBody, signatureHeader, secret) {
   const cleanSecret = String(secret || "").trim();
-  if (!cleanSecret) return { verified: true, enforced: false };
+  if (!cleanSecret) return { verified: false, enforced: true, missingSecret: true };
   const sig = String(signatureHeader || "").trim();
   if (!sig) return { verified: false, enforced: true };
 
@@ -1991,6 +2042,7 @@ export function registerCheapToolsRoutes(
 ) {
   app.get(
     "/api/cheaptools/catalog",
+    requireAdmin,
     wrap(async (req, res) => handleCheapToolsCatalog(req, res))
   );
 
