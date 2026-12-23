@@ -1,7 +1,7 @@
 {
   "version": 1,
   "historyId": "71601af2-f3cc-45b6-aa83-e2319a06cdce",
-  "currentRevision": "3a0de54e-94ad-434d-a63a-6fe8f97f0388",
+  "currentRevision": "c0d8836d-70e7-48d3-9847-19030728cde2",
   "pendingChanges": false,
   "files": {
     "AGENTS.md": {
@@ -133,8 +133,8 @@
       "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\f9\\f9ecfff297ec585083a01436bf2b2961f49a4882e5a6b9a35e11597decf186c3"
     },
     "compositions/journey.html": {
-      "hash": "750fed7b35a5947367e4691e9d0939b07910055925eca570f2c0eb7013c124fb",
-      "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\75\\750fed7b35a5947367e4691e9d0939b07910055925eca570f2c0eb7013c124fb"
+      "hash": "764cc5dc8f71422b9d83781b67ae917caa98404a9f1c7c146da7523a482d7dc1",
+      "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\76\\764cc5dc8f71422b9d83781b67ae917caa98404a9f1c7c146da7523a482d7dc1"
     },
     "assets/images/birrdrop-logo-transparent.svg": {
       "hash": "88f983046441788ef0ee8c25bb823e9ad1722b8694528ecffc8e14afe856be33",
@@ -169,20 +169,20 @@
       "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\7f\\7fa4ef560400f0bddff1d59d24e3c379b75c801f894d2c3c18b7af7e4efad406"
     },
     "assets/fresh/01-storefront.png": {
-      "hash": "bf34bc3cd4f7ef3df53276668d29570e981cf5795ce9ece8ece886ef2544cb55",
-      "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\bf\\bf34bc3cd4f7ef3df53276668d29570e981cf5795ce9ece8ece886ef2544cb55"
+      "hash": "b66327dbfdace809e0594b9a7af84011a2562a9d2e4e879c400f29f885c9bf0a",
+      "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\b6\\b66327dbfdace809e0594b9a7af84011a2562a9d2e4e879c400f29f885c9bf0a"
     },
     "assets/fresh/02-gemini-pdp-unfunded.png": {
-      "hash": "93c798b14755a1e7e8882bf8e7db145f60f04ce5bb41f9a2fca73908734a1f85",
-      "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\93\\93c798b14755a1e7e8882bf8e7db145f60f04ce5bb41f9a2fca73908734a1f85"
+      "hash": "0bfea791fd1d3d4b4a0b76d696e2df01419c33beb8192b56c9a26c3c52ff0709",
+      "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\0b\\0bfea791fd1d3d4b4a0b76d696e2df01419c33beb8192b56c9a26c3c52ff0709"
     },
     "assets/fresh/03-wallet-top.png": {
       "hash": "e0522bc0356af6bb84d5df71a736bab6620e768978f6057241f25be7b466876a",
       "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\e0\\e0522bc0356af6bb84d5df71a736bab6620e768978f6057241f25be7b466876a"
     },
     "assets/fresh/04a-wallet-focus.png": {
-      "hash": "c5965b5e5b9ecd6f54dd34c234d21d710ae5d0474a70a7267fbdab29f4fbb161",
-      "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\c5\\c5965b5e5b9ecd6f54dd34c234d21d710ae5d0474a70a7267fbdab29f4fbb161"
+      "hash": "3cbccdda4896422e7e3f367dba8f70914d3ce4d4f507d47a189506fed01b7725",
+      "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\3c\\3cbccdda4896422e7e3f367dba8f70914d3ce4d4f507d47a189506fed01b7725"
     },
     "assets/fresh/04b-wallet-type1.png": {
       "hash": "8b524f6ec8ff2833910de8a0b33440555e98d7da408e5cc07129efbbc7211c4d",
@@ -205,12 +205,12 @@
       "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\2d\\2d02eeb72c8a9249e3336427849ce09057afc2fc04731f2cc3e5bfe09eb70d6e"
     },
     "assets/fresh/07-gemini-pdp-funded.png": {
-      "hash": "a2b18565a38385004337d9470ca06b5614cc77edd7de5fe4ac12d26cb4f8e85d",
-      "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\a2\\a2b18565a38385004337d9470ca06b5614cc77edd7de5fe4ac12d26cb4f8e85d"
+      "hash": "d7d7f91a7e19e88813c634ffb1310dd27c86111e746b4029bb45ec32187fe80b",
+      "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\d7\\d7d7f91a7e19e88813c634ffb1310dd27c86111e746b4029bb45ec32187fe80b"
     },
     "assets/fresh/08-orders-delivered.png": {
-      "hash": "bab49d598877f8241cd068fb88959a5db52a2a9263a299ef3c35b389933f2559",
-      "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\ba\\bab49d598877f8241cd068fb88959a5db52a2a9263a299ef3c35b389933f2559"
+      "hash": "1ea7b8f93768da61d952cbe678acfea34ba022100146baa697387f811d92e5c3",
+      "content": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\1e\\1ea7b8f93768da61d952cbe678acfea34ba022100146baa697387f811d92e5c3"
     }
   },
   "revisions": {
@@ -1092,12 +1092,137 @@
           "after": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\ba\\bab49d598877f8241cd068fb88959a5db52a2a9263a299ef3c35b389933f2559"
         }
       }
+    },
+    "1b5bf94e-67c2-42a6-b3c8-ae4e05f6570f": {
+      "actor": {
+        "kind": "outside",
+        "name": "Outside"
+      },
+      "label": "Changed outside the app",
+      "startedAt": 1797976264968,
+      "endedAt": 1797976266993,
+      "files": {
+        "assets/fresh/01-storefront.png": {
+          "before": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\bf\\bf34bc3cd4f7ef3df53276668d29570e981cf5795ce9ece8ece886ef2544cb55",
+          "after": null
+        },
+        "assets/fresh/02-gemini-pdp-unfunded.png": {
+          "before": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\93\\93c798b14755a1e7e8882bf8e7db145f60f04ce5bb41f9a2fca73908734a1f85",
+          "after": null
+        },
+        "assets/fresh/03-wallet-top.png": {
+          "before": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\e0\\e0522bc0356af6bb84d5df71a736bab6620e768978f6057241f25be7b466876a",
+          "after": null
+        },
+        "assets/fresh/04-wallet-typed.png": {
+          "before": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\d8\\d8557c0d090a53bf39c055281c711c1c3ed02693b530b80ee518a00a9457b728",
+          "after": null
+        },
+        "assets/fresh/04a-wallet-focus.png": {
+          "before": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\c5\\c5965b5e5b9ecd6f54dd34c234d21d710ae5d0474a70a7267fbdab29f4fbb161",
+          "after": null
+        },
+        "assets/fresh/04b-wallet-type1.png": {
+          "before": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\8b\\8b524f6ec8ff2833910de8a0b33440555e98d7da408e5cc07129efbbc7211c4d",
+          "after": null
+        },
+        "assets/fresh/04c-wallet-type2.png": {
+          "before": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\6c\\6c777764809c5a5348e2350b67ee4f90396d94f147e9220f43942afc3d5a900f",
+          "after": null
+        },
+        "assets/fresh/05-wallet-checking.png": {
+          "before": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\14\\14bfcc365f0c5e5baab0fef96f5108d04f2f6cba17d5bcec71dabe97d1e3158e",
+          "after": null
+        },
+        "assets/fresh/06-wallet-verified.png": {
+          "before": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\2d\\2d02eeb72c8a9249e3336427849ce09057afc2fc04731f2cc3e5bfe09eb70d6e",
+          "after": null
+        },
+        "assets/fresh/07-gemini-pdp-funded.png": {
+          "before": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\a2\\a2b18565a38385004337d9470ca06b5614cc77edd7de5fe4ac12d26cb4f8e85d",
+          "after": null
+        },
+        "assets/fresh/08-orders-delivered.png": {
+          "before": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\ba\\bab49d598877f8241cd068fb88959a5db52a2a9263a299ef3c35b389933f2559",
+          "after": null
+        }
+      }
+    },
+    "159df65b-313e-463d-a717-91569eb35c2f": {
+      "actor": {
+        "kind": "outside",
+        "name": "Outside"
+      },
+      "label": "Changed outside the app",
+      "startedAt": 1797976284602,
+      "endedAt": 1797976286748,
+      "files": {
+        "assets/fresh/01-storefront.png": {
+          "before": null,
+          "after": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\b6\\b66327dbfdace809e0594b9a7af84011a2562a9d2e4e879c400f29f885c9bf0a"
+        },
+        "assets/fresh/02-gemini-pdp-unfunded.png": {
+          "before": null,
+          "after": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\0b\\0bfea791fd1d3d4b4a0b76d696e2df01419c33beb8192b56c9a26c3c52ff0709"
+        },
+        "assets/fresh/03-wallet-top.png": {
+          "before": null,
+          "after": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\e0\\e0522bc0356af6bb84d5df71a736bab6620e768978f6057241f25be7b466876a"
+        },
+        "assets/fresh/04-wallet-typed.png": {
+          "before": null,
+          "after": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\d8\\d8557c0d090a53bf39c055281c711c1c3ed02693b530b80ee518a00a9457b728"
+        },
+        "assets/fresh/04a-wallet-focus.png": {
+          "before": null,
+          "after": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\3c\\3cbccdda4896422e7e3f367dba8f70914d3ce4d4f507d47a189506fed01b7725"
+        },
+        "assets/fresh/04b-wallet-type1.png": {
+          "before": null,
+          "after": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\8b\\8b524f6ec8ff2833910de8a0b33440555e98d7da408e5cc07129efbbc7211c4d"
+        },
+        "assets/fresh/04c-wallet-type2.png": {
+          "before": null,
+          "after": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\6c\\6c777764809c5a5348e2350b67ee4f90396d94f147e9220f43942afc3d5a900f"
+        },
+        "assets/fresh/05-wallet-checking.png": {
+          "before": null,
+          "after": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\14\\14bfcc365f0c5e5baab0fef96f5108d04f2f6cba17d5bcec71dabe97d1e3158e"
+        },
+        "assets/fresh/06-wallet-verified.png": {
+          "before": null,
+          "after": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\2d\\2d02eeb72c8a9249e3336427849ce09057afc2fc04731f2cc3e5bfe09eb70d6e"
+        },
+        "assets/fresh/07-gemini-pdp-funded.png": {
+          "before": null,
+          "after": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\d7\\d7d7f91a7e19e88813c634ffb1310dd27c86111e746b4029bb45ec32187fe80b"
+        },
+        "assets/fresh/08-orders-delivered.png": {
+          "before": null,
+          "after": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\1e\\1ea7b8f93768da61d952cbe678acfea34ba022100146baa697387f811d92e5c3"
+        }
+      }
+    },
+    "c0d8836d-70e7-48d3-9847-19030728cde2": {
+      "actor": {
+        "kind": "outside",
+        "name": "Outside"
+      },
+      "label": "Changed outside the app",
+      "startedAt": 1797976506033,
+      "endedAt": 1797976508038,
+      "files": {
+        "compositions/journey.html": {
+          "before": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\75\\750fed7b35a5947367e4691e9d0939b07910055925eca570f2c0eb7013c124fb",
+          "after": "C:\\Users\\sudie\\.cache\\hyperframes\\history\\71601af2-f3cc-45b6-aa83-e2319a06cdce\\blobs\\76\\764cc5dc8f71422b9d83781b67ae917caa98404a9f1c7c146da7523a482d7dc1"
+        }
+      }
     }
   },
   "checks": {
     "latest": {
-      "revision": "e448c64f-7020-499a-98fe-bc0d71aab4a4",
-      "id": "36bab7a2-e358-4bbb-b6d2-33d67fee6d6c"
+      "revision": "c0d8836d-70e7-48d3-9847-19030728cde2",
+      "id": "f034b83a-5a5c-4c7f-9265-215b7d17b81f"
     },
     "revisions": {
       "47b51ae2-753c-46f5-9555-ce2d4154079b": [
@@ -1288,6 +1413,43 @@
           "inputScope": "local-project-files",
           "attribution": "recorded-revision"
         }
+      ],
+      "c0d8836d-70e7-48d3-9847-19030728cde2": [
+        {
+          "id": "f034b83a-5a5c-4c7f-9265-215b7d17b81f",
+          "scope": "project",
+          "report": "C:\\Users\\sudie\\OneDrive\\Desktop\\YenePlay\\studio\\birrdrop-mrkuz-style-01\\.hyperframes\\artifacts\\checks\\f034b83a-5a5c-4c7f-9265-215b7d17b81f.json",
+          "metadata": {
+            "ok": true,
+            "browserSkipped": false,
+            "options": {
+              "samples": 9,
+              "atTransitions": false,
+              "maxIssues": 80,
+              "collapseStatic": true,
+              "tolerance": 2,
+              "timeout": 45000,
+              "cache": true,
+              "contrast": true,
+              "craft": true,
+              "strict": false,
+              "snapshots": false,
+              "safeZones": [
+                "tiktok",
+                "reels",
+                "shorts"
+              ],
+              "browserGpuMode": "auto",
+              "includeUnmounted": false
+            }
+          },
+          "createdAt": 1797976731499,
+          "contentHash": "9941017e73c56b13407a1b3df886a9dd0a63a76450361330356ecb80f72bea13",
+          "revision": "c0d8836d-70e7-48d3-9847-19030728cde2",
+          "inputFingerprint": "b004be3f3abdb879952c0f20eb0e15ebe38a852334db6e392a4fcdb95d843285",
+          "inputScope": "local-project-files",
+          "attribution": "recorded-revision"
+        }
       ]
     },
     "unversioned": [
@@ -1330,8 +1492,8 @@
   },
   "snapshots": {
     "latest": {
-      "revision": "e448c64f-7020-499a-98fe-bc0d71aab4a4",
-      "id": "2aca10bd-eee4-4bfd-897c-cabd6a53328b-8"
+      "revision": "c0d8836d-70e7-48d3-9847-19030728cde2",
+      "id": "aeefe7c6-714f-403a-ab2b-07da29f0f9b9-7"
     },
     "revisions": {
       "47b51ae2-753c-46f5-9555-ce2d4154079b": [
@@ -2239,6 +2401,168 @@
           "inputScope": "local-project-files",
           "attribution": "recorded-revision"
         }
+      ],
+      "c0d8836d-70e7-48d3-9847-19030728cde2": [
+        {
+          "scope": "full",
+          "id": "aeefe7c6-714f-403a-ab2b-07da29f0f9b9-0",
+          "image": "C:\\Users\\sudie\\OneDrive\\Desktop\\YenePlay\\studio\\birrdrop-mrkuz-style-01\\.hyperframes\\artifacts\\snapshots\\449c3d04-95f8-4bf5-90d5-a702efe63c62\\frame-00-at-4.5s.png",
+          "time": 4.5,
+          "metadata": {
+            "width": 1080,
+            "height": 1920,
+            "zoomScale": 1,
+            "browserGpuMode": "auto",
+            "warnings": [],
+            "partial": false
+          },
+          "createdAt": 1797976745312,
+          "contentHash": "d7068c318074c885a8423a45d334127e6065d9af36c996f9d9aadd956f02a032",
+          "revision": "c0d8836d-70e7-48d3-9847-19030728cde2",
+          "inputFingerprint": "b004be3f3abdb879952c0f20eb0e15ebe38a852334db6e392a4fcdb95d843285",
+          "inputScope": "local-project-files",
+          "attribution": "recorded-revision"
+        },
+        {
+          "scope": "full",
+          "id": "aeefe7c6-714f-403a-ab2b-07da29f0f9b9-1",
+          "image": "C:\\Users\\sudie\\OneDrive\\Desktop\\YenePlay\\studio\\birrdrop-mrkuz-style-01\\.hyperframes\\artifacts\\snapshots\\449c3d04-95f8-4bf5-90d5-a702efe63c62\\frame-01-at-6.8s.png",
+          "time": 6.8,
+          "metadata": {
+            "width": 1080,
+            "height": 1920,
+            "zoomScale": 1,
+            "browserGpuMode": "auto",
+            "warnings": [],
+            "partial": false
+          },
+          "createdAt": 1797976745314,
+          "contentHash": "6b8c20d71c0b2f7e77e06b9ffa8e80134ba149b618ffe3ac8c57befc9806cfe1",
+          "revision": "c0d8836d-70e7-48d3-9847-19030728cde2",
+          "inputFingerprint": "b004be3f3abdb879952c0f20eb0e15ebe38a852334db6e392a4fcdb95d843285",
+          "inputScope": "local-project-files",
+          "attribution": "recorded-revision"
+        },
+        {
+          "scope": "full",
+          "id": "aeefe7c6-714f-403a-ab2b-07da29f0f9b9-2",
+          "image": "C:\\Users\\sudie\\OneDrive\\Desktop\\YenePlay\\studio\\birrdrop-mrkuz-style-01\\.hyperframes\\artifacts\\snapshots\\449c3d04-95f8-4bf5-90d5-a702efe63c62\\frame-02-at-8.8s.png",
+          "time": 8.8,
+          "metadata": {
+            "width": 1080,
+            "height": 1920,
+            "zoomScale": 1,
+            "browserGpuMode": "auto",
+            "warnings": [],
+            "partial": false
+          },
+          "createdAt": 1797976745315,
+          "contentHash": "4b53bb8441f359871548655fa4328a64bfb085cc46a7507da4944f2c8fbed3c5",
+          "revision": "c0d8836d-70e7-48d3-9847-19030728cde2",
+          "inputFingerprint": "b004be3f3abdb879952c0f20eb0e15ebe38a852334db6e392a4fcdb95d843285",
+          "inputScope": "local-project-files",
+          "attribution": "recorded-revision"
+        },
+        {
+          "scope": "full",
+          "id": "aeefe7c6-714f-403a-ab2b-07da29f0f9b9-3",
+          "image": "C:\\Users\\sudie\\OneDrive\\Desktop\\YenePlay\\studio\\birrdrop-mrkuz-style-01\\.hyperframes\\artifacts\\snapshots\\449c3d04-95f8-4bf5-90d5-a702efe63c62\\frame-03-at-12.85s.png",
+          "time": 12.85,
+          "metadata": {
+            "width": 1080,
+            "height": 1920,
+            "zoomScale": 1,
+            "browserGpuMode": "auto",
+            "warnings": [],
+            "partial": false
+          },
+          "createdAt": 1797976745316,
+          "contentHash": "993f3654978665d3623824a24e0de78e3a57a67eb0499358873d13a9865c8447",
+          "revision": "c0d8836d-70e7-48d3-9847-19030728cde2",
+          "inputFingerprint": "b004be3f3abdb879952c0f20eb0e15ebe38a852334db6e392a4fcdb95d843285",
+          "inputScope": "local-project-files",
+          "attribution": "recorded-revision"
+        },
+        {
+          "scope": "full",
+          "id": "aeefe7c6-714f-403a-ab2b-07da29f0f9b9-4",
+          "image": "C:\\Users\\sudie\\OneDrive\\Desktop\\YenePlay\\studio\\birrdrop-mrkuz-style-01\\.hyperframes\\artifacts\\snapshots\\449c3d04-95f8-4bf5-90d5-a702efe63c62\\frame-04-at-15.3s.png",
+          "time": 15.3,
+          "metadata": {
+            "width": 1080,
+            "height": 1920,
+            "zoomScale": 1,
+            "browserGpuMode": "auto",
+            "warnings": [],
+            "partial": false
+          },
+          "createdAt": 1797976745318,
+          "contentHash": "aadddf98e5f08d0fb166076c4de09278e5c08157604d43490dd2dd822761cd7b",
+          "revision": "c0d8836d-70e7-48d3-9847-19030728cde2",
+          "inputFingerprint": "b004be3f3abdb879952c0f20eb0e15ebe38a852334db6e392a4fcdb95d843285",
+          "inputScope": "local-project-files",
+          "attribution": "recorded-revision"
+        },
+        {
+          "scope": "full",
+          "id": "aeefe7c6-714f-403a-ab2b-07da29f0f9b9-5",
+          "image": "C:\\Users\\sudie\\OneDrive\\Desktop\\YenePlay\\studio\\birrdrop-mrkuz-style-01\\.hyperframes\\artifacts\\snapshots\\449c3d04-95f8-4bf5-90d5-a702efe63c62\\frame-05-at-17.2s.png",
+          "time": 17.2,
+          "metadata": {
+            "width": 1080,
+            "height": 1920,
+            "zoomScale": 1,
+            "browserGpuMode": "auto",
+            "warnings": [],
+            "partial": false
+          },
+          "createdAt": 1797976745319,
+          "contentHash": "05853ee72ec01ae1c334af924cf43c5eb97513bc06b9a8ea9c916b9992943dfa",
+          "revision": "c0d8836d-70e7-48d3-9847-19030728cde2",
+          "inputFingerprint": "b004be3f3abdb879952c0f20eb0e15ebe38a852334db6e392a4fcdb95d843285",
+          "inputScope": "local-project-files",
+          "attribution": "recorded-revision"
+        },
+        {
+          "scope": "full",
+          "id": "aeefe7c6-714f-403a-ab2b-07da29f0f9b9-6",
+          "image": "C:\\Users\\sudie\\OneDrive\\Desktop\\YenePlay\\studio\\birrdrop-mrkuz-style-01\\.hyperframes\\artifacts\\snapshots\\449c3d04-95f8-4bf5-90d5-a702efe63c62\\frame-06-at-21s.png",
+          "time": 21,
+          "metadata": {
+            "width": 1080,
+            "height": 1920,
+            "zoomScale": 1,
+            "browserGpuMode": "auto",
+            "warnings": [],
+            "partial": false
+          },
+          "createdAt": 1797976745321,
+          "contentHash": "f3aafffffd1a33cfdeb380a7e00f80cd4edea1f703b8176303d75f6bae5cc269",
+          "revision": "c0d8836d-70e7-48d3-9847-19030728cde2",
+          "inputFingerprint": "b004be3f3abdb879952c0f20eb0e15ebe38a852334db6e392a4fcdb95d843285",
+          "inputScope": "local-project-files",
+          "attribution": "recorded-revision"
+        },
+        {
+          "scope": "full",
+          "id": "aeefe7c6-714f-403a-ab2b-07da29f0f9b9-7",
+          "image": "C:\\Users\\sudie\\OneDrive\\Desktop\\YenePlay\\studio\\birrdrop-mrkuz-style-01\\.hyperframes\\artifacts\\snapshots\\449c3d04-95f8-4bf5-90d5-a702efe63c62\\frame-07-at-22.75s.png",
+          "time": 22.75,
+          "metadata": {
+            "width": 1080,
+            "height": 1920,
+            "zoomScale": 1,
+            "browserGpuMode": "auto",
+            "warnings": [],
+            "partial": false
+          },
+          "createdAt": 1797976745322,
+          "contentHash": "f3aafffffd1a33cfdeb380a7e00f80cd4edea1f703b8176303d75f6bae5cc269",
+          "revision": "c0d8836d-70e7-48d3-9847-19030728cde2",
+          "inputFingerprint": "b004be3f3abdb879952c0f20eb0e15ebe38a852334db6e392a4fcdb95d843285",
+          "inputScope": "local-project-files",
+          "attribution": "recorded-revision"
+        }
       ]
     },
     "unversioned": [
@@ -2406,15 +2730,15 @@
   },
   "renders": {
     "latest": {
-      "id": "30989b4b-75e5-4595-9938-385e52f83746",
-      "completedAt": 1797973872491,
-      "output": "C:\\Users\\sudie\\OneDrive\\Desktop\\YenePlay\\export\\birrdrop-mrkuz-style-01.mp4",
+      "id": "00e2491b-bab8-4b40-af48-15c267c2264d",
+      "completedAt": 1797977301316,
+      "output": "C:\\Users\\sudie\\.gemini\\antigravity\\brain\\0cf3132a-afa8-4d91-95b5-1c03edf6b772\\scratch\\birrdrop-mrkuz-style-01.mp4",
       "status": "completed",
-      "revision": "e448c64f-7020-499a-98fe-bc0d71aab4a4"
+      "revision": "c0d8836d-70e7-48d3-9847-19030728cde2"
     },
     "retainedRevisions": [
-      "e448c64f-7020-499a-98fe-bc0d71aab4a4",
-      "38329074-209e-49ca-8e43-95b162aa7455"
+      "c0d8836d-70e7-48d3-9847-19030728cde2",
+      "e448c64f-7020-499a-98fe-bc0d71aab4a4"
     ]
   },
   "pendingArtifactCleanup": []

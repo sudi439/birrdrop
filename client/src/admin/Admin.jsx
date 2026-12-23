@@ -380,7 +380,7 @@ const NAV_GROUPS = [
   },
   {
     title: "Settings",
-    items: [{ key: "settings", label: "Payment Accounts", icon: Landmark }]
+    items: [{ key: "settings", label: "Store Settings", icon: Landmark }]
   }
 ];
 
@@ -393,7 +393,7 @@ const PAGE_TITLES = {
   cheaptools: "CheapTools Catalog",
   fazercards: "FazerCards",
   gemini: "Gemini CDKs",
-  settings: "Payment Accounts"
+  settings: "Store Settings"
 };
 
 function BuyerCell({ name, username, telegramId, fallback }) {
@@ -489,6 +489,10 @@ export default function Admin() {
   const [editingProduct, setEditingProduct] = useState(undefined); // undefined = closed, null = new, object = edit
   const [savingProduct, setSavingProduct] = useState(false);
   const [removingAllProducts, setRemovingAllProducts] = useState(false);
+  const [launchResetOpen, setLaunchResetOpen] = useState(false);
+  const [launchResetInput, setLaunchResetInput] = useState("");
+  const [launchResetBusy, setLaunchResetBusy] = useState(false);
+  const [launchResetError, setLaunchResetError] = useState("");
   const [viewingProofDeposit, setViewingProofDeposit] = useState(null);
   const [navOpen, setNavOpen] = useState(false);
 
@@ -1171,6 +1175,58 @@ export default function Admin() {
     }
   };
 
+  const openLaunchResetModal = () => {
+    setLaunchResetInput("");
+    setLaunchResetError("");
+    setLaunchResetOpen(true);
+  };
+
+  const closeLaunchResetModal = () => {
+    if (launchResetBusy) return;
+    setLaunchResetOpen(false);
+    setLaunchResetInput("");
+    setLaunchResetError("");
+  };
+
+  const handleConfirmLaunchReset = async (e) => {
+    if (e && typeof e.preventDefault === "function") e.preventDefault();
+    if (launchResetBusy) return;
+    if (launchResetInput !== "RESET") {
+      setLaunchResetError('Type "RESET" in all caps to confirm.');
+      return;
+    }
+
+    setLaunchResetBusy(true);
+    setLaunchResetError("");
+    try {
+      const res = await adminApi.launchReset("RESET");
+      const s = res?.summary || {};
+      setLaunchResetOpen(false);
+      setLaunchResetInput("");
+      setOrders([]);
+      setDeposits([]);
+      setUsers((prev) => prev.map((u) => ({ ...u, walletBalance: 0 })));
+      flash(
+        `Launch reset complete: ${s.usersBalancesReset ?? 0} balance(s) reset to 0 ETB, ${
+          s.ordersCleared ?? 0
+        } order(s) and ${s.depositsCleared ?? 0} deposit(s) cleared. ${
+          s.productsPreserved ?? products.length
+        } products preserved.`
+      );
+      loadSeqRef.current++;
+      await load();
+    } catch (err) {
+      if (err.status === 401) {
+        setLaunchResetOpen(false);
+        signOut();
+      } else {
+        setLaunchResetError(err.message || "Could not complete launch reset.");
+      }
+    } finally {
+      setLaunchResetBusy(false);
+    }
+  };
+
   const depositCounts = useMemo(
     () => ({
       all: deposits.length,
@@ -1698,6 +1754,48 @@ export default function Admin() {
                 )}
               </div>
             </form>
+          </section>
+        )}
+
+        {tab === "settings" && (
+          <section className="adm-danger-card" aria-label="Danger Zone" data-testid="admin-danger-zone">
+            <div className="adm-danger-head">
+              <div className="adm-danger-title-row">
+                <ShieldAlert size={16} aria-hidden="true" />
+                <h2>Danger Zone</h2>
+              </div>
+              <p>
+                Irreversible pre-launch maintenance actions. Products, categories, pricing, and store
+                settings stay completely untouched.
+              </p>
+            </div>
+
+            <div className="adm-danger-row">
+              <div className="adm-danger-copy">
+                <strong>Reset Test Data for Launch</strong>
+                <p>
+                  Resets every user&rsquo;s wallet balance to <b>0 ETB</b> while keeping user accounts
+                  and Telegram IDs intact, clears all test orders, deposit requests, and transaction
+                  history arrays, and flushes the in-memory server cache immediately.
+                </p>
+                <div className="adm-danger-stats">
+                  <span>{users.length} user(s) kept (balances → 0 ETB)</span>
+                  <span>{orders.length} order(s) cleared</span>
+                  <span>{deposits.length} deposit(s) cleared</span>
+                  <span>{products.length} product(s) preserved</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-small danger-solid adm-danger-btn"
+                onClick={openLaunchResetModal}
+                disabled={launchResetBusy}
+                data-testid="admin-launch-reset-open-btn"
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                <span>Reset Test Data for Launch</span>
+              </button>
+            </div>
           </section>
         )}
 
@@ -2996,6 +3094,108 @@ export default function Admin() {
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {launchResetOpen && (
+          <div
+            className="backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm launch test data reset"
+            onClick={closeLaunchResetModal}
+            data-testid="admin-launch-reset-modal"
+          >
+            <form
+              className="sheet adm-confirm-modal adm-reset-modal"
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleConfirmLaunchReset}
+            >
+              <div className="sheet-head">
+                <div className="sheet-title">
+                  <div className="adm-danger-title-row">
+                    <ShieldAlert size={16} aria-hidden="true" />
+                    <h2>Reset Test Data for Launch</h2>
+                  </div>
+                  <p>
+                    This permanently clears all test financial records in Upstash Redis and resets
+                    every buyer wallet balance to <strong>0 ETB</strong>.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="close"
+                  onClick={closeLaunchResetModal}
+                  disabled={launchResetBusy}
+                  aria-label="Close"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="adm-reset-summary">
+                <div>
+                  <strong>Will be reset / cleared:</strong>
+                  <ul>
+                    <li>All {users.length} user wallet balances → 0 ETB (accounts &amp; IDs kept)</li>
+                    <li>All {orders.length} order(s) and fulfillment/redemption records</li>
+                    <li>All {deposits.length} deposit request(s) and transaction history arrays</li>
+                  </ul>
+                </div>
+                <div>
+                  <strong>Kept untouched:</strong>
+                  <ul>
+                    <li>All {products.length} product(s), packages, and ETB pricing</li>
+                    <li>Categories, storefront filters, payment accounts, and store settings</li>
+                  </ul>
+                </div>
+              </div>
+
+              <label className="adm-reset-field">
+                <span>
+                  Type <code>RESET</code> to confirm:
+                </span>
+                <input
+                  type="text"
+                  className="input mono adm-reset-input"
+                  value={launchResetInput}
+                  onChange={(e) => {
+                    setLaunchResetInput(e.target.value);
+                    if (launchResetError) setLaunchResetError("");
+                  }}
+                  placeholder="RESET"
+                  autoComplete="off"
+                  autoFocus
+                  disabled={launchResetBusy}
+                  data-testid="admin-launch-reset-input"
+                />
+              </label>
+
+              {launchResetError && (
+                <div className="adm-reset-error" role="alert" data-testid="admin-launch-reset-error">
+                  {launchResetError}
+                </div>
+              )}
+
+              <div className="adm-confirm-actions">
+                <button
+                  type="button"
+                  className="btn-small"
+                  onClick={closeLaunchResetModal}
+                  disabled={launchResetBusy}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-small danger-solid"
+                  disabled={launchResetBusy || launchResetInput !== "RESET"}
+                  data-testid="admin-launch-reset-confirm-btn"
+                >
+                  {launchResetBusy ? "Resetting…" : "Reset Test Data for Launch"}
+                </button>
+              </div>
+            </form>
           </div>
         )}
 

@@ -116,6 +116,7 @@ test("1. All /api/admin/* routes reject unauthenticated and wrong-token requests
     ["POST", "/api/admin/products"],
     ["POST", "/api/admin/agent"],
     ["POST", "/api/admin/agent/confirm"],
+    ["POST", "/api/admin/launch-reset"],
     ["GET", "/api/admin/users"]
   ];
 
@@ -2243,4 +2244,127 @@ test("24. roundToNiceEtb and supplier USD->ETB pricing round up cleanly across a
     headers: adminHeaders,
     body: { launchPromoEnabled: true }
   });
+});
+
+test("Launch reset zeros user balances, clears orders/deposits/history, and preserves catalog & settings", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+
+  // Snapshot products, categories, and settings before seeding test financial data
+  await mutateDb((db) => {
+    db.users.push(
+      {
+        telegramId: "990001",
+        firstName: "LaunchTesterA",
+        username: "launch_a",
+        walletBalance: 1250,
+        transactions: [{ id: "tx-u1", amount: 1250 }],
+        createdAt: "2026-12-01T00:00:00.000Z"
+      },
+      {
+        telegramId: "990002",
+        firstName: "LaunchTesterB",
+        username: "launch_b",
+        walletBalance: 400,
+        createdAt: "2026-12-02T00:00:00.000Z"
+      }
+    );
+    db.orders.push({
+      id: "ORD-LAUNCH-TEST-1",
+      telegramId: "990001",
+      productId: "manual-test-prod",
+      productName: "Manual Test Product",
+      priceEtb: 250,
+      status: "Delivered",
+      createdAt: new Date().toISOString()
+    });
+    db.deposits.push({
+      id: "DEP-LAUNCH-TEST-1",
+      telegramId: "990001",
+      amount: 1500,
+      method: "Telebirr",
+      referenceId: "TESTREF9901",
+      status: "approved",
+      createdAt: new Date().toISOString()
+    });
+    db.redemptions.push({ id: "RED-LAUNCH-1", orderId: "ORD-LAUNCH-TEST-1" });
+    db.transactions = [{ id: "TX-TOP-1", amount: 1500 }];
+    db.settings.paymentAccounts = {
+      telebirr: { accountName: "BirrDrop Official", phoneNumber: "0911223344" },
+      cbe: { accountName: "BirrDrop CBE", accountNumber: "1000123456789" },
+      updatedAt: "2026-12-20T00:00:00.000Z"
+    };
+    return { save: true };
+  });
+
+  // Prime in-memory read cache before reset
+  const beforeDb = await loadDb({ bypassCache: false });
+  const beforeProductsSnapshot = JSON.stringify(beforeDb.products);
+  const beforeSettingsSnapshot = JSON.stringify(beforeDb.settings);
+  const beforeUserIds = beforeDb.users.map((u) => String(u.telegramId));
+  assert.ok(beforeDb.orders.length >= 1);
+  assert.ok(beforeDb.deposits.length >= 1);
+
+  // 1. Missing or invalid confirmation is rejected with 400 without mutating data
+  const missingConfirm = await api("/api/admin/launch-reset", {
+    method: "POST",
+    headers: adminHeaders,
+    body: {}
+  });
+  assert.equal(missingConfirm.status, 400);
+
+  const lowercaseConfirm = await api("/api/admin/launch-reset", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { confirmation: "reset" }
+  });
+  assert.equal(lowercaseConfirm.status, 400);
+
+  const stillIntact = await loadDb({ bypassCache: true });
+  assert.ok(stillIntact.orders.length >= 1);
+
+  // 2. Valid confirmation resets balances & clears orders/deposits/history while preserving catalog & settings
+  const resetRes = await api("/api/admin/launch-reset", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { confirmation: "RESET" }
+  });
+  assert.equal(resetRes.status, 200);
+  assert.equal(resetRes.data.ok, true);
+  assert.equal(resetRes.data.summary.usersPreserved, beforeUserIds.length);
+  assert.ok(resetRes.data.summary.usersBalancesReset >= 2);
+  assert.ok(resetRes.data.summary.ordersCleared >= 1);
+  assert.ok(resetRes.data.summary.depositsCleared >= 1);
+  assert.ok(resetRes.data.summary.transactionsCleared >= 2);
+  assert.equal(resetRes.data.summary.productsPreserved, beforeDb.products.length);
+
+  // 3. Cached read (bypassCache: false) must immediately reflect the reset state
+  const afterCachedDb = await loadDb({ bypassCache: false });
+  assert.deepEqual(
+    afterCachedDb.users.map((u) => String(u.telegramId)),
+    beforeUserIds,
+    "User accounts and IDs must stay intact"
+  );
+  for (const user of afterCachedDb.users) {
+    assert.equal(user.walletBalance, 0, `User ${user.telegramId} walletBalance must be reset to 0`);
+  }
+  const testerA = afterCachedDb.users.find((u) => String(u.telegramId) === "990001");
+  assert.equal(testerA.firstName, "LaunchTesterA");
+  assert.equal(testerA.username, "launch_a");
+  assert.deepEqual(testerA.transactions, []);
+
+  assert.deepEqual(afterCachedDb.orders, []);
+  assert.deepEqual(afterCachedDb.deposits, []);
+  assert.deepEqual(afterCachedDb.redemptions, []);
+  assert.deepEqual(afterCachedDb.transactions, []);
+
+  assert.equal(
+    JSON.stringify(afterCachedDb.products),
+    beforeProductsSnapshot,
+    "Products and pricing must remain completely untouched"
+  );
+  assert.equal(
+    JSON.stringify(afterCachedDb.settings),
+    beforeSettingsSnapshot,
+    "Categories, filters, payment accounts, and store settings must remain completely untouched"
+  );
 });

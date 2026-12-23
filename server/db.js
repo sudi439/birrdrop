@@ -1052,6 +1052,39 @@ export async function loadReceiptProofRecord(depositId, proof) {
 }
 
 /**
+ * Best-effort cleanup of stored Upstash Redis receipt proof keys when test deposits are cleared.
+ */
+export async function deleteReceiptProofKeys(redisKeys = []) {
+  const upstash = getUpstashConfig();
+  const uniqueKeys = [
+    ...new Set((Array.isArray(redisKeys) ? redisKeys : []).map((k) => String(k || "").trim()).filter(Boolean))
+  ];
+  if (!upstash || uniqueKeys.length === 0) return 0;
+
+  let deleted = 0;
+  try {
+    for (let i = 0; i < uniqueKeys.length; i += 100) {
+      const chunk = uniqueKeys.slice(i, i + 100);
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["DEL", ...chunk])
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && !json?.error && Number.isFinite(Number(json?.result))) {
+        deleted += Number(json.result);
+      }
+    }
+  } catch (err) {
+    console.warn("[db] Failed to clean up receipt proof keys:", err?.message || err);
+  }
+  return deleted;
+}
+
+/**
  * Non-destructively read legacy `db/birrdrop-db.json` from Vercel Blob (when accessible)
  * and merge existing users, ETB balances, orders, deposits, and non-ProStore Ethiopia-compatible
  * products into the active store (Upstash Redis). Does NOT delete or mutate the Blob store.

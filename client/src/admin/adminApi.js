@@ -76,6 +76,7 @@ export const adminApi = {
   updateSettings: (payload) => patch("/settings", payload),
   getPaymentAccounts: () => call("/settings/payment-accounts"),
   savePaymentAccounts: (payload) => put("/settings/payment-accounts", payload),
+  launchReset: (confirmation = "RESET") => post("/launch-reset", { confirmation }),
   deposits: () => call("/deposits"),
   orders: () => call("/orders"),
   users: () => call("/users"),

@@ -127,7 +127,7 @@
     #hl-wlt-1000 { left: 338px; top: 672px; width: 142px; height: 64px; border-radius: 14px; }
     #hl-wlt-ref { left: 52px; top: 688px; width: 572px; height: 80px; border-radius: 14px; }
     #hl-wlt-submit { left: 52px; top: 1102px; width: 572px; height: 84px; border-radius: 18px; }
-    #hl-wlt-ok-banner { left: 52px; top: 1102px; width: 572px; height: 142px; border-radius: 18px; }
+    #hl-wlt-ok-banner { left: 52px; top: 704px; width: 572px; height: 144px; border-radius: 18px; }
     #hl-wlt-ok-bal { left: 298px; top: 12px; width: 222px; height: 66px; border-radius: 16px; }
     #hl-pdp-buy { left: 376px; top: 1256px; width: 276px; height: 84px; border-radius: 18px; }
     #hl-order-del { left: 26px; top: 250px; width: 624px; height: 404px; border-radius: 20px; }
@@ -183,20 +183,20 @@
         <div class="phone-status"><div class="phone-island"></div></div>
 
         <div class="phone-screen">
-          <!-- 1. Storefront (50 ETB, PUBG From 216 ETB, Gemini From 433 ETB) -->
+          <!-- 1. Storefront (50 ETB, PUBG From 180 ETB · 12 options, Gemini From 550 ETB · 2 options) -->
           <div id="v-store" class="scr-view">
             <img class="ui-shot" src="assets/fresh/01-storefront.png" alt="BirrDrop Storefront" />
             <div id="hl-gemini" class="hl-box"></div>
           </div>
 
-          <!-- 2. Gemini Plus — AI Plus Plan PDP (433 ETB, Wallet 50 ETB) -->
+          <!-- 2. Gemini Plus — AI Plus Plan PDP (550 ETB, Wallet 50 ETB) -->
           <div id="v-pdp1" class="scr-view">
             <img class="ui-shot" src="assets/fresh/02-gemini-pdp-unfunded.png" alt="Gemini Plus AI Plus Plan" />
             <div id="hl-pdp-price" class="hl-box"></div>
             <div id="hl-pdp-topup" class="hl-box"></div>
           </div>
 
-          <!-- 3A. Wallet Top-Up (50 ETB, live Telebirr 0940534865, clean copy) -->
+          <!-- 3A. Wallet Top-Up (50 ETB, placeholder Telebirr 0900 000 000 · BirrDrop, clean copy) -->
           <div id="v-wlt-top" class="scr-view">
             <img class="ui-shot" src="assets/fresh/03-wallet-top.png" alt="Wallet Top Up" />
             <div id="hl-wlt-acct" class="hl-box"></div>
@@ -231,13 +231,13 @@
             <div id="hl-wlt-ok-bal" class="hl-box hl-green"></div>
           </div>
 
-          <!-- 4A. Funded Gemini Plus PDP (Wallet 1,050 ETB -> Buy now 433 ETB) -->
+          <!-- 4A. Funded Gemini Plus PDP (Wallet 1,050 ETB -> Buy now 550 ETB) -->
           <div id="v-pdp2" class="scr-view">
-            <img class="ui-shot" src="assets/fresh/07-gemini-pdp-funded.png" alt="Buy Now 433 ETB" />
+            <img class="ui-shot" src="assets/fresh/07-gemini-pdp-funded.png" alt="Buy Now 550 ETB" />
             <div id="hl-pdp-buy" class="hl-box"></div>
           </div>
 
-          <!-- 4B. Delivered Orders Screen (617 ETB balance + Gemini Plus — AI Plus Plan, 1.15x punch-in!) -->
+          <!-- 4B. Delivered Orders Screen (500 ETB balance + Gemini Plus — AI Plus Plan @ 550 ETB, 1.15x punch-in!) -->
           <div id="v-orders" class="scr-view">
             <img class="ui-shot" src="assets/fresh/08-orders-delivered.png" alt="Order Delivered" />
             <div id="hl-order-del" class="hl-box hl-green"></div>
@@ -345,8 +345,8 @@
     tl.set("#v-wlt-check", { autoAlpha: 0 }, 8.46);
     tl.fromTo("#hl-wlt-ok-banner", { opacity: 0, scale: 0.95 }, { opacity: 1, scale: 1, duration: 0.24, ease: "back.out(1.6)" }, 8.28);
     tl.fromTo("#hl-wlt-ok-bal", { opacity: 0, scale: 0.92 }, { opacity: 1, scale: 1, duration: 0.24, ease: "back.out(1.6)" }, 8.4);
-    // Smooth 1.15x punch-in focusing cleanly on the green Approved & Credited toast without hitting top caption
-    tl.to("#phone-rig", { scale: 1.15, y: -115, duration: 0.56, ease: "power3.out" }, 8.28);
+    // Smooth 1.15x punch-in keeping extra vertical padding below "Verified in seconds." so top bezel never overlaps caption
+    tl.to("#phone-rig", { scale: 1.15, y: 132, duration: 0.56, ease: "power3.out" }, 8.28);
 
     // Pull back to 1.0x as we transition to funded PDP (local 9.74s -> abs 13.74s)
     tl.to("#phone-rig", { scale: 1.0, y: 0, duration: 0.36, ease: "power3.inOut" }, 9.68);

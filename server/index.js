@@ -6,6 +6,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { metric } from "@vercel/functions";
 import {
+  deleteReceiptProofKeys,
   getAutomationSettingsFromDb,
   getCategoriesFromDb,
   getPaymentAccountsFromDb,
@@ -2219,6 +2220,136 @@ app.put(
 
     metric("admin.payment_accounts_updated", 1);
     return res.json({ ok: true, paymentAccounts: result.paymentAccounts });
+  })
+);
+
+app.post(
+  "/api/admin/launch-reset",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const startedAt = performance.now();
+    const confirmation = String(req.body?.confirmation || "").trim();
+    if (confirmation !== "RESET") {
+      metric("admin.launch_reset", 1, { outcome: "rejected" });
+      metric("admin.launch_reset_duration_ms", performance.now() - startedAt);
+      return res.status(400).json({
+        ok: false,
+        error: 'Confirmation required. Type "RESET" to proceed.'
+      });
+    }
+
+    try {
+      const locked = await withRedisLock("birrdrop:lock:launch-reset", 30, async () => {
+        const resetAt = new Date().toISOString();
+        const result = await mutateDb((db) => {
+          const users = Array.isArray(db.users) ? db.users : [];
+          let usersBalancesReset = 0;
+          let previousTotalBalanceEtb = 0;
+          let transactionsCleared = 0;
+
+          for (const user of users) {
+            if (!user || typeof user !== "object") continue;
+            const prevBal = Number(user.walletBalance || 0);
+            if (Number.isFinite(prevBal) && prevBal !== 0) {
+              previousTotalBalanceEtb = Number((previousTotalBalanceEtb + prevBal).toFixed(2));
+              usersBalancesReset++;
+            }
+            user.walletBalance = 0;
+            if ("balance" in user) {
+              user.balance = 0;
+            }
+            if (Array.isArray(user.transactions)) {
+              transactionsCleared += user.transactions.length;
+              user.transactions = [];
+            }
+            if (Array.isArray(user.walletHistory)) {
+              transactionsCleared += user.walletHistory.length;
+              user.walletHistory = [];
+            }
+          }
+
+          const ordersCleared = Array.isArray(db.orders) ? db.orders.length : 0;
+          const depositsList = Array.isArray(db.deposits) ? db.deposits : [];
+          const depositsCleared = depositsList.length;
+          const redemptionsCleared = Array.isArray(db.redemptions) ? db.redemptions.length : 0;
+
+          const receiptKeys = depositsList
+            .map((d) =>
+              d?.receiptProof?.storage === "upstash-redis"
+                ? d.receiptProof.redisKey || `birrdrop:receipt:${d.id}`
+                : null
+            )
+            .filter(Boolean);
+
+          db.orders = [];
+          db.deposits = [];
+          db.redemptions = [];
+
+          for (const key of ["transactions", "walletTransactions", "transactionHistory", "ledger"]) {
+            if (Array.isArray(db[key])) {
+              transactionsCleared += db[key].length;
+              db[key] = [];
+            }
+          }
+
+          return {
+            save: true,
+            resetAt,
+            receiptKeys,
+            summary: {
+              usersPreserved: users.length,
+              usersBalancesReset,
+              previousTotalBalanceEtb,
+              ordersCleared,
+              depositsCleared,
+              transactionsCleared,
+              redemptionsCleared,
+              productsPreserved: Array.isArray(db.products) ? db.products.length : 0,
+              categoriesPreserved: getCategoriesFromDb(db).length
+            }
+          };
+        });
+
+        // Clear in-memory server cache immediately so subsequent reads hit fresh storage
+        invalidateDbCache();
+
+        const receiptKeysDeleted = await deleteReceiptProofKeys(result.receiptKeys);
+        return {
+          resetAt: result.resetAt,
+          summary: {
+            ...result.summary,
+            receiptKeysDeleted
+          }
+        };
+      });
+
+      if (!locked.locked) {
+        metric("admin.launch_reset", 1, { outcome: "locked" });
+        metric("admin.launch_reset_duration_ms", performance.now() - startedAt);
+        return res.status(409).json({
+          ok: false,
+          error: "A launch reset is already in progress. Please wait a moment and try again."
+        });
+      }
+
+      const storageStatus = getStorageStatus();
+      metric("admin.launch_reset", 1, { outcome: "success" });
+      metric("admin.launch_reset_duration_ms", performance.now() - startedAt);
+      console.log(
+        `[admin-launch-reset] mode=${storageStatus.mode} usersPreserved=${locked.value.summary.usersPreserved} usersBalancesReset=${locked.value.summary.usersBalancesReset} ordersCleared=${locked.value.summary.ordersCleared} depositsCleared=${locked.value.summary.depositsCleared} productsPreserved=${locked.value.summary.productsPreserved}`
+      );
+
+      return res.json({
+        ok: true,
+        resetAt: locked.value.resetAt,
+        storageMode: storageStatus.mode,
+        summary: locked.value.summary
+      });
+    } catch (err) {
+      metric("admin.launch_reset", 1, { outcome: "error" });
+      metric("admin.launch_reset_duration_ms", performance.now() - startedAt);
+      throw err;
+    }
   })
 );
 
