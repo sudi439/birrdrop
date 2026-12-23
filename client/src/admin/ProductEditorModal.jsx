@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Upload, X } from "lucide-react";
 import Art from "../components/Art.jsx";
 import { detectAutoRedeemUrl, inferDeliveryMode } from "../utils/productDetails.js";
@@ -126,6 +126,22 @@ export default function ProductEditorModal({
     Array.isArray(product?.howItWorks) ? product.howItWorks.join("\n") : ""
   );
   const [importantNotes, setImportantNotes] = useState(product?.importantNotes || "");
+  const descTextareaRef = useRef(null);
+  const howTextareaRef = useRef(null);
+  const notesTextareaRef = useRef(null);
+
+  const autoResizeTextarea = (el) => {
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(96, el.scrollHeight)}px`;
+  };
+
+  useEffect(() => {
+    if (activeTab !== "details") return;
+    autoResizeTextarea(descTextareaRef.current);
+    autoResizeTextarea(howTextareaRef.current);
+    autoResizeTextarea(notesTextareaRef.current);
+  }, [activeTab, description, howItWorksText, importantNotes]);
   const [redeemUrl, setRedeemUrl] = useState(product?.redeemUrl || "");
   const [imageUrl, setImageUrl] = useState(product?.imageUrl || "");
   const [bannerImage, setBannerImage] = useState(product?.bannerImage || "");
@@ -407,6 +423,8 @@ export default function ProductEditorModal({
         cheaptoolsVariantId: fulfillmentType === "auto_cheaptools" ? parsedCheaptoolsVariant : null,
         cheaptoolsProductId:
           fulfillmentType === "auto_cheaptools" ? product?.cheaptoolsProductId ?? null : null,
+        cheaptoolsSlug:
+          fulfillmentType === "auto_cheaptools" ? product?.cheaptoolsSlug ?? null : null,
         hasWarranty: product?.hasWarranty ?? false,
         warrantyDurationDays: product?.warrantyDurationDays ?? 0,
         fazercardsCategoryId: fulfillmentType === "auto_fazercards" ? cleanFcCategory : null,
@@ -1139,12 +1157,16 @@ export default function ProductEditorModal({
                   Description (Product Summary)
                 </label>
                 <textarea
+                  ref={descTextareaRef}
                   id="prod-desc"
                   rows={4}
-                  className="input adm-textarea"
-                  placeholder="Short, clear product overview shown on the Product Detail Page"
+                  className="input adm-textarea adm-textarea-auto"
+                  placeholder="Full product overview shown on the Product Detail Page (line breaks and bullets are preserved)"
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  onChange={(e) => {
+                    setDescription(e.target.value);
+                    autoResizeTextarea(e.target);
+                  }}
                 />
               </div>
 
@@ -1153,12 +1175,16 @@ export default function ProductEditorModal({
                   How It Works (optional — one step per line)
                 </label>
                 <textarea
+                  ref={howTextareaRef}
                   id="prod-how-it-works"
                   rows={4}
-                  className="input adm-textarea"
+                  className="input adm-textarea adm-textarea-auto"
                   placeholder={"Leave blank to auto-generate smart steps for this product type.\nSelect your package above\nEnter your Player ID and verify\nComplete checkout with your ETB wallet"}
                   value={howItWorksText}
-                  onChange={(e) => setHowItWorksText(e.target.value)}
+                  onChange={(e) => {
+                    setHowItWorksText(e.target.value);
+                    autoResizeTextarea(e.target);
+                  }}
                 />
               </div>
 
@@ -1187,12 +1213,16 @@ export default function ProductEditorModal({
                   </div>
                 </div>
                 <textarea
+                  ref={notesTextareaRef}
                   id="prod-important-notes"
                   rows={4}
-                  className="input adm-textarea"
+                  className="input adm-textarea adm-textarea-auto"
                   placeholder="Optional NW / FW warranty, region, or account requirements (one note per line)"
                   value={importantNotes}
-                  onChange={(e) => setImportantNotes(e.target.value)}
+                  onChange={(e) => {
+                    setImportantNotes(e.target.value);
+                    autoResizeTextarea(e.target);
+                  }}
                 />
               </div>
             </div>

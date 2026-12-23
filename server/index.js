@@ -17,7 +17,6 @@ import {
   invalidateDbCache,
   loadDb,
   loadReceiptProofRecord,
-  migrateLegacyBlobToCurrentStore,
   mutateDb,
   normalizeStorefrontFilter,
   saveReceiptProofRecord,
@@ -36,7 +35,10 @@ import { registerRedeemRoutes } from "./redeem.js";
 import {
   executeCheapToolsFulfillmentForOrder,
   fetchCheapToolsCatalog,
+  fetchCheapToolsFullDescription,
+  isTruncatedDescription,
   registerCheapToolsRoutes,
+  sanitizeSupplierDescription,
   syncPendingCheapToolsOrders
 } from "./cheaptools.js";
 import {
@@ -2531,11 +2533,11 @@ app.get(
 app.post(
   "/api/admin/migrate-from-blob",
   requireAdmin,
-  wrap(async (req, res) => {
-    const out = await migrateLegacyBlobToCurrentStore({
-      forceLocal: Boolean(req.body?.forceLocal)
+  wrap(async (_req, res) => {
+    return res.status(410).json({
+      ok: false,
+      error: "Vercel Blob support has been removed. All storage runs directly on Upstash Redis."
     });
-    return res.status(out.status).json(out.body);
   })
 );
 
@@ -2616,8 +2618,7 @@ function normalizeHowItWorks(rawVal, existingVal = null) {
     : String(rawVal).replace(/\r\n/g, "\n").split("\n");
   const cleaned = lines
     .map((line) => String(line || "").replace(/^\s*(?:\d+[.)]\s*|[•\-*]\s*)/, "").trim())
-    .filter(Boolean)
-    .slice(0, 15);
+    .filter(Boolean);
   return cleaned.length > 0 ? cleaned : null;
 }
 
@@ -2874,6 +2875,10 @@ function normalizeProductPayload(body, existing = null) {
       fulfillmentType,
       cheaptoolsVariantId,
       cheaptoolsProductId,
+      cheaptoolsSlug:
+        body.cheaptoolsSlug !== undefined
+          ? String(body.cheaptoolsSlug || "").trim() || null
+          : existing?.cheaptoolsSlug ?? null,
       hasWarranty: body.hasWarranty !== undefined ? Boolean(body.hasWarranty) : Boolean(existing?.hasWarranty),
       warrantyDurationDays:
         body.warrantyDurationDays !== undefined
@@ -2946,7 +2951,7 @@ app.post(
         id: `cat-${slug}-${crypto.randomInt(10, 99)}`,
         slug,
         name,
-        description: String(description || "").trim().slice(0, 200),
+        description: String(description || "").trim(),
         sortOrder: nextOrder,
         visible: visible !== false,
         featured: Boolean(featured)
@@ -3024,7 +3029,7 @@ app.put(
         slug: nextSlug,
         description:
           description !== undefined
-            ? String(description || "").trim().slice(0, 200)
+            ? String(description || "").trim()
             : existing.description,
         visible: visible !== undefined ? Boolean(visible) : existing.visible,
         featured: featured !== undefined ? Boolean(featured) : existing.featured,
@@ -3646,6 +3651,40 @@ app.post(
       return res.status(400).json({ error: parsed.error });
     }
 
+    // If manually importing a CheapTools item whose pre-filled description is still the
+    // 90-char truncated catalog subtitle ("..."), fetch the full untruncated description before saving.
+    if (
+      (parsed.data.fulfillmentType === "auto_cheaptools" ||
+        Number(parsed.data.cheaptoolsVariantId) > 0) &&
+      isTruncatedDescription(parsed.data.description)
+    ) {
+      let targetSlug = String(parsed.data.cheaptoolsSlug || "").trim();
+      if (!targetSlug && Number(parsed.data.cheaptoolsVariantId) > 0) {
+        try {
+          const catRes = await fetchCheapToolsCatalog();
+          const matched = (catRes?.body?.products || []).find(
+            (item) => Number(item?.variant_id) === Number(parsed.data.cheaptoolsVariantId)
+          );
+          if (matched?.slug) targetSlug = String(matched.slug).trim();
+        } catch {
+          // Non-fatal: keep submitted description if catalog lookup fails
+        }
+      }
+      if (targetSlug) {
+        parsed.data.cheaptoolsSlug = targetSlug;
+        const fullDesc = await fetchCheapToolsFullDescription(targetSlug).catch(() => null);
+        if (fullDesc) {
+          const warrantyLine =
+            parsed.data.hasWarranty &&
+            Number(parsed.data.warrantyDurationDays) > 0 &&
+            !/warranty/i.test(fullDesc)
+              ? `\n• Warranty: ${parsed.data.warrantyDurationDays} days included`
+              : "";
+          parsed.data.description = sanitizeSupplierDescription(`${fullDesc}${warrantyLine}`);
+        }
+      }
+    }
+
     const { product } = await mutateDb((db) => {
       let id = slugify(parsed.data.name);
       if (db.products.some((p) => p.id === id)) {
@@ -3919,6 +3958,38 @@ export async function ensureFreshSupplierStock({
           if (Number.isFinite(vid) && vid > 0) ctByVariant.set(vid, item);
         }
 
+        // Heal any existing CheapTools products whose stored description is still truncated ("...")
+        const preSyncSnap = await loadDb({ bypassCache: true });
+        const truncatedSlugs = new Set();
+        for (const prod of preSyncSnap.products || []) {
+          if (!prod || prod.manualDescriptionLock) continue;
+          const vid = Number(prod.cheaptoolsVariantId);
+          if (prod.fulfillmentType !== "auto_cheaptools" && !(Number.isFinite(vid) && vid > 0)) {
+            continue;
+          }
+          const live = Number.isFinite(vid) && vid > 0 ? ctByVariant.get(vid) : null;
+          const slug = String(live?.slug || prod.cheaptoolsSlug || "").trim();
+          if (slug && isTruncatedDescription(prod.description)) {
+            truncatedSlugs.add(slug);
+          }
+        }
+        const healedDescBySlug = new Map();
+        if (truncatedSlugs.size > 0) {
+          const slugList = [...truncatedSlugs];
+          let sCursor = 0;
+          await Promise.all(
+            Array.from({ length: Math.min(4, slugList.length) }, async () => {
+              while (sCursor < slugList.length) {
+                const slug = slugList[sCursor++];
+                const full = await fetchCheapToolsFullDescription(slug, { timeoutMs: 6000 }).catch(
+                  () => null
+                );
+                if (full) healedDescBySlug.set(slug, full);
+              }
+            })
+          );
+        }
+
         const syncedAt = new Date().toISOString();
         const res = await mutateDb((db) => {
           let matched = 0;
@@ -3941,6 +4012,26 @@ export async function ensureFreshSupplierStock({
               : 0;
             const liveUsd = Number(live?.price_usd ?? live?.price ?? 0);
             let changed = false;
+
+            if (live?.slug && prod.cheaptoolsSlug !== live.slug) {
+              prod.cheaptoolsSlug = live.slug;
+              changed = true;
+            }
+            const healSlug = String(live?.slug || prod.cheaptoolsSlug || "").trim();
+            const healedFull = healSlug ? healedDescBySlug.get(healSlug) : null;
+            if (!prod.manualDescriptionLock && healedFull && isTruncatedDescription(prod.description)) {
+              const warrantyLine =
+                live?.has_warranty &&
+                Number(live?.warranty_duration_days) > 0 &&
+                !/warranty/i.test(healedFull)
+                  ? `\n• Warranty: ${live.warranty_duration_days} days included`
+                  : "";
+              const nextDesc = sanitizeSupplierDescription(`${healedFull}${warrantyLine}`);
+              if (nextDesc && prod.description !== nextDesc) {
+                prod.description = nextDesc;
+                changed = true;
+              }
+            }
 
             if (prod.stock !== nextStock) {
               prod.stock = nextStock;

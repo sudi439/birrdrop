@@ -3,19 +3,15 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
-import { get, put } from "@vercel/blob";
-import { metric } from "@vercel/functions";
-import { evaluateRegionCompatibility } from "./regionFilter.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Automatic product seeding/importing is strictly disabled.
 // Products are ONLY added when the admin explicitly adds or imports them in /#/admin.
-// Local development persists to server/db.json; Vercel persists to Upstash Redis / Vercel Blob
-// with an automatic in-memory TTL cache and /tmp fallback if Blob quota is suspended.
+// Local development persists to server/db.json; Vercel persists strictly to Upstash Redis
+// (with /tmp fallback only when Upstash Redis env vars are not configured).
 const DB_PATH = process.env.VERCEL
   ? path.join(os.tmpdir(), "birrdrop-db.json")
   : path.join(__dirname, "db.json");
-const BLOB_KEY = "db/birrdrop-db.json";
 const REDIS_KEY = "birrdrop:db:v1";
 
 const getUpstashConfig = () => {
@@ -32,31 +28,11 @@ const getUpstashConfig = () => {
   return null;
 };
 
-const hasBlobToken = () => Boolean((process.env.BLOB_READ_WRITE_TOKEN || "").trim());
-
-// In-memory read cache (prevents burning Hobby Vercel Blob operation quotas on repeated reads)
+// In-memory read cache for non-money catalog reads (money/order/deposit reads bypass cache)
 const READ_CACHE_TTL_MS = 20_000;
-const BLOB_SUSPENDED_COOLDOWN_MS = 5 * 60_000;
 let memCacheDb = null;
 let memCacheExpiresAt = 0;
-let blobSuspendedUntil = 0;
-let blobSuspendedReason = null;
 let writeChain = Promise.resolve();
-
-function isBlobQuotaOrAuthError(err) {
-  const status = Number(err?.statusCode || err?.status || 0);
-  const msg = String(err?.message || "").toLowerCase();
-  return (
-    status === 403 ||
-    status === 402 ||
-    status === 429 ||
-    msg.includes("403 forbidden") ||
-    msg.includes("suspended") ||
-    msg.includes("quota") ||
-    msg.includes("limits-exceeded") ||
-    msg.includes("access denied")
-  );
-}
 
 export function getStorageStatus() {
   const upstash = getUpstashConfig();
@@ -65,32 +41,15 @@ export function getStorageStatus() {
       mode: "upstash-redis",
       persistent: true,
       envSource: upstash.envSource,
-      legacyBlobConfigured: hasBlobToken(),
-      blobSuspended: false,
       warning: null
-    };
-  }
-  if (hasBlobToken()) {
-    const suspended = Date.now() < blobSuspendedUntil;
-    return {
-      mode: suspended ? "tmp-fallback" : "vercel-blob",
-      persistent: !suspended,
-      envSource: "BLOB_READ_WRITE_TOKEN",
-      legacyBlobConfigured: true,
-      blobSuspended: suspended,
-      warning: suspended
-        ? `Vercel Blob storage is currently suspended (${blobSuspendedReason || "403 Forbidden / Hobby quota exceeded"}). Running on temporary instance storage — connect free Upstash Redis in Vercel Marketplace or upgrade Blob for permanent cross-device persistence.`
-        : null
     };
   }
   return {
     mode: process.env.VERCEL ? "tmp-fallback" : "local-json",
     persistent: !process.env.VERCEL,
     envSource: null,
-    legacyBlobConfigured: false,
-    blobSuspended: false,
     warning: process.env.VERCEL
-      ? "No remote database configured. Connect Upstash Redis in Vercel Marketplace for permanent storage."
+      ? "Upstash Redis is not configured. Connect Upstash Redis (UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN) in Vercel for permanent storage."
       : null
   };
 }
@@ -656,8 +615,7 @@ function updateMemCache(db) {
 }
 
 /**
- * Load JSON database from Upstash Redis, Vercel Blob (with in-memory TTL cache + 403 fallback),
- * or local disk, seeding cleanly on first run.
+ * Load JSON database from Upstash Redis (or local disk in local dev), seeding cleanly on first run.
  */
 export async function loadDb({ bypassCache = false } = {}) {
   if (!bypassCache && memCacheDb && Date.now() < memCacheExpiresAt) {
@@ -680,47 +638,6 @@ export async function loadDb({ bypassCache = false } = {}) {
     return structuredClone(seeded);
   }
 
-  if (hasBlobToken() && Date.now() >= blobSuspendedUntil) {
-    try {
-      const result = await get(BLOB_KEY, { access: "private", useCache: !bypassCache });
-      if (result && result.statusCode === 200 && result.stream) {
-        const raw = await new Response(result.stream).text();
-        const db = JSON.parse(raw);
-        if (normalizeDb(db)) {
-          await saveDb(db);
-        }
-        // Mirror to local /tmp so fallback retains the latest known state if Blob later throttles
-        try {
-          writeLocalDb(db);
-        } catch {
-          // ignore /tmp mirror errors
-        }
-        blobSuspendedUntil = 0;
-        blobSuspendedReason = null;
-        updateMemCache(db);
-        return structuredClone(db);
-      }
-      const seeded = structuredClone(SEED_DATA);
-      await saveDb(seeded);
-      return structuredClone(seeded);
-    } catch (err) {
-      if (err?.name === "BlobNotFoundError" || err?.statusCode === 404) {
-        const seeded = structuredClone(SEED_DATA);
-        await saveDb(seeded);
-        return structuredClone(seeded);
-      }
-      if (isBlobQuotaOrAuthError(err)) {
-        blobSuspendedUntil = Date.now() + BLOB_SUSPENDED_COOLDOWN_MS;
-        blobSuspendedReason = err?.message || "403 Forbidden";
-        console.warn(`[db] Vercel Blob unavailable (${blobSuspendedReason}) — using /tmp fallback cache.`);
-        const fallback = memCacheDb ? structuredClone(memCacheDb) : readLocalDb();
-        updateMemCache(fallback);
-        return structuredClone(fallback);
-      }
-      throw err;
-    }
-  }
-
   const local = readLocalDb();
   updateMemCache(local);
   return structuredClone(local);
@@ -732,7 +649,7 @@ export function invalidateDbCache() {
 }
 
 /**
- * Persist JSON database to Upstash Redis, Vercel Blob (with automatic 403 fallback), or local disk.
+ * Persist JSON database to Upstash Redis (or local disk in local dev).
  */
 export async function saveDb(db) {
   updateMemCache(db);
@@ -741,33 +658,6 @@ export async function saveDb(db) {
   if (upstash) {
     await writeUpstashDb(upstash, db);
     return;
-  }
-
-  if (hasBlobToken() && Date.now() >= blobSuspendedUntil) {
-    try {
-      const payload = JSON.stringify(db, null, 2);
-      await put(BLOB_KEY, payload, {
-        access: "private",
-        contentType: "application/json",
-        addRandomSuffix: false,
-        allowOverwrite: true
-      });
-      try {
-        writeLocalDb(db);
-      } catch {
-        // ignore /tmp mirror errors
-      }
-      return;
-    } catch (err) {
-      if (isBlobQuotaOrAuthError(err)) {
-        blobSuspendedUntil = Date.now() + BLOB_SUSPENDED_COOLDOWN_MS;
-        blobSuspendedReason = err?.message || "403 Forbidden";
-        console.warn(`[db] Vercel Blob write unavailable (${blobSuspendedReason}) — persisting to /tmp fallback.`);
-        writeLocalDb(db);
-        return;
-      }
-      throw err;
-    }
   }
 
   writeLocalDb(db);
@@ -1019,10 +909,10 @@ export async function withRedisLocks(lockKeys = [], ttlSeconds = 15, fn) {
 }
 
 /**
- * Persist an uploaded receipt screenshot outside the main DB JSON blob so large
+ * Persist an uploaded receipt screenshot outside the main DB JSON key so large
  * images never bloat Upstash Redis's main DB key, while staying durable across
  * serverless invocations.
- * Priority: Upstash Redis dedicated key -> Vercel Blob -> local/tmp file -> inline fallback.
+ * Priority: Upstash Redis dedicated key -> inline fallback (local dev).
  */
 export async function saveReceiptProofRecord(
   depositId,
@@ -1069,37 +959,11 @@ export async function saveReceiptProofRecord(
         };
       }
     } catch {
-      // Fall through to Blob / inline
+      // Fall through to inline fallback
     }
   }
 
-  // 2. Vercel Blob (when configured and not suspended)
-  if (hasBlobToken() && Date.now() >= blobSuspendedUntil) {
-    try {
-      const blobKey = `receipts/${depositId}.${ext}`;
-      const uploaded = await put(blobKey, buf, {
-        access: "private",
-        contentType: mimeType,
-        addRandomSuffix: false,
-        allowOverwrite: true
-      });
-      return {
-        storage: "vercel-blob",
-        blobUrl: uploaded.url,
-        pathname: uploaded.pathname || blobKey,
-        mimeType,
-        fileName,
-        sizeBytes: buf.length,
-        sha256: imageSha256,
-        thumbDataUrl: safeThumb,
-        uploadedAt
-      };
-    } catch {
-      // Fall through to inline
-    }
-  }
-
-  // 3. Inline fallback (local dev / no external store)
+  // 2. Inline fallback (local dev / no external store)
   return {
     storage: "inline",
     dataUrl,
@@ -1144,16 +1008,6 @@ export async function loadReceiptProofRecord(depositId, proof) {
     return { mimeType: m[1], buffer: Buffer.from(m[2], "base64") };
   }
 
-  if (proof.storage === "vercel-blob" && (proof.pathname || proof.blobUrl)) {
-    const result = await get(proof.pathname || proof.blobUrl, { access: "private" });
-    if (!result || !result.stream) return null;
-    const chunks = [];
-    for await (const chunk of result.stream) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    }
-    return { mimeType: proof.mimeType || "image/jpeg", buffer: Buffer.concat(chunks) };
-  }
-
   return null;
 }
 
@@ -1188,245 +1042,4 @@ export async function deleteReceiptProofKeys(redisKeys = []) {
     console.warn("[db] Failed to clean up receipt proof keys:", err?.message || err);
   }
   return deleted;
-}
-
-/**
- * Non-destructively read legacy `db/birrdrop-db.json` from Vercel Blob (when accessible)
- * and merge existing users, ETB balances, orders, deposits, and non-ProStore Ethiopia-compatible
- * products into the active store (Upstash Redis). Does NOT delete or mutate the Blob store.
- */
-export async function migrateLegacyBlobToCurrentStore({
-  forceLocal = false,
-  includeProducts = false
-} = {}) {
-  const startedAt = performance.now();
-  if (!hasBlobToken()) {
-    return {
-      status: 400,
-      body: { ok: false, error: "BLOB_READ_WRITE_TOKEN is not configured on this server." }
-    };
-  }
-
-  const upstash = getUpstashConfig();
-  if (!upstash && !forceLocal) {
-    return {
-      status: 400,
-      body: {
-        ok: false,
-        error:
-          "Upstash Redis (UPSTASH_REDIS_REST_URL / KV_REST_API_URL) is not configured yet. Connect Upstash Redis before migrating from Blob."
-      }
-    };
-  }
-
-  let legacyDb = null;
-  try {
-    const result = await get(BLOB_KEY, { access: "private", useCache: false });
-    if (!result || result.statusCode !== 200 || !result.stream) {
-      return {
-        status: 404,
-        body: { ok: false, error: `Legacy blob '${BLOB_KEY}' was not found.` }
-      };
-    }
-    const raw = await new Response(result.stream).text();
-    legacyDb = JSON.parse(raw);
-  } catch (err) {
-    if (err?.name === "BlobNotFoundError" || err?.statusCode === 404) {
-      return {
-        status: 404,
-        body: { ok: false, error: `Legacy blob '${BLOB_KEY}' was not found.` }
-      };
-    }
-    if (isBlobQuotaOrAuthError(err)) {
-      metric("storage.blob_migrated", 1, { outcome: "blob_suspended" });
-      metric("storage.migration_duration_ms", performance.now() - startedAt);
-      return {
-        status: 503,
-        body: {
-          ok: false,
-          blobSuspended: true,
-          targetMode: upstash ? "upstash-redis" : "local",
-          error: `Legacy Vercel Blob store is still suspended (${err?.message || "403 Forbidden"}). Retry POST /api/admin/migrate-from-blob once Vercel lifts the suspension.`
-        }
-      };
-    }
-    return {
-      status: 502,
-      body: { ok: false, error: err?.message || "Failed to read legacy Vercel Blob." }
-    };
-  }
-
-  if (!legacyDb || typeof legacyDb !== "object") {
-    return {
-      status: 422,
-      body: { ok: false, error: "Legacy Vercel Blob did not contain a valid JSON object." }
-    };
-  }
-
-  const migratedAt = new Date().toISOString();
-  const merged = await mutateDb((db) => {
-    const summary = {
-      usersAdded: 0,
-      usersUpdated: 0,
-      ordersAdded: 0,
-      depositsAdded: 0,
-      productsAdded: 0,
-      prostoreSkipped: 0,
-      regionSkipped: 0,
-      cdksAdded: 0,
-      reviewsAdded: 0
-    };
-
-    // 1. Merge users & preserve highest ETB walletBalance non-destructively
-    const userById = new Map(db.users.map((u) => [String(u.telegramId), u]));
-    for (const lu of Array.isArray(legacyDb.users) ? legacyDb.users : []) {
-      if (!lu || lu.telegramId == null) continue;
-      const key = String(lu.telegramId);
-      const existing = userById.get(key);
-      const legacyBal = Number(lu.walletBalance || 0);
-      if (!existing) {
-        const copy = { ...lu, telegramId: key, walletBalance: Number.isFinite(legacyBal) ? legacyBal : 0 };
-        db.users.push(copy);
-        userById.set(key, copy);
-        summary.usersAdded++;
-      } else {
-        let changed = false;
-        const currBal = Number(existing.walletBalance || 0);
-        if (Number.isFinite(legacyBal) && legacyBal > currBal) {
-          existing.walletBalance = legacyBal;
-          changed = true;
-        }
-        if (!existing.username && lu.username) {
-          existing.username = lu.username;
-          changed = true;
-        }
-        if (!existing.firstName && lu.firstName) {
-          existing.firstName = lu.firstName;
-          changed = true;
-        }
-        if (!existing.lastName && lu.lastName) {
-          existing.lastName = lu.lastName;
-          changed = true;
-        }
-        if (changed) summary.usersUpdated++;
-      }
-    }
-
-    // 2. Merge orders (deduped by order.id)
-    const orderIds = new Set(db.orders.map((o) => String(o.id)));
-    for (const lo of Array.isArray(legacyDb.orders) ? legacyDb.orders : []) {
-      if (!lo || !lo.id || orderIds.has(String(lo.id))) continue;
-      db.orders.push(structuredClone(lo));
-      orderIds.add(String(lo.id));
-      summary.ordersAdded++;
-    }
-    if (summary.ordersAdded > 0) {
-      db.orders.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
-    }
-
-    // 3. Merge deposits (deduped by deposit.id)
-    const depositIds = new Set(db.deposits.map((d) => String(d.id)));
-    for (const ld of Array.isArray(legacyDb.deposits) ? legacyDb.deposits : []) {
-      if (!ld || !ld.id || depositIds.has(String(ld.id))) continue;
-      db.deposits.push(structuredClone(ld));
-      depositIds.add(String(ld.id));
-      summary.depositsAdded++;
-    }
-    if (summary.depositsAdded > 0) {
-      db.deposits.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
-    }
-
-    // 4. Only merge products if explicitly requested (never auto-import products during migration)
-    if (includeProducts) {
-      const prodIds = new Set(db.products.map((p) => String(p.id)));
-      const ctVariantIds = new Set(
-        db.products
-          .map((p) => Number(p.cheaptoolsVariantId))
-          .filter((n) => Number.isFinite(n) && n > 0)
-      );
-      for (const lp of Array.isArray(legacyDb.products) ? legacyDb.products : []) {
-        if (!lp || !lp.id) continue;
-        if (lp.fulfillmentType === "auto_prostore" || lp.prostoreProductId) {
-          summary.prostoreSkipped++;
-          continue;
-        }
-        const regionCheck = evaluateRegionCompatibility(lp);
-        if (!regionCheck.allowed) {
-          summary.regionSkipped++;
-          continue;
-        }
-        const vid = Number(lp.cheaptoolsVariantId);
-        if (prodIds.has(String(lp.id)) || (Number.isFinite(vid) && vid > 0 && ctVariantIds.has(vid))) {
-          continue;
-        }
-        const cleanProd = structuredClone(lp);
-        delete cleanProd.prostoreProductId;
-        cleanProd.region = cleanProd.region || regionCheck.region || "Global";
-        db.products.push(cleanProd);
-        prodIds.add(String(cleanProd.id));
-        if (Number.isFinite(vid) && vid > 0) ctVariantIds.add(vid);
-        summary.productsAdded++;
-      }
-    }
-
-    // 5. Merge reseller_cdks, reviews, productViews, and vendor config
-    const cdkKeys = new Set(db.reseller_cdks.map((c) => String(c.cdk || c.id || "")));
-    for (const lc of Array.isArray(legacyDb.reseller_cdks) ? legacyDb.reseller_cdks : []) {
-      const k = String(lc?.cdk || lc?.id || "");
-      if (!k || cdkKeys.has(k)) continue;
-      db.reseller_cdks.push(structuredClone(lc));
-      cdkKeys.add(k);
-      summary.cdksAdded++;
-    }
-
-    const reviewIds = new Set(db.reviews.map((r) => String(r.id || "")));
-    for (const lr of Array.isArray(legacyDb.reviews) ? legacyDb.reviews : []) {
-      if (!lr?.id || reviewIds.has(String(lr.id))) continue;
-      db.reviews.push(structuredClone(lr));
-      reviewIds.add(String(lr.id));
-      summary.reviewsAdded++;
-    }
-
-    if (legacyDb.productViews && typeof legacyDb.productViews === "object") {
-      for (const [pid, count] of Object.entries(legacyDb.productViews)) {
-        const n = Number(count || 0);
-        if (Number.isFinite(n) && n > Number(db.productViews[pid] || 0)) {
-          db.productViews[pid] = n;
-        }
-      }
-    }
-
-    if (legacyDb.fazercardsConfig && typeof legacyDb.fazercardsConfig === "object") {
-      if (!db.fazercardsConfig.webhookSecret && legacyDb.fazercardsConfig.webhookSecret) {
-        db.fazercardsConfig.webhookSecret = legacyDb.fazercardsConfig.webhookSecret;
-      }
-    }
-
-    db.migrations.blobMigratedAt = migratedAt;
-
-    return {
-      save: true,
-      summary,
-      totals: {
-        users: db.users.length,
-        orders: db.orders.length,
-        deposits: db.deposits.length,
-        products: db.products.length
-      }
-    };
-  });
-
-  metric("storage.blob_migrated", 1, { outcome: "success" });
-  metric("storage.migration_duration_ms", performance.now() - startedAt);
-
-  return {
-    status: 200,
-    body: {
-      ok: true,
-      targetMode: upstash ? "upstash-redis" : "local",
-      migratedAt,
-      summary: merged.summary,
-      totals: merged.totals
-    }
-  };
 }

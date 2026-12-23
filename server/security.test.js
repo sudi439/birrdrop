@@ -25,7 +25,8 @@ try {
 }
 
 const { default: app } = await import("./index.js");
-const { loadDb, mutateDb } = await import("./db.js");
+const { getStorageStatus, loadDb, loadReceiptProofRecord, mutateDb, saveReceiptProofRecord } =
+  await import("./db.js");
 
 let server;
 let baseUrl;
@@ -3401,6 +3402,268 @@ test("Audit fixes: locked supplier catalogs, fail-closed env webhooks, salePrice
       method: "PATCH",
       headers: adminHeaders,
       body: { autoBuyOrders: false, maintenanceMode: false }
+    });
+  }
+});
+
+test("Vercel Blob completely removed: zero @vercel/blob dependencies, imports, or runtime calls even if BLOB_READ_WRITE_TOKEN is set", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
+
+  // 1. Neither package.json nor server/package.json depends on @vercel/blob
+  const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+  const serverPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "server", "package.json"), "utf8"));
+  assert.equal(rootPkg.dependencies?.["@vercel/blob"], undefined);
+  assert.equal(serverPkg.dependencies?.["@vercel/blob"], undefined);
+
+  // 2. Zero @vercel/blob imports or BLOB_READ_WRITE_TOKEN checks across server/ and client/src/
+  const walkJs = (dir) => {
+    const out = [];
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (ent.name === "node_modules" || ent.name === "dist") continue;
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) out.push(...walkJs(full));
+      else if (/\.(js|jsx|mjs|cjs|ts|tsx)$/.test(ent.name) && ent.name !== "security.test.js") {
+        out.push(full);
+      }
+    }
+    return out;
+  };
+  const sourceFiles = [
+    ...walkJs(path.join(repoRoot, "server")),
+    ...walkJs(path.join(repoRoot, "client", "src"))
+  ];
+  for (const filePath of sourceFiles) {
+    const content = fs.readFileSync(filePath, "utf8");
+    assert.ok(!content.includes("@vercel/blob"), `Unexpected @vercel/blob reference in ${filePath}`);
+    assert.ok(
+      !content.includes("BLOB_READ_WRITE_TOKEN"),
+      `Unexpected BLOB_READ_WRITE_TOKEN reference in ${filePath}`
+    );
+  }
+
+  // 3. Even if BLOB_READ_WRITE_TOKEN is still set in Vercel env vars, runtime never selects vercel-blob or calls Blob
+  const prevBlobToken = process.env.BLOB_READ_WRITE_TOKEN;
+  try {
+    process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_leftover_token";
+    const status = getStorageStatus();
+    assert.notEqual(status.mode, "vercel-blob");
+
+    const tinyPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "base64"
+    );
+    const savedProof = await saveReceiptProofRecord("DEP-NO-BLOB-1", {
+      buf: tinyPng,
+      base64Body: tinyPng.toString("base64"),
+      mimeType: "image/png",
+      ext: "png",
+      fileName: "test.png"
+    });
+    assert.notEqual(savedProof.storage, "vercel-blob");
+    assert.equal(savedProof.storage, "inline");
+
+    // Legacy vercel-blob proof records return null cleanly instead of calling Vercel Blob get()
+    const legacyBlobLoaded = await loadReceiptProofRecord("DEP-LEGACY-BLOB", {
+      storage: "vercel-blob",
+      pathname: "receipts/old.jpg",
+      blobUrl: "https://example.public.blob.vercel-storage.com/receipts/old.jpg"
+    });
+    assert.equal(legacyBlobLoaded, null);
+
+    // /api/admin/migrate-from-blob returns 401 unauthenticated and 410 Gone when authenticated
+    const unauthMig = await api("/api/admin/migrate-from-blob", { method: "POST" });
+    assert.equal(unauthMig.status, 401);
+    const authMig = await api("/api/admin/migrate-from-blob", { method: "POST", headers: adminHeaders });
+    assert.equal(authMig.status, 410);
+  } finally {
+    if (prevBlobToken === undefined) delete process.env.BLOB_READ_WRITE_TOKEN;
+    else process.env.BLOB_READ_WRITE_TOKEN = prevBlobToken;
+  }
+});
+
+test("Full product descriptions (300+ chars, multi-line, nested HTML) persist uncut across manual import, CheapTools single-import, sync healing, Admin API, Storefront API, and PDP parser", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+  const { getProductDetails, parseDescriptionBlocks } = await import("../client/src/utils/productDetails.js");
+
+  const longMultiLineDesc = [
+    "ChatGPT Plus & Pro Private Workspace Plan — full access to GPT-5, o3 reasoning, Sora video generation, Deep Research, and custom GPTs.",
+    "",
+    "Features:",
+    "- Dedicated private seat on your personal email address (never shared with other buyers)",
+    "- Priority speed during peak Ethiopian evening hours with zero rate throttling",
+    "- Full file uploads, Python data analysis, image generation, and voice mode enabled",
+    "",
+    "Activation Instructions:",
+    "1. Complete checkout in ETB using your funded BirrDrop wallet balance.",
+    "2. Copy your activation code from the BirrDrop Orders tab and open https://birrdrop.example.com/activate/long-path/with-parameters?plan=plus-annual.",
+    "3. Sign in and confirm your seat is active within 5 minutes — contact @BirrDropBot support if you need help."
+  ].join("\n");
+  assert.ok(longMultiLineDesc.length > 500, "Test description must exceed 500 characters");
+
+  const eighteenSteps = Array.from({ length: 18 }, (_, i) => `Step ${i + 1}: Detailed activation instruction line number ${i + 1}`);
+  const longNotes =
+    "Full 30-day warranty included for all verified accounts. Do not change billing region settings or remove team invite email before activation completes. Contact @BirrDropBot support with your Order ID if any issue occurs during your subscription period.";
+
+  // 1. Manual product creation via POST /api/admin/products saves full uncut description & all 18 steps
+  const createRes = await api("/api/admin/products", {
+    method: "POST",
+    headers: adminHeaders,
+    body: {
+      name: "Long Description Verification Item",
+      category: "Subscriptions",
+      stock: 5,
+      visible: true,
+      requiresId: false,
+      inputType: "none",
+      deliveryType: "redeem_code",
+      description: longMultiLineDesc,
+      howItWorks: eighteenSteps,
+      importantNotes: longNotes,
+      packages: [{ label: "1 Month", priceEtb: 850 }]
+    }
+  });
+  assert.equal(createRes.status, 201);
+  const createdId = createRes.data.product.id;
+  assert.equal(createRes.data.product.description, longMultiLineDesc);
+  assert.equal(createRes.data.product.howItWorks.length, 18);
+  assert.equal(createRes.data.product.importantNotes, longNotes);
+
+  // Confirm DB, Admin API, Storefront API, and client PDP parser all retain 100% of text
+  const dbFresh = await loadDb({ bypassCache: true });
+  const stored = dbFresh.products.find((p) => p.id === createdId);
+  assert.equal(stored.description, longMultiLineDesc);
+
+  const adminProds = await api("/api/admin/products", { headers: adminHeaders });
+  assert.equal(adminProds.status, 200);
+  const inAdmin = adminProds.data.products.find((p) => p.id === createdId);
+  assert.equal(inAdmin.description, longMultiLineDesc);
+
+  const storeProds = await api("/api/products");
+  assert.equal(storeProds.status, 200);
+  const inStore = storeProds.data.products.find((p) => p.id === createdId);
+  assert.equal(inStore.description, longMultiLineDesc);
+
+  const pdpDetails = getProductDetails(inStore);
+  assert.equal(pdpDetails.overview, longMultiLineDesc);
+  const { blocks } = parseDescriptionBlocks(pdpDetails.overview, inStore.name);
+  const renderedCombined = blocks
+    .map((b) => (b.items ? b.items.join("\n") : b.pairs ? b.pairs.map((x) => `${x.label}: ${x.value}`).join("\n") : b.text))
+    .join("\n");
+  assert.ok(renderedCombined.includes("Dedicated private seat on your personal email address"));
+  assert.ok(renderedCombined.includes("https://birrdrop.example.com/activate/long-path/with-parameters?plan=plus-annual"));
+  assert.ok(renderedCombined.includes("contact @BirrDropBot support if you need help."));
+
+  // 2. Category description > 200 chars is not clipped
+  const longCatDesc = "A".repeat(260) + " end-marker";
+  const catRes = await api("/api/admin/categories", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { name: "Long Desc Cat", description: longCatDesc }
+  });
+  assert.equal(catRes.status, 201);
+  assert.equal(catRes.data.category.description, longCatDesc);
+  await api(`/api/admin/categories/${encodeURIComponent(catRes.data.category.id)}`, {
+    method: "DELETE",
+    headers: adminHeaders
+  });
+
+  // 3. CheapTools single-item manual import & auto-sync heal truncated "..." descriptions (even with nested <div> HTML)
+  const origFetch = global.fetch;
+  const prevCtKey = process.env.CHEAPTOOLS_API_KEY;
+  process.env.CHEAPTOOLS_API_KEY = "ct-desc-test-key";
+  const fullSupplierHtml = `
+    <html><body>
+      <div class="pdp-overview-text">
+        <div class="inner-wrap"><p>First paragraph of full supplier description with complete feature breakdown and activation guide.</p></div>
+        <div class="inner-wrap"><p>Second paragraph after nested div proving balanced div parsing never truncates early — final verification token END_FULL_DESC_99.</p></div>
+      </div>
+    </body></html>
+  `;
+  try {
+    global.fetch = async (url, init) => {
+      const s = String(url);
+      if (s.includes("cheaptools.shop/products/netflix-full-slug")) {
+        return new Response(fullSupplierHtml, { status: 200, headers: { "Content-Type": "text/html" } });
+      }
+      if (s.includes("cheaptools.shop/api/v1/products")) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 9901,
+                name: "Netflix 4K Full Test",
+                slug: "netflix-full-slug",
+                subtitle: "First paragraph of full supplier description...",
+                has_warranty: true,
+                warranty_duration_days: 30,
+                variants: [{ id: 990101, name: "1 Month", price_usd: 1.5, in_stock: true, available_count: 8 }]
+              }
+            ]
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (s.includes("cheaptools.shop/api/v1/balance")) {
+        return new Response(JSON.stringify({ wallet_balance_usd: 50 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      return origFetch(url, init);
+    };
+
+    const ctSingleImport = await api("/api/admin/products", {
+      method: "POST",
+      headers: adminHeaders,
+      body: {
+        name: "Netflix 4K Single Import",
+        category: "Subscriptions",
+        stock: 8,
+        visible: true,
+        requiresId: false,
+        inputType: "none",
+        deliveryType: "redeem_code",
+        fulfillmentType: "auto_cheaptools",
+        cheaptoolsVariantId: 990101,
+        cheaptoolsSlug: "netflix-full-slug",
+        description: "First paragraph of full supplier description...",
+        packages: [{ label: "1 Month", priceEtb: 350 }]
+      }
+    });
+    assert.equal(ctSingleImport.status, 201);
+    assert.ok(
+      ctSingleImport.data.product.description.includes("END_FULL_DESC_99"),
+      "Single-item CheapTools import must resolve full untruncated description including text after nested <div>"
+    );
+
+    // 4. Existing synced CheapTools product with truncated "..." heals automatically on sync-stock
+    await mutateDb((db) => {
+      const p = db.products.find((x) => x.id === ctSingleImport.data.product.id);
+      p.description = "First paragraph of full supplier description...";
+      p.manualDescriptionLock = false;
+      return { save: true };
+    });
+    const syncRes = await api("/api/admin/sync-stock?force=true", { headers: adminHeaders });
+    assert.equal(syncRes.status, 200);
+    const afterHealDb = await loadDb({ bypassCache: true });
+    const healedProd = afterHealDb.products.find((x) => x.id === ctSingleImport.data.product.id);
+    assert.ok(
+      healedProd.description.includes("END_FULL_DESC_99"),
+      "ensureFreshSupplierStock must automatically heal existing truncated CheapTools descriptions"
+    );
+
+    await api(`/api/admin/products/${encodeURIComponent(ctSingleImport.data.product.id)}`, {
+      method: "DELETE",
+      headers: adminHeaders
+    });
+  } finally {
+    global.fetch = origFetch;
+    if (prevCtKey === undefined) delete process.env.CHEAPTOOLS_API_KEY;
+    else process.env.CHEAPTOOLS_API_KEY = prevCtKey;
+    await api(`/api/admin/products/${encodeURIComponent(createdId)}`, {
+      method: "DELETE",
+      headers: adminHeaders
     });
   }
 });

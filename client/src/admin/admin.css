@@ -792,9 +792,18 @@
 
 .adm-textarea {
   resize: vertical;
-  min-height: 72px;
+  min-height: 96px;
   font-family: var(--font-mono);
   font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.adm-textarea-auto {
+  overflow-y: hidden;
+  max-height: none;
 }
 
 .adm-split-mode {

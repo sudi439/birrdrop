@@ -325,6 +325,35 @@ export function isTruncatedDescription(text) {
 }
 
 /**
+ * Extract the inner HTML of a <div class="..."> block with balanced nested <div> matching
+ * so nested <div> tags inside a supplier description never truncate the extracted text early.
+ */
+function extractDivInnerHtmlByClass(html, classNames = []) {
+  const source = String(html || "");
+  for (const cls of classNames) {
+    const openRe = new RegExp(`<div[^>]*class="[^"]*${cls}[^"]*"[^>]*>`, "i");
+    const openMatch = openRe.exec(source);
+    if (!openMatch) continue;
+    const contentStart = openMatch.index + openMatch[0].length;
+    const tagRe = /<\/?div\b[^>]*>/gi;
+    tagRe.lastIndex = contentStart;
+    let depth = 1;
+    let m;
+    while ((m = tagRe.exec(source)) !== null) {
+      if (m[0].startsWith("</")) {
+        depth--;
+        if (depth === 0) {
+          return source.slice(contentStart, m.index);
+        }
+      } else if (!/\/>$/.test(m[0])) {
+        depth++;
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Fetch the full, untruncated product overview text from the CheapTools product page
  * (since CheapTools' `/api/v1/products` list endpoint only returns a 90-char truncated `subtitle`).
  */
@@ -348,12 +377,13 @@ export async function fetchCheapToolsFullDescription(slug, { timeoutMs = 10000 }
     });
     if (!res.ok) return null;
     const html = await res.text();
-    const match =
-      html.match(/<div[^>]*class="[^"]*pdp-overview-text[^"]*"[^>]*>([\s\S]*?)<\/div>/i) ||
-      html.match(/<div[^>]*class="[^"]*product-description[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
-    if (!match || !match[1]) return null;
+    const innerHtml = extractDivInnerHtmlByClass(html, [
+      "pdp-overview-text",
+      "product-description"
+    ]);
+    if (!innerHtml) return null;
 
-    const cleaned = sanitizeSupplierDescription(match[1]);
+    const cleaned = sanitizeSupplierDescription(innerHtml);
     return cleaned || null;
   } catch {
     return null;
@@ -1709,6 +1739,10 @@ export async function bulkImportAvailableCheapToolsProducts({
 
       if (existing) {
         let changed = false;
+        if (item.slug && existing.cheaptoolsSlug !== item.slug) {
+          existing.cheaptoolsSlug = item.slug;
+          changed = true;
+        }
         if (existing.stock !== stockCount) {
           existing.stock = stockCount;
           changed = true;
@@ -1720,6 +1754,24 @@ export async function bulkImportAvailableCheapToolsProducts({
         if (existing.badge !== nextBadge) {
           existing.badge = nextBadge;
           changed = true;
+        }
+        const fetchedFullForExisting = item.slug ? importFullDescBySlug.get(item.slug) : null;
+        if (
+          !existing.manualDescriptionLock &&
+          fetchedFullForExisting &&
+          isTruncatedDescription(existing.description)
+        ) {
+          const warrantyLine =
+            item.has_warranty &&
+            item.warranty_duration_days > 0 &&
+            !/warranty/i.test(fetchedFullForExisting)
+              ? `\n• Warranty: ${item.warranty_duration_days} days included`
+              : "";
+          const nextDesc = sanitizeSupplierDescription(`${fetchedFullForExisting}${warrantyLine}`);
+          if (nextDesc && existing.description !== nextDesc) {
+            existing.description = nextDesc;
+            changed = true;
+          }
         }
         if (existing.packages?.[0]) {
           if (existing.packages[0].priceEtb !== priceEtb) {
@@ -1760,6 +1812,7 @@ export async function bulkImportAvailableCheapToolsProducts({
         fulfillmentType: "auto_cheaptools",
         cheaptoolsProductId: item.productId,
         cheaptoolsVariantId: vid,
+        cheaptoolsSlug: item.slug || null,
         hasWarranty: Boolean(item.has_warranty),
         warrantyDurationDays: item.warranty_duration_days || 0,
         badge: nextBadge,

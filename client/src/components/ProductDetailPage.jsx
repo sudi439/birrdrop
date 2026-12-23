@@ -279,7 +279,7 @@ export default function ProductDetailPage({
 
   const [openSections, setOpenSections] = useState({
     howItWorks: true,
-    about: false,
+    about: true,
     notes: false
   });
   const [notifOpen, setNotifOpen] = useState(false);

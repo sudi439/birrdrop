@@ -609,6 +609,7 @@ export default function CheapToolsCatalogPanel({
       fulfillmentType: "auto_cheaptools",
       cheaptoolsVariantId: item.variant_id,
       cheaptoolsProductId: item.productId,
+      cheaptoolsSlug: item.slug || "",
       hasWarranty: Boolean(item.has_warranty),
       warrantyDurationDays: item.warranty_duration_days || 0,
       stock: isInStock ? item.available_count : 0,
