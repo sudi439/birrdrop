@@ -34,6 +34,7 @@ import {
   STOREFRONT_CATEGORIES
 } from "./utils/catalogGroups.js";
 import { applyAppTheme, isTelegramMiniApp } from "./utils/telegram.js";
+import { useAutoSync } from "./utils/useAutoSync.js";
 
 export default function App() {
   const telegram = useTelegram();
@@ -188,106 +189,46 @@ export default function App() {
     };
   }, [hasActiveGeminiOrders, tgUser]);
 
-  useEffect(() => {
-    let cancelled = false;
-    setTelegramInitData(telegram.initData);
-
-    async function bootstrap() {
-      try {
-        await syncAccount();
-      } catch (err) {
-        if (!cancelled) showToast(err.message, true);
-      }
-    }
-
-    bootstrap();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [syncAccount, telegram.initData]);
-
-  useEffect(() => {
-    const fastSync = hasActiveOrders || hasPendingDeposits;
-    const intervalMs = fastSync ? 15000 : 60000;
-
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") syncAccount().catch(() => {});
-    }, intervalMs);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") syncAccount().catch(() => {});
-    };
-    document.addEventListener("visibilitychange", onVisible);
-
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [syncAccount, activeTab, hasActiveOrders, hasPendingDeposits]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadCatalog() {
-      setLoadingProducts(true);
-      try {
-        const [data, geminiAvail, cheaptoolsCat] = await Promise.all([
-          fetchProducts("All", ""),
-          fetchGeminiAvailability().catch(() => null),
-          fetchCheapToolsCatalog().catch(() => null)
-        ]);
-        if (cancelled) return;
-        const ctMap = new Map();
-        if (cheaptoolsCat?.ok && Array.isArray(cheaptoolsCat.products)) {
-          for (const item of cheaptoolsCat.products) {
-            ctMap.set(Number(item.variant_id), item);
-          }
+  const loadCatalog = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoadingProducts(true);
+    try {
+      const [data, geminiAvail] = await Promise.all([
+        fetchProducts("All", ""),
+        fetchGeminiAvailability().catch(() => null)
+      ]);
+      const hydrated = (data.products || []).map((p) => {
+        if ((p.productType === "gemini-3m" || p.id === "gemini-pro-3m") && geminiAvail) {
+          const liveUses = geminiAvail.available
+            ? Number(geminiAvail.remaining_uses ?? geminiAvail.remainingUses ?? 0)
+            : 0;
+          return { ...p, stock: liveUses, availableStock: liveUses, inStock: liveUses > 0 };
         }
-        const hydrated = (data.products || []).map((p) => {
-          if ((p.productType === "gemini-3m" || p.id === "gemini-pro-3m") && geminiAvail) {
-            const liveUses = geminiAvail.available
-              ? Number(geminiAvail.remaining_uses ?? geminiAvail.remainingUses ?? 0)
-              : 0;
-            return { ...p, stock: liveUses };
-          }
-          const ctVarId = Number(p.cheaptoolsVariantId);
-          if (Number.isFinite(ctVarId) && ctVarId > 0 && cheaptoolsCat?.ok) {
-            const supplierItem = ctMap.get(ctVarId);
-            if (
-              !supplierItem ||
-              supplierItem.in_stock === false ||
-              Number(supplierItem.available_count || 0) <= 0
-            ) {
-              return { ...p, stock: 0, supplierInStock: false, badge: "Out of Stock" };
-            }
-            const nextBadge =
-              String(p.badge || "").toLowerCase() === "out of stock"
-                ? supplierItem.has_warranty && supplierItem.warranty_duration_days > 0
-                  ? `${supplierItem.warranty_duration_days}d Warranty`
-                  : "Instant"
-                : p.badge;
-            return {
-              ...p,
-              stock: Number(supplierItem.available_count),
-              supplierInStock: true,
-              badge: nextBadge
-            };
-          }
-          return p;
-        });
-        setAllProducts(hydrated);
-      } catch (err) {
-        if (!cancelled) showToast(err.message, true);
-      } finally {
-        if (!cancelled) setLoadingProducts(false);
-      }
+        return p;
+      });
+      setAllProducts(hydrated);
+      return hydrated;
+    } catch (err) {
+      if (!silent) showToast(err.message, true);
+      throw err;
+    } finally {
+      if (!silent) setLoadingProducts(false);
     }
-
-    loadCatalog();
-    return () => {
-      cancelled = true;
-    };
   }, []);
+
+  // Auto-sync account (wallet, orders, deposits) while tab is visible + on focus / online
+  const accountSyncIntervalMs = hasActiveOrders || hasPendingDeposits ? 15_000 : 60_000;
+  useAutoSync(
+    ({ silent }) => syncAccount({ manual: !silent }),
+    accountSyncIntervalMs,
+    { enabled: true, runOnMount: true }
+  );
+
+  // Auto-sync storefront catalog (backed by server 120s Redis TTL supplier sync) every 60s while visible + on focus / online
+  useAutoSync(
+    ({ silent }) => loadCatalog({ silent }),
+    60_000,
+    { enabled: true, runOnMount: true }
+  );
 
   const handleSubmitDeposit = async ({ amount, method, referenceId, cbeAccountSuffix, receiptImage }) => {
     setSubmittingDeposit(true);
@@ -334,6 +275,30 @@ export default function App() {
   }) => {
     setSubmittingOrder(true);
     try {
+      // Pre-checkout live stock re-check (uses server Redis TTL guard; never lets buyers order OOS items)
+      const freshCatalog = await loadCatalog({ silent: true }).catch(() => null);
+      if (Array.isArray(freshCatalog)) {
+        const freshProd = freshCatalog.find((p) => String(p.id) === String(productId));
+        if (!freshProd) {
+          const msg = "This product is no longer available.";
+          showToast(msg, true);
+          throw new Error(msg);
+        }
+        const freshPkg = (freshProd.packages || []).find((k) => String(k.id) === String(packageId));
+        const prodOos =
+          freshProd.inStock === false ||
+          Number(freshProd.availableStock ?? freshProd.stock ?? 0) <= 0;
+        const pkgOos =
+          freshPkg &&
+          (freshPkg.inStock === false ||
+            (typeof freshPkg.stock === "number" && freshPkg.stock <= 0));
+        if (prodOos || pkgOos) {
+          const msg = "Sorry, this item just went out of stock.";
+          showToast(msg, true);
+          throw new Error(msg);
+        }
+      }
+
       const res = await createOrder({
         telegramId: String(tgUser.id),
         user: tgUser,

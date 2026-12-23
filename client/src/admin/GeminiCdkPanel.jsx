@@ -12,6 +12,7 @@ import {
   Trash2
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
+import { formatAutoSyncAgo, useAutoSync } from "../utils/useAutoSync.js";
 
 const when = (iso) =>
   iso
@@ -44,8 +45,8 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
   const [splitParts, setSplitParts] = useState("2, 3");
 
   const loadStatus = useCallback(
-    async (refresh = true) => {
-      setLoading(true);
+    async (refresh = true, { silent = false } = {}) => {
+      if (!silent) setLoading(true);
       try {
         const res = await adminApi.geminiManage(refresh);
         setData(res);
@@ -58,18 +59,25 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
           return first?.id || "";
         });
       } catch (err) {
-        if (err.status === 401) onUnauthorized?.();
-        else onFlash?.(err.message, true);
+        if (err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        if (!silent) onFlash?.(err.message, true);
+        throw err;
       } finally {
-        setLoading(false);
+        if (!silent) setLoading(false);
       }
     },
     [onFlash, onUnauthorized]
   );
 
-  useEffect(() => {
-    loadStatus(true);
-  }, [loadStatus]);
+  const {
+    isSyncing: gemAutoSyncing,
+    lastSyncedAt: gemLastSyncedAt,
+    syncNow: gemSyncNow,
+    error: gemSyncError
+  } = useAutoSync(({ silent }) => loadStatus(true, { silent }), 90_000);
 
   const handleSyncOrders = async () => {
     setSyncingOrders(true);
@@ -293,14 +301,25 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
         </div>
 
         <div className="adm-gemini-actions">
+          {gemSyncError ? (
+            <span className="ops-autosync-pill warn" title={gemSyncError}>
+              <span className="ops-autosync-dot" aria-hidden="true" />
+              <span>Sync warning · retrying</span>
+            </span>
+          ) : gemLastSyncedAt ? (
+            <span className="ops-autosync-pill">
+              <span className="ops-autosync-dot" aria-hidden="true" />
+              <span>Auto-synced {formatAutoSyncAgo(gemLastSyncedAt)}</span>
+            </span>
+          ) : null}
           <button
             type="button"
             className="btn-small"
-            disabled={loading}
-            onClick={() => loadStatus(true)}
+            disabled={loading || gemAutoSyncing}
+            onClick={() => gemSyncNow()}
           >
-            <RefreshCw size={13} className={loading ? "spin" : ""} />
-            <span>{loading ? "Checking…" : "Check Balances"}</span>
+            <RefreshCw size={13} className={loading || gemAutoSyncing ? "spin" : ""} />
+            <span>{loading || gemAutoSyncing ? "Checking…" : "Check Balances"}</span>
           </button>
           <button
             type="button"

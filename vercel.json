@@ -7,6 +7,13 @@
       "maxDuration": 30
     }
   },
+  "schedules": {
+    "sync-suppliers": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/cron/sync-suppliers",
+      "requestMethod": "GET"
+    }
+  },
   "rewrites": [
     {
       "source": "/api/(.*)",

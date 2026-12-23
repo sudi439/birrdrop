@@ -12,6 +12,7 @@ import {
   getPaymentAccountsFromDb,
   getStorageStatus,
   getStorefrontFiltersFromDb,
+  getSupplierLastSyncedAt,
   getSupplierVisibilityFromDb,
   invalidateDbCache,
   loadDb,
@@ -22,6 +23,7 @@ import {
   saveReceiptProofRecord,
   setAutomationSettingsInDb,
   setCategoriesInDb,
+  setSupplierLastSyncedAt,
   setSupplierVisibilityInDb,
   withRedisLock,
   withRedisLocks
@@ -768,6 +770,15 @@ app.get(
   wrap(async (req, res) => {
     setNoStoreHeaders(res);
     const { category, q } = req.query;
+    // TTL-gated background supplier stock sync (120s per supplier, locked in Redis, non-blocking on error/timeout)
+    try {
+      await Promise.race([
+        ensureFreshSupplierStock({ ttlMs: SUPPLIER_SYNC_TTL_MS, skipUnconfigured: true }),
+        new Promise((resolve) => setTimeout(resolve, 6000))
+      ]);
+    } catch {
+      // Never fail storefront load if a supplier API is slow or unreachable
+    }
     const db = await loadDb({ bypassCache: true });
     const {
       products: visibleStoreProducts,
@@ -832,6 +843,7 @@ app.get(
         text: automation.launchPromoText
       },
       maintenanceMode: Boolean(automation.maintenanceMode),
+      stockSyncedAt: db.settings?.stockSync?.lastSyncedAt || null,
       filteredOutCount: hiddenRegionalCount
     });
   })
@@ -3719,162 +3731,154 @@ app.patch(
   })
 );
 
-const STOCK_SYNC_TTL_MS = 60_000;
-let stockSyncCache = { cachedAtMs: 0, payload: null };
+const SUPPLIER_SYNC_TTL_MS = 120_000; // 2-minute TTL guard per supplier
 
-app.get(
-  "/api/admin/sync-stock",
-  requireAdmin,
-  wrap(async (req, res) => {
-    const startedAt = performance.now();
-    const force =
-      String(req.query?.force || "").toLowerCase() === "true" ||
-      String(req.query?.force || "") === "1";
+function isTimestampFresh(iso, ttlMs, nowMs = Date.now()) {
+  if (!iso) return false;
+  const ts = Date.parse(String(iso));
+  return Number.isFinite(ts) && nowMs - ts < ttlMs;
+}
 
-    const nowMs = Date.now();
-    if (!force && stockSyncCache.payload && nowMs - stockSyncCache.cachedAtMs < STOCK_SYNC_TTL_MS) {
-      const ttlRemainingSeconds = Math.max(
-        1,
-        Math.ceil((STOCK_SYNC_TTL_MS - (nowMs - stockSyncCache.cachedAtMs)) / 1000)
-      );
-      metric("admin.stock_synced", 1, { outcome: "cached" });
-      return res.json({
-        ...stockSyncCache.payload,
-        cached: true,
-        ttlRemainingSeconds
-      });
-    }
+function getCheapToolsApiKey() {
+  return String(process.env.CHEAPTOOLS_API_KEY || "").trim();
+}
 
-    const preDb = await loadDb({ bypassCache: true });
-    const allProducts = Array.isArray(preDb.products) ? preDb.products : [];
-    const ctProducts = allProducts.filter(
-      (p) => p && (p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0)
-    );
-    const fcProducts = allProducts.filter(
-      (p) => p && (p.fulfillmentType === "auto_fazercards" || Boolean(p.fazercardsCategoryId))
-    );
+/**
+ * Shared Redis TTL-gated supplier auto-sync guard used by Storefront, Admin, and Cron.
+ * - Stores `supplier:lastSyncedAt:<supplier>` per supplier in Upstash Redis.
+ * - Acquires `lock:sync:<supplier>` (SET NX EX 30) so concurrent visitors never trigger duplicate calls.
+ * - Updates exact `stock`, `inStock`, and `wholesaleUsd` while preserving custom/live retail `priceEtb`.
+ * - Never overwrites good data or throws on supplier API failures (returns non-blocking warnings).
+ */
+export async function ensureFreshSupplierStock({
+  force = false,
+  ttlMs = SUPPLIER_SYNC_TTL_MS,
+  skipUnconfigured = false,
+  includeProducts = false
+} = {}) {
+  const startedAt = performance.now();
+  const nowMs = Date.now();
+  const preDb = await loadDb({ bypassCache: true });
+  const allProducts = Array.isArray(preDb.products) ? preDb.products : [];
+  const savedSync = preDb.settings?.stockSync || { lastSyncedAt: null, suppliers: {}, warnings: [] };
 
-    const warnings = [];
-    const suppliers = {};
+  const ctProducts = allProducts.filter(
+    (p) => p && (p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0)
+  );
+  const fcProducts = allProducts.filter(
+    (p) => p && (p.fulfillmentType === "auto_fazercards" || Boolean(p.fazercardsCategoryId))
+  );
 
-    // 1. Fetch CheapTools live catalog & stock (non-blocking on failure)
-    let ctByVariant = null;
-    if (ctProducts.length > 0) {
-      try {
+  const [ctStoredTs, fcStoredTs] = await Promise.all([
+    getSupplierLastSyncedAt("cheaptools"),
+    getSupplierLastSyncedAt("fazercards")
+  ]);
+  const ctLastTs = ctStoredTs || savedSync?.suppliers?.cheaptools?.lastSyncedAt || null;
+  const fcLastTs = fcStoredTs || savedSync?.suppliers?.fazercards?.lastSyncedAt || null;
+  const ctAttemptTs = savedSync?.suppliers?.cheaptools?.attemptedAt || null;
+  const fcAttemptTs = savedSync?.suppliers?.fazercards?.attemptedAt || null;
+
+  const ctFresh =
+    !force && (isTimestampFresh(ctLastTs, ttlMs, nowMs) || isTimestampFresh(ctAttemptTs, ttlMs, nowMs));
+  const fcFresh =
+    !force && (isTimestampFresh(fcLastTs, ttlMs, nowMs) || isTimestampFresh(fcAttemptTs, ttlMs, nowMs));
+
+  const ctHasKey = Boolean(getCheapToolsApiKey());
+  const fcHasKey = Boolean(getFazerCardsApiKey());
+  const metaFresh = !force && isTimestampFresh(savedSync.lastSyncedAt, ttlMs, nowMs);
+
+  const ctNeedsRun =
+    ctProducts.length > 0 && !ctFresh && (ctHasKey || (!skipUnconfigured && !metaFresh));
+  const fcNeedsRun =
+    fcProducts.length > 0 && !fcFresh && (fcHasKey || (!skipUnconfigured && !metaFresh));
+
+  // Fast path: all configured suppliers are fresh (< 2 min old) — skip external API calls completely
+  if (!ctNeedsRun && !fcNeedsRun) {
+    const latestIso =
+      [ctLastTs, fcLastTs, savedSync.lastSyncedAt]
+        .filter(Boolean)
+        .sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null;
+    const ttlRemainingSeconds = latestIso
+      ? Math.max(1, Math.ceil((ttlMs - (nowMs - Date.parse(latestIso))) / 1000))
+      : Math.round(ttlMs / 1000);
+    const supplierVisibility = getSupplierVisibilityFromDb(preDb);
+
+    return {
+      ok: true,
+      cached: true,
+      ttlSeconds: Math.round(ttlMs / 1000),
+      ttlRemainingSeconds,
+      lastSyncedAt: latestIso,
+      matchedCount: 0,
+      updatedCount: 0,
+      suppliers: savedSync.suppliers || {},
+      warnings: Array.isArray(savedSync.warnings) ? savedSync.warnings : [],
+      ...(includeProducts
+        ? {
+            products: allProducts.map((p) => ({
+              ...decorateProductWithStock(p, preDb),
+              detectedRedeemUrl: detectAutoRedeemUrlForProduct(p),
+              supplierKey: classifyProductSupplier(p).key,
+              supplierHidden: isProductHiddenBySupplierKillSwitch(p, supplierVisibility)
+            }))
+          }
+        : {})
+    };
+  }
+
+  const warnings = [];
+  const suppliers = { ...(savedSync.suppliers || {}) };
+  let totalMatched = 0;
+  let totalUpdated = 0;
+  let didMutate = false;
+
+  // 1. CheapTools sync (guarded by Redis lock `lock:sync:cheaptools` NX EX 30)
+  if (ctNeedsRun) {
+    if (!ctHasKey) {
+      const msg = "CHEAPTOOLS_API_KEY is not configured — showing last known stock.";
+      suppliers.cheaptools = { status: "error", error: msg, lastSyncedAt: ctLastTs };
+      warnings.push({ supplier: "cheaptools", label: "CheapTools", message: msg });
+    } else {
+      const lockRes = await withRedisLock("lock:sync:cheaptools", 30, async () => {
+        // Double-check TTL inside lock so concurrent requests never duplicate calls
+        const latestInsideLock = await getSupplierLastSyncedAt("cheaptools");
+        if (!force && isTimestampFresh(latestInsideLock, ttlMs)) {
+          return { skippedFresh: true, lastSyncedAt: latestInsideLock };
+        }
+
         const ctRes = await fetchCheapToolsCatalog();
-        if (ctRes?.status === 200 && ctRes?.body?.ok && Array.isArray(ctRes.body.products)) {
-          ctByVariant = new Map();
-          for (const item of ctRes.body.products) {
-            const vid = Number(item?.variant_id);
-            if (Number.isFinite(vid) && vid > 0) ctByVariant.set(vid, item);
-          }
-          suppliers.cheaptools = { status: "ok", matched: 0, updated: 0 };
-        } else {
+        if (!(ctRes?.status === 200 && ctRes?.body?.ok && Array.isArray(ctRes.body.products))) {
           const msg = ctRes?.body?.error || `CheapTools API returned HTTP ${ctRes?.status || 502}.`;
-          suppliers.cheaptools = { status: "error", error: msg };
-          warnings.push({ supplier: "cheaptools", label: "CheapTools", message: msg });
-        }
-      } catch (err) {
-        const msg = err?.message || "Could not reach CheapTools API.";
-        suppliers.cheaptools = { status: "error", error: msg };
-        warnings.push({ supplier: "cheaptools", label: "CheapTools", message: msg });
-      }
-    } else {
-      suppliers.cheaptools = { status: "skipped", matched: 0, updated: 0 };
-    }
-
-    // 2. Fetch FazerCards live offers & stock (non-blocking on failure)
-    const fcOffersByKey = new Map();
-    let fcFailedCategories = 0;
-    let fcFirstError = "";
-    if (fcProducts.length > 0) {
-      if (!getFazerCardsApiKey()) {
-        const msg = "FAZERCARDS_API_KEY is not configured — showing last known stock.";
-        suppliers.fazercards = { status: "error", error: msg };
-        warnings.push({ supplier: "fazercards", label: "FazerCards", message: msg });
-      } else {
-        const fcConfig = preDb.fazercardsConfig || { exchangeRateEtb: 200, profitMarginPct: 25 };
-        const uniqueTargets = [];
-        const seenKeys = new Set();
-        for (const p of fcProducts) {
-          const kind = p.fazercardsKind === "gift_card" ? "gift_card" : "topup";
-          const catId = String(p.fazercardsCategoryId || "").trim();
-          if (!catId) continue;
-          const key = `${kind}:${catId}`;
-          if (!seenKeys.has(key)) {
-            seenKeys.add(key);
-            uniqueTargets.push({ key, kind, catId });
-          }
+          return { error: msg };
         }
 
-        let cursor = 0;
-        await Promise.all(
-          Array.from({ length: Math.min(6, uniqueTargets.length) }, async () => {
-            while (cursor < uniqueTargets.length) {
-              const target = uniqueTargets[cursor++];
-              try {
-                const offersRes = await fetchCategoryOffers(target.kind, target.catId, fcConfig, {
-                  forceRefresh: true
-                });
-                if (offersRes?.ok && Array.isArray(offersRes.offers)) {
-                  fcOffersByKey.set(target.key, offersRes.offers);
-                } else {
-                  fcFailedCategories++;
-                  if (!fcFirstError) {
-                    fcFirstError = offersRes?.error || `FazerCards failed for ${target.catId}.`;
-                  }
-                }
-              } catch (err) {
-                fcFailedCategories++;
-                if (!fcFirstError) {
-                  fcFirstError = err?.message || `FazerCards network error for ${target.catId}.`;
-                }
-              }
+        const ctByVariant = new Map();
+        for (const item of ctRes.body.products) {
+          const vid = Number(item?.variant_id);
+          if (Number.isFinite(vid) && vid > 0) ctByVariant.set(vid, item);
+        }
+
+        const syncedAt = new Date().toISOString();
+        const res = await mutateDb((db) => {
+          let matched = 0;
+          let updated = 0;
+          for (const prod of db.products || []) {
+            if (!prod) continue;
+            const vid = Number(prod.cheaptoolsVariantId);
+            if (prod.fulfillmentType !== "auto_cheaptools" && !(Number.isFinite(vid) && vid > 0)) {
+              continue;
             }
-          })
-        );
+            if (!Number.isFinite(vid) || vid <= 0) continue;
+            matched++;
 
-        if (fcFailedCategories > 0) {
-          const msg =
-            fcOffersByKey.size === 0
-              ? fcFirstError || "FazerCards API request failed — showing last known stock."
-              : `${fcFailedCategories} FazerCards category request(s) failed — kept last known stock for affected items.`;
-          suppliers.fazercards = {
-            status: fcOffersByKey.size === 0 ? "error" : "partial",
-            error: msg,
-            matched: 0,
-            updated: 0
-          };
-          warnings.push({ supplier: "fazercards", label: "FazerCards", message: msg });
-        } else {
-          suppliers.fazercards = { status: "ok", matched: 0, updated: 0 };
-        }
-      }
-    } else {
-      suppliers.fazercards = { status: "skipped", matched: 0, updated: 0 };
-    }
-
-    // 3. Apply matched live stock counts atomically to Upstash Redis without ever crashing or wiping failed suppliers
-    const lastSyncedAt = new Date().toISOString();
-    const syncOutcome = await mutateDb((db) => {
-      let matchedCount = 0;
-      let updatedCount = 0;
-
-      for (const prod of db.products || []) {
-        if (!prod) continue;
-
-        // CheapTools matching
-        const vid = Number(prod.cheaptoolsVariantId);
-        if (
-          ctByVariant &&
-          (prod.fulfillmentType === "auto_cheaptools" || (Number.isFinite(vid) && vid > 0))
-        ) {
-          if (Number.isFinite(vid) && vid > 0) {
-            matchedCount++;
-            if (suppliers.cheaptools) suppliers.cheaptools.matched = (suppliers.cheaptools.matched || 0) + 1;
             const live = ctByVariant.get(vid);
-            const isInStock = Boolean(live && live.in_stock === true && Number(live.available_count || 0) > 0);
-            const nextStock = isInStock ? Math.max(0, Math.floor(Number(live.available_count || 0))) : 0;
+            const isInStock = Boolean(
+              live && live.in_stock === true && Number(live.available_count || 0) > 0
+            );
+            const nextStock = isInStock
+              ? Math.max(0, Math.floor(Number(live.available_count || 0)))
+              : 0;
+            const liveUsd = Number(live?.price_usd ?? live?.price ?? 0);
             let changed = false;
 
             if (prod.stock !== nextStock) {
@@ -3893,6 +3897,11 @@ app.get(
               prod.outOfStock = !isInStock;
               changed = true;
             }
+            if (Number.isFinite(liveUsd) && liveUsd > 0 && Number(prod.wholesaleUsd) !== liveUsd) {
+              prod.wholesaleUsd = liveUsd;
+              changed = true;
+            }
+            // Preserve all custom/live storefront retail `priceEtb` / `salePriceEtb` untouched
             if (Array.isArray(prod.packages) && prod.packages[0]) {
               if (prod.packages[0].stock !== nextStock) {
                 prod.packages[0].stock = nextStock;
@@ -3900,6 +3909,14 @@ app.get(
               }
               if (prod.packages[0].inStock !== isInStock) {
                 prod.packages[0].inStock = isInStock;
+                changed = true;
+              }
+              if (
+                Number.isFinite(liveUsd) &&
+                liveUsd > 0 &&
+                Number(prod.packages[0].wholesaleUsd) !== liveUsd
+              ) {
+                prod.packages[0].wholesaleUsd = liveUsd;
                 changed = true;
               }
               if (!isInStock && prod.packages[0].tag !== "Out of Stock") {
@@ -3910,127 +3927,353 @@ app.get(
             if (syncOutOfStockTimestamps(prod, { inStock: isInStock, db })) {
               changed = true;
             }
-            if (changed) {
-              updatedCount++;
-              if (suppliers.cheaptools) suppliers.cheaptools.updated = (suppliers.cheaptools.updated || 0) + 1;
-            }
+            if (changed) updated++;
           }
-          continue;
-        }
+          return { save: true, matched, updated };
+        });
 
-        // FazerCards matching (only for categories that succeeded)
-        if (prod.fulfillmentType === "auto_fazercards" || prod.fazercardsCategoryId) {
-          const kind = prod.fazercardsKind === "gift_card" ? "gift_card" : "topup";
-          const catId = String(prod.fazercardsCategoryId || "").trim();
-          const offers = fcOffersByKey.get(`${kind}:${catId}`);
-          if (!offers) continue;
+        await setSupplierLastSyncedAt("cheaptools", syncedAt);
+        return { ok: true, matched: res.matched, updated: res.updated, lastSyncedAt: syncedAt };
+      }).catch((err) => ({ locked: true, value: { error: err?.message || "Could not reach CheapTools API." } }));
 
-          matchedCount++;
-          if (suppliers.fazercards) suppliers.fazercards.matched = (suppliers.fazercards.matched || 0) + 1;
-          const offersById = new Map(offers.map((o) => [String(o.card_id), o]));
-          let changed = false;
-          let totalStock = 0;
-          let matchedPkgCount = 0;
-
-          for (const pkg of prod.packages || []) {
-            const liveOffer = pkg.fazercardsCardId ? offersById.get(String(pkg.fazercardsCardId)) : null;
-            if (!liveOffer) continue;
-            matchedPkgCount++;
-            const offerInStock =
-              liveOffer.inStock !== false && (liveOffer.stock === null || Number(liveOffer.stock) > 0);
-            const pkgStockVal = offerInStock
-              ? liveOffer.stock !== null && Number.isFinite(Number(liveOffer.stock))
-                ? Math.max(0, Math.floor(Number(liveOffer.stock)))
-                : 25
-              : 0;
-            if (offerInStock && pkg.active !== false) {
-              totalStock += pkgStockVal;
-            }
-            if (pkg.stock !== pkgStockVal) {
-              pkg.stock = pkgStockVal;
-              changed = true;
-            }
-            if (pkg.inStock !== offerInStock) {
-              pkg.inStock = offerInStock;
-              changed = true;
-            }
-          }
-
-          if (matchedPkgCount > 0) {
-            const isInStock = totalStock > 0;
-            if (prod.stock !== totalStock) {
-              prod.stock = totalStock;
-              changed = true;
-            }
-            if (prod.inStock !== isInStock) {
-              prod.inStock = isInStock;
-              changed = true;
-            }
-            if (prod.supplierInStock !== isInStock) {
-              prod.supplierInStock = isInStock;
-              changed = true;
-            }
-            if (prod.outOfStock !== !isInStock) {
-              prod.outOfStock = !isInStock;
-              changed = true;
-            }
-            if (syncOutOfStockTimestamps(prod, { inStock: isInStock, db })) {
-              changed = true;
-            }
-          }
-
-          if (changed) {
-            updatedCount++;
-            if (suppliers.fazercards) suppliers.fazercards.updated = (suppliers.fazercards.updated || 0) + 1;
-          }
-        }
+      if (!lockRes.locked) {
+        suppliers.cheaptools = {
+          ...(suppliers.cheaptools || {}),
+          status: "locked",
+          lastSyncedAt: ctLastTs
+        };
+      } else if (lockRes.value?.skippedFresh) {
+        suppliers.cheaptools = {
+          ...(suppliers.cheaptools || {}),
+          status: "ok",
+          lastSyncedAt: lockRes.value.lastSyncedAt
+        };
+      } else if (lockRes.value?.error) {
+        suppliers.cheaptools = {
+          status: "error",
+          error: lockRes.value.error,
+          lastSyncedAt: ctLastTs,
+          attemptedAt: new Date().toISOString()
+        };
+        warnings.push({ supplier: "cheaptools", label: "CheapTools", message: lockRes.value.error });
+      } else if (lockRes.value?.ok) {
+        didMutate = true;
+        totalMatched += lockRes.value.matched;
+        totalUpdated += lockRes.value.updated;
+        suppliers.cheaptools = {
+          status: "ok",
+          matched: lockRes.value.matched,
+          updated: lockRes.value.updated,
+          lastSyncedAt: lockRes.value.lastSyncedAt
+        };
       }
+    }
+  } else if (ctProducts.length === 0) {
+    suppliers.cheaptools = { status: "skipped", matched: 0, updated: 0, lastSyncedAt: ctLastTs };
+  }
 
-      if (!db.settings || typeof db.settings !== "object") db.settings = {};
-      db.settings.stockSync = {
-        lastSyncedAt,
-        suppliers,
-        warnings
-      };
+  // 2. FazerCards sync (guarded by Redis lock `lock:sync:fazercards` NX EX 30)
+  if (fcNeedsRun) {
+    if (!fcHasKey) {
+      const msg = "FAZERCARDS_API_KEY is not configured — showing last known stock.";
+      suppliers.fazercards = { status: "error", error: msg, lastSyncedAt: fcLastTs };
+      warnings.push({ supplier: "fazercards", label: "FazerCards", message: msg });
+    } else {
+      const lockRes = await withRedisLock("lock:sync:fazercards", 30, async () => {
+        const latestInsideLock = await getSupplierLastSyncedAt("fazercards");
+        if (!force && isTimestampFresh(latestInsideLock, ttlMs)) {
+          return { skippedFresh: true, lastSyncedAt: latestInsideLock };
+        }
 
-      const supplierVisibility = getSupplierVisibilityFromDb(db);
-      return {
-        save: true,
-        matchedCount,
-        updatedCount,
-        products: (db.products || []).map((p) => ({
-          ...decorateProductWithStock(p, db),
-          detectedRedeemUrl: detectAutoRedeemUrlForProduct(p),
-          supplierKey: classifyProductSupplier(p).key,
-          supplierHidden: isProductHiddenBySupplierKillSwitch(p, supplierVisibility)
-        }))
-      };
-    });
+        const fcConfig = preDb.fazercardsConfig || { exchangeRateEtb: 200, profitMarginPct: 25 };
+        const uniqueTargets = [];
+        const seenKeys = new Set();
+        for (const p of fcProducts) {
+          const kind = p.fazercardsKind === "gift_card" ? "gift_card" : "topup";
+          const catId = String(p.fazercardsCategoryId || "").trim();
+          if (!catId) continue;
+          const key = `${kind}:${catId}`;
+          if (!seenKeys.has(key)) {
+            seenKeys.add(key);
+            uniqueTargets.push({ key, kind, catId });
+          }
+        }
 
-    invalidateDbCache();
+        const fcOffersByKey = new Map();
+        let fcFailed = 0;
+        let fcFirstError = "";
+        let cursor = 0;
+        await Promise.all(
+          Array.from({ length: Math.min(6, uniqueTargets.length) }, async () => {
+            while (cursor < uniqueTargets.length) {
+              const target = uniqueTargets[cursor++];
+              try {
+                const offersRes = await fetchCategoryOffers(target.kind, target.catId, fcConfig, {
+                  forceRefresh: true
+                });
+                if (offersRes?.ok && Array.isArray(offersRes.offers)) {
+                  fcOffersByKey.set(target.key, offersRes.offers);
+                } else {
+                  fcFailed++;
+                  if (!fcFirstError) {
+                    fcFirstError = offersRes?.error || `FazerCards failed for ${target.catId}.`;
+                  }
+                }
+              } catch (err) {
+                fcFailed++;
+                if (!fcFirstError) {
+                  fcFirstError = err?.message || `FazerCards network error for ${target.catId}.`;
+                }
+              }
+            }
+          })
+        );
 
-    const payload = {
-      ok: true,
-      cached: false,
-      ttlSeconds: Math.round(STOCK_SYNC_TTL_MS / 1000),
+        if (fcOffersByKey.size === 0 && fcFailed > 0) {
+          return { error: fcFirstError || "FazerCards API request failed — showing last known stock." };
+        }
+
+        const syncedAt = new Date().toISOString();
+        const res = await mutateDb((db) => {
+          let matched = 0;
+          let updated = 0;
+          for (const prod of db.products || []) {
+            if (!prod || (prod.fulfillmentType !== "auto_fazercards" && !prod.fazercardsCategoryId)) {
+              continue;
+            }
+            const kind = prod.fazercardsKind === "gift_card" ? "gift_card" : "topup";
+            const catId = String(prod.fazercardsCategoryId || "").trim();
+            const offers = fcOffersByKey.get(`${kind}:${catId}`);
+            if (!offers) continue;
+
+            matched++;
+            const offersById = new Map(offers.map((o) => [String(o.card_id), o]));
+            let changed = false;
+            let totalStock = 0;
+            let matchedPkgCount = 0;
+
+            for (const pkg of prod.packages || []) {
+              const liveOffer = pkg.fazercardsCardId
+                ? offersById.get(String(pkg.fazercardsCardId))
+                : null;
+              if (!liveOffer) continue;
+              matchedPkgCount++;
+              const offerInStock =
+                liveOffer.inStock !== false &&
+                (liveOffer.stock === null || Number(liveOffer.stock) > 0);
+              const pkgStockVal = offerInStock
+                ? liveOffer.stock !== null && Number.isFinite(Number(liveOffer.stock))
+                  ? Math.max(0, Math.floor(Number(liveOffer.stock)))
+                  : 25
+                : 0;
+              if (offerInStock && pkg.active !== false) {
+                totalStock += pkgStockVal;
+              }
+              if (pkg.stock !== pkgStockVal) {
+                pkg.stock = pkgStockVal;
+                changed = true;
+              }
+              if (pkg.inStock !== offerInStock) {
+                pkg.inStock = offerInStock;
+                changed = true;
+              }
+              if (
+                Number.isFinite(Number(liveOffer.price_usd)) &&
+                Number(liveOffer.price_usd) > 0 &&
+                Number(pkg.wholesaleUsd) !== Number(liveOffer.price_usd)
+              ) {
+                pkg.wholesaleUsd = Number(liveOffer.price_usd);
+                changed = true;
+              }
+            }
+
+            if (matchedPkgCount > 0) {
+              const isInStock = totalStock > 0;
+              if (prod.stock !== totalStock) {
+                prod.stock = totalStock;
+                changed = true;
+              }
+              if (prod.inStock !== isInStock) {
+                prod.inStock = isInStock;
+                changed = true;
+              }
+              if (prod.supplierInStock !== isInStock) {
+                prod.supplierInStock = isInStock;
+                changed = true;
+              }
+              if (prod.outOfStock !== !isInStock) {
+                prod.outOfStock = !isInStock;
+                changed = true;
+              }
+              if (syncOutOfStockTimestamps(prod, { inStock: isInStock, db })) {
+                changed = true;
+              }
+            }
+            if (changed) updated++;
+          }
+          return { save: true, matched, updated };
+        });
+
+        await setSupplierLastSyncedAt("fazercards", syncedAt);
+        return {
+          ok: true,
+          matched: res.matched,
+          updated: res.updated,
+          failedCount: fcFailed,
+          lastSyncedAt: syncedAt
+        };
+      }).catch((err) => ({ locked: true, value: { error: err?.message || "FazerCards sync failed." } }));
+
+      if (!lockRes.locked) {
+        suppliers.fazercards = {
+          ...(suppliers.fazercards || {}),
+          status: "locked",
+          lastSyncedAt: fcLastTs
+        };
+      } else if (lockRes.value?.skippedFresh) {
+        suppliers.fazercards = {
+          ...(suppliers.fazercards || {}),
+          status: "ok",
+          lastSyncedAt: lockRes.value.lastSyncedAt
+        };
+      } else if (lockRes.value?.error) {
+        suppliers.fazercards = {
+          status: "error",
+          error: lockRes.value.error,
+          lastSyncedAt: fcLastTs,
+          attemptedAt: new Date().toISOString()
+        };
+        warnings.push({ supplier: "fazercards", label: "FazerCards", message: lockRes.value.error });
+      } else if (lockRes.value?.ok) {
+        didMutate = true;
+        totalMatched += lockRes.value.matched;
+        totalUpdated += lockRes.value.updated;
+        const partialMsg =
+          lockRes.value.failedCount > 0
+            ? `${lockRes.value.failedCount} FazerCards category request(s) failed — kept last known stock.`
+            : null;
+        if (partialMsg) {
+          warnings.push({ supplier: "fazercards", label: "FazerCards", message: partialMsg });
+        }
+        suppliers.fazercards = {
+          status: partialMsg ? "partial" : "ok",
+          ...(partialMsg ? { error: partialMsg } : {}),
+          matched: lockRes.value.matched,
+          updated: lockRes.value.updated,
+          lastSyncedAt: lockRes.value.lastSyncedAt
+        };
+      }
+    }
+  } else if (fcProducts.length === 0) {
+    suppliers.fazercards = { status: "skipped", matched: 0, updated: 0, lastSyncedAt: fcLastTs };
+  }
+
+  const lastSyncedAt = didMutate
+    ? new Date().toISOString()
+    : savedSync.lastSyncedAt || ctLastTs || fcLastTs || new Date().toISOString();
+
+  // Persist stockSync metadata cleanly in Upstash Redis and flush in-memory cache immediately
+  const finalSnap = await mutateDb((db) => {
+    if (!db.settings || typeof db.settings !== "object") db.settings = {};
+    db.settings.stockSync = {
       lastSyncedAt,
-      matchedCount: syncOutcome.matchedCount,
-      updatedCount: syncOutcome.updatedCount,
       suppliers,
-      warnings,
-      products: syncOutcome.products
+      warnings
     };
-    stockSyncCache = { cachedAtMs: Date.now(), payload };
+    const supplierVisibility = getSupplierVisibilityFromDb(db);
+    return {
+      save: true,
+      ...(includeProducts
+        ? {
+            products: (db.products || []).map((p) => ({
+              ...decorateProductWithStock(p, db),
+              detectedRedeemUrl: detectAutoRedeemUrlForProduct(p),
+              supplierKey: classifyProductSupplier(p).key,
+              supplierHidden: isProductHiddenBySupplierKillSwitch(p, supplierVisibility)
+            }))
+          }
+        : {})
+    };
+  });
 
-    metric("admin.stock_synced", 1, {
-      outcome: warnings.length > 0 ? "partial" : "success"
+  invalidateDbCache();
+
+  metric("admin.stock_synced", 1, {
+    outcome: warnings.length > 0 ? "partial" : "success"
+  });
+  metric("admin.stock_sync_duration_ms", performance.now() - startedAt);
+  console.log(
+    `[supplier-auto-sync] matched=${totalMatched} updated=${totalUpdated} warnings=${warnings.length}`
+  );
+
+  return {
+    ok: true,
+    cached: false,
+    ttlSeconds: Math.round(ttlMs / 1000),
+    lastSyncedAt,
+    matchedCount: totalMatched,
+    updatedCount: totalUpdated,
+    suppliers,
+    warnings,
+    ...(includeProducts ? { products: finalSnap.products } : {})
+  };
+}
+
+app.get(
+  "/api/admin/sync-stock",
+  requireAdmin,
+  wrap(async (req, res) => {
+    setNoStoreHeaders(res);
+    const force =
+      String(req.query?.force || "").toLowerCase() === "true" ||
+      String(req.query?.force || "") === "1";
+
+    const result = await ensureFreshSupplierStock({
+      force,
+      ttlMs: SUPPLIER_SYNC_TTL_MS,
+      skipUnconfigured: false,
+      includeProducts: true
     });
-    metric("admin.stock_sync_duration_ms", performance.now() - startedAt);
-    console.log(
-      `[admin-sync-stock] matched=${syncOutcome.matchedCount} updated=${syncOutcome.updatedCount} warnings=${warnings.length}`
-    );
+    return res.json(result);
+  })
+);
 
-    return res.json(payload);
+function isValidCronRequest(req) {
+  const secret = String(process.env.CRON_SECRET || "").trim();
+  if (!secret) return { ok: false, status: 503, error: "CRON_SECRET is not configured on the server." };
+  const header = String(req.get("authorization") || "");
+  const given = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!given) return { ok: false, status: 401, error: "Unauthorized cron request." };
+  const a = crypto.createHash("sha256").update(given).digest();
+  const b = crypto.createHash("sha256").update(secret).digest();
+  if (!crypto.timingSafeEqual(a, b)) {
+    return { ok: false, status: 401, error: "Unauthorized cron request." };
+  }
+  return { ok: true };
+}
+
+app.get(
+  "/api/cron/sync-suppliers",
+  wrap(async (req, res) => {
+    setNoStoreHeaders(res);
+    const startedAt = performance.now();
+    const auth = isValidCronRequest(req);
+    if (!auth.ok) {
+      metric("cron.sync_suppliers", 1, { outcome: "unauthorized" });
+      return res.status(auth.status).json({ ok: false, error: auth.error });
+    }
+
+    const result = await ensureFreshSupplierStock({
+      force: true,
+      ttlMs: SUPPLIER_SYNC_TTL_MS,
+      skipUnconfigured: true,
+      includeProducts: false
+    });
+    metric("cron.sync_suppliers", 1, {
+      outcome: result.warnings.length > 0 ? "partial" : "success"
+    });
+    metric("cron.sync_suppliers_duration_ms", performance.now() - startedAt);
+    return res.json(result);
   })
 );
 

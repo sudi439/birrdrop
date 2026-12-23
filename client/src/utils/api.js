@@ -81,7 +81,13 @@ export function fetchProducts(category = "All", query = "") {
   if (category && category !== "All") params.set("category", category);
   if (query.trim()) params.set("q", query.trim());
   const qs = params.toString();
-  return request(`/products${qs ? `?${qs}` : ""}`);
+  return request(`/products${qs ? `?${qs}` : ""}`, {
+    cache: "no-store",
+    headers: {
+      "Cache-Control": "no-store",
+      Pragma: "no-cache"
+    }
+  });
 }
 
 export function lookupAccount(productId, accountIdOrPayload) {

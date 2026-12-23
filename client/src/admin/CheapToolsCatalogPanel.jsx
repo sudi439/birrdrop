@@ -15,6 +15,7 @@ import {
   X
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
+import { formatAutoSyncAgo, useAutoSync } from "../utils/useAutoSync.js";
 
 const CT_ORDER_STATUS_TONE = {
   completed: "good",
@@ -204,31 +205,40 @@ export default function CheapToolsCatalogPanel({
     [onFlash, onUnauthorized]
   );
 
-  const loadCatalog = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const [catRes] = await Promise.all([
-        adminApi.cheaptoolsCatalog(),
-        refreshBalance({ silent: true }),
-        loadSentOrders({ silent: true })
-      ]);
-      setCatalog(catRes);
-    } catch (err) {
-      if (err.status === 401) {
-        onUnauthorized?.();
-        return;
+  const loadCatalog = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!silent) setLoading(true);
+      setError("");
+      try {
+        const [catRes] = await Promise.all([
+          adminApi.cheaptoolsCatalog(),
+          refreshBalance({ silent: true }),
+          loadSentOrders({ silent: true })
+        ]);
+        setCatalog(catRes);
+      } catch (err) {
+        if (err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        if (!silent) {
+          setError(err.message || "Could not load CheapTools catalog.");
+          onFlash?.(err.message || "Could not load CheapTools catalog.", true);
+        }
+        throw err;
+      } finally {
+        if (!silent) setLoading(false);
       }
-      setError(err.message || "Could not load CheapTools catalog.");
-      onFlash?.(err.message || "Could not load CheapTools catalog.", true);
-    } finally {
-      setLoading(false);
-    }
-  }, [onFlash, onUnauthorized, refreshBalance, loadSentOrders]);
+    },
+    [onFlash, onUnauthorized, refreshBalance, loadSentOrders]
+  );
 
-  useEffect(() => {
-    loadCatalog();
-  }, [loadCatalog]);
+  const {
+    isSyncing: ctAutoSyncing,
+    lastSyncedAt: ctLastSyncedAt,
+    syncNow: ctSyncNow,
+    error: ctSyncError
+  } = useAutoSync(({ silent }) => loadCatalog({ silent }), 90_000);
 
   const linkedByVariantId = useMemo(() => {
     const map = new Map();
@@ -803,6 +813,17 @@ export default function CheapToolsCatalogPanel({
         </div>
 
         <div className="sup-header-actions">
+          {ctSyncError ? (
+            <span className="ops-autosync-pill warn" title={ctSyncError}>
+              <span className="ops-autosync-dot" aria-hidden="true" />
+              <span>Sync warning · retrying</span>
+            </span>
+          ) : ctLastSyncedAt ? (
+            <span className="ops-autosync-pill">
+              <span className="ops-autosync-dot" aria-hidden="true" />
+              <span>Auto-synced {formatAutoSyncAgo(ctLastSyncedAt)}</span>
+            </span>
+          ) : null}
           <button
             type="button"
             className="btn-small adm-btn-primary"
@@ -816,12 +837,12 @@ export default function CheapToolsCatalogPanel({
           <button
             type="button"
             className="btn-small"
-            disabled={anyBusy}
-            onClick={loadCatalog}
+            disabled={anyBusy || ctAutoSyncing}
+            onClick={() => ctSyncNow()}
             data-testid="cheaptools-refresh-btn"
           >
-            <RefreshCw size={12} className={loading ? "spin" : ""} aria-hidden="true" />
-            <span>{loading ? "Loading…" : "Refresh"}</span>
+            <RefreshCw size={12} className={loading || ctAutoSyncing ? "spin" : ""} aria-hidden="true" />
+            <span>{loading || ctAutoSyncing ? "Syncing…" : "Refresh"}</span>
           </button>
           <button
             type="button"
@@ -1608,10 +1629,21 @@ export default function CheapToolsCatalogPanel({
                             </div>
                           </td>
                           <td className="num">
-                            <span className={`sup-tag ${pricing.netProfitEtb > 0 ? "good" : "bad"} mono`}>
-                              {pricing.netProfitEtb >= 0 ? "+" : ""}
-                              {pricing.netProfitEtb.toLocaleString("en-US")} ETB
-                            </span>
+                            {(() => {
+                              const liveMarginEtb =
+                                currentStoreEtb !== null && !pricing.hasOverride
+                                  ? Math.round(currentStoreEtb - pricing.baseCostEtb)
+                                  : pricing.netProfitEtb;
+                              return (
+                                <span
+                                  className={`ops-margin-badge ${liveMarginEtb < 0 ? "neg" : ""} mono`}
+                                  title="Live Selling Price (ETB) minus Wholesale Cost (ETB)"
+                                >
+                                  {liveMarginEtb >= 0 ? "+" : ""}
+                                  {liveMarginEtb.toLocaleString("en-US")} ETB
+                                </span>
+                              );
+                            })()}
                           </td>
                           <td className="r">
                             <div className="sup-row-actions">

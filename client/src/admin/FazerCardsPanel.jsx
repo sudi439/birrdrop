@@ -15,6 +15,7 @@ import {
   X
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
+import { formatAutoSyncAgo, useAutoSync } from "../utils/useAutoSync.js";
 
 const FC_ORDER_STATUS_TONE = {
   completed: "good",
@@ -228,8 +229,8 @@ export default function FazerCardsPanel({
   );
 
   const loadCatalog = useCallback(
-    async ({ refresh = false } = {}) => {
-      setLoadingCatalog(true);
+    async ({ refresh = false, silent = false } = {}) => {
+      if (!silent) setLoadingCatalog(true);
       try {
         const [catRes] = await Promise.all([
           adminApi.fazercardsCatalog({ kind: "all", refresh }),
@@ -243,17 +244,21 @@ export default function FazerCardsPanel({
           onUnauthorized?.();
           return;
         }
-        onFlash?.(err.message || "Could not load FazerCards catalog.", true);
+        if (!silent) onFlash?.(err.message || "Could not load FazerCards catalog.", true);
+        throw err;
       } finally {
-        setLoadingCatalog(false);
+        if (!silent) setLoadingCatalog(false);
       }
     },
     [loadAccount, loadSentOrders, onFlash, onUnauthorized]
   );
 
-  useEffect(() => {
-    loadCatalog({ refresh: false });
-  }, [loadCatalog]);
+  const {
+    isSyncing: fcAutoSyncing,
+    lastSyncedAt: fcLastSyncedAt,
+    syncNow: fcSyncNow,
+    error: fcSyncError
+  } = useAutoSync(({ reason, silent }) => loadCatalog({ refresh: reason === "manual", silent }), 90_000);
 
   const hiddenCounts = useMemo(() => {
     let fazercards = 0;
@@ -851,15 +856,26 @@ export default function FazerCardsPanel({
             <RefreshCw size={12} className={syncingStock ? "spin" : ""} aria-hidden="true" />
             <span>{syncingStock ? syncProgress || "Syncing…" : "Sync Stock & Prices"}</span>
           </button>
+          {fcSyncError ? (
+            <span className="ops-autosync-pill warn" title={fcSyncError}>
+              <span className="ops-autosync-dot" aria-hidden="true" />
+              <span>Sync warning · retrying</span>
+            </span>
+          ) : fcLastSyncedAt ? (
+            <span className="ops-autosync-pill">
+              <span className="ops-autosync-dot" aria-hidden="true" />
+              <span>Auto-synced {formatAutoSyncAgo(fcLastSyncedAt)}</span>
+            </span>
+          ) : null}
           <button
             type="button"
             className="btn-small"
-            disabled={anyBusy}
-            onClick={() => loadCatalog({ refresh: true })}
+            disabled={anyBusy || fcAutoSyncing}
+            onClick={() => fcSyncNow()}
             data-testid="fazercards-refresh-btn"
           >
-            <RefreshCw size={12} className={loadingCatalog ? "spin" : ""} aria-hidden="true" />
-            <span>{loadingCatalog ? "Loading…" : "Refresh"}</span>
+            <RefreshCw size={12} className={loadingCatalog || fcAutoSyncing ? "spin" : ""} aria-hidden="true" />
+            <span>{loadingCatalog || fcAutoSyncing ? "Syncing…" : "Refresh"}</span>
           </button>
           <button
             type="button"

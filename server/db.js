@@ -791,6 +791,69 @@ export function mutateDb(mutator) {
 }
 
 const localLocks = new Map();
+const localSupplierSyncMeta = new Map();
+
+/**
+ * Read per-supplier `supplier:lastSyncedAt:<supplier>` timestamp from Upstash Redis
+ * (with in-process fallback for local dev/tests).
+ */
+export async function getSupplierLastSyncedAt(supplier) {
+  const name = String(supplier || "").trim().toLowerCase();
+  if (!name) return null;
+  const key = `supplier:lastSyncedAt:${name}`;
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    try {
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["GET", key])
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && !json?.error && typeof json?.result === "string" && json.result.trim()) {
+        return json.result.trim();
+      }
+      return null;
+    } catch {
+      return localSupplierSyncMeta.get(key) || null;
+    }
+  }
+  return localSupplierSyncMeta.get(key) || null;
+}
+
+/**
+ * Persist per-supplier `supplier:lastSyncedAt:<supplier>` timestamp in Upstash Redis
+ * (with in-process fallback for local dev/tests).
+ */
+export async function setSupplierLastSyncedAt(supplier, isoTimestamp) {
+  const name = String(supplier || "").trim().toLowerCase();
+  if (!name) return;
+  const key = `supplier:lastSyncedAt:${name}`;
+  const val = String(isoTimestamp || new Date().toISOString());
+  localSupplierSyncMeta.set(key, val);
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    try {
+      await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["SET", key, val])
+      });
+    } catch {
+      // Non-fatal: DB settings.stockSync also stores lastSyncedAt
+    }
+  }
+}
+
+export function clearLocalSupplierSyncMeta() {
+  localSupplierSyncMeta.clear();
+}
 
 /**
  * Acquire a distributed atomic lock (Upstash Redis `SET key token NX EX ttlSeconds`,

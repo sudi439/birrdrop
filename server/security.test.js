@@ -2847,3 +2847,78 @@ test("PDF price list matches live storefront product page 1-for-1 across custom 
   assert.equal(pdfByOptionKey.get("pdf-parity-oos::nf-1m").availabilityLabel, "Out of Stock");
   assert.equal(sanitizePdfText("🔥 Promo — 1 Month · VIP ✨"), "Promo - 1 Month | VIP");
 });
+
+test("ensureFreshSupplierStock enforces 120s TTL, preserves custom retail ETB while updating stock/cost, and /api/cron/sync-suppliers verifies CRON_SECRET", async () => {
+  const prevCronSecret = process.env.CRON_SECRET;
+  const prevCtKey = process.env.CHEAPTOOLS_API_KEY;
+  process.env.CRON_SECRET = "birrdrop-cron-secret-test-9922";
+  process.env.CHEAPTOOLS_API_KEY = "test-ct-cron-key";
+
+  const { clearLocalSupplierSyncMeta } = await import("./db.js");
+  clearLocalSupplierSyncMeta();
+
+  // 1. /api/cron/sync-suppliers rejects missing and wrong Bearer secret with 401
+  const noCronAuth = await api("/api/cron/sync-suppliers");
+  assert.equal(noCronAuth.status, 401);
+  const badCronAuth = await api("/api/cron/sync-suppliers", {
+    headers: { Authorization: "Bearer wrong-cron-secret" }
+  });
+  assert.equal(badCronAuth.status, 401);
+
+  // Seed a CheapTools product with custom live retail price (1450 ETB) that must stay untouched
+  const realFetch = globalThis.fetch;
+  let ctUpstreamHits = 0;
+  globalThis.fetch = async (url, opts) => {
+    const s = String(url);
+    if (s.includes("cheaptools.shop")) {
+      ctUpstreamHits++;
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 881,
+              name: "ChatGPT Plus",
+              slug: "chatgpt-plus",
+              variants: [
+                { id: 88101, name: "1 Month", price: "6.25", in_stock: true, available_count: 19 }
+              ]
+            }
+          ]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return realFetch(url, opts);
+  };
+
+  try {
+    // 2. Authorized cron run triggers live supplier sync, updates stock (19) & wholesaleUsd (6.25), preserves retail (1450)
+    const cronOk = await api("/api/cron/sync-suppliers", {
+      headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` }
+    });
+    assert.equal(cronOk.status, 200);
+    assert.equal(cronOk.data.ok, true);
+    assert.ok(cronOk.data.lastSyncedAt);
+    const hitsAfterCron = ctUpstreamHits;
+    assert.ok(hitsAfterCron >= 1);
+
+    const dbAfterCron = await loadDb({ bypassCache: true });
+    const cg = dbAfterCron.products.find((p) => p.id === "pdf-parity-chatgpt");
+    assert.equal(cg.stock, 19);
+    assert.equal(cg.inStock, true);
+    assert.equal(cg.wholesaleUsd, 6.25);
+    assert.equal(cg.packages[0].priceEtb, 1450, "Custom retail ETB selling price must stay preserved");
+
+    // 3. Subsequent storefront GET /api/products within 120s TTL must NOT re-hit CheapTools upstream!
+    const storeRes = await api("/api/products");
+    assert.equal(storeRes.status, 200);
+    assert.ok(storeRes.data.stockSyncedAt);
+    assert.equal(ctUpstreamHits, hitsAfterCron, "Fresh 120s TTL must skip duplicate upstream supplier API calls");
+  } finally {
+    globalThis.fetch = realFetch;
+    if (prevCronSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = prevCronSecret;
+    if (prevCtKey === undefined) delete process.env.CHEAPTOOLS_API_KEY;
+    else process.env.CHEAPTOOLS_API_KEY = prevCtKey;
+  }
+});

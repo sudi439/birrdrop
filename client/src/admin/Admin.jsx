@@ -46,6 +46,7 @@ import Art from "../components/Art.jsx";
 import BrandWordmark from "../components/BrandWordmark.jsx";
 import { brandFor } from "../utils/brand.js";
 import { isTelegramMiniApp } from "../utils/telegram.js";
+import { formatAutoSyncAgo, useAutoSync } from "../utils/useAutoSync.js";
 import "./admin.css";
 
 const etb = (n) => `${Number(n || 0).toLocaleString("en-US")} ETB`;
@@ -494,6 +495,7 @@ export default function Admin() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState(null);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [editingProduct, setEditingProduct] = useState(undefined); // undefined = closed, null = new, object = edit
   const [savingProduct, setSavingProduct] = useState(false);
   const [removingAllProducts, setRemovingAllProducts] = useState(false);
@@ -536,13 +538,13 @@ export default function Admin() {
     setAuthed(false);
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ silent = false } = {}) => {
     if (!getToken()) {
       signOut();
       return;
     }
     const seq = ++loadSeqRef.current;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const snap = await adminApi.snapshot();
       if (seq !== loadSeqRef.current) return;
@@ -604,10 +606,14 @@ export default function Admin() {
       setLastSyncedAt(new Date());
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
-      if (err.status === 401) signOut();
-      else flash(err.message, true);
+      if (err.status === 401) {
+        signOut();
+        return;
+      }
+      if (!silent) flash(err.message, true);
+      throw err;
     } finally {
-      if (seq === loadSeqRef.current) setLoading(false);
+      if (seq === loadSeqRef.current && !silent) setLoading(false);
     }
   }, [signOut]);
 
@@ -634,21 +640,31 @@ export default function Admin() {
     return () => window.removeEventListener("keydown", onShortcut);
   }, [authed]);
 
+  // Smart tab-aware auto-sync intervals:
+  // - Operations (Dashboard, Deposits, Orders, Buyers): 30s while visible
+  // - Catalog (Products, Storefront & Categories, Settings): 60s while visible
+  // - Supplier API panels: 90s background snapshot (panels run their own 90s auto-sync)
+  const adminSyncIntervalMs = useMemo(() => {
+    if (["dashboard", "deposits", "orders", "users"].includes(tab)) return 30_000;
+    if (["products", "storefront", "settings"].includes(tab)) return 60_000;
+    return 90_000;
+  }, [tab]);
+
+  const {
+    isSyncing: autoSyncing,
+    lastSyncedAt: autoSyncedAt,
+    syncNow: triggerAdminSync,
+    error: adminSyncError
+  } = useAutoSync(
+    ({ silent }) => load({ silent }),
+    adminSyncIntervalMs,
+    { enabled: authed }
+  );
+
   useEffect(() => {
-    if (!authed) return undefined;
-    load();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") load();
-    }, 30000);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") load();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [authed, load]);
+    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const act = async (id, fn, okText) => {
     setBusyId(id);
@@ -1642,9 +1658,21 @@ export default function Admin() {
                 </button>
               </>
             )}
-            {lastSyncedAt && (
-              <span className="adm-synced">Synced {lastSyncedAt.toLocaleTimeString()}</span>
-            )}
+            {adminSyncError ? (
+              <span
+                className="ops-autosync-pill warn"
+                title={adminSyncError}
+                data-testid="admin-sync-warning"
+              >
+                <span className="ops-autosync-dot" aria-hidden="true" />
+                <span>Sync warning · retrying</span>
+              </span>
+            ) : (autoSyncedAt || lastSyncedAt) ? (
+              <span className="ops-autosync-pill" data-testid="admin-autosync-status">
+                <span className="ops-autosync-dot" aria-hidden="true" />
+                <span>Auto-synced {formatAutoSyncAgo(autoSyncedAt || lastSyncedAt, nowTick)}</span>
+              </span>
+            ) : null}
             {tab !== "dashboard" && tab !== "users" && (
               <button
                 type="button"
@@ -1658,9 +1686,15 @@ export default function Admin() {
                 <kbd className="adm-kbd">Ctrl+K</kbd>
               </button>
             )}
-            <button type="button" className="btn-small adm-icon-btn" disabled={loading} onClick={load}>
-              <RefreshCw size={13} className={loading ? "spin" : ""} aria-hidden="true" />
-              <span>{loading ? "Syncing…" : "Refresh"}</span>
+            <button
+              type="button"
+              className="btn-small adm-icon-btn"
+              disabled={loading || autoSyncing}
+              onClick={() => triggerAdminSync()}
+              data-testid="admin-manual-sync-btn"
+            >
+              <RefreshCw size={13} className={loading || autoSyncing ? "spin" : ""} aria-hidden="true" />
+              <span>{loading || autoSyncing ? "Syncing…" : "Sync"}</span>
             </button>
           </div>
         </header>
