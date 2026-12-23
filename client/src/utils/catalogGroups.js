@@ -11,6 +11,7 @@ import {
   isRecentlyAdded,
   normalizeDisplayTitle
 } from "./cardFormat.js";
+import { resolveCustomerSellingPrice } from "./pricing.js";
 
 export const STOREFRONT_CATEGORIES = [
   { id: "game-topups", label: "Game Top-Ups", shortLabel: "Game Top-Ups" },
@@ -654,6 +655,7 @@ export function buildGroupedCatalog(products = [], nowMs = Date.now()) {
       const outOfStock = isCardOutOfStock(product, pkg);
       const stock = outOfStock ? 0 : getEffectivePkgStock(product, pkg);
       const formatted = formatGroupedOptionLabel(product, pkg, title);
+      const resolvedPrice = resolveCustomerSellingPrice(product, pkg);
       group.options.push({
         optionKey: `${product.id}::${pkg.id}`,
         productId: product.id,
@@ -667,7 +669,9 @@ export function buildGroupedCatalog(products = [], nowMs = Date.now()) {
         metaLabel: formatted.metaLabel,
         durationLabel: formatted.durationLabel,
         tierRank: getGameOptionTierRank(product),
-        priceEtb: Number(pkg.priceEtb || 0),
+        priceEtb: resolvedPrice.priceEtb,
+        compareAtPriceEtb: resolvedPrice.compareAtPriceEtb,
+        isOnSale: resolvedPrice.isOnSale,
         stock,
         outOfStock,
         popular: Boolean(pkg.popular)

@@ -34,6 +34,7 @@ import {
 } from "../utils/gameUidConfig.js";
 import { getProductDetails, parseDescriptionBlocks } from "../utils/productDetails.js";
 import { formatEtb } from "../utils/telegram.js";
+import { resolveCustomerSellingPrice } from "../utils/pricing.js";
 import BrandWordmark from "./BrandWordmark.jsx";
 
 function getPackageStock(pkg, fallbackStock) {
@@ -213,6 +214,7 @@ export default function ProductDetailPage({
       .map((pkg) => {
         const oos = isPackageOutOfStock(pkg, pOos, pStock);
         const formatted = formatGroupedOptionLabel(baseProduct, pkg, groupInfo.title);
+        const resolvedPrice = resolveCustomerSellingPrice(baseProduct, pkg);
         return {
           optionKey: `${baseProduct.id}::${pkg.id}`,
           productId: baseProduct.id,
@@ -224,7 +226,9 @@ export default function ProductDetailPage({
           delivery: formatted.delivery,
           region: formatted.region,
           metaLabel: formatted.metaLabel,
-          priceEtb: Number(pkg.priceEtb || 0),
+          priceEtb: resolvedPrice.priceEtb,
+          compareAtPriceEtb: resolvedPrice.compareAtPriceEtb,
+          isOnSale: resolvedPrice.isOnSale,
           stock: oos ? 0 : getPackageStock(pkg, pStock),
           outOfStock: oos
         };

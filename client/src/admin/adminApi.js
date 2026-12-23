@@ -84,11 +84,18 @@ export const adminApi = {
   setUserStatus: (id, payload) => post(`/users/${encodeURIComponent(id)}/status`, payload),
   products: () => call("/products"),
   syncStock: ({ force = false } = {}) => call(force ? "/sync-stock?force=true" : "/sync-stock"),
-  exportSourcePrices: (supplier = "all", visibility = "all") =>
+  exportSourcePrices: (supplier = "all", visibility = "live") =>
     call(
-      `/products/source-prices?supplier=${encodeURIComponent(supplier || "all")}&visibility=${encodeURIComponent(
-        visibility || "all"
-      )}`
+      `/products/source-prices?supplier=${encodeURIComponent(
+        supplier || "all"
+      )}&visibility=${encodeURIComponent(visibility || "live")}&_ts=${Date.now()}`,
+      {
+        cache: "no-store",
+        headers: {
+          "Cache-Control": "no-store",
+          Pragma: "no-cache"
+        }
+      }
     ),
   getSupplierVisibility: () => call("/supplier-visibility"),
   setSupplierVisibility: (payload) => post("/supplier-visibility", payload),

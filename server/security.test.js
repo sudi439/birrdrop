@@ -2690,3 +2690,160 @@ test("Admin buyer balance adjustments prevent negative balance, log history, and
   });
   assert.equal(okOrder.status, 201);
 });
+
+test("PDF price list matches live storefront product page 1-for-1 across custom overrides, synced API items, durations, OOS, hidden items, and ASCII sanitization", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+  const { buildPriceListPdfData, sanitizePdfText } = await import(
+    "../client/src/admin/exportSourcePricesPdf.js"
+  );
+  const { formatCustomerEtb } = await import("../client/src/utils/pricing.js");
+
+  await mutateDb((db) => {
+    db.products.push(
+      // 1. Synced CheapTools API product with emojis/em-dash & wholesaleUsd
+      {
+        id: "pdf-parity-chatgpt",
+        name: "🔥 ChatGPT Plus — Shared ✨",
+        category: "Subscriptions",
+        fulfillmentType: "auto_cheaptools",
+        cheaptoolsVariantId: 88101,
+        visible: true,
+        stock: 14,
+        inStock: true,
+        packages: [
+          {
+            id: "chatgpt-1m",
+            label: "1 Month",
+            priceEtb: 1450,
+            wholesaleUsd: 5.5,
+            stock: 14,
+            inStock: true,
+            active: true
+          }
+        ]
+      },
+      // 2. Multi-duration product (1M / 3M / 12M) + disabled package that must be skipped
+      {
+        id: "pdf-parity-canva",
+        name: "Canva Pro Team",
+        category: "Subscriptions",
+        visible: true,
+        stock: 20,
+        inStock: true,
+        packages: [
+          { id: "canva-12m", label: "12 Months", priceEtb: 2900, stock: 8, inStock: true, active: true },
+          { id: "canva-1m", label: "1 Month", priceEtb: 350, stock: 7, inStock: true, active: true },
+          { id: "canva-3m", label: "3 Months", priceEtb: 900, stock: 5, inStock: true, active: true },
+          { id: "canva-old", label: "Legacy Plan", priceEtb: 9999, stock: 5, inStock: true, active: false }
+        ]
+      },
+      // 3. Sale / override price product (normal 900 ETB -> active sale 650 ETB)
+      {
+        id: "pdf-parity-spotify",
+        name: "Spotify Premium",
+        category: "Subscriptions",
+        visible: true,
+        stock: 6,
+        inStock: true,
+        packages: [
+          {
+            id: "spot-1m",
+            label: "1 Month",
+            priceEtb: 900,
+            salePriceEtb: 650,
+            stock: 6,
+            inStock: true,
+            active: true
+          }
+        ]
+      },
+      // 4. Out-of-stock live product
+      {
+        id: "pdf-parity-oos",
+        name: "Netflix 4K Slot",
+        category: "Subscriptions",
+        visible: true,
+        stock: 0,
+        inStock: false,
+        packages: [
+          { id: "nf-1m", label: "1 Month", priceEtb: 750, stock: 0, inStock: false, active: true }
+        ]
+      },
+      // 5. Hidden product (must be excluded from live PDF)
+      {
+        id: "pdf-parity-hidden",
+        name: "Hidden Internal Item",
+        category: "Subscriptions",
+        visible: false,
+        stock: 10,
+        inStock: true,
+        packages: [
+          { id: "hid-1", label: "Hidden Pack", priceEtb: 500, stock: 10, inStock: true, active: true }
+        ]
+      }
+    );
+    return { save: true };
+  });
+
+  // Fetch BOTH live storefront products AND live PDF report with no-store
+  const [storeRes, pdfReportRes] = await Promise.all([
+    api("/api/products"),
+    api("/api/admin/products/source-prices?supplier=all&visibility=live", { headers: adminHeaders })
+  ]);
+  assert.equal(storeRes.status, 200);
+  assert.equal(pdfReportRes.status, 200);
+
+  const pdfData = buildPriceListPdfData(pdfReportRes.data);
+  const allPdfRows = pdfData.groups.flatMap((g) => g.rows);
+  const pdfByOptionKey = new Map(allPdfRows.map((r) => [r.optionKey, r]));
+
+  // Hidden product and disabled package must NEVER appear in the live PDF
+  assert.equal(pdfByOptionKey.has("pdf-parity-hidden::hid-1"), false);
+  assert.equal(pdfByOptionKey.has("pdf-parity-canva::canva-old"), false);
+
+  // Verify 1-for-1 raw ETB price, formatted label, and stock parity across all 5 test cases
+  const expectedKeys = [
+    "pdf-parity-chatgpt::chatgpt-1m",
+    "pdf-parity-canva::canva-1m",
+    "pdf-parity-canva::canva-3m",
+    "pdf-parity-canva::canva-12m",
+    "pdf-parity-spotify::spot-1m",
+    "pdf-parity-oos::nf-1m"
+  ];
+
+  const storeByOptionKey = new Map();
+  for (const prod of storeRes.data.products || []) {
+    for (const pkg of prod.packages || []) {
+      storeByOptionKey.set(`${prod.id}::${pkg.id}`, { prod, pkg });
+    }
+  }
+
+  for (const key of expectedKeys) {
+    const storeItem = storeByOptionKey.get(key);
+    const pdfRow = pdfByOptionKey.get(key);
+    assert.ok(storeItem, `Storefront missing ${key}`);
+    assert.ok(pdfRow, `PDF missing ${key}`);
+
+    // Exact 1-for-1 numeric selling price & availability match
+    assert.equal(pdfRow.priceEtb, storeItem.pkg.priceEtb, `Price mismatch on ${key}`);
+    assert.equal(pdfRow.inStock, Boolean(storeItem.pkg.inStock), `inStock mismatch on ${key}`);
+    assert.equal(pdfRow.stock, Number(storeItem.pkg.stock), `stock mismatch on ${key}`);
+    assert.ok(
+      pdfRow.formattedPrice.startsWith(formatCustomerEtb(storeItem.pkg.priceEtb)),
+      `Formatted label mismatch on ${key}: got ${pdfRow.formattedPrice}`
+    );
+
+    // Strict plain ASCII verification (zero garbled emojis/em-dashes in PDF text)
+    assert.equal(/^[\x20-\x7E]+$/.test(pdfRow.displayName), true, `Non-ASCII in displayName: ${pdfRow.displayName}`);
+    assert.equal(/^[\x20-\x7E]+$/.test(pdfRow.formattedPrice), true, `Non-ASCII in price: ${pdfRow.formattedPrice}`);
+    assert.equal(/^[\x20-\x7E]+$/.test(pdfRow.availabilityLabel), true);
+  }
+
+  // Spot-check specific expectations
+  assert.equal(pdfByOptionKey.get("pdf-parity-chatgpt::chatgpt-1m").displayName, "ChatGPT Plus - Shared");
+  assert.equal(pdfByOptionKey.get("pdf-parity-chatgpt::chatgpt-1m").priceEtb, 1450);
+  assert.equal(pdfByOptionKey.get("pdf-parity-spotify::spot-1m").priceEtb, 650);
+  assert.equal(pdfByOptionKey.get("pdf-parity-spotify::spot-1m").formattedPrice, "650 ETB (was 900 ETB)");
+  assert.equal(pdfByOptionKey.get("pdf-parity-oos::nf-1m").availabilityLabel, "Out of Stock");
+  assert.equal(sanitizePdfText("🔥 Promo — 1 Month · VIP ✨"), "Promo - 1 Month | VIP");
+});

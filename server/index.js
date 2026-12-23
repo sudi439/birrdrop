@@ -65,6 +65,7 @@ import {
   restoreProductStockOnRefund,
   syncOutOfStockTimestamps
 } from "./stock.js";
+import { formatCustomerEtb, resolveCustomerSellingPrice } from "./pricing.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../.env.local") });
@@ -660,8 +661,23 @@ function getStorefrontVisibleProducts(db) {
     if (Array.isArray(p.packages) && p.packages.length > 0 && decorated.packages.length === 0) {
       continue;
     }
+    const pricedPackages = (decorated.packages || []).map((pkg) => {
+      const resolved = resolveCustomerSellingPrice(decorated, pkg);
+      return {
+        ...pkg,
+        priceEtb: resolved.priceEtb,
+        ...(resolved.compareAtPriceEtb ? { compareAtPriceEtb: resolved.compareAtPriceEtb } : {}),
+        isOnSale: resolved.isOnSale
+      };
+    });
+    const prodResolved = resolveCustomerSellingPrice(decorated, pricedPackages[0] || null);
     products.push({
       ...decorated,
+      priceEtb: prodResolved.priceEtb,
+      ...(prodResolved.compareAtPriceEtb
+        ? { compareAtPriceEtb: prodResolved.compareAtPriceEtb }
+        : {}),
+      packages: pricedPackages,
       region: p.region || regionCheck.region
     });
   }
@@ -3321,6 +3337,7 @@ app.get(
   "/api/admin/products/source-prices",
   requireAdmin,
   wrap(async (req, res) => {
+    setNoStoreHeaders(res);
     const rawFilter = String(req.query?.supplier || "all").trim().toLowerCase();
     const supplierFilter = ["all", "cheaptools", "fazercards", "manual"].includes(rawFilter)
       ? rawFilter
@@ -3352,20 +3369,34 @@ app.get(
       groupDefs.map((g) => [g.key, { key: g.key, label: g.label, productCount: 0, rowCount: 0, rows: [] }])
     );
 
+    // Single Source of Truth:
+    // - When visibility=live, pull the exact same storefront product list as GET /api/products
+    //   (respects hidden products, supplier kill switch, hidden categories, regional filter, and active packages).
+    // - When visibility=all, decorate every DB product using the exact same stock & active-package normalizer.
+    const sourceProducts =
+      visibilityFilter === "live"
+        ? getStorefrontVisibleProducts(db).products
+        : (db.products || []).map((rawProd) =>
+            decorateProductWithStock(rawProd, db, { onlyActivePackages: true })
+          );
+
+    const supplierVisibility = getSupplierVisibilityFromDb(db);
     let totalProducts = 0;
     let liveProducts = 0;
     let activeProducts = 0;
     let outOfStockProducts = 0;
     let totalRows = 0;
 
-    for (const rawProd of db.products || []) {
-      const supplier = classifyProductSupplier(rawProd);
+    for (const prod of sourceProducts) {
+      const supplier = classifyProductSupplier(prod);
       if (supplierFilter !== "all" && supplier.key !== supplierFilter) continue;
-      if (visibilityFilter === "live" && rawProd.visible === false) continue;
 
-      const prod = decorateProductWithStock(rawProd, db);
+      const isHiddenBySupplier = isProductHiddenBySupplierKillSwitch(prod, supplierVisibility);
+      const isVisibleOnStorefront = prod.visible !== false && !isHiddenBySupplier;
+      if (visibilityFilter === "live" && !isVisibleOnStorefront) continue;
+
       totalProducts++;
-      if (prod.visible !== false) liveProducts++;
+      if (isVisibleOnStorefront) liveProducts++;
       if (prod.availableStock > 0) activeProducts++;
       else outOfStockProducts++;
 
@@ -3373,15 +3404,29 @@ app.get(
       const group = groupMap.get(supplier.key);
       group.productCount++;
 
-      const pkgs = Array.isArray(prod.packages) && prod.packages.length > 0 ? prod.packages : [null];
-      const multiPkg = pkgs.length > 1;
+      // Use only active packages, sorted by resolved customer selling price ascending (matching ProductDetailPage)
+      const activePkgs = Array.isArray(prod.packages)
+        ? prod.packages.filter((pkg) => pkg && pkg.active !== false)
+        : [];
+      const orderedPkgs =
+        activePkgs.length > 0
+          ? [...activePkgs].sort(
+              (a, b) =>
+                resolveCustomerSellingPrice(prod, a).priceEtb -
+                resolveCustomerSellingPrice(prod, b).priceEtb
+            )
+          : [null];
+      const multiPkg = orderedPkgs.length > 1;
 
-      for (const pkg of pkgs) {
+      for (const pkg of orderedPkgs) {
         const rawUsd = pkg?.wholesaleUsd ?? prod.wholesaleUsd;
         const parsedUsd = Number(rawUsd);
         const wholesaleUsd = Number.isFinite(parsedUsd) && parsedUsd > 0 ? parsedUsd : null;
 
-        const retailEtb = pkg ? Math.round(Number(pkg.priceEtb || 0)) : 0;
+        // Shared single-source-of-truth customer selling price (identical to GET /api/products & ProductDetailPage)
+        const resolvedPrice = resolveCustomerSellingPrice(prod, pkg);
+        const retailEtb = resolvedPrice.priceEtb;
+        const compareAtPriceEtb = resolvedPrice.compareAtPriceEtb;
         const costEtb = wholesaleUsd !== null ? Math.round(wholesaleUsd * rate) : null;
         const marginEtb = costEtb !== null ? Math.round(retailEtb - costEtb) : null;
         const marginPct =
@@ -3392,15 +3437,21 @@ app.get(
         const pkgStock = pkg
           ? Math.max(0, Math.floor(Number(pkg.stock ?? prod.availableStock) || 0))
           : prod.availableStock;
+        const pkgInStock = pkg ? Boolean(pkg.inStock !== false && pkgStock > 0) : prod.availableStock > 0;
 
         const pkgLabel = pkg?.label ? String(pkg.label).trim() : "";
         const displayName =
           multiPkg && pkgLabel && pkgLabel.toLowerCase() !== String(prod.name || "").trim().toLowerCase()
-            ? `${prod.name} — ${pkgLabel}`
+            ? `${prod.name} - ${pkgLabel}`
             : prod.name;
 
+        const packageId = pkg?.id ? String(pkg.id) : null;
+        const optionKey = packageId ? `${prod.id}::${packageId}` : String(prod.id);
+
         group.rows.push({
+          optionKey,
           productId: prod.id,
+          packageId,
           productName: prod.name,
           packageLabel: pkgLabel || null,
           displayName,
@@ -3409,14 +3460,18 @@ app.get(
           supplierLabel: supplier.label,
           wholesaleUsd,
           retailEtb,
+          sellingPriceEtb: retailEtb,
+          compareAtPriceEtb,
+          isOnSale: resolvedPrice.isOnSale,
+          formattedPriceEtb: formatCustomerEtb(retailEtb),
           exchangeRateEtb: rate,
           costEtb,
           marginEtb,
           marginPct,
           stock: pkgStock,
           availableStock: prod.availableStock,
-          inStock: pkgStock > 0,
-          visible: prod.visible !== false
+          inStock: pkgInStock,
+          visible: isVisibleOnStorefront
         });
         group.rowCount++;
         totalRows++;

@@ -1,3 +1,5 @@
+import { formatCustomerEtb } from "./pricing.js";
+
 const DEV_USER = {
   id: 1001,
   first_name: "Sudais",
@@ -113,8 +115,8 @@ export async function copyText(text) {
 }
 
 /**
- * Format ETB amounts cleanly for Ethiopian buyers.
+ * Format ETB amounts cleanly for Ethiopian buyers (shared single source of truth).
  */
 export function formatEtb(value) {
-  return `${Number(value || 0).toLocaleString("en-US")} ETB`;
+  return formatCustomerEtb(value);
 }
