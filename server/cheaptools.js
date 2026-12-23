@@ -357,39 +357,50 @@ function extractDivInnerHtmlByClass(html, classNames = []) {
  * Fetch the full, untruncated product overview text from the CheapTools product page
  * (since CheapTools' `/api/v1/products` list endpoint only returns a 90-char truncated `subtitle`).
  */
-export async function fetchCheapToolsFullDescription(slug, { timeoutMs = 10000 } = {}) {
+export async function fetchCheapToolsFullDescription(
+  slug,
+  { timeoutMs = 15000, retries = 1 } = {}
+) {
   const cleanSlug = String(slug || "").trim();
   if (!cleanSlug) return null;
 
   const baseOrigin = getCheapToolsBaseUrl().replace(/\/api\/v\d+.*$/i, "");
   const url = `${baseOrigin}/products/${encodeURIComponent(cleanSlug)}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const attempts = Math.max(1, 1 + Math.max(0, Math.floor(Number(retries) || 0)));
 
-  try {
-    const res = await fetch(url, {
-      method: "GET",
-      headers: {
-        Accept: "text/html",
-        "User-Agent": "BirrDrop-Reseller/1.0"
-      },
-      signal: controller.signal
-    });
-    if (!res.ok) return null;
-    const html = await res.text();
-    const innerHtml = extractDivInnerHtmlByClass(html, [
-      "pdp-overview-text",
-      "product-description"
-    ]);
-    if (!innerHtml) return null;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        headers: {
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "User-Agent": "BirrDrop-Reseller/1.0"
+        },
+        signal: controller.signal
+      });
+      if (res.status >= 500 && attempt + 1 < attempts) {
+        continue;
+      }
+      if (!res.ok) return null;
+      const html = await res.text();
+      const innerHtml = extractDivInnerHtmlByClass(html, [
+        "pdp-overview-text",
+        "product-description"
+      ]);
+      if (!innerHtml) return null;
 
-    const cleaned = sanitizeSupplierDescription(innerHtml);
-    return cleaned || null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+      const cleaned = sanitizeSupplierDescription(innerHtml);
+      return cleaned || null;
+    } catch {
+      if (attempt + 1 < attempts) continue;
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return null;
 }
 
 export function flattenCheapToolsProducts(rawProducts = []) {
@@ -1404,7 +1415,8 @@ function suggestEtbPrice(usdPrice, rate = 200, marginPct = 25, markupMode = "per
 
 export async function syncImportedCheapToolsStockAndPrices({
   recalculatePrices = false,
-  refreshDescriptions = false
+  refreshDescriptions = false,
+  maxDescriptionHeal = 12
 } = {}) {
   const startedAt = performance.now();
   const catalogRes = await fetchCheapToolsCatalog();
@@ -1426,10 +1438,11 @@ export async function syncImportedCheapToolsStockAndPrices({
 
   // Pre-fetch full untruncated descriptions ONLY for already-existing products whose
   // stored description is currently truncated with "..." (or when refreshDescriptions=true).
-  // Never imports or adds any new products.
+  // Bounded per pass with gentle concurrency so Vercel functions never exceed 30s or get throttled.
   const preDb = await loadDb({ bypassCache: true });
   const slugsToFetch = new Set();
   for (const prod of preDb.products || []) {
+    if (prod.manualDescriptionLock) continue;
     if (prod.fulfillmentType !== "auto_cheaptools" && !prod.cheaptoolsVariantId) continue;
     const vid = Number(prod.cheaptoolsVariantId);
     const live = byVariant.get(vid);
@@ -1440,13 +1453,18 @@ export async function syncImportedCheapToolsStockAndPrices({
   }
 
   const fullDescBySlug = new Map();
-  const slugList = [...slugsToFetch];
+  const allSlugsNeedingHeal = [...slugsToFetch];
+  const healCap =
+    Number.isFinite(Number(maxDescriptionHeal)) && Number(maxDescriptionHeal) > 0
+      ? Math.floor(Number(maxDescriptionHeal))
+      : allSlugsNeedingHeal.length;
+  const slugList = allSlugsNeedingHeal.slice(0, healCap);
   let cursor = 0;
   await Promise.all(
-    Array.from({ length: Math.min(6, slugList.length) }, async () => {
+    Array.from({ length: Math.min(3, slugList.length) }, async () => {
       while (cursor < slugList.length) {
         const slug = slugList[cursor++];
-        const full = await fetchCheapToolsFullDescription(slug);
+        const full = await fetchCheapToolsFullDescription(slug, { timeoutMs: 12000, retries: 1 });
         if (full) fullDescBySlug.set(slug, full);
       }
     })
@@ -1523,6 +1541,11 @@ export async function syncImportedCheapToolsStockAndPrices({
 
       if (live.supplierRedeemUrl && prod.supplierRedeemUrl !== live.supplierRedeemUrl) {
         prod.supplierRedeemUrl = live.supplierRedeemUrl;
+        changed = true;
+      }
+
+      if (live.slug && prod.cheaptoolsSlug !== live.slug) {
+        prod.cheaptoolsSlug = live.slug;
         changed = true;
       }
 
@@ -1608,6 +1631,14 @@ export async function syncImportedCheapToolsStockAndPrices({
       if (changed) syncedCount++;
     }
 
+    const remainingTruncatedCount = (db.products || []).filter(
+      (p) =>
+        p &&
+        !p.manualDescriptionLock &&
+        (p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0) &&
+        isTruncatedDescription(p.description)
+    ).length;
+
     return {
       save: syncedCount > 0,
       totalImported,
@@ -1616,6 +1647,7 @@ export async function syncImportedCheapToolsStockAndPrices({
       newlyOutOfStockCount,
       wholesaleUpdatedCount,
       descriptionsUpdatedCount,
+      remainingTruncatedCount,
       missingFromSupplierCount
     };
   });
@@ -2138,7 +2170,8 @@ export function registerCheapToolsRoutes(
     wrap(async (req, res) => {
       const out = await syncImportedCheapToolsStockAndPrices({
         recalculatePrices: Boolean(req.body?.recalculatePrices),
-        refreshDescriptions: Boolean(req.body?.refreshDescriptions)
+        refreshDescriptions: Boolean(req.body?.refreshDescriptions),
+        maxDescriptionHeal: req.body?.maxDescriptionHeal
       });
       return res.status(out.status).json(out.body);
     })

@@ -3975,15 +3975,18 @@ export async function ensureFreshSupplierStock({
         }
         const healedDescBySlug = new Map();
         if (truncatedSlugs.size > 0) {
-          const slugList = [...truncatedSlugs];
+          // Heal up to 6 truncated products per auto-sync pass (gentle concurrency = 2)
+          // so serverless functions stay well within Vercel's 30s maxDuration.
+          const slugList = [...truncatedSlugs].slice(0, 6);
           let sCursor = 0;
           await Promise.all(
-            Array.from({ length: Math.min(4, slugList.length) }, async () => {
+            Array.from({ length: Math.min(2, slugList.length) }, async () => {
               while (sCursor < slugList.length) {
                 const slug = slugList[sCursor++];
-                const full = await fetchCheapToolsFullDescription(slug, { timeoutMs: 6000 }).catch(
-                  () => null
-                );
+                const full = await fetchCheapToolsFullDescription(slug, {
+                  timeoutMs: 12000,
+                  retries: 0
+                }).catch(() => null);
                 if (full) healedDescBySlug.set(slug, full);
               }
             })

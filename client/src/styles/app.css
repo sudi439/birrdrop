@@ -3768,6 +3768,20 @@ ul {
   white-space: pre-line;
   overflow-wrap: anywhere;
   word-break: break-word;
+  overflow: visible;
+  max-height: none;
+}
+
+.pdp-desc-bullets li,
+.pdp-desc-steps li,
+.pdp-step-list li,
+.pdp-bullets li {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow: visible;
+  max-height: none;
+  text-overflow: clip;
 }
 
 .pdp-desc-bullets li::marker {
@@ -3918,8 +3932,11 @@ ul {
   gap: 9px;
   line-height: 1.5;
   min-width: 0;
+  white-space: pre-line;
   overflow-wrap: anywhere;
   word-break: break-word;
+  overflow: visible;
+  max-height: none;
 }
 
 .pdp-bullets strong {
