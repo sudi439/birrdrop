@@ -33,11 +33,14 @@ import { registerGeminiRoutes, sanitizeOrder } from "./gemini.js";
 import { registerRedeemRoutes } from "./redeem.js";
 import {
   executeCheapToolsFulfillmentForOrder,
+  fetchCheapToolsCatalog,
   registerCheapToolsRoutes,
   syncPendingCheapToolsOrders
 } from "./cheaptools.js";
 import {
   executeFazerCardsFulfillmentForOrder,
+  fetchCategoryOffers,
+  getFazerCardsApiKey,
   registerFazerCardsRoutes,
   resolveFazerCardsMapping
 } from "./fazercards.js";
@@ -59,7 +62,8 @@ import {
   computeProductAvailableStock,
   decorateProductWithStock,
   decrementProductStockOnOrder,
-  restoreProductStockOnRefund
+  restoreProductStockOnRefund,
+  syncOutOfStockTimestamps
 } from "./stock.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1902,6 +1906,11 @@ function buildAdminSnapshot(db) {
     paymentAccounts: getPaymentAccountsFromDb(db),
     supplierVisibility,
     automationSettings: getAutomationSettingsFromDb(db),
+    stockSync: db.settings?.stockSync || {
+      lastSyncedAt: null,
+      suppliers: {},
+      warnings: []
+    },
     pricingRates: {
       cheaptools: cheaptoolsRate,
       fazercards: fazercardsRate
@@ -3589,6 +3598,321 @@ app.patch(
       stock: result.nextStock,
       product: result.product
     });
+  })
+);
+
+const STOCK_SYNC_TTL_MS = 60_000;
+let stockSyncCache = { cachedAtMs: 0, payload: null };
+
+app.get(
+  "/api/admin/sync-stock",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const startedAt = performance.now();
+    const force =
+      String(req.query?.force || "").toLowerCase() === "true" ||
+      String(req.query?.force || "") === "1";
+
+    const nowMs = Date.now();
+    if (!force && stockSyncCache.payload && nowMs - stockSyncCache.cachedAtMs < STOCK_SYNC_TTL_MS) {
+      const ttlRemainingSeconds = Math.max(
+        1,
+        Math.ceil((STOCK_SYNC_TTL_MS - (nowMs - stockSyncCache.cachedAtMs)) / 1000)
+      );
+      metric("admin.stock_synced", 1, { outcome: "cached" });
+      return res.json({
+        ...stockSyncCache.payload,
+        cached: true,
+        ttlRemainingSeconds
+      });
+    }
+
+    const preDb = await loadDb({ bypassCache: true });
+    const allProducts = Array.isArray(preDb.products) ? preDb.products : [];
+    const ctProducts = allProducts.filter(
+      (p) => p && (p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0)
+    );
+    const fcProducts = allProducts.filter(
+      (p) => p && (p.fulfillmentType === "auto_fazercards" || Boolean(p.fazercardsCategoryId))
+    );
+
+    const warnings = [];
+    const suppliers = {};
+
+    // 1. Fetch CheapTools live catalog & stock (non-blocking on failure)
+    let ctByVariant = null;
+    if (ctProducts.length > 0) {
+      try {
+        const ctRes = await fetchCheapToolsCatalog();
+        if (ctRes?.status === 200 && ctRes?.body?.ok && Array.isArray(ctRes.body.products)) {
+          ctByVariant = new Map();
+          for (const item of ctRes.body.products) {
+            const vid = Number(item?.variant_id);
+            if (Number.isFinite(vid) && vid > 0) ctByVariant.set(vid, item);
+          }
+          suppliers.cheaptools = { status: "ok", matched: 0, updated: 0 };
+        } else {
+          const msg = ctRes?.body?.error || `CheapTools API returned HTTP ${ctRes?.status || 502}.`;
+          suppliers.cheaptools = { status: "error", error: msg };
+          warnings.push({ supplier: "cheaptools", label: "CheapTools", message: msg });
+        }
+      } catch (err) {
+        const msg = err?.message || "Could not reach CheapTools API.";
+        suppliers.cheaptools = { status: "error", error: msg };
+        warnings.push({ supplier: "cheaptools", label: "CheapTools", message: msg });
+      }
+    } else {
+      suppliers.cheaptools = { status: "skipped", matched: 0, updated: 0 };
+    }
+
+    // 2. Fetch FazerCards live offers & stock (non-blocking on failure)
+    const fcOffersByKey = new Map();
+    let fcFailedCategories = 0;
+    let fcFirstError = "";
+    if (fcProducts.length > 0) {
+      if (!getFazerCardsApiKey()) {
+        const msg = "FAZERCARDS_API_KEY is not configured — showing last known stock.";
+        suppliers.fazercards = { status: "error", error: msg };
+        warnings.push({ supplier: "fazercards", label: "FazerCards", message: msg });
+      } else {
+        const fcConfig = preDb.fazercardsConfig || { exchangeRateEtb: 200, profitMarginPct: 25 };
+        const uniqueTargets = [];
+        const seenKeys = new Set();
+        for (const p of fcProducts) {
+          const kind = p.fazercardsKind === "gift_card" ? "gift_card" : "topup";
+          const catId = String(p.fazercardsCategoryId || "").trim();
+          if (!catId) continue;
+          const key = `${kind}:${catId}`;
+          if (!seenKeys.has(key)) {
+            seenKeys.add(key);
+            uniqueTargets.push({ key, kind, catId });
+          }
+        }
+
+        let cursor = 0;
+        await Promise.all(
+          Array.from({ length: Math.min(6, uniqueTargets.length) }, async () => {
+            while (cursor < uniqueTargets.length) {
+              const target = uniqueTargets[cursor++];
+              try {
+                const offersRes = await fetchCategoryOffers(target.kind, target.catId, fcConfig, {
+                  forceRefresh: true
+                });
+                if (offersRes?.ok && Array.isArray(offersRes.offers)) {
+                  fcOffersByKey.set(target.key, offersRes.offers);
+                } else {
+                  fcFailedCategories++;
+                  if (!fcFirstError) {
+                    fcFirstError = offersRes?.error || `FazerCards failed for ${target.catId}.`;
+                  }
+                }
+              } catch (err) {
+                fcFailedCategories++;
+                if (!fcFirstError) {
+                  fcFirstError = err?.message || `FazerCards network error for ${target.catId}.`;
+                }
+              }
+            }
+          })
+        );
+
+        if (fcFailedCategories > 0) {
+          const msg =
+            fcOffersByKey.size === 0
+              ? fcFirstError || "FazerCards API request failed — showing last known stock."
+              : `${fcFailedCategories} FazerCards category request(s) failed — kept last known stock for affected items.`;
+          suppliers.fazercards = {
+            status: fcOffersByKey.size === 0 ? "error" : "partial",
+            error: msg,
+            matched: 0,
+            updated: 0
+          };
+          warnings.push({ supplier: "fazercards", label: "FazerCards", message: msg });
+        } else {
+          suppliers.fazercards = { status: "ok", matched: 0, updated: 0 };
+        }
+      }
+    } else {
+      suppliers.fazercards = { status: "skipped", matched: 0, updated: 0 };
+    }
+
+    // 3. Apply matched live stock counts atomically to Upstash Redis without ever crashing or wiping failed suppliers
+    const lastSyncedAt = new Date().toISOString();
+    const syncOutcome = await mutateDb((db) => {
+      let matchedCount = 0;
+      let updatedCount = 0;
+
+      for (const prod of db.products || []) {
+        if (!prod) continue;
+
+        // CheapTools matching
+        const vid = Number(prod.cheaptoolsVariantId);
+        if (
+          ctByVariant &&
+          (prod.fulfillmentType === "auto_cheaptools" || (Number.isFinite(vid) && vid > 0))
+        ) {
+          if (Number.isFinite(vid) && vid > 0) {
+            matchedCount++;
+            if (suppliers.cheaptools) suppliers.cheaptools.matched = (suppliers.cheaptools.matched || 0) + 1;
+            const live = ctByVariant.get(vid);
+            const isInStock = Boolean(live && live.in_stock === true && Number(live.available_count || 0) > 0);
+            const nextStock = isInStock ? Math.max(0, Math.floor(Number(live.available_count || 0))) : 0;
+            let changed = false;
+
+            if (prod.stock !== nextStock) {
+              prod.stock = nextStock;
+              changed = true;
+            }
+            if (prod.inStock !== isInStock) {
+              prod.inStock = isInStock;
+              changed = true;
+            }
+            if (prod.supplierInStock !== isInStock) {
+              prod.supplierInStock = isInStock;
+              changed = true;
+            }
+            if (prod.outOfStock !== !isInStock) {
+              prod.outOfStock = !isInStock;
+              changed = true;
+            }
+            if (Array.isArray(prod.packages) && prod.packages[0]) {
+              if (prod.packages[0].stock !== nextStock) {
+                prod.packages[0].stock = nextStock;
+                changed = true;
+              }
+              if (prod.packages[0].inStock !== isInStock) {
+                prod.packages[0].inStock = isInStock;
+                changed = true;
+              }
+              if (!isInStock && prod.packages[0].tag !== "Out of Stock") {
+                prod.packages[0].tag = "Out of Stock";
+                changed = true;
+              }
+            }
+            if (syncOutOfStockTimestamps(prod, { inStock: isInStock, db })) {
+              changed = true;
+            }
+            if (changed) {
+              updatedCount++;
+              if (suppliers.cheaptools) suppliers.cheaptools.updated = (suppliers.cheaptools.updated || 0) + 1;
+            }
+          }
+          continue;
+        }
+
+        // FazerCards matching (only for categories that succeeded)
+        if (prod.fulfillmentType === "auto_fazercards" || prod.fazercardsCategoryId) {
+          const kind = prod.fazercardsKind === "gift_card" ? "gift_card" : "topup";
+          const catId = String(prod.fazercardsCategoryId || "").trim();
+          const offers = fcOffersByKey.get(`${kind}:${catId}`);
+          if (!offers) continue;
+
+          matchedCount++;
+          if (suppliers.fazercards) suppliers.fazercards.matched = (suppliers.fazercards.matched || 0) + 1;
+          const offersById = new Map(offers.map((o) => [String(o.card_id), o]));
+          let changed = false;
+          let totalStock = 0;
+          let matchedPkgCount = 0;
+
+          for (const pkg of prod.packages || []) {
+            const liveOffer = pkg.fazercardsCardId ? offersById.get(String(pkg.fazercardsCardId)) : null;
+            if (!liveOffer) continue;
+            matchedPkgCount++;
+            const offerInStock =
+              liveOffer.inStock !== false && (liveOffer.stock === null || Number(liveOffer.stock) > 0);
+            const pkgStockVal = offerInStock
+              ? liveOffer.stock !== null && Number.isFinite(Number(liveOffer.stock))
+                ? Math.max(0, Math.floor(Number(liveOffer.stock)))
+                : 25
+              : 0;
+            if (offerInStock && pkg.active !== false) {
+              totalStock += pkgStockVal;
+            }
+            if (pkg.stock !== pkgStockVal) {
+              pkg.stock = pkgStockVal;
+              changed = true;
+            }
+            if (pkg.inStock !== offerInStock) {
+              pkg.inStock = offerInStock;
+              changed = true;
+            }
+          }
+
+          if (matchedPkgCount > 0) {
+            const isInStock = totalStock > 0;
+            if (prod.stock !== totalStock) {
+              prod.stock = totalStock;
+              changed = true;
+            }
+            if (prod.inStock !== isInStock) {
+              prod.inStock = isInStock;
+              changed = true;
+            }
+            if (prod.supplierInStock !== isInStock) {
+              prod.supplierInStock = isInStock;
+              changed = true;
+            }
+            if (prod.outOfStock !== !isInStock) {
+              prod.outOfStock = !isInStock;
+              changed = true;
+            }
+            if (syncOutOfStockTimestamps(prod, { inStock: isInStock, db })) {
+              changed = true;
+            }
+          }
+
+          if (changed) {
+            updatedCount++;
+            if (suppliers.fazercards) suppliers.fazercards.updated = (suppliers.fazercards.updated || 0) + 1;
+          }
+        }
+      }
+
+      if (!db.settings || typeof db.settings !== "object") db.settings = {};
+      db.settings.stockSync = {
+        lastSyncedAt,
+        suppliers,
+        warnings
+      };
+
+      const supplierVisibility = getSupplierVisibilityFromDb(db);
+      return {
+        save: true,
+        matchedCount,
+        updatedCount,
+        products: (db.products || []).map((p) => ({
+          ...decorateProductWithStock(p, db),
+          detectedRedeemUrl: detectAutoRedeemUrlForProduct(p),
+          supplierKey: classifyProductSupplier(p).key,
+          supplierHidden: isProductHiddenBySupplierKillSwitch(p, supplierVisibility)
+        }))
+      };
+    });
+
+    invalidateDbCache();
+
+    const payload = {
+      ok: true,
+      cached: false,
+      ttlSeconds: Math.round(STOCK_SYNC_TTL_MS / 1000),
+      lastSyncedAt,
+      matchedCount: syncOutcome.matchedCount,
+      updatedCount: syncOutcome.updatedCount,
+      suppliers,
+      warnings,
+      products: syncOutcome.products
+    };
+    stockSyncCache = { cachedAtMs: Date.now(), payload };
+
+    metric("admin.stock_synced", 1, {
+      outcome: warnings.length > 0 ? "partial" : "success"
+    });
+    metric("admin.stock_sync_duration_ms", performance.now() - startedAt);
+    console.log(
+      `[admin-sync-stock] matched=${syncOutcome.matchedCount} updated=${syncOutcome.updatedCount} warnings=${warnings.length}`
+    );
+
+    return res.json(payload);
   })
 );
 

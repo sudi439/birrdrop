@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
   ChevronRight,
   Image as ImageIcon,
-  Plus,
+  RefreshCw,
   Search,
   ShieldAlert,
   Trash2,
@@ -34,6 +35,19 @@ const formatTime = (iso) => {
   });
 };
 
+export function formatRelativeSync(iso, nowMs = Date.now()) {
+  if (!iso) return "Never";
+  const ts = Date.parse(String(iso));
+  if (!Number.isFinite(ts)) return "Never";
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return diffSec < 10 ? "Just now" : `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.floor(diffHr / 24)}d ago`;
+}
+
 const isSameLocalDay = (iso, now) => {
   if (!iso) return false;
   const d = new Date(iso);
@@ -55,6 +69,27 @@ const getProductStock = (product) => {
   return 0;
 };
 
+const isApiSupplierProduct = (p) =>
+  Boolean(
+    p &&
+      (p.supplierKey === "cheaptools" ||
+        p.supplierKey === "fazercards" ||
+        p.fulfillmentType === "auto_cheaptools" ||
+        p.fulfillmentType === "auto_fazercards" ||
+        Number(p.cheaptoolsVariantId) > 0 ||
+        Boolean(p.fazercardsCategoryId))
+  );
+
+const getSupplierBadgeLabel = (p) => {
+  if (p?.supplierKey === "cheaptools" || p?.fulfillmentType === "auto_cheaptools" || Number(p?.cheaptoolsVariantId) > 0) {
+    return "CheapTools";
+  }
+  if (p?.supplierKey === "fazercards" || p?.fulfillmentType === "auto_fazercards" || p?.fazercardsCategoryId) {
+    return "FazerCards";
+  }
+  return null;
+};
+
 const ORDER_STATUS_LABELS = {
   pending_approval: "Pending Approval",
   approved_failed: "Dispatch Failed",
@@ -73,6 +108,9 @@ export default function DashboardHub({
   busyId = null,
   maintenanceMode = false,
   savingMaintenance = false,
+  stockSync = { lastSyncedAt: null, suppliers: {}, warnings: [] },
+  syncingStock = false,
+  onSyncStock,
   onToggleMaintenance,
   onJumpPendingDeposits,
   onJumpProcessingOrders,
@@ -83,15 +121,19 @@ export default function DashboardHub({
   onViewProof,
   onFulfillOrder,
   onRefundOrder,
-  onRestockProduct,
   onOpenLaunchReset
 }) {
   const [queueTab, setQueueTab] = useState("deposits");
   const [salesWindow, setSalesWindow] = useState("today");
   const [searchQuery, setSearchQuery] = useState("");
-  const [restockInputs, setRestockInputs] = useState({});
-  const [restockingId, setRestockingId] = useState(null);
   const [dangerOpen, setDangerOpen] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  // Tick every 30s so "Last synced: Xm ago" stays fresh
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // 1. Live computed KPIs & Queues
   const pendingDeposits = useMemo(
@@ -142,9 +184,12 @@ export default function DashboardHub({
     return { totalEtb: Number(totalEtb.toFixed(2)), fundedCount };
   }, [users]);
 
-  // 3. Inventory Health (stock <= 3 or outOfStock)
-  const lowStockProducts = useMemo(() => {
-    return products
+  // 3. 100% API-Driven Read-Only Low Stock / Out of Stock List (stock <= 3 or 0)
+  const apiProducts = useMemo(() => products.filter(isApiSupplierProduct), [products]);
+
+  const lowStockApiProducts = useMemo(() => {
+    const sourceList = apiProducts.length > 0 ? apiProducts : products;
+    return sourceList
       .filter((p) => {
         const stk = getProductStock(p);
         return Boolean(p?.outOfStock) || stk <= 3;
@@ -155,7 +200,10 @@ export default function DashboardHub({
         if (sa !== sb) return sa - sb;
         return String(a.name || "").localeCompare(String(b.name || ""));
       });
-  }, [products]);
+  }, [apiProducts, products]);
+
+  const syncWarnings = Array.isArray(stockSync?.warnings) ? stockSync.warnings : [];
+  const lastSyncedLabel = formatRelativeSync(stockSync?.lastSyncedAt, nowTick);
 
   // 3b. Top Selling (Today / This Week)
   const topSelling = useMemo(() => {
@@ -218,17 +266,6 @@ export default function DashboardHub({
 
     return { users: matchedUsers, orders: matchedOrders };
   }, [searchQuery, users, orders]);
-
-  const submitRestock = async (product, payload) => {
-    if (!onRestockProduct || restockingId) return;
-    setRestockingId(product.id);
-    try {
-      await onRestockProduct(product, payload);
-      setRestockInputs((prev) => ({ ...prev, [product.id]: "" }));
-    } finally {
-      setRestockingId(null);
-    }
-  };
 
   return (
     <div className="ops-hub" data-testid="admin-dashboard-hub">
@@ -391,7 +428,9 @@ export default function DashboardHub({
             {processingOrders.map((o) => {
               const isBusy = busyId === o.id;
               const accountValue =
-                o.targetAccount && o.targetAccount !== "Instant Code" && o.targetAccount !== "Instant Digital Delivery"
+                o.targetAccount &&
+                o.targetAccount !== "Instant Code" &&
+                o.targetAccount !== "Instant Digital Delivery"
                   ? o.targetAccount
                   : o.customerEmail || "Digital Code";
               return (
@@ -411,7 +450,8 @@ export default function DashboardHub({
                         Target: <code>{accountValue}</code>
                       </span>
                       <span className="ops-muted">
-                        Order <code>{o.id}</code> · {o.buyerName || o.userLabel || "Buyer"} (ID <code>{o.telegramId}</code>)
+                        Order <code>{o.id}</code> · {o.buyerName || o.userLabel || "Buyer"} (ID{" "}
+                        <code>{o.telegramId}</code>)
                       </span>
                     </div>
                   </div>
@@ -442,84 +482,86 @@ export default function DashboardHub({
         )}
       </section>
 
-      {/* 3. Inventory & Store Health */}
-      <section className="ops-two-col" aria-label="Inventory and sales health">
-        {/* Low Stock / Out of Stock */}
+      {/* 3. 100% API-Driven Live Inventory & Store Health (Read-Only Stock Alerts) */}
+      <section className="ops-two-col" aria-label="API inventory and sales health">
+        {/* Read-Only Low Stock / Out of Stock Alert List */}
         <div className="ops-card" data-testid="ops-low-stock">
           <div className="ops-card-head compact">
             <div className="ops-card-title-group">
-              <h2>Low Stock &amp; Out of Stock</h2>
-              <p>Products with 3 or fewer units remaining.</p>
+              <div className="ops-title-inline">
+                <h2>Low Stock / Out of Stock</h2>
+                <span className={`ops-count-pill ${lowStockApiProducts.length > 0 ? "hot" : ""}`}>
+                  {lowStockApiProducts.length}
+                </span>
+              </div>
+              <p>Read-only live supplier alerts (stock ≤ 3 or 0).</p>
             </div>
-            <span className={`ops-count-pill ${lowStockProducts.length > 0 ? "hot" : ""}`}>
-              {lowStockProducts.length}
-            </span>
+            <div className="ops-sync-bar">
+              <span className="ops-sync-ts" data-testid="ops-last-synced">
+                Last synced: {lastSyncedLabel}
+              </span>
+              <button
+                type="button"
+                className="ops-btn ops-btn-sm"
+                disabled={syncingStock}
+                onClick={() => onSyncStock?.(false)}
+                data-testid="ops-sync-stock-btn"
+              >
+                <RefreshCw size={12} className={syncingStock ? "spin" : ""} aria-hidden="true" />
+                <span>{syncingStock ? "Syncing…" : "Sync API Stock"}</span>
+              </button>
+            </div>
           </div>
 
-          {lowStockProducts.length === 0 ? (
-            <div className="ops-empty">
+          {syncWarnings.length > 0 && (
+            <div className="ops-sync-warn" role="status" data-testid="ops-sync-warning">
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span>
+                {syncWarnings.map((w) => `${w.label || w.supplier}: ${w.message}`).join(" · ")}{" "}
+                Showing last known stock.
+              </span>
+            </div>
+          )}
+
+          {lowStockApiProducts.length === 0 ? (
+            <div className="ops-empty" data-testid="ops-low-stock-empty">
               <Check size={16} aria-hidden="true" />
-              <span>All products stocked above 3 units.</span>
+              <span>All API-linked products stocked above 3 units.</span>
             </div>
           ) : (
             <div className="ops-stock-list">
-              {lowStockProducts.map((p) => {
+              {lowStockApiProducts.map((p) => {
                 const stk = getProductStock(p);
-                const isSaving = restockingId === p.id;
-                const rawVal = restockInputs[p.id] ?? "10";
+                const isApi = isApiSupplierProduct(p);
+                const supplierName = getSupplierBadgeLabel(p);
+                const supplierFailed =
+                  (p.supplierKey && stockSync?.suppliers?.[p.supplierKey]?.status === "error") ||
+                  false;
                 return (
                   <div className="ops-stock-row" key={p.id} data-testid={`ops-stock-row-${p.id}`}>
                     <div className="ops-stock-info">
                       <strong>{p.name}</strong>
                       <div className="ops-stock-sub">
                         <span>{p.category || "Catalog"}</span>
-                        <span className={`ops-stock-tag ${stk === 0 ? "oos" : "low"}`}>
-                          {stk === 0 ? "Out of stock" : `${stk} left`}
-                        </span>
+                        {supplierName && <span className="ops-muted">· {supplierName}</span>}
+                        {supplierFailed && (
+                          <span className="ops-stale-warn" title="Supplier API failed on last sync">
+                            <AlertTriangle size={11} aria-hidden="true" />
+                            <span>Last known</span>
+                          </span>
+                        )}
                       </div>
                     </div>
-                    <form
-                      className="ops-restock-form"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const delta = Math.max(1, Math.floor(Number(rawVal) || 10));
-                        submitRestock(p, { delta });
-                      }}
-                    >
-                      <input
-                        type="number"
-                        min="1"
-                        max="10000"
-                        className="ops-restock-input"
-                        value={rawVal}
-                        onChange={(e) =>
-                          setRestockInputs((prev) => ({ ...prev, [p.id]: e.target.value }))
-                        }
-                        aria-label={`Add stock for ${p.name}`}
-                        disabled={isSaving}
-                        data-testid={`ops-restock-input-${p.id}`}
-                      />
-                      <button
-                        type="submit"
-                        className="ops-btn ops-btn-primary ops-btn-sm"
-                        disabled={isSaving}
-                        data-testid={`ops-restock-btn-${p.id}`}
-                      >
-                        <Plus size={12} aria-hidden="true" />
-                        <span>{isSaving ? "Saving…" : "Restock"}</span>
-                      </button>
-                      {stk > 0 && (
-                        <button
-                          type="button"
-                          className="ops-btn ops-btn-sm"
-                          disabled={isSaving}
-                          onClick={() => submitRestock(p, { stock: 0 })}
-                          title="Mark out of stock (0)"
-                        >
-                          Set 0
-                        </button>
+                    <div className="ops-stock-readout">
+                      {stk === 0 ? (
+                        <span className="ops-stock-tag oos">0 left (Out of Stock)</span>
+                      ) : (
+                        <span className="ops-stock-tag low">
+                          {stk.toLocaleString("en-US")} left
+                        </span>
                       )}
-                    </form>
+                      {isApi && <span className="ops-api-tag">API</span>}
+                    </div>
                   </div>
                 );
               })}
@@ -658,7 +700,8 @@ export default function DashboardHub({
                             <strong>{`${u.firstName || ""} ${u.lastName || ""}`.trim() || "Buyer"}</strong>
                             {u.username ? <span className="ops-muted"> @{u.username}</span> : null}
                             <div className="ops-muted">
-                              ID <code>{u.telegramId}</code> · {u.orderCount ?? 0} orders · {u.depositCount ?? 0} deposits
+                              ID <code>{u.telegramId}</code> · {u.ordersCount ?? u.orderCount ?? 0} orders · Spent{" "}
+                              {etb(u.totalSpent ?? 0)}
                             </div>
                           </div>
                           <div className="ops-search-right">

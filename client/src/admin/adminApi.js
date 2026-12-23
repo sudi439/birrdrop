@@ -81,6 +81,7 @@ export const adminApi = {
   orders: () => call("/orders"),
   users: () => call("/users"),
   products: () => call("/products"),
+  syncStock: ({ force = false } = {}) => call(force ? "/sync-stock?force=true" : "/sync-stock"),
   exportSourcePrices: (supplier = "all", visibility = "all") =>
     call(
       `/products/source-prices?supplier=${encodeURIComponent(supplier || "all")}&visibility=${encodeURIComponent(

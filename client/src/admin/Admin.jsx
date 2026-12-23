@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
   Bot,
@@ -33,7 +34,7 @@ import {
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import { downloadSourcePricesPdf } from "./exportSourcePricesPdf.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
-import DashboardHub from "./DashboardHub.jsx";
+import DashboardHub, { formatRelativeSync } from "./DashboardHub.jsx";
 import CategoriesPanel from "./CategoriesPanel.jsx";
 import StorefrontFiltersPanel from "./StorefrontFiltersPanel.jsx";
 import AdminAgentDrawer from "./AdminAgentDrawer.jsx";
@@ -473,6 +474,8 @@ export default function Admin() {
     updatedAt: null
   });
   const [savingAutomationKey, setSavingAutomationKey] = useState(null);
+  const [stockSync, setStockSync] = useState({ lastSyncedAt: null, suppliers: {}, warnings: [] });
+  const [syncingStock, setSyncingStock] = useState(false);
   const [togglingSupplier, setTogglingSupplier] = useState(false);
   const [users, setUsers] = useState([]);
   const [paymentAccounts, setPaymentAccounts] = useState({
@@ -581,6 +584,13 @@ export default function Admin() {
           autoBuyOrders: Boolean(snap.automationSettings.autoBuyOrders),
           maintenanceMode: Boolean(snap.automationSettings.maintenanceMode),
           updatedAt: snap.automationSettings.updatedAt || null
+        });
+      }
+      if (snap.stockSync) {
+        setStockSync({
+          lastSyncedAt: snap.stockSync.lastSyncedAt || null,
+          suppliers: snap.stockSync.suppliers || {},
+          warnings: Array.isArray(snap.stockSync.warnings) ? snap.stockSync.warnings : []
         });
       }
       if (snap.pricingRates) {
@@ -716,20 +726,39 @@ export default function Admin() {
     }
   };
 
-  const handleQuickRestock = async (product, payload) => {
+  const handleSyncApiStock = async (force = false) => {
+    if (syncingStock) return;
+    setSyncingStock(true);
     try {
-      const res = await adminApi.restockProduct(product.id, payload);
-      const nextStock = Number(res?.stock ?? 0);
-      flash(
-        nextStock === 0
-          ? `${product.name} marked out of stock (0).`
-          : `${product.name} restocked → ${nextStock} available.`
-      );
+      const res = await adminApi.syncStock({ force });
+      const nextSync = {
+        lastSyncedAt: res?.lastSyncedAt || new Date().toISOString(),
+        suppliers: res?.suppliers || {},
+        warnings: Array.isArray(res?.warnings) ? res.warnings : []
+      };
+      setStockSync(nextSync);
+      if (Array.isArray(res?.products)) {
+        setProducts(res.products);
+      }
+      if (nextSync.warnings.length > 0) {
+        flash(
+          `Stock sync finished with supplier warning (${nextSync.warnings[0].label || nextSync.warnings[0].supplier}) — showing last known stock.`,
+          true
+        );
+      } else if (res?.cached) {
+        flash(`Live API stock is up to date (cached · ${res.ttlRemainingSeconds || 60}s TTL).`);
+      } else {
+        flash(
+          `API stock synced: ${res?.matchedCount ?? 0} linked item(s) checked, ${res?.updatedCount ?? 0} updated.`
+        );
+      }
       loadSeqRef.current++;
       await load();
     } catch (err) {
       if (err.status === 401) signOut();
-      else flash(err.message || "Could not update stock.", true);
+      else flash(err.message || "Could not sync API stock.", true);
+    } finally {
+      setSyncingStock(false);
     }
   };
 
@@ -1536,6 +1565,19 @@ export default function Admin() {
           <div className="adm-page-actions">
             {tab === "products" && (
               <>
+                <span className="ops-sync-ts" data-testid="products-last-synced">
+                  Last synced: {formatRelativeSync(stockSync.lastSyncedAt)}
+                </span>
+                <button
+                  type="button"
+                  className="btn-small adm-icon-btn"
+                  disabled={syncingStock}
+                  onClick={() => handleSyncApiStock(false)}
+                  data-testid="products-sync-stock-btn"
+                >
+                  <RefreshCw size={13} className={syncingStock ? "spin" : ""} aria-hidden="true" />
+                  <span>{syncingStock ? "Syncing…" : "Sync API Stock"}</span>
+                </button>
                 <button type="button" className="btn-small adm-btn-primary" onClick={() => setEditingProduct(null)}>
                   + New product
                 </button>
@@ -2430,6 +2472,17 @@ export default function Admin() {
             </section>
 
             <section className="adm-card adm-products-card">
+            {stockSync.warnings.length > 0 && (
+              <div className="ops-sync-warn" style={{ marginBottom: 12 }} role="status" data-testid="products-sync-warning">
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>
+                  {stockSync.warnings
+                    .map((w) => `${w.label || w.supplier}: ${w.message}`)
+                    .join(" · ")}{" "}
+                  Showing last known stock.
+                </span>
+              </div>
+            )}
             <div className="adm-prod-sticky-head">
               <div className="adm-card-head">
                 <div className="adm-card-title">
@@ -2812,7 +2865,32 @@ export default function Admin() {
                           </td>
                           <td>
                             <div className="adm-stock-cell">
-                              {isEditingStock ? (
+                              {isCt || isFc ? (
+                                <div className="adm-api-stock-readout" data-testid={`prod-stock-${p.id}`}>
+                                  {stockCount === 0 ? (
+                                    <span className="ops-stock-tag oos">0 left (Out of Stock)</span>
+                                  ) : (
+                                    <span
+                                      className={`ops-stock-tag ${
+                                        stockCount <= 3 ? "low" : "ok"
+                                      }`}
+                                    >
+                                      {stockCount.toLocaleString("en-US")} left
+                                    </span>
+                                  )}
+                                  <span className="ops-api-tag">API</span>
+                                  {((isCt && stockSync.suppliers?.cheaptools?.status === "error") ||
+                                    (isFc && stockSync.suppliers?.fazercards?.status === "error")) && (
+                                    <span
+                                      className="ops-stale-warn"
+                                      title="Supplier API failed on last sync — displaying last known stock"
+                                    >
+                                      <AlertTriangle size={11} aria-hidden="true" />
+                                      <span>Last known</span>
+                                    </span>
+                                  )}
+                                </div>
+                              ) : isEditingStock ? (
                                 <div className="adm-inline-edit" data-testid={`inline-stock-box-${p.id}`}>
                                   <input
                                     type="number"
@@ -2866,7 +2944,7 @@ export default function Admin() {
                                     data-testid={`prod-stock-${p.id}`}
                                   >
                                     {stockCount === 0
-                                      ? "Out of stock"
+                                      ? "0 left (Out of Stock)"
                                       : `${stockCount.toLocaleString("en-US")} left`}
                                   </button>
                                   <div className="adm-stock-step">
@@ -2986,6 +3064,9 @@ export default function Admin() {
             busyId={busyId}
             maintenanceMode={Boolean(automationSettings.maintenanceMode)}
             savingMaintenance={savingAutomationKey === "maintenanceMode"}
+            stockSync={stockSync}
+            syncingStock={syncingStock}
+            onSyncStock={handleSyncApiStock}
             onToggleMaintenance={() => handleToggleAutomation("maintenanceMode")}
             onJumpPendingDeposits={() => {
               setDepositFilter("pending");
@@ -3005,7 +3086,6 @@ export default function Admin() {
             onViewProof={(d) => setViewingProofDeposit(d)}
             onFulfillOrder={fulfill}
             onRefundOrder={refund}
-            onRestockProduct={handleQuickRestock}
             onOpenLaunchReset={openLaunchResetModal}
           />
         )}

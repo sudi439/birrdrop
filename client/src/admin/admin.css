@@ -6754,6 +6754,85 @@
   background: #1c1811;
 }
 
+.ops-stock-tag.ok {
+  border-color: #1f5c35;
+  color: #4ade80;
+  background: #112217;
+}
+
+.ops-title-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ops-sync-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ops-sync-ts {
+  font-size: 11.5px;
+  color: #8b8b96;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ops-sync-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  background: #1c1811;
+  border: 1px solid #6b4e1d;
+  color: #f5b95b;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ops-sync-warn svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.ops-stock-readout,
+.adm-api-stock-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ops-api-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: #16161a;
+  border: 1px solid #2f2f37;
+  color: #9b9ba6;
+}
+
+.ops-stale-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: #1c1811;
+  border: 1px solid #6b4e1d;
+  color: #f5b95b;
+}
+
 .ops-restock-form {
   display: inline-flex;
   align-items: center;

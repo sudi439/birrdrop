@@ -117,6 +117,7 @@ test("1. All /api/admin/* routes reject unauthenticated and wrong-token requests
     ["POST", "/api/admin/agent"],
     ["POST", "/api/admin/agent/confirm"],
     ["POST", "/api/admin/launch-reset"],
+    ["GET", "/api/admin/sync-stock"],
     ["GET", "/api/admin/users"]
   ];
 
@@ -2464,4 +2465,116 @@ test("Maintenance mode blocks new checkouts with 503 and inline quick restock up
   });
   assert.equal(okOrder.status, 201);
   assert.equal(okOrder.data.walletBalance, 1000 - Number(manualItem.packages[0].priceEtb));
+});
+
+test("GET /api/admin/sync-stock syncs live CheapTools stock, caches for 60s, and preserves last known stock on supplier error", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+  const prevCtKey = process.env.CHEAPTOOLS_API_KEY;
+  process.env.CHEAPTOOLS_API_KEY = "test-ct-sync-key";
+
+  await mutateDb((db) => {
+    db.products.push(
+      {
+        id: "ct-sync-live-item",
+        name: "CT Sync Live Item",
+        category: "Subscriptions",
+        fulfillmentType: "auto_cheaptools",
+        cheaptoolsVariantId: 77001,
+        visible: true,
+        stock: 2,
+        inStock: true,
+        packages: [{ id: "ct-sync-p1", label: "1M", priceEtb: 450, stock: 2, inStock: true, active: true }]
+      },
+      {
+        id: "ct-sync-oos-item",
+        name: "CT Sync OOS Item",
+        category: "Subscriptions",
+        fulfillmentType: "auto_cheaptools",
+        cheaptoolsVariantId: 77002,
+        visible: true,
+        stock: 9,
+        inStock: true,
+        packages: [{ id: "ct-sync-p2", label: "1M", priceEtb: 500, stock: 9, inStock: true, active: true }]
+      }
+    );
+    return { save: true };
+  });
+
+  const realFetch = globalThis.fetch;
+  let ctCallCount = 0;
+  let simulateFailure = false;
+
+  globalThis.fetch = async (url, opts) => {
+    const s = String(url);
+    if (s.includes("cheaptools.shop")) {
+      ctCallCount++;
+      if (simulateFailure) {
+        return new Response(JSON.stringify({ error: "Upstream supplier 503" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 700,
+              name: "CT Sync Pack",
+              slug: "ct-sync-pack",
+              variants: [
+                { id: 77001, name: "1M", price: "2.00", in_stock: true, available_count: 14 },
+                { id: 77002, name: "1M OOS", price: "2.50", in_stock: false, available_count: 0 }
+              ]
+            }
+          ]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return realFetch(url, opts);
+  };
+
+  try {
+    // 1. Live sync updates exact stock & inStock in DB and returns lastSyncedAt
+    const sync1 = await api("/api/admin/sync-stock?force=true", { headers: adminHeaders });
+    assert.equal(sync1.status, 200);
+    assert.equal(sync1.data.ok, true);
+    assert.equal(sync1.data.cached, false);
+    assert.ok(sync1.data.lastSyncedAt);
+    const callsAfterFirstSync = ctCallCount;
+    assert.ok(callsAfterFirstSync >= 1);
+
+    const dbAfterSync = await loadDb({ bypassCache: false });
+    const liveProd = dbAfterSync.products.find((p) => p.id === "ct-sync-live-item");
+    const oosProd = dbAfterSync.products.find((p) => p.id === "ct-sync-oos-item");
+    assert.equal(liveProd.stock, 14);
+    assert.equal(liveProd.inStock, true);
+    assert.equal(oosProd.stock, 0);
+    assert.equal(oosProd.inStock, false);
+
+    // 2. Second call within 60s TTL returns cached response without hitting supplier API again
+    const syncCached = await api("/api/admin/sync-stock", { headers: adminHeaders });
+    assert.equal(syncCached.status, 200);
+    assert.equal(syncCached.data.cached, true);
+    assert.equal(ctCallCount, callsAfterFirstSync, "60s TTL cache must avoid re-hitting supplier API");
+
+    // 3. Supplier API failure returns non-blocking warning and preserves last known stock (14)
+    simulateFailure = true;
+    const syncWarn = await api("/api/admin/sync-stock?force=true", { headers: adminHeaders });
+    assert.equal(syncWarn.status, 200);
+    assert.equal(syncWarn.data.ok, true);
+    assert.ok(Array.isArray(syncWarn.data.warnings) && syncWarn.data.warnings.length >= 1);
+    assert.equal(syncWarn.data.suppliers.cheaptools.status, "error");
+
+    const dbAfterFail = await loadDb({ bypassCache: true });
+    assert.equal(
+      dbAfterFail.products.find((p) => p.id === "ct-sync-live-item").stock,
+      14,
+      "Last known stock must be preserved when supplier API fails"
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+    if (prevCtKey === undefined) delete process.env.CHEAPTOOLS_API_KEY;
+    else process.env.CHEAPTOOLS_API_KEY = prevCtKey;
+  }
 });
