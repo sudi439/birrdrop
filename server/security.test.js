@@ -2922,3 +2922,146 @@ test("ensureFreshSupplierStock enforces 120s TTL, preserves custom retail ETB wh
     else process.env.CHEAPTOOLS_API_KEY = prevCtKey;
   }
 });
+
+test("Internal Profit Report PDF computes Buy USD, Buy ETB, Selling ETB, Profit ETB, Margin %, dynamic rate, manual cost fallback, and flags <=0 profit", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+  const { buildPriceListPdfData } = await import("../client/src/admin/exportSourcePricesPdf.js");
+
+  await mutateDb((db) => {
+    db.cheaptoolsConfig = { ...(db.cheaptoolsConfig || {}), exchangeRateEtb: 200 };
+    db.fazercardsConfig = { ...(db.fazercardsConfig || {}), exchangeRateEtb: 200 };
+    db.products.push(
+      // 1. Exact Netflix Premium 4K UHD 1M verification case
+      {
+        id: "profit-test-netflix-1m",
+        name: "Netflix Premium 4K UHD 1M",
+        category: "Subscriptions",
+        fulfillmentType: "auto_cheaptools",
+        cheaptoolsVariantId: 91001,
+        visible: true,
+        stock: 1,
+        inStock: true,
+        packages: [
+          {
+            id: "nf-4k-1m",
+            label: "1 Month",
+            priceEtb: 300,
+            wholesaleUsd: 1.2,
+            stock: 1,
+            inStock: true,
+            active: true
+          }
+        ]
+      },
+      // 2. Manual non-USD product with saved ETB cost (no wholesaleUsd -> no NaN)
+      {
+        id: "profit-test-manual-etb",
+        name: "Local Manual Voucher",
+        category: "Subscriptions",
+        visible: true,
+        stock: 5,
+        inStock: true,
+        packages: [
+          {
+            id: "man-etb-1",
+            label: "Standard",
+            priceEtb: 550,
+            costEtb: 400,
+            stock: 5,
+            inStock: true,
+            active: true
+          }
+        ]
+      },
+      // 3. Underpriced item (negative profit) that must be flagged in red & summary footer
+      {
+        id: "profit-test-underpriced",
+        name: "Underpriced Test Sub",
+        category: "Subscriptions",
+        fulfillmentType: "auto_cheaptools",
+        cheaptoolsVariantId: 91002,
+        visible: true,
+        stock: 3,
+        inStock: true,
+        packages: [
+          {
+            id: "under-1",
+            label: "1M",
+            priceEtb: 380,
+            wholesaleUsd: 2.0,
+            stock: 3,
+            inStock: true,
+            active: true
+          }
+        ]
+      }
+    );
+    return { save: true };
+  });
+
+  const reportRes = await api("/api/admin/products/source-prices?supplier=all&visibility=live", {
+    headers: adminHeaders
+  });
+  assert.equal(reportRes.status, 200);
+
+  const pdfData = buildPriceListPdfData(reportRes.data);
+  assert.equal(pdfData.exchangeRate, 200);
+  assert.equal(pdfData.exchangeRateLabel, "Exchange Rate: 1 USD = 200 ETB");
+
+  const allRows = pdfData.groups.flatMap((g) => g.rows);
+  const byKey = new Map(allRows.map((r) => [r.optionKey, r]));
+
+  // Verify Netflix Premium 4K UHD 1M exact numbers
+  const nf = byKey.get("profit-test-netflix-1m::nf-4k-1m");
+  assert.ok(nf);
+  assert.equal(nf.displayName, "Netflix Premium 4K UHD 1M");
+  assert.equal(nf.stockLabel, "1 left");
+  assert.equal(nf.formattedBuyUsd, "$1.20");
+  assert.equal(nf.buyPriceEtb, 240);
+  assert.equal(nf.formattedBuyEtb, "240 ETB");
+  assert.equal(nf.sellingPriceEtb, 300);
+  assert.equal(nf.formattedPrice, "300 ETB");
+  assert.equal(nf.profitEtb, 60);
+  assert.equal(nf.formattedProfitEtb, "+60 ETB");
+  assert.equal(nf.marginPct, 20.0);
+  assert.equal(nf.formattedMarginPct, "20.0%");
+  assert.equal(nf.isUnderpriced, false);
+
+  // Verify manual ETB-only product (no wholesaleUsd -> "-" and safe profit)
+  const man = byKey.get("profit-test-manual-etb::man-etb-1");
+  assert.ok(man);
+  assert.equal(man.formattedBuyUsd, "-");
+  assert.equal(man.formattedBuyEtb, "400 ETB");
+  assert.equal(man.formattedProfitEtb, "+150 ETB");
+  assert.equal(man.formattedMarginPct, "27.3%");
+
+  // Verify underpriced item flagged in red & summary footer
+  const under = byKey.get("profit-test-underpriced::under-1");
+  assert.ok(under);
+  assert.equal(under.formattedBuyUsd, "$2.00");
+  assert.equal(under.formattedBuyEtb, "400 ETB");
+  assert.equal(under.formattedPrice, "380 ETB");
+  assert.equal(under.formattedProfitEtb, "-20 ETB");
+  assert.equal(under.formattedMarginPct, "-5.3%");
+  assert.equal(under.isUnderpriced, true);
+  assert.ok(pdfData.summary.underpricedCount >= 1);
+  assert.ok(pdfData.summary.underpricedItems.some((i) => i.optionKey === "profit-test-underpriced::under-1"));
+  assert.ok(Number.isFinite(pdfData.summary.avgProfitEtb));
+
+  // Verify dynamic exchange rate (never hardcoded 200)
+  await mutateDb((db) => {
+    db.cheaptoolsConfig.exchangeRateEtb = 210;
+    db.fazercardsConfig.exchangeRateEtb = 210;
+    return { save: true };
+  });
+  const report210 = await api("/api/admin/products/source-prices?supplier=all&visibility=live", {
+    headers: adminHeaders
+  });
+  const pdf210 = buildPriceListPdfData(report210.data);
+  assert.equal(pdf210.exchangeRate, 210);
+  assert.equal(pdf210.exchangeRateLabel, "Exchange Rate: 1 USD = 210 ETB");
+  const nf210 = pdf210.groups.flatMap((g) => g.rows).find((r) => r.optionKey === "profit-test-netflix-1m::nf-4k-1m");
+  assert.equal(nf210.formattedBuyEtb, "252 ETB");
+  assert.equal(nf210.formattedProfitEtb, "+48 ETB");
+  assert.equal(nf210.formattedMarginPct, "16.0%");
+});

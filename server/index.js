@@ -3439,11 +3439,34 @@ app.get(
         const resolvedPrice = resolveCustomerSellingPrice(prod, pkg);
         const retailEtb = resolvedPrice.priceEtb;
         const compareAtPriceEtb = resolvedPrice.compareAtPriceEtb;
-        const costEtb = wholesaleUsd !== null ? Math.round(wholesaleUsd * rate) : null;
-        const marginEtb = costEtb !== null ? Math.round(retailEtb - costEtb) : null;
+
+        // Saved ETB cost fallback for non-USD / manually priced products
+        const rawManualCostEtb =
+          pkg?.buyPriceEtb ?? pkg?.costEtb ?? prod.buyPriceEtb ?? prod.costEtb ?? null;
+        const parsedManualCostEtb =
+          rawManualCostEtb !== null && rawManualCostEtb !== undefined && rawManualCostEtb !== ""
+            ? Number(rawManualCostEtb)
+            : NaN;
+        const savedCostEtb =
+          Number.isFinite(parsedManualCostEtb) && parsedManualCostEtb >= 0
+            ? Math.round(parsedManualCostEtb * 100) / 100
+            : null;
+
+        const buyPriceEtb =
+          wholesaleUsd !== null
+            ? Math.round(wholesaleUsd * rate * 100) / 100
+            : savedCostEtb;
+        const costEtb = buyPriceEtb !== null ? Math.round(buyPriceEtb) : null;
+        const profitEtb =
+          buyPriceEtb !== null ? Math.round((retailEtb - buyPriceEtb) * 100) / 100 : null;
+        const marginEtb = profitEtb !== null ? Math.round(profitEtb) : null;
         const marginPct =
           costEtb !== null && costEtb > 0
             ? Number((((retailEtb - costEtb) / costEtb) * 100).toFixed(1))
+            : null;
+        const profitMarginPct =
+          profitEtb !== null && retailEtb > 0
+            ? Number(((profitEtb / retailEtb) * 100).toFixed(1))
             : null;
 
         const pkgStock = pkg
@@ -3471,6 +3494,8 @@ app.get(
           supplierKey: supplier.key,
           supplierLabel: supplier.label,
           wholesaleUsd,
+          buyPriceUsd: wholesaleUsd,
+          buyPriceEtb,
           retailEtb,
           sellingPriceEtb: retailEtb,
           compareAtPriceEtb,
@@ -3478,8 +3503,10 @@ app.get(
           formattedPriceEtb: formatCustomerEtb(retailEtb),
           exchangeRateEtb: rate,
           costEtb,
+          profitEtb,
           marginEtb,
           marginPct,
+          profitMarginPct,
           stock: pkgStock,
           availableStock: prod.availableStock,
           inStock: pkgInStock,
