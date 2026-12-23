@@ -35,6 +35,7 @@ import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import { downloadSourcePricesPdf } from "./exportSourcePricesPdf.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import DashboardHub, { formatRelativeSync } from "./DashboardHub.jsx";
+import BuyersHub from "./BuyersHub.jsx";
 import CategoriesPanel from "./CategoriesPanel.jsx";
 import StorefrontFiltersPanel from "./StorefrontFiltersPanel.jsx";
 import AdminAgentDrawer from "./AdminAgentDrawer.jsx";
@@ -762,6 +763,49 @@ export default function Admin() {
     }
   };
 
+  const handleAdjustUserBalance = async (buyer, payload) => {
+    try {
+      const res = await adminApi.adjustUserBalance(buyer.telegramId, payload);
+      if (res?.user) {
+        setUsers((prev) =>
+          prev.map((u) => (String(u.telegramId) === String(buyer.telegramId) ? res.user : u))
+        );
+      }
+      const verb = payload.type === "credit" ? "Credited" : "Debited";
+      flash(`${verb} ${etb(payload.amount)} for ${buyer.displayName} → ${etb(res?.walletBalance ?? 0)}.`);
+      loadSeqRef.current++;
+      await load();
+      return res;
+    } catch (err) {
+      if (err.status === 401) {
+        signOut();
+        return null;
+      }
+      throw err;
+    }
+  };
+
+  const handleToggleUserBlock = async (buyer, isBlocked) => {
+    try {
+      const res = await adminApi.setUserStatus(buyer.telegramId, { isBlocked });
+      if (res?.user) {
+        setUsers((prev) =>
+          prev.map((u) => (String(u.telegramId) === String(buyer.telegramId) ? res.user : u))
+        );
+      }
+      flash(
+        isBlocked
+          ? `Blocked ${buyer.displayName} (ID: ${buyer.telegramId}).`
+          : `Unblocked ${buyer.displayName} (ID: ${buyer.telegramId}).`
+      );
+      loadSeqRef.current++;
+      await load();
+    } catch (err) {
+      if (err.status === 401) signOut();
+      else flash(err.message || "Could not update user status.", true);
+    }
+  };
+
   const retryAutoBuy = (o) => {
     act(
       o.id,
@@ -1473,7 +1517,7 @@ export default function Admin() {
   };
 
   return (
-    <div className={`adm adm-shell ${tab === "dashboard" ? "adm-ops-mode" : ""}`}>
+    <div className={`adm adm-shell ${tab === "dashboard" || tab === "users" ? "adm-ops-mode" : ""}`}>
       <aside className={`adm-side ${navOpen ? "open" : ""}`} aria-label="Admin navigation">
         <div className="adm-side-brand">
           <BrandWordmark suffix="admin" />
@@ -1601,7 +1645,7 @@ export default function Admin() {
             {lastSyncedAt && (
               <span className="adm-synced">Synced {lastSyncedAt.toLocaleTimeString()}</span>
             )}
-            {tab !== "dashboard" && (
+            {tab !== "dashboard" && tab !== "users" && (
               <button
                 type="button"
                 className={`btn-small adm-agent-trigger ${agentOpen ? "on" : ""}`}
@@ -1631,8 +1675,8 @@ export default function Admin() {
           </div>
         )}
 
-        {/* Compact Flat Dark-Mode Automation Controls Bar (hidden on Dashboard hub to avoid clutter) */}
-        {tab !== "dashboard" && (
+        {/* Compact Flat Dark-Mode Automation Controls Bar (hidden on Dashboard & Buyers hubs to avoid clutter) */}
+        {tab !== "dashboard" && tab !== "users" && (
         <section
           className="adm-auto-bar"
           aria-label="Automation controls"
@@ -1683,7 +1727,7 @@ export default function Admin() {
         </section>
         )}
 
-        {tab !== "dashboard" && (
+        {tab !== "dashboard" && tab !== "users" && (
         <section className="adm-kpi-strip" aria-label="Overview metrics">
           <KpiStat
             label="Pending Deposits"
@@ -3156,49 +3200,14 @@ export default function Admin() {
         )}
 
         {tab === "users" && (
-          <section className="adm-card">
-            <div className="adm-card-head">
-              <div className="adm-card-title">
-                <h2>Buyers</h2>
-                <span>{users.length} total</span>
-              </div>
-            </div>
-            <div className="adm-table-wrap">
-              {users.length === 0 ? (
-                <p className="adm-empty">No buyers yet.</p>
-              ) : (
-                <table className="adm-table">
-                  <thead>
-                    <tr>
-                      <th>Buyer</th>
-                      <th>Telegram ID</th>
-                      <th className="num">Wallet</th>
-                      <th className="num">Orders</th>
-                      <th className="num">Spent</th>
-                      <th>Joined</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {users.map((u) => (
-                      <tr key={u.telegramId}>
-                        <td>
-                          <span className="strong">{[u.firstName, u.lastName].filter(Boolean).join(" ")}</span>
-                          {u.username && <span className="adm-sub"> @{u.username}</span>}
-                        </td>
-                        <td>
-                          <code>{u.telegramId}</code>
-                        </td>
-                        <td className="num strong">{etb(u.walletBalance)}</td>
-                        <td className="num">{u.ordersCount}</td>
-                        <td className="num">{etb(u.totalSpent)}</td>
-                        <td>{when(u.createdAt)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </section>
+          <BuyersHub
+            users={users}
+            orders={orders}
+            deposits={deposits}
+            onAdjustBalance={handleAdjustUserBalance}
+            onToggleBlock={handleToggleUserBlock}
+            onViewProof={(d) => setViewingProofDeposit(d)}
+          />
         )}
 
         {deletingProductConfirm && (

@@ -865,7 +865,10 @@ app.post(
       region
     });
     if (!result.ok) {
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {})
+      });
     }
     return res.json({ verified: true, account: result.account });
   })
@@ -941,6 +944,15 @@ app.post(
         }
         if (!user) {
           return { save: false, status: 404, error: "User wallet not found. Please refresh session." };
+        }
+        if (user.isBlocked) {
+          metric("orders.created", 1, { outcome: "blocked_user" });
+          return {
+            save: false,
+            status: 403,
+            code: "USER_BLOCKED",
+            error: "Your account is currently blocked from placing orders. Please contact support."
+          };
         }
 
         const product = db.products.find((p) => p.id === productId);
@@ -1181,7 +1193,10 @@ app.post(
     if (result.error) {
       metric("orders.created", 1, { outcome: "rejected" });
       metric("orders.duration_ms", performance.now() - startedAt);
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {})
+      });
     }
 
     // If Auto-Buy is ON and order is linked to CheapTools or FazerCards, submit immediately
@@ -1429,6 +1444,17 @@ app.post(
 
     // 2. Load fresh DB snapshot for payment accounts, automation settings + duplicate pre-check
     const snapshot = await loadDb({ bypassCache: true });
+    const preCheckUser = (snapshot.users || []).find(
+      (u) => String(u.telegramId) === resolvedTelegramId
+    );
+    if (preCheckUser?.isBlocked) {
+      metric("deposits.created", 1, { outcome: "blocked_user", method });
+      metric("deposits.duration_ms", performance.now() - startedAt);
+      return res.status(403).json({
+        code: "USER_BLOCKED",
+        error: "Your account is currently blocked from submitting deposit requests. Please contact support."
+      });
+    }
     const livePaymentAccounts = getPaymentAccountsFromDb(snapshot);
     const automationSettings = getAutomationSettingsFromDb(snapshot);
     const autoApproveEnabled = Boolean(automationSettings.autoApproveDeposits);
@@ -1618,6 +1644,14 @@ app.post(
         if (!user) {
           return { save: false, status: 404, error: "User not found." };
         }
+        if (user.isBlocked) {
+          return {
+            save: false,
+            status: 403,
+            code: "USER_BLOCKED",
+            error: "Your account is currently blocked from submitting deposit requests. Please contact support."
+          };
+        }
 
         const duplicate = findDuplicateDepositByReference(db.deposits || [], candidateRefs);
         if (duplicate) {
@@ -1728,7 +1762,10 @@ app.post(
     if (result.error) {
       metric("deposits.created", 1, { outcome: "rejected" });
       metric("deposits.duration_ms", performance.now() - startedAt);
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {})
+      });
     }
 
     metric("deposits.created", 1, {
@@ -1873,17 +1910,37 @@ function buildAdminOrders(db) {
     .sort(newestFirst);
 }
 
+function buildAdminUserRecord(db, u) {
+  const tid = String(u.telegramId);
+  const mine = (db.orders || []).filter((o) => String(o.telegramId) === tid);
+  const myDeposits = (db.deposits || []).filter((d) => String(d.telegramId) === tid);
+  const deliveredOrdersCount = mine.filter((o) => o.status === "Delivered").length;
+  const totalDeposited = myDeposits
+    .filter((d) => d.status === "approved")
+    .reduce((s, d) => s + Number(d.amount || 0), 0);
+  const transactions = Array.isArray(u.transactions) ? [...u.transactions].sort(newestFirst) : [];
+
+  return {
+    ...u,
+    isBlocked: Boolean(u.isBlocked),
+    blockedAt: u.blockedAt || null,
+    blockReason: u.blockReason || null,
+    ordersCount: mine.length,
+    deliveredOrdersCount,
+    depositsCount: myDeposits.length,
+    totalDeposited: Number(totalDeposited.toFixed(2)),
+    totalSpent: Number(
+      mine
+        .filter((o) => o.status !== "Refunded")
+        .reduce((s, o) => s + Number(o.priceEtb || 0), 0)
+        .toFixed(2)
+    ),
+    transactions
+  };
+}
+
 function buildAdminUsers(db) {
-  return db.users
-    .map((u) => {
-      const mine = db.orders.filter((o) => String(o.telegramId) === String(u.telegramId));
-      return {
-        ...u,
-        ordersCount: mine.length,
-        totalSpent: mine.filter((o) => o.status !== "Refunded").reduce((s, o) => s + o.priceEtb, 0)
-      };
-    })
-    .sort(newestFirst);
+  return (db.users || []).map((u) => buildAdminUserRecord(db, u)).sort(newestFirst);
 }
 
 function buildAdminSnapshot(db) {
@@ -3527,7 +3584,10 @@ app.put(
     });
 
     if (result.error) {
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {})
+      });
     }
     invalidateDbCache();
     return res.json({ product: result.product });
@@ -3586,7 +3646,10 @@ app.patch(
 
     if (result.error) {
       metric("admin.product_restocked", 1, { outcome: "rejected" });
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {})
+      });
     }
 
     invalidateDbCache();
@@ -3942,7 +4005,10 @@ app.post(
     });
 
     if (result.error) {
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {})
+      });
     }
     return res.status(201).json({ product: result.product });
   })
@@ -3980,7 +4046,10 @@ app.delete(
     });
 
     if (result.error) {
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {})
+      });
     }
     return res.json({ deletedId: result.deletedId });
   })
@@ -4165,7 +4234,10 @@ app.post(
 
     const result = lockRes.value;
     if (result.error) {
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {})
+      });
     }
     invalidateDbCache();
     metric("deposits.reviewed", 1, { status: "rejected" });
@@ -4396,7 +4468,10 @@ app.post(
 
     const result = lockRes.value;
     if (result.error) {
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {})
+      });
     }
     metric("orders.status_changed", 1, { status: "rejected_refunded" });
     return res.json({ ok: true, order: sanitizeOrder(result.order), walletBalance: result.walletBalance });
@@ -4424,7 +4499,10 @@ app.post(
     });
 
     if (result.error) {
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {})
+      });
     }
     metric("orders.status_changed", 1, { status: "processing" });
     return res.json({ order: sanitizeOrder(result.order) });
@@ -4454,7 +4532,10 @@ app.post(
     });
 
     if (result.error) {
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {})
+      });
     }
     invalidateDbCache();
     metric("orders.status_changed", 1, { status: "delivered" });
@@ -4513,7 +4594,10 @@ app.post(
 
     const result = lockRes.value;
     if (result.error) {
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {})
+      });
     }
     invalidateDbCache();
     metric("orders.status_changed", 1, { status: "refunded" });
@@ -4680,8 +4764,172 @@ app.get(
   "/api/admin/users",
   requireAdmin,
   wrap(async (_req, res) => {
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
     res.json({ users: buildAdminUsers(db) });
+  })
+);
+
+app.post(
+  "/api/admin/users/:id/balance",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const startedAt = performance.now();
+    const userId = String(req.params.id || "").trim();
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const rawType = String(body.type || body.action || "").trim().toLowerCase();
+    const type = rawType === "credit" || rawType === "debit" ? rawType : "";
+
+    if (!userId) {
+      return res.status(400).json({ ok: false, error: "User ID is required." });
+    }
+    if (!type) {
+      metric("admin.user_balance_adjusted", 1, { outcome: "rejected", type: "invalid" });
+      return res.status(400).json({ ok: false, error: 'type must be "credit" or "debit".' });
+    }
+    if (!isStrictPositiveFiniteNumber(body.amount, { max: 10_000_000 })) {
+      metric("admin.user_balance_adjusted", 1, { outcome: "rejected", type });
+      return res
+        .status(400)
+        .json({ ok: false, error: "Amount must be a positive number up to 10,000,000 ETB." });
+    }
+
+    const amount = Number(Number(body.amount).toFixed(2));
+    const cleanNote = String(body.note || "").trim().slice(0, 200);
+
+    const lockRes = await withRedisLock(`birrdrop:lock:wallet:${userId}`, 15, () =>
+      mutateDb((db) => {
+        const user = (db.users || []).find((u) => String(u.telegramId) === userId);
+        if (!user) {
+          return { save: false, status: 404, error: "Buyer not found." };
+        }
+
+        const prevBalance = Number.isFinite(Number(user.walletBalance))
+          ? Number(user.walletBalance)
+          : 0;
+
+        if (type === "debit" && amount > prevBalance) {
+          return {
+            save: false,
+            status: 400,
+            error: `Cannot debit ${amount.toLocaleString("en-US")} ETB — current balance is ${prevBalance.toLocaleString("en-US")} ETB.`
+          };
+        }
+
+        const nextBalance =
+          type === "credit"
+            ? Number((prevBalance + amount).toFixed(2))
+            : Number((prevBalance - amount).toFixed(2));
+
+        user.walletBalance = nextBalance;
+        const nowIso = new Date().toISOString();
+        const txRecord = {
+          id: `ADJ-${Date.now()}-${crypto.randomInt(100, 999)}`,
+          type,
+          amount,
+          previousBalance: prevBalance,
+          newBalance: nextBalance,
+          note: cleanNote || (type === "credit" ? "Manual credit" : "Manual debit"),
+          source: "admin_adjustment",
+          createdAt: nowIso
+        };
+        if (!Array.isArray(user.transactions)) user.transactions = [];
+        user.transactions.unshift(txRecord);
+
+        return {
+          save: true,
+          transaction: txRecord,
+          walletBalance: nextBalance,
+          user: buildAdminUserRecord(db, user)
+        };
+      })
+    );
+
+    if (!lockRes.locked) {
+      metric("admin.user_balance_adjusted", 1, { outcome: "locked", type });
+      return res.status(409).json({
+        ok: false,
+        error: "Wallet is busy with another operation. Please try again."
+      });
+    }
+
+    const result = lockRes.value;
+    if (result.error) {
+      metric("admin.user_balance_adjusted", 1, { outcome: "rejected", type });
+      return res.status(result.status || 400).json({ ok: false, error: result.error });
+    }
+
+    invalidateDbCache();
+    metric("admin.user_balance_adjusted", 1, { outcome: "success", type });
+    metric("admin.user_balance_adjust_duration_ms", performance.now() - startedAt);
+    console.log(
+      `[admin-user-balance] userId=${userId} type=${type} amount=${amount} newBalance=${result.walletBalance}`
+    );
+
+    return res.json({
+      ok: true,
+      user: result.user,
+      transaction: result.transaction,
+      walletBalance: result.walletBalance
+    });
+  })
+);
+
+app.post(
+  "/api/admin/users/:id/status",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const startedAt = performance.now();
+    const userId = String(req.params.id || "").trim();
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const hasExplicitFlag = typeof body.isBlocked === "boolean";
+    const cleanReason = String(body.reason || "").trim().slice(0, 200);
+
+    if (!userId) {
+      return res.status(400).json({ ok: false, error: "User ID is required." });
+    }
+
+    const lockRes = await withRedisLock(`birrdrop:lock:user-status:${userId}`, 15, () =>
+      mutateDb((db) => {
+        const user = (db.users || []).find((u) => String(u.telegramId) === userId);
+        if (!user) {
+          return { save: false, status: 404, error: "Buyer not found." };
+        }
+
+        const nextBlocked = hasExplicitFlag ? body.isBlocked : !Boolean(user.isBlocked);
+        user.isBlocked = nextBlocked;
+        user.blockedAt = nextBlocked ? new Date().toISOString() : null;
+        user.blockReason = nextBlocked ? cleanReason || null : null;
+
+        return {
+          save: true,
+          isBlocked: nextBlocked,
+          user: buildAdminUserRecord(db, user)
+        };
+      })
+    );
+
+    if (!lockRes.locked) {
+      return res.status(409).json({
+        ok: false,
+        error: "User status update already in progress. Please try again."
+      });
+    }
+
+    const result = lockRes.value;
+    if (result.error) {
+      return res.status(result.status || 400).json({ ok: false, error: result.error });
+    }
+
+    invalidateDbCache();
+    metric("admin.user_status_updated", 1, { blocked: String(result.isBlocked) });
+    metric("admin.user_status_duration_ms", performance.now() - startedAt);
+    console.log(`[admin-user-status] userId=${userId} isBlocked=${result.isBlocked}`);
+
+    return res.json({
+      ok: true,
+      isBlocked: result.isBlocked,
+      user: result.user
+    });
   })
 );
 

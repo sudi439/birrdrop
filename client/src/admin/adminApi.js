@@ -80,6 +80,8 @@ export const adminApi = {
   deposits: () => call("/deposits"),
   orders: () => call("/orders"),
   users: () => call("/users"),
+  adjustUserBalance: (id, payload) => post(`/users/${encodeURIComponent(id)}/balance`, payload),
+  setUserStatus: (id, payload) => post(`/users/${encodeURIComponent(id)}/status`, payload),
   products: () => call("/products"),
   syncStock: ({ force = false } = {}) => call(force ? "/sync-stock?force=true" : "/sync-stock"),
   exportSourcePrices: (supplier = "all", visibility = "all") =>

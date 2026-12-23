@@ -118,6 +118,8 @@ test("1. All /api/admin/* routes reject unauthenticated and wrong-token requests
     ["POST", "/api/admin/agent/confirm"],
     ["POST", "/api/admin/launch-reset"],
     ["GET", "/api/admin/sync-stock"],
+    ["POST", "/api/admin/users/990001/balance"],
+    ["POST", "/api/admin/users/990001/status"],
     ["GET", "/api/admin/users"]
   ];
 
@@ -2577,4 +2579,114 @@ test("GET /api/admin/sync-stock syncs live CheapTools stock, caches for 60s, and
     if (prevCtKey === undefined) delete process.env.CHEAPTOOLS_API_KEY;
     else process.env.CHEAPTOOLS_API_KEY = prevCtKey;
   }
+});
+
+test("Admin buyer balance adjustments prevent negative balance, log history, and blocking enforces checkout & deposit blocks", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+
+  const authRes = await api("/api/auth/telegram", {
+    method: "POST",
+    body: { user: { id: 995501, first_name: "BuyerHub", last_name: "Tester", username: "buyer_hub_et" } }
+  });
+  assert.equal(authRes.status, 200);
+  const buyerHeaders = { "X-Buyer-Session": authRes.data.sessionToken };
+
+  // 1. Credit +500 ETB with note
+  const creditRes = await api("/api/admin/users/995501/balance", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { type: "credit", amount: 500, note: "Manual refund" }
+  });
+  assert.equal(creditRes.status, 200);
+  assert.equal(creditRes.data.ok, true);
+  assert.equal(creditRes.data.walletBalance, 500);
+  assert.equal(creditRes.data.transaction.type, "credit");
+  assert.equal(creditRes.data.transaction.note, "Manual refund");
+
+  // Cached read immediately sees updated balance & logged transaction
+  const cachedAfterCredit = await loadDb({ bypassCache: false });
+  const uCredit = cachedAfterCredit.users.find((u) => String(u.telegramId) === "995501");
+  assert.equal(uCredit.walletBalance, 500);
+  assert.equal(uCredit.transactions[0].note, "Manual refund");
+
+  // 2. Debit -150 ETB with note
+  const debitRes = await api("/api/admin/users/995501/balance", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { type: "debit", amount: 150, note: "Deposit fix" }
+  });
+  assert.equal(debitRes.status, 200);
+  assert.equal(debitRes.data.walletBalance, 350);
+  assert.equal(debitRes.data.user.transactions.length, 2);
+
+  // 3. Over-debit (> 350 ETB) rejected with 400 and never produces negative balance
+  const overDebit = await api("/api/admin/users/995501/balance", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { type: "debit", amount: 400, note: "Too much" }
+  });
+  assert.equal(overDebit.status, 400);
+  const afterOver = await loadDb({ bypassCache: true });
+  assert.equal(afterOver.users.find((u) => String(u.telegramId) === "995501").walletBalance, 350);
+
+  // 4. Credit extra so buyer can afford checkout, then block user -> blocks BOTH deposits and orders with 403
+  await api("/api/admin/users/995501/balance", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { type: "credit", amount: 500, note: "Top up for block test" }
+  });
+
+  const blockRes = await api("/api/admin/users/995501/status", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { isBlocked: true }
+  });
+  assert.equal(blockRes.status, 200);
+  assert.equal(blockRes.data.isBlocked, true);
+  assert.equal(blockRes.data.user.isBlocked, true);
+
+  const blockedDep = await api("/api/deposits", {
+    method: "POST",
+    headers: buyerHeaders,
+    body: {
+      telegramId: "995501",
+      amount: 200,
+      method: "Telebirr",
+      referenceId: "BLOCKEDREF995501"
+    }
+  });
+  assert.equal(blockedDep.status, 403);
+  assert.equal(blockedDep.data.code, "USER_BLOCKED");
+
+  const blockedOrder = await api("/api/orders", {
+    method: "POST",
+    headers: buyerHeaders,
+    body: {
+      telegramId: "995501",
+      productId: "manual-test-prod",
+      packageId: "manual-pkg-1"
+    }
+  });
+  assert.equal(blockedOrder.status, 403);
+  assert.equal(blockedOrder.data.code, "USER_BLOCKED");
+
+  // 5. Unblock user -> checkout works again cleanly
+  const unblockRes = await api("/api/admin/users/995501/status", {
+    method: "POST",
+    headers: adminHeaders,
+    body: { isBlocked: false }
+  });
+  assert.equal(unblockRes.status, 200);
+  assert.equal(unblockRes.data.isBlocked, false);
+
+  const okOrder = await api("/api/orders", {
+    method: "POST",
+    headers: buyerHeaders,
+    body: {
+      telegramId: "995501",
+      productId: "manual-test-prod",
+      packageId: "manual-pkg-1"
+    }
+  });
+  assert.equal(okOrder.status, 201);
 });
