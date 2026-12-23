@@ -23,8 +23,8 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  KeyRound,
   ShoppingCart,
-  Sparkles,
   Trash2,
   Users,
   Wallet,
@@ -33,6 +33,7 @@ import {
 import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
 import { downloadSourcePricesPdf } from "./exportSourcePricesPdf.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
+import DashboardHub from "./DashboardHub.jsx";
 import CategoriesPanel from "./CategoriesPanel.jsx";
 import StorefrontFiltersPanel from "./StorefrontFiltersPanel.jsx";
 import AdminAgentDrawer from "./AdminAgentDrawer.jsx";
@@ -363,6 +364,7 @@ const NAV_GROUPS = [
   {
     title: "Operations",
     items: [
+      { key: "dashboard", label: "Dashboard", icon: LayoutDashboard },
       { key: "deposits", label: "Deposits", icon: Wallet },
       { key: "orders", label: "Orders", icon: ShoppingCart },
       { key: "users", label: "Buyers", icon: Users }
@@ -371,11 +373,11 @@ const NAV_GROUPS = [
   {
     title: "Catalog & Suppliers",
     items: [
-      { key: "dashboard", label: "Dashboard", icon: LayoutDashboard },
       { key: "products", label: "Products", icon: Package },
+      { key: "storefront", label: "Storefront & Categories", icon: Boxes },
       { key: "cheaptools", label: "CheapTools Catalog", icon: Boxes },
       { key: "fazercards", label: "FazerCards", icon: CreditCard },
-      { key: "gemini", label: "Gemini CDKs", icon: Sparkles }
+      { key: "gemini", label: "Gemini CDKs", icon: KeyRound }
     ]
   },
   {
@@ -385,11 +387,12 @@ const NAV_GROUPS = [
 ];
 
 const PAGE_TITLES = {
+  dashboard: "Dashboard",
   deposits: "Deposits",
   orders: "Orders",
   users: "Buyers",
-  dashboard: "Dashboard",
   products: "Products",
+  storefront: "Storefront & Categories",
   cheaptools: "CheapTools Catalog",
   fazercards: "FazerCards",
   gemini: "Gemini CDKs",
@@ -433,7 +436,7 @@ const isOpenOrder = (status) =>
 
 export default function Admin() {
   const [authed, setAuthed] = useState(Boolean(getToken()));
-  const [tab, setTab] = useState("deposits");
+  const [tab, setTab] = useState("dashboard");
   const [depositFilter, setDepositFilter] = useState("all");
   const [orderFilter, setOrderFilter] = useState("all");
   const [summary, setSummary] = useState(null);
@@ -466,6 +469,7 @@ export default function Admin() {
   const [automationSettings, setAutomationSettings] = useState({
     autoApproveDeposits: false,
     autoBuyOrders: false,
+    maintenanceMode: false,
     updatedAt: null
   });
   const [savingAutomationKey, setSavingAutomationKey] = useState(null);
@@ -575,6 +579,7 @@ export default function Admin() {
         setAutomationSettings({
           autoApproveDeposits: Boolean(snap.automationSettings.autoApproveDeposits),
           autoBuyOrders: Boolean(snap.automationSettings.autoBuyOrders),
+          maintenanceMode: Boolean(snap.automationSettings.maintenanceMode),
           updatedAt: snap.automationSettings.updatedAt || null
         });
       }
@@ -688,17 +693,43 @@ export default function Admin() {
         setAutomationSettings({
           autoApproveDeposits: Boolean(res.settings.autoApproveDeposits),
           autoBuyOrders: Boolean(res.settings.autoBuyOrders),
+          maintenanceMode: Boolean(res.settings.maintenanceMode),
           updatedAt: res.settings.updatedAt || null
         });
       }
-      const label = field === "autoApproveDeposits" ? "Auto-Deposit" : "Auto-Buy";
-      flash(`${label} switched to ${nextVal ? "AUTO" : "MANUAL"}.`);
+      if (field === "maintenanceMode") {
+        flash(
+          nextVal
+            ? "Maintenance Mode enabled — new checkouts are paused."
+            : "Store is LIVE — checkouts resumed."
+        );
+      } else {
+        const label = field === "autoApproveDeposits" ? "Auto-Deposit" : "Auto-Buy";
+        flash(`${label} switched to ${nextVal ? "AUTO" : "MANUAL"}.`);
+      }
     } catch (err) {
       setAutomationSettings(prev);
       if (err.status === 401) signOut();
-      else flash(err.message || "Could not update automation setting.", true);
+      else flash(err.message || "Could not update store setting.", true);
     } finally {
       setSavingAutomationKey(null);
+    }
+  };
+
+  const handleQuickRestock = async (product, payload) => {
+    try {
+      const res = await adminApi.restockProduct(product.id, payload);
+      const nextStock = Number(res?.stock ?? 0);
+      flash(
+        nextStock === 0
+          ? `${product.name} marked out of stock (0).`
+          : `${product.name} restocked → ${nextStock} available.`
+      );
+      loadSeqRef.current++;
+      await load();
+    } catch (err) {
+      if (err.status === 401) signOut();
+      else flash(err.message || "Could not update stock.", true);
     }
   };
 
@@ -1413,7 +1444,7 @@ export default function Admin() {
   };
 
   return (
-    <div className="adm adm-shell">
+    <div className={`adm adm-shell ${tab === "dashboard" ? "adm-ops-mode" : ""}`}>
       <aside className={`adm-side ${navOpen ? "open" : ""}`} aria-label="Admin navigation">
         <div className="adm-side-brand">
           <BrandWordmark suffix="admin" />
@@ -1528,17 +1559,19 @@ export default function Admin() {
             {lastSyncedAt && (
               <span className="adm-synced">Synced {lastSyncedAt.toLocaleTimeString()}</span>
             )}
-            <button
-              type="button"
-              className={`btn-small adm-agent-trigger ${agentOpen ? "on" : ""}`}
-              onClick={() => setAgentOpen((prev) => !prev)}
-              title="Open AI Ops Assistant (Ctrl+K)"
-              data-testid="admin-agent-trigger"
-            >
-              <Bot size={13} aria-hidden="true" />
-              <span>AI Assistant</span>
-              <kbd className="adm-kbd">Ctrl+K</kbd>
-            </button>
+            {tab !== "dashboard" && (
+              <button
+                type="button"
+                className={`btn-small adm-agent-trigger ${agentOpen ? "on" : ""}`}
+                onClick={() => setAgentOpen((prev) => !prev)}
+                title="Open AI Ops Assistant (Ctrl+K)"
+                data-testid="admin-agent-trigger"
+              >
+                <Bot size={13} aria-hidden="true" />
+                <span>AI Assistant</span>
+                <kbd className="adm-kbd">Ctrl+K</kbd>
+              </button>
+            )}
             <button type="button" className="btn-small adm-icon-btn" disabled={loading} onClick={load}>
               <RefreshCw size={13} className={loading ? "spin" : ""} aria-hidden="true" />
               <span>{loading ? "Syncing…" : "Refresh"}</span>
@@ -1556,7 +1589,8 @@ export default function Admin() {
           </div>
         )}
 
-        {/* Compact Flat Dark-Mode Automation Controls Bar */}
+        {/* Compact Flat Dark-Mode Automation Controls Bar (hidden on Dashboard hub to avoid clutter) */}
+        {tab !== "dashboard" && (
         <section
           className="adm-auto-bar"
           aria-label="Automation controls"
@@ -1605,7 +1639,9 @@ export default function Admin() {
             </button>
           </div>
         </section>
+        )}
 
+        {tab !== "dashboard" && (
         <section className="adm-kpi-strip" aria-label="Overview metrics">
           <KpiStat
             label="Pending Deposits"
@@ -1633,6 +1669,7 @@ export default function Admin() {
             wide
           />
         </section>
+        )}
 
         {(tab === "deposits" || tab === "settings") && !linksEtConfigured && (
           <div className="adm-links-warn" role="alert" data-testid="admin-links-et-missing-warn">
@@ -2941,7 +2978,40 @@ export default function Admin() {
         )}
 
         {tab === "dashboard" && (
-          <div className="adm-dashboard-stack" data-testid="admin-dashboard-view">
+          <DashboardHub
+            deposits={deposits}
+            orders={orders}
+            users={users}
+            products={products}
+            busyId={busyId}
+            maintenanceMode={Boolean(automationSettings.maintenanceMode)}
+            savingMaintenance={savingAutomationKey === "maintenanceMode"}
+            onToggleMaintenance={() => handleToggleAutomation("maintenanceMode")}
+            onJumpPendingDeposits={() => {
+              setDepositFilter("pending");
+              goTab("deposits");
+            }}
+            onJumpProcessingOrders={() => {
+              setOrderFilter("active");
+              goTab("orders");
+            }}
+            onJumpOrders={() => {
+              setOrderFilter("all");
+              goTab("orders");
+            }}
+            onJumpUsers={() => goTab("users")}
+            onApproveDeposit={approve}
+            onRejectDeposit={reject}
+            onViewProof={(d) => setViewingProofDeposit(d)}
+            onFulfillOrder={fulfill}
+            onRefundOrder={refund}
+            onRestockProduct={handleQuickRestock}
+            onOpenLaunchReset={openLaunchResetModal}
+          />
+        )}
+
+        {tab === "storefront" && (
+          <div className="adm-dashboard-stack" data-testid="admin-storefront-view">
             <StorefrontFiltersPanel
               filters={storefrontFilters}
               categories={categoriesList}

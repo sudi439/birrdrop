@@ -811,6 +811,7 @@ app.get(
         enabled: Boolean(automation.launchPromoEnabled),
         text: automation.launchPromoText
       },
+      maintenanceMode: Boolean(automation.maintenanceMode),
       filteredOutCount: hiddenRegionalCount
     });
   })
@@ -920,6 +921,16 @@ app.post(
 
     const lockRes = await withRedisLock(`birrdrop:lock:wallet:${resolvedTelegramId}`, 15, () =>
       mutateDb((db) => {
+        if (getAutomationSettingsFromDb(db).maintenanceMode) {
+          metric("orders.created", 1, { outcome: "maintenance" });
+          return {
+            save: false,
+            status: 503,
+            code: "MAINTENANCE_MODE",
+            error: "Store is currently in Maintenance Mode. New checkouts are temporarily paused."
+          };
+        }
+
         let user = db.users.find((u) => String(u.telegramId) === resolvedTelegramId);
         if (!user && auth.verified) {
           user = upsertUser(db, { ...auth.user, id: resolvedTelegramId }).user;
@@ -1921,6 +1932,7 @@ app.get(
       settings,
       autoApproveDeposits: settings.autoApproveDeposits,
       autoBuyOrders: settings.autoBuyOrders,
+      maintenanceMode: settings.maintenanceMode,
       launchPromoEnabled: settings.launchPromoEnabled,
       launchPromoText: settings.launchPromoText,
       updatedAt: settings.updatedAt
@@ -1935,12 +1947,13 @@ app.patch(
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const hasDep = typeof body.autoApproveDeposits === "boolean";
     const hasBuy = typeof body.autoBuyOrders === "boolean";
+    const hasMaint = typeof body.maintenanceMode === "boolean";
     const hasPromo = typeof body.launchPromoEnabled === "boolean";
     const hasPromoText = typeof body.launchPromoText === "string";
-    if (!hasDep && !hasBuy && !hasPromo && !hasPromoText) {
+    if (!hasDep && !hasBuy && !hasMaint && !hasPromo && !hasPromoText) {
       return res.status(400).json({
         error:
-          "Provide at least one setting field: autoApproveDeposits, autoBuyOrders, launchPromoEnabled, or launchPromoText."
+          "Provide at least one setting field: autoApproveDeposits, autoBuyOrders, maintenanceMode, launchPromoEnabled, or launchPromoText."
       });
     }
 
@@ -1950,8 +1963,14 @@ app.patch(
     });
     invalidateDbCache();
 
+    if (hasMaint) {
+      metric("admin.maintenance_mode_toggled", 1, {
+        enabled: String(result.settings.maintenanceMode)
+      });
+    }
+
     console.log(
-      `[admin-settings] updatedAt=${result.settings.updatedAt} autoApproveDeposits=${result.settings.autoApproveDeposits} autoBuyOrders=${result.settings.autoBuyOrders} launchPromoEnabled=${result.settings.launchPromoEnabled}`
+      `[admin-settings] updatedAt=${result.settings.updatedAt} autoApproveDeposits=${result.settings.autoApproveDeposits} autoBuyOrders=${result.settings.autoBuyOrders} maintenanceMode=${result.settings.maintenanceMode} launchPromoEnabled=${result.settings.launchPromoEnabled}`
     );
 
     return res.json({
@@ -1959,6 +1978,7 @@ app.patch(
       settings: result.settings,
       autoApproveDeposits: result.settings.autoApproveDeposits,
       autoBuyOrders: result.settings.autoBuyOrders,
+      maintenanceMode: result.settings.maintenanceMode,
       launchPromoEnabled: result.settings.launchPromoEnabled,
       launchPromoText: result.settings.launchPromoText,
       updatedAt: result.settings.updatedAt
@@ -3500,7 +3520,75 @@ app.put(
     if (result.error) {
       return res.status(result.status).json({ error: result.error });
     }
+    invalidateDbCache();
     return res.json({ product: result.product });
+  })
+);
+
+app.patch(
+  "/api/admin/products/:id/stock",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const startedAt = performance.now();
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const hasStock = body.stock !== undefined && body.stock !== null && body.stock !== "";
+    const hasDelta = body.delta !== undefined && body.delta !== null && body.delta !== "";
+    if (!hasStock && !hasDelta) {
+      return res.status(400).json({ error: "Provide a non-negative stock value or integer delta." });
+    }
+
+    const result = await mutateDb((db) => {
+      const idx = db.products.findIndex((p) => p.id === req.params.id);
+      if (idx === -1) {
+        return { save: false, status: 404, error: "Product not found." };
+      }
+
+      const product = db.products[idx];
+      const currentStock = computeProductAvailableStock(product, db).availableStock;
+      let nextStock;
+
+      if (hasStock) {
+        const parsed = Math.floor(Number(body.stock));
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100_000) {
+          return { save: false, status: 400, error: "Stock must be an integer between 0 and 100,000." };
+        }
+        nextStock = parsed;
+      } else {
+        const delta = Math.floor(Number(body.delta));
+        if (!Number.isFinite(delta) || delta === 0 || Math.abs(delta) > 100_000) {
+          return { save: false, status: 400, error: "Delta must be a non-zero integer." };
+        }
+        nextStock = Math.max(0, Math.min(100_000, currentStock + delta));
+      }
+
+      applyProductStockOverride(product, nextStock);
+      db.products[idx] = product;
+
+      return {
+        save: true,
+        previousStock: currentStock,
+        nextStock,
+        product: {
+          ...decorateProductWithStock(product, db),
+          detectedRedeemUrl: detectAutoRedeemUrlForProduct(product)
+        }
+      };
+    });
+
+    if (result.error) {
+      metric("admin.product_restocked", 1, { outcome: "rejected" });
+      return res.status(result.status).json({ error: result.error });
+    }
+
+    invalidateDbCache();
+    metric("admin.product_restocked", 1, { outcome: "success" });
+    metric("admin.product_restock_duration_ms", performance.now() - startedAt);
+    return res.json({
+      ok: true,
+      previousStock: result.previousStock,
+      stock: result.nextStock,
+      product: result.product
+    });
   })
 );
 
@@ -3718,6 +3806,7 @@ app.post(
         ...(result.requiresForceConfirm ? { requiresForceConfirm: true } : {})
       });
     }
+    invalidateDbCache();
     metric("deposits.reviewed", 1, { status: "approved" });
     return res.json({ deposit: result.deposit, walletBalance: result.walletBalance });
   })
@@ -3754,6 +3843,7 @@ app.post(
     if (result.error) {
       return res.status(result.status).json({ error: result.error });
     }
+    invalidateDbCache();
     metric("deposits.reviewed", 1, { status: "rejected" });
     return res.json({ deposit: result.deposit });
   })
@@ -4042,6 +4132,7 @@ app.post(
     if (result.error) {
       return res.status(result.status).json({ error: result.error });
     }
+    invalidateDbCache();
     metric("orders.status_changed", 1, { status: "delivered" });
     return res.json({ order: sanitizeOrder(result.order) });
   })
@@ -4100,6 +4191,7 @@ app.post(
     if (result.error) {
       return res.status(result.status).json({ error: result.error });
     }
+    invalidateDbCache();
     metric("orders.status_changed", 1, { status: "refunded" });
     return res.json({ order: sanitizeOrder(result.order), walletBalance: result.walletBalance });
   })

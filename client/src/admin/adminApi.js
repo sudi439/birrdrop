@@ -93,6 +93,7 @@ export const adminApi = {
   bulkProducts: (payload) => post("/products/bulk", payload),
   createProduct: (payload) => post("/products", payload),
   updateProduct: (id, payload) => put(`/products/${encodeURIComponent(id)}`, payload),
+  restockProduct: (id, payload) => patch(`/products/${encodeURIComponent(id)}/stock`, payload),
   duplicateProduct: (id) => post(`/products/${encodeURIComponent(id)}/duplicate`),
   deleteProduct: (id) => del(`/products/${encodeURIComponent(id)}`),
   removeAllProducts: () => del("/products"),

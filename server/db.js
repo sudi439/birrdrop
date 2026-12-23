@@ -173,6 +173,7 @@ export function getDefaultAutomationSettings() {
   return {
     autoApproveDeposits: false,
     autoBuyOrders: false,
+    maintenanceMode: false,
     launchPromoEnabled: true,
     launchPromoText: DEFAULT_LAUNCH_PROMO_TEXT,
     updatedAt: null
@@ -185,6 +186,7 @@ export function getAutomationSettingsFromDb(db) {
   return {
     autoApproveDeposits: Boolean(saved.autoApproveDeposits),
     autoBuyOrders: Boolean(saved.autoBuyOrders),
+    maintenanceMode: Boolean(saved.maintenanceMode),
     launchPromoEnabled:
       typeof saved.launchPromoEnabled === "boolean" ? saved.launchPromoEnabled : true,
     launchPromoText: rawText || DEFAULT_LAUNCH_PROMO_TEXT,
@@ -208,6 +210,10 @@ export function setAutomationSettingsInDb(db, updates = {}) {
       typeof updates.autoBuyOrders === "boolean"
         ? updates.autoBuyOrders
         : prev.autoBuyOrders,
+    maintenanceMode:
+      typeof updates.maintenanceMode === "boolean"
+        ? updates.maintenanceMode
+        : prev.maintenanceMode,
     launchPromoEnabled:
       typeof updates.launchPromoEnabled === "boolean"
         ? updates.launchPromoEnabled

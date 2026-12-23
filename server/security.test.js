@@ -2368,3 +2368,100 @@ test("Launch reset zeros user balances, clears orders/deposits/history, and pres
     "Categories, filters, payment accounts, and store settings must remain completely untouched"
   );
 });
+
+test("Maintenance mode blocks new checkouts with 503 and inline quick restock updates stock & cache immediately", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+
+  // 1. Unauthorized restock is rejected with 401
+  const noAuthRestock = await api("/api/admin/products/manual-test-prod/stock", {
+    method: "PATCH",
+    body: { delta: 5 }
+  });
+  assert.equal(noAuthRestock.status, 401);
+
+  // 2. Quick restock sets stock to 0, then increments +7, immediately visible via GET /api/products
+  const oosRes = await api("/api/admin/products/manual-test-prod/stock", {
+    method: "PATCH",
+    headers: adminHeaders,
+    body: { stock: 0 }
+  });
+  assert.equal(oosRes.status, 200);
+  assert.equal(oosRes.data.stock, 0);
+
+  const restockRes = await api("/api/admin/products/manual-test-prod/stock", {
+    method: "PATCH",
+    headers: adminHeaders,
+    body: { delta: 7 }
+  });
+  assert.equal(restockRes.status, 200);
+  assert.equal(restockRes.data.stock, 7);
+
+  const prodAfterRestock = await api("/api/products");
+  const manualItem = (prodAfterRestock.data.products || []).find((p) => p.id === "manual-test-prod");
+  assert.equal(manualItem.availableStock, 7);
+
+  // 3. Authenticate buyer via /api/auth/telegram, fund wallet, and toggle Maintenance Mode ON
+  const authBuyer = await api("/api/auth/telegram", {
+    method: "POST",
+    body: { user: { id: 990001, first_name: "MaintTester", username: "maint_tester" } }
+  });
+  assert.equal(authBuyer.status, 200);
+  const buyerHeaders = { "X-Buyer-Session": authBuyer.data.sessionToken };
+
+  await mutateDb((db) => {
+    const existing = db.users.find((u) => String(u.telegramId) === "990001");
+    if (existing) existing.walletBalance = 1000;
+    else db.users.push({ telegramId: "990001", firstName: "MaintTester", walletBalance: 1000 });
+    return { save: true };
+  });
+
+  const maintOn = await api("/api/admin/settings", {
+    method: "PATCH",
+    headers: adminHeaders,
+    body: { maintenanceMode: true }
+  });
+  assert.equal(maintOn.status, 200);
+  assert.equal(maintOn.data.maintenanceMode, true);
+
+  const publicDuringMaint = await api("/api/products");
+  assert.equal(publicDuringMaint.data.maintenanceMode, true);
+
+  // Checkout must be blocked with 503 and 0 wallet deduction
+  const blockedOrder = await api("/api/orders", {
+    method: "POST",
+    headers: buyerHeaders,
+    body: {
+      telegramId: "990001",
+      productId: "manual-test-prod",
+      packageId: "manual-pkg-1"
+    }
+  });
+  assert.equal(blockedOrder.status, 503);
+  const dbDuringMaint = await loadDb({ bypassCache: true });
+  assert.equal(
+    dbDuringMaint.users.find((u) => String(u.telegramId) === "990001").walletBalance,
+    1000,
+    "Wallet must not be deducted while Maintenance Mode is active"
+  );
+
+  // 4. Resume Live Store -> checkout works normally again
+  const maintOff = await api("/api/admin/settings", {
+    method: "PATCH",
+    headers: adminHeaders,
+    body: { maintenanceMode: false }
+  });
+  assert.equal(maintOff.status, 200);
+  assert.equal(maintOff.data.maintenanceMode, false);
+
+  const okOrder = await api("/api/orders", {
+    method: "POST",
+    headers: buyerHeaders,
+    body: {
+      telegramId: "990001",
+      productId: "manual-test-prod",
+      packageId: "manual-pkg-1"
+    }
+  });
+  assert.equal(okOrder.status, 201);
+  assert.equal(okOrder.data.walletBalance, 1000 - Number(manualItem.packages[0].priceEtb));
+});
