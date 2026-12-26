@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1080, initial-scale=1.0" />
+  <title>BirrDrop — PUBG Mobile Official Price List</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 1080px;
+      height: 1350px;
+      overflow: hidden;
+      background: #0b0c10;
+      color: #f7f5f0;
+      font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .poster {
+      position: relative;
+      width: 1080px;
+      height: 1350px;
+      background:
+        radial-gradient(ellipse 75% 42% at 82% 12%, rgba(255, 77, 46, 0.24), transparent 65%),
+        radial-gradient(ellipse 60% 35% at 15% 88%, rgba(255, 77, 46, 0.12), transparent 60%),
+        linear-gradient(180deg, #101218 0%, #0b0c10 42%, #090a0e 100%);
+      padding: 44px 52px 40px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+    }
+
+    /* Subtle tactical grid texture */
+    .poster::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
+      background-size: 36px 36px;
+      mask-image: linear-gradient(180deg, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.25) 60%, rgba(0,0,0,0.6) 100%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* Corner frame accents */
+    .corner {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      border-color: rgba(255, 77, 46, 0.65);
+      border-style: solid;
+      z-index: 5;
+      pointer-events: none;
+    }
+    .corner.tl { top: 20px; left: 20px; border-width: 2.5px 0 0 2.5px; }
+    .corner.tr { top: 20px; right: 20px; border-width: 2.5px 2.5px 0 0; }
+    .corner.bl { bottom: 20px; left: 20px; border-width: 0 0 2.5px 2.5px; }
+    .corner.br { bottom: 20px; right: 20px; border-width: 0 2.5px 2.5px 0; }
+
+    /* Hero background PUBG artwork */
+    .hero-art {
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 560px;
+      height: 310px;
+      background: url("../client/public/images/products/pubg-uc.webp") center 6% / 118% auto no-repeat;
+      opacity: 0.52;
+      filter: contrast(1.14) saturate(0.88) brightness(0.95);
+      mask-image:
+        linear-gradient(270deg, rgba(0,0,0,1) 28%, rgba(0,0,0,0.5) 64%, rgba(0,0,0,0) 100%),
+        linear-gradient(180deg, rgba(0,0,0,1) 42%, rgba(0,0,0,0.28) 76%, rgba(0,0,0,0) 100%);
+      -webkit-mask-composite: source-in;
+      mask-composite: intersect;
+      z-index: 1;
+      pointer-events: none;
+    }
+
+    .hero-glow {
+      position: absolute;
+      top: -60px;
+      right: 30px;
+      width: 440px;
+      height: 360px;
+      background: radial-gradient(circle, rgba(255, 77, 46, 0.28) 0%, rgba(245, 184, 65, 0.08) 45%, transparent 72%);
+      z-index: 1;
+      pointer-events: none;
+    }
+
+    .content-layer {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      justify-content: space-between;
+    }
+
+    /* Top Header */
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+    }
+
+    .brand-lockup svg {
+      height: 52px;
+      width: auto;
+      display: block;
+    }
+
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 20px;
+      border-radius: 999px;
+      background: rgba(255, 77, 46, 0.14);
+      border: 1.5px solid rgba(255, 77, 46, 0.55);
+      color: #ff7a61;
+      font-family: 'Bahnschrift', 'Segoe UI', sans-serif;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      backdrop-filter: blur(8px);
+    }
+
+    .live-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #ff4d2e;
+      box-shadow: 0 0 10px #ff4d2e;
+    }
+
+    /* Hero Title Block */
+    .hero {
+      padding-bottom: 20px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+      margin-bottom: 22px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-family: 'Bahnschrift', 'Segoe UI', sans-serif;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: #f5b841;
+      margin-bottom: 6px;
+    }
+
+    .eyebrow-bar {
+      width: 28px;
+      height: 3px;
+      background: #ff4d2e;
+      border-radius: 2px;
+    }
+
+    .hero-title {
+      font-family: 'Bahnschrift', 'Arial Narrow', 'Segoe UI', sans-serif;
+      font-size: 76px;
+      font-weight: 800;
+      line-height: 0.94;
+      letter-spacing: 0.015em;
+      text-transform: uppercase;
+      color: #f7f5f0;
+      text-shadow: 0 8px 30px rgba(0, 0, 0, 0.65);
+    }
+
+    .hero-title span {
+      color: #ff4d2e;
+    }
+
+    .hero-sub {
+      margin-top: 12px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .trust-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 14px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.055);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      font-size: 15px;
+      font-weight: 600;
+      color: #d6d9e2;
+      letter-spacing: 0.02em;
+    }
+
+    .trust-chip .check {
+      color: #ff4d2e;
+      font-weight: 800;
+    }
+
+    /* Sections */
+    .section {
+      margin-bottom: 20px;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .section-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+
+    .section-accent {
+      width: 5px;
+      height: 22px;
+      border-radius: 3px;
+      background: linear-gradient(180deg, #ff4d2e 0%, #ff825c 100%);
+    }
+
+    .section-accent.gold {
+      background: linear-gradient(180deg, #f5b841 0%, #ff8a3d 100%);
+    }
+
+    .section-title {
+      font-family: 'Bahnschrift', 'Segoe UI', sans-serif;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #f7f5f0;
+    }
+
+    .section-tag {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #8f96a8;
+    }
+
+    /* UC Grid (2 cols x 3 rows) */
+    .uc-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+
+    .uc-card {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 22px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(24, 27, 36, 0.94) 0%, rgba(16, 18, 24, 0.96) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.085);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+    }
+
+    .uc-card.featured {
+      border-color: rgba(255, 77, 46, 0.55);
+      background: linear-gradient(135deg, rgba(44, 22, 20, 0.72) 0%, rgba(18, 19, 26, 0.96) 100%);
+    }
+
+    .uc-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .uc-coin {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: linear-gradient(145deg, rgba(245, 184, 65, 0.18), rgba(255, 77, 46, 0.12));
+      border: 1px solid rgba(245, 184, 65, 0.32);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .uc-name {
+      font-family: 'Bahnschrift', 'Segoe UI', sans-serif;
+      font-size: 27px;
+      font-weight: 700;
+      color: #f7f5f0;
+      line-height: 1.05;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .uc-meta {
+      font-size: 13px;
+      font-weight: 500;
+      color: #8f96a8;
+      margin-top: 2px;
+    }
+
+    .price-block {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .price-amount {
+      font-family: 'Bahnschrift', 'Segoe UI', sans-serif;
+      font-size: 28px;
+      font-weight: 700;
+      color: #ff5b3e;
+      line-height: 1;
+    }
+
+    .price-currency {
+      font-family: 'Bahnschrift', 'Segoe UI', sans-serif;
+      font-size: 14px;
+      font-weight: 700;
+      color: #b5bccd;
+      letter-spacing: 0.08em;
+      margin-left: 4px;
+    }
+
+    /* Passes & Deals List */
+    .passes-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .pass-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 15px 22px;
+      border-radius: 13px;
+      background: linear-gradient(90deg, rgba(22, 25, 34, 0.94) 0%, rgba(15, 17, 23, 0.96) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .pass-row.highlight {
+      border-color: rgba(255, 77, 46, 0.42);
+      background: linear-gradient(90deg, rgba(44, 21, 19, 0.65) 0%, rgba(17, 19, 25, 0.96) 100%);
+    }
+
+    .pass-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .pass-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #ff4d2e;
+      box-shadow: 0 0 8px rgba(255, 77, 46, 0.65);
+      flex-shrink: 0;
+    }
+
+    .pass-name {
+      font-size: 22px;
+      font-weight: 700;
+      color: #f7f5f0;
+      letter-spacing: 0.01em;
+    }
+
+    .pass-sub {
+      font-size: 13px;
+      font-weight: 600;
+      color: #8f96a8;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-left: 10px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .pass-price {
+      font-family: 'Bahnschrift', 'Segoe UI', sans-serif;
+      font-size: 26px;
+      font-weight: 700;
+      color: #f7f5f0;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .pass-price .etb {
+      font-size: 14px;
+      color: #ff5b3e;
+      margin-left: 4px;
+      letter-spacing: 0.08em;
+    }
+
+    /* WOW Coins Banner */
+    .wow-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 24px;
+      border-radius: 14px;
+      background: linear-gradient(90deg, rgba(245, 184, 65, 0.14) 0%, rgba(255, 77, 46, 0.12) 55%, rgba(20, 22, 30, 0.95) 100%);
+      border: 1.5px solid rgba(245, 184, 65, 0.38);
+    }
+
+    .wow-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .wow-badge {
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: rgba(245, 184, 65, 0.18);
+      border: 1px solid rgba(245, 184, 65, 0.45);
+      color: #f5b841;
+      font-family: 'Bahnschrift', 'Segoe UI', sans-serif;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    .wow-title {
+      font-family: 'Bahnschrift', 'Segoe UI', sans-serif;
+      font-size: 27px;
+      font-weight: 700;
+      color: #f7f5f0;
+    }
+
+    .wow-price {
+      font-family: 'Bahnschrift', 'Segoe UI', sans-serif;
+      font-size: 30px;
+      font-weight: 700;
+      color: #f5b841;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .wow-price .etb {
+      font-size: 15px;
+      color: #f7f5f0;
+      margin-left: 4px;
+      letter-spacing: 0.08em;
+    }
+
+    /* Footer CTA Bar */
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 24px;
+      border-radius: 14px;
+      background: linear-gradient(90deg, #ff4d2e 0%, #e63c1f 100%);
+      box-shadow: 0 10px 28px rgba(255, 77, 46, 0.32);
+    }
+
+    .footer-left {
+      font-family: 'Bahnschrift', 'Segoe UI', sans-serif;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #ffffff;
+    }
+
+    .footer-right {
+      font-size: 15px;
+      font-weight: 700;
+      color: rgba(255, 255, 255, 0.94);
+      letter-spacing: 0.04em;
+      padding: 6px 14px;
+      border-radius: 8px;
+      background: rgba(17, 18, 20, 0.24);
+    }
+  </style>
+</head>
+<body>
+  <div class="poster">
+    <div class="corner tl"></div>
+    <div class="corner tr"></div>
+    <div class="corner bl"></div>
+    <div class="corner br"></div>
+
+    <div class="hero-art"></div>
+    <div class="hero-glow"></div>
+
+    <div class="content-layer">
+      <div>
+        <!-- TOP BAR -->
+        <div class="top-bar">
+          <div class="brand-lockup">
+            <!-- Exact BirrDrop Vector Logo (Transparent Dark Mode) -->
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="96 58 844 204" fill="none" aria-label="BirrDrop">
+              <g transform="translate(108, 66)">
+                <defs>
+                  <clipPath id="bd-b-shape">
+                    <path d="M26 0H92C125.137 0 148 21.8 148 51C148 67.2 140.4 81.2 127.8 90.2C145.4 98.4 158 115.6 158 137C158 167.8 134.2 188 100 188H26C11.641 188 0 176.359 0 162V26C0 11.641 11.641 0 26 0Z"/>
+                  </clipPath>
+                </defs>
+                <g clip-path="url(#bd-b-shape)">
+                  <rect x="0" y="0" width="160" height="190" fill="#F7F5F0"/>
+                  <path d="M0 0H160V94H94V44H0V0Z" fill="#FF4D2E"/>
+                  <polygon points="0,98 78,188 0,188" fill="#FF4D2E"/>
+                  <path d="M46 44H86C91.523 44 96 48.477 96 54V132H116L81 188L46 132H66V86H46V44Z" fill="#111214"/>
+                </g>
+              </g>
+              <g transform="translate(306, 102)" fill="#F7F5F0">
+                <path d="M0 5C0 2.239 2.239 0 5 0H48C67.5 0 80 11.2 80 27.5C80 38.6 73.4 47.4 63.2 51.4C76 55.2 84.5 65.5 84.5 79.5C84.5 98.8 69.5 112 49 112H5C2.239 112 0 109.761 0 107V5ZM23.5 20V44H44C51.8 44 56.5 39.8 56.5 32C56.5 24.4 51.8 20 44 20H23.5ZM23.5 63V92H47C55.8 92 60.8 87.2 60.8 77.5C60.8 68 55.8 63 47 63H23.5Z"/>
+                <rect x="98" y="32" width="22.5" height="80" rx="2"/>
+                <circle cx="109.25" cy="11.5" r="12" fill="#FF4D2E"/>
+                <path d="M135 32H157V44.5C162 35.8 170.5 30.5 181.5 30.5H189V53.5H179.5C166.2 53.5 157.5 60.5 157.5 74.5V112H135V32Z"/>
+                <path d="M196 32H218V44.5C223 35.8 231.5 30.5 242.5 30.5H250V53.5H240.5C227.2 53.5 218.5 60.5 218.5 74.5V112H196V32Z"/>
+                <path d="M261 0H305C339.5 0 362.5 22.8 362.5 56C362.5 89.2 339.5 112 305 112H261V0ZM285 21.5V90.5H304.5C324.5 90.5 337.5 77.2 337.5 56C337.5 34.8 324.5 21.5 304.5 21.5H285Z"/>
+                <path d="M375 32H397V44.5C402 35.8 410.5 30.5 421.5 30.5H429V53.5H419.5C406.2 53.5 397.5 60.5 397.5 74.5V112H375V32Z"/>
+                <g transform="translate(427, 7.5) scale(4.95)">
+                  <path fill-rule="evenodd" clip-rule="evenodd" fill="#FF4D2E" d="M10 1.2C10 1.2 18.2 9.4 18.2 14.3C18.2 18.65 14.55 21.4 10 21.4C5.45 21.4 1.8 18.65 1.8 14.3C1.8 9.4 10 1.2 10 1.2ZM10 10.6C7.95 10.6 6.45 12.1 6.45 14.2C6.45 16.3 7.95 17.75 10 17.75C12.05 17.75 13.55 16.3 13.55 14.2C13.55 12.1 12.05 10.6 10 10.6Z"/>
+                </g>
+                <path fill-rule="evenodd" clip-rule="evenodd" d="M534 32H556V42.5C562.5 34.5 572.2 30 583.8 30C606 30 622.5 48.2 622.5 72C622.5 95.8 606 114 583.8 114C572.6 114 563 109.8 556.5 102.2V144H534V32ZM578.5 51C566.5 51 556.5 60.2 556.5 72C556.5 83.8 566.5 93 578.5 93C590.5 93 600 83.8 600 72C600 60.2 590.5 51 578.5 51Z"/>
+              </g>
+            </svg>
+          </div>
+          <div class="live-pill">
+            <span class="live-dot"></span>
+            INSTANT UID TOP-UP
+          </div>
+        </div>
+
+        <!-- HERO TITLE -->
+        <div class="hero">
+          <div class="eyebrow">
+            <span class="eyebrow-bar"></span>
+            OFFICIAL PRICE LIST • ETHIOPIAN BIRR
+          </div>
+          <div class="hero-title">PUBG <span>MOBILE</span></div>
+          <div class="hero-sub">
+            <div class="trust-chip"><span class="check">✓</span> Character ID Only</div>
+            <div class="trust-chip"><span class="check">✓</span> Instant Delivery</div>
+            <div class="trust-chip"><span class="check">✓</span> No Password Needed</div>
+          </div>
+        </div>
+
+        <!-- SECTION 1: UC PACKAGES -->
+        <div class="section">
+          <div class="section-header">
+            <div class="section-title-wrap">
+              <span class="section-accent"></span>
+              <span class="section-title">UC Packages</span>
+            </div>
+            <span class="section-tag">UID TOP-UP</span>
+          </div>
+
+          <div class="uc-grid">
+            <div class="uc-card">
+              <div class="uc-left">
+                <div class="uc-coin">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="9.5" stroke="#F5B841" stroke-width="2"/>
+                    <text x="12" y="15.5" text-anchor="middle" fill="#F5B841" font-family="Bahnschrift, sans-serif" font-size="9.5" font-weight="800">UC</text>
+                  </svg>
+                </div>
+                <div>
+                  <div class="uc-name">60 UC</div>
+                  <div class="uc-meta">UID Top-Up</div>
+                </div>
+              </div>
+              <div class="price-block">
+                <span class="price-amount">180</span><span class="price-currency">ETB</span>
+              </div>
+            </div>
+
+            <div class="uc-card">
+              <div class="uc-left">
+                <div class="uc-coin">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="9.5" stroke="#F5B841" stroke-width="2"/>
+                    <text x="12" y="15.5" text-anchor="middle" fill="#F5B841" font-family="Bahnschrift, sans-serif" font-size="9.5" font-weight="800">UC</text>
+                  </svg>
+                </div>
+                <div>
+                  <div class="uc-name">325 UC</div>
+                  <div class="uc-meta">UID Top-Up</div>
+                </div>
+              </div>
+              <div class="price-block">
+                <span class="price-amount">900</span><span class="price-currency">ETB</span>
+              </div>
+            </div>
+
+            <div class="uc-card featured">
+              <div class="uc-left">
+                <div class="uc-coin">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="9.5" stroke="#F5B841" stroke-width="2"/>
+                    <text x="12" y="15.5" text-anchor="middle" fill="#F5B841" font-family="Bahnschrift, sans-serif" font-size="9.5" font-weight="800">UC</text>
+                  </svg>
+                </div>
+                <div>
+                  <div class="uc-name">660 UC</div>
+                  <div class="uc-meta">UID Top-Up • Popular</div>
+                </div>
+              </div>
+              <div class="price-block">
+                <span class="price-amount">1,800</span><span class="price-currency">ETB</span>
+              </div>
+            </div>
+
+            <div class="uc-card">
+              <div class="uc-left">
+                <div class="uc-coin">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="9.5" stroke="#F5B841" stroke-width="2"/>
+                    <text x="12" y="15.5" text-anchor="middle" fill="#F5B841" font-family="Bahnschrift, sans-serif" font-size="9.5" font-weight="800">UC</text>
+                  </svg>
+                </div>
+                <div>
+                  <div class="uc-name">1,800 UC</div>
+                  <div class="uc-meta">UID Top-Up</div>
+                </div>
+              </div>
+              <div class="price-block">
+                <span class="price-amount">4,400</span><span class="price-currency">ETB</span>
+              </div>
+            </div>
+
+            <div class="uc-card">
+              <div class="uc-left">
+                <div class="uc-coin">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="9.5" stroke="#F5B841" stroke-width="2"/>
+                    <text x="12" y="15.5" text-anchor="middle" fill="#F5B841" font-family="Bahnschrift, sans-serif" font-size="9.5" font-weight="800">UC</text>
+                  </svg>
+                </div>
+                <div>
+                  <div class="uc-name">3,850 UC</div>
+                  <div class="uc-meta">UID Top-Up</div>
+                </div>
+              </div>
+              <div class="price-block">
+                <span class="price-amount">8,800</span><span class="price-currency">ETB</span>
+              </div>
+            </div>
+
+            <div class="uc-card featured">
+              <div class="uc-left">
+                <div class="uc-coin">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="9.5" stroke="#F5B841" stroke-width="2"/>
+                    <text x="12" y="15.5" text-anchor="middle" fill="#F5B841" font-family="Bahnschrift, sans-serif" font-size="9.5" font-weight="800">UC</text>
+                  </svg>
+                </div>
+                <div>
+                  <div class="uc-name">8,100 UC</div>
+                  <div class="uc-meta">UID Top-Up • Best Value</div>
+                </div>
+              </div>
+              <div class="price-block">
+                <span class="price-amount">17,200</span><span class="price-currency">ETB</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECTION 2: PASSES & DEALS -->
+        <div class="section">
+          <div class="section-header">
+            <div class="section-title-wrap">
+              <span class="section-accent"></span>
+              <span class="section-title">Passes &amp; Deals</span>
+            </div>
+            <span class="section-tag">UID TOP-UP</span>
+          </div>
+
+          <div class="passes-list">
+            <div class="pass-row highlight">
+              <div class="pass-left">
+                <span class="pass-dot"></span>
+                <span class="pass-name">Weekly Deal Pack 1</span>
+                <span class="pass-sub">UID Top-Up</span>
+              </div>
+              <div class="pass-price">180 <span class="etb">ETB</span></div>
+            </div>
+
+            <div class="pass-row">
+              <div class="pass-left">
+                <span class="pass-dot"></span>
+                <span class="pass-name">Weekly Deal Pack 2</span>
+                <span class="pass-sub">UID Top-Up</span>
+              </div>
+              <div class="pass-price">550 <span class="etb">ETB</span></div>
+            </div>
+
+            <div class="pass-row">
+              <div class="pass-left">
+                <span class="pass-dot"></span>
+                <span class="pass-name">Prime · 1 Year</span>
+                <span class="pass-sub">UID Top-Up</span>
+              </div>
+              <div class="pass-price">2,150 <span class="etb">ETB</span></div>
+            </div>
+
+            <div class="pass-row">
+              <div class="pass-left">
+                <span class="pass-dot"></span>
+                <span class="pass-name">Prime Plus · 3 Months</span>
+                <span class="pass-sub">UID Top-Up</span>
+              </div>
+              <div class="pass-price">5,400 <span class="etb">ETB</span></div>
+            </div>
+
+            <div class="pass-row">
+              <div class="pass-left">
+                <span class="pass-dot"></span>
+                <span class="pass-name">Prime Plus · 1 Year</span>
+                <span class="pass-sub">UID Top-Up</span>
+              </div>
+              <div class="pass-price">21,000 <span class="etb">ETB</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECTION 3: WOW COINS -->
+        <div class="section" style="margin-bottom: 0;">
+          <div class="section-header">
+            <div class="section-title-wrap">
+              <span class="section-accent gold"></span>
+              <span class="section-title">WOW Coins</span>
+            </div>
+            <span class="section-tag">UID TOP-UP</span>
+          </div>
+
+          <div class="wow-card">
+            <div class="wow-left">
+              <span class="wow-badge">WOW</span>
+              <span class="wow-title">325 WOW Coins</span>
+            </div>
+            <div class="wow-price">950 <span class="etb">ETB</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- FOOTER CTA -->
+      <div class="footer">
+        <div class="footer-left">ORDER INSTANTLY ON BIRRDROP</div>
+        <div class="footer-right">FAST • VERIFIED • 24/7 TOP-UP</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
