@@ -4036,3 +4036,164 @@ test("Supplier sync matches by stable SKU/ID across title renames, updates baseC
     else process.env.FAZERCARDS_API_KEY = prevFcKey;
   }
 });
+
+test("FazerCards & CheapTools webhooks accept hex/sha256 signatures, map success strings to Delivered, and buyer /api/orders/:orderId/status polls Processing orders with cooldown", async () => {
+  const prevFcSecret = process.env.FAZERCARDS_WEBHOOK_SECRET;
+  const prevCtSecret = process.env.CHEAPTOOLS_WEBHOOK_SECRET;
+  const prevFcKey = process.env.FAZERCARDS_API_KEY;
+  process.env.FAZERCARDS_WEBHOOK_SECRET = "fc_test_secret_987654";
+  process.env.CHEAPTOOLS_WEBHOOK_SECRET = "ct_test_secret_987654";
+  process.env.FAZERCARDS_API_KEY = "fc_live_poll_key";
+
+  const buyerAuth = await api("/api/auth/telegram", {
+    method: "POST",
+    body: { user: { id: 981100, first_name: "PollBuyer", username: "poll_buyer" } }
+  });
+  const otherAuth = await api("/api/auth/telegram", {
+    method: "POST",
+    body: { user: { id: 981101, first_name: "OtherBuyer", username: "other_buyer" } }
+  });
+  const buyerHeaders = { "X-Buyer-Session": buyerAuth.data.sessionToken };
+  const otherHeaders = { "X-Buyer-Session": otherAuth.data.sessionToken };
+
+  await mutateDb((db) => {
+    db.orders.push(
+      {
+        id: "ORD-FC-WH-1",
+        telegramId: "981100",
+        productId: "pubg-uc",
+        productName: "PUBG Mobile 60 UC",
+        packageId: "p-60",
+        priceEtb: 240,
+        status: "Processing",
+        fulfillmentType: "auto_fazercards",
+        fazercards: { orderId: "fc-ord-wh-1", status: "processing" },
+        createdAt: new Date().toISOString()
+      },
+      {
+        id: "ORD-CT-WH-1",
+        telegramId: "981100",
+        productId: "chatgpt-plus",
+        productName: "ChatGPT Plus 1M",
+        packageId: "ct-1",
+        priceEtb: 750,
+        status: "Processing",
+        fulfillmentType: "auto_cheaptools",
+        cheaptoolsOrderId: "CT-ORD-WH-1",
+        cheaptools: { orderId: "CT-ORD-WH-1", status: "pending" },
+        createdAt: new Date().toISOString()
+      },
+      {
+        id: "ORD-FC-POLL-1",
+        telegramId: "981100",
+        productId: "pubg-uc",
+        productName: "PUBG Mobile 325 UC",
+        packageId: "p-325",
+        priceEtb: 1100,
+        status: "Processing",
+        fulfillmentType: "auto_fazercards",
+        fazercards: { orderId: "fc-ord-poll-1", status: "processing" },
+        createdAt: new Date().toISOString()
+      }
+    );
+    return { save: true };
+  });
+
+  const origFetch = global.fetch;
+  let fcPollHits = 0;
+  global.fetch = async (url, init) => {
+    const s = String(url);
+    if (s.includes("fazercards") && s.includes("/orders/fc-ord-poll-1")) {
+      fcPollHits++;
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          order: { id: "fc-ord-poll-1", status: "fulfilled" }
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return origFetch(url, init);
+  };
+
+  try {
+    // 1. FazerCards webhook accepts bare hex signature & maps `success` -> Delivered
+    const fcPayload = JSON.stringify({
+      event: "order.status_changed",
+      event_id: "evt-fc-bare-hex-1",
+      data: { order_id: "fc-ord-wh-1", status: "success" }
+    });
+    const fcBareHex = crypto
+      .createHmac("sha256", process.env.FAZERCARDS_WEBHOOK_SECRET)
+      .update(fcPayload, "utf8")
+      .digest("hex");
+    const fcWhRes = await fetch(`${baseUrl}/api/webhooks/fazercards`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Webhook-Signature": fcBareHex
+      },
+      body: fcPayload
+    });
+    assert.equal(fcWhRes.status, 200);
+    const fcWhData = await fcWhRes.json();
+    assert.equal(fcWhData.status, "Delivered");
+
+    // 2. CheapTools webhook maps `order.delivered` + `status: "completed"` -> Delivered
+    const ctPayload = JSON.stringify({
+      event: "order.delivered",
+      order_id: "CT-ORD-WH-1",
+      reference: "ORD-CT-WH-1",
+      status: "completed",
+      delivered_credentials: ["GIFT-CODE-ABCD-1234"]
+    });
+    const ctSig = `sha256=${crypto
+      .createHmac("sha256", process.env.CHEAPTOOLS_WEBHOOK_SECRET)
+      .update(ctPayload, "utf8")
+      .digest("hex")}`;
+    const ctWhRes = await fetch(`${baseUrl}/api/webhooks/cheaptools`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CheapTools-Signature": ctSig
+      },
+      body: ctPayload
+    });
+    assert.equal(ctWhRes.status, 200);
+    const ctWhData = await ctWhRes.json();
+    assert.equal(ctWhData.status, "Delivered");
+
+    // 3. Buyer-side GET /api/orders/:orderId/status blocks other buyers with 404
+    const forbiddenPoll = await api("/api/orders/ORD-FC-POLL-1/status", {
+      headers: otherHeaders
+    });
+    assert.equal(forbiddenPoll.status, 404);
+    assert.equal(fcPollHits, 0);
+
+    // 4. Owner polls Processing order -> fetches live FazerCards status, updates Redis to Delivered
+    const poll1 = await api("/api/orders/ORD-FC-POLL-1/status", {
+      headers: buyerHeaders
+    });
+    assert.equal(poll1.status, 200);
+    assert.equal(poll1.data.polled, true);
+    assert.equal(poll1.data.order.status, "Delivered");
+    assert.equal(fcPollHits, 1);
+
+    // 5. Subsequent poll on now-Delivered order makes ZERO supplier API calls
+    const poll2 = await api("/api/orders/ORD-FC-POLL-1/status", {
+      headers: buyerHeaders
+    });
+    assert.equal(poll2.status, 200);
+    assert.equal(poll2.data.polled, false);
+    assert.equal(poll2.data.order.status, "Delivered");
+    assert.equal(fcPollHits, 1, "Terminal Delivered order must never re-poll supplier API");
+  } finally {
+    global.fetch = origFetch;
+    if (prevFcSecret === undefined) delete process.env.FAZERCARDS_WEBHOOK_SECRET;
+    else process.env.FAZERCARDS_WEBHOOK_SECRET = prevFcSecret;
+    if (prevCtSecret === undefined) delete process.env.CHEAPTOOLS_WEBHOOK_SECRET;
+    else process.env.CHEAPTOOLS_WEBHOOK_SECRET = prevCtSecret;
+    if (prevFcKey === undefined) delete process.env.FAZERCARDS_API_KEY;
+    else process.env.FAZERCARDS_API_KEY = prevFcKey;
+  }
+});

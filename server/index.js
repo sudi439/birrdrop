@@ -41,14 +41,17 @@ import {
   matchLiveCheapToolsProduct,
   registerCheapToolsRoutes,
   sanitizeSupplierDescription,
-  syncPendingCheapToolsOrders
+  syncPendingCheapToolsOrders,
+  syncSingleCheapToolsOrder
 } from "./cheaptools.js";
 import {
   executeFazerCardsFulfillmentForOrder,
   fetchCategoryOffers,
   getFazerCardsApiKey,
   registerFazerCardsRoutes,
-  resolveFazerCardsMapping
+  resolveFazerCardsMapping,
+  syncPendingFazerCardsOrders,
+  syncSingleFazerCardsOrder
 } from "./fazercards.js";
 import {
   extractCanonicalReferenceOffline,
@@ -1383,18 +1386,82 @@ app.post(
   })
 );
 
+// Lightweight buyer-side live status check for a SINGLE Processing order.
+// Checks live supplier status (FazerCards / CheapTools) with a short per-order
+// cooldown + in-flight coalescing, updates Upstash Redis immediately if delivered
+// or refunded, and returns the fresh order + wallet balance.
+app.get(
+  "/api/orders/:orderId/status",
+  wrap(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const auth = resolveRequestTelegramUser(req);
+    if (auth.error) return res.status(auth.status).json({ error: auth.error });
+    const targetId = String(auth.user.id);
+    const orderId = String(req.params.orderId || "").trim();
+    if (!orderId) return res.status(400).json({ error: "Order ID is required." });
+
+    const initialDb = await loadDb({ bypassCache: true });
+    const existing = (initialDb.orders || []).find(
+      (o) => String(o.id) === orderId && String(o.telegramId) === targetId
+    );
+    if (!existing) {
+      return res.status(404).json({ error: "Order not found." });
+    }
+
+    let polled = false;
+    const isProcessing = existing.status === "Processing";
+    const needsCheapToolsSync =
+      (isProcessing ||
+        (existing.status === "Delivered" && !existing.voucherCode)) &&
+      Boolean(existing.cheaptoolsOrderId || existing.cheaptools?.orderId);
+    const needsFazerCardsSync = isProcessing && Boolean(existing.fazercards?.orderId);
+
+    if (needsFazerCardsSync) {
+      const syncRes = await syncSingleFazerCardsOrder(existing.id, {
+        cooldownMs: 5000,
+        timeoutMs: 5500
+      }).catch(() => null);
+      polled = Boolean(syncRes?.checked);
+    } else if (needsCheapToolsSync) {
+      const syncRes = await syncSingleCheapToolsOrder(existing.id, {
+        cooldownMs: 5000,
+        timeoutMs: 5000
+      }).catch(() => null);
+      polled = Boolean(syncRes?.checked);
+    }
+
+    const freshDb = await loadDb({ bypassCache: true });
+    const freshOrder = (freshDb.orders || []).find(
+      (o) => String(o.id) === orderId && String(o.telegramId) === targetId
+    );
+    const freshUser = (freshDb.users || []).find((u) => String(u.telegramId) === targetId);
+    return res.json({
+      order: freshOrder ? sanitizeOrder(freshOrder) : sanitizeOrder(existing),
+      walletBalance: freshUser ? Number(freshUser.walletBalance || 0) : 0,
+      polled
+    });
+  })
+);
+
 app.get(
   "/api/orders/:telegramId",
   wrap(async (req, res) => {
     const auth = resolveRequestTelegramUser(req, null, req.params.telegramId);
     if (auth.error) return res.status(auth.status).json({ error: auth.error });
     const targetId = String(auth.user.id);
-    // Opportunistically poll pending CheapTools orders (throttled per order)
-    await syncPendingCheapToolsOrders({
-      telegramId: targetId,
-      maxOrders: 3,
-      minIntervalMs: 30_000
-    }).catch(() => {});
+    // Opportunistically poll pending FazerCards & CheapTools orders (throttled per order)
+    await Promise.all([
+      syncPendingFazerCardsOrders({
+        telegramId: targetId,
+        maxOrders: 3,
+        minIntervalMs: 10_000
+      }).catch(() => {}),
+      syncPendingCheapToolsOrders({
+        telegramId: targetId,
+        maxOrders: 3,
+        minIntervalMs: 15_000
+      }).catch(() => {})
+    ]);
     const db = await loadDb({ bypassCache: true });
     res.json({ orders: getUserOrders(db, targetId) });
   })

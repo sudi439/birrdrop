@@ -392,7 +392,7 @@ function extractDeliveredCode(payload) {
 
 export function classifyFazerCardsStatus(rawStatus) {
   const s = String(rawStatus || "").trim().toLowerCase();
-  if (["completed", "delivered", "success", "done", "fulfilled"].includes(s)) {
+  if (["completed", "delivered", "success", "succeeded", "done", "fulfilled"].includes(s)) {
     return "delivered";
   }
   if (["failed", "failure", "error", "cancelled", "canceled", "rejected", "refund", "refunded"].includes(s)) {
@@ -1287,22 +1287,159 @@ export async function executeFazerCardsFulfillmentForOrder(
 
 /**
  * Verify FazerCards HMAC-SHA256 webhook signature (fails closed when secret is unset or invalid).
+ * Accepts both `sha256=<hex>` and bare `<hex>` (case-insensitive hex).
  */
 export function verifyFazerCardsWebhookSignature(rawBody, signatureHeader, secret) {
   const cleanSecret = String(secret || "").trim();
   if (!cleanSecret) return { verified: false, enforced: true, missingSecret: true };
-  const sig = String(signatureHeader || "").trim();
-  if (!sig) return { verified: false, enforced: true };
+  const sig = String(signatureHeader || "").trim().toLowerCase();
+  if (!sig) return { verified: false, enforced: true, missingSignature: true };
 
-  const expected = `sha256=${crypto
+  const hex = crypto
     .createHmac("sha256", cleanSecret)
     .update(rawBody, "utf8")
-    .digest("hex")}`;
+    .digest("hex")
+    .toLowerCase();
 
-  const sigBuf = Buffer.from(sig, "utf8");
-  const expBuf = Buffer.from(expected, "utf8");
-  if (sigBuf.length !== expBuf.length) return { verified: false, enforced: true };
-  return { verified: crypto.timingSafeEqual(sigBuf, expBuf), enforced: true };
+  for (const exp of [`sha256=${hex}`, hex]) {
+    const sigBuf = Buffer.from(sig, "utf8");
+    const expBuf = Buffer.from(exp, "utf8");
+    if (sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return { verified: true, enforced: true };
+    }
+  }
+  return { verified: false, enforced: true };
+}
+
+const fazerCardsOrderPollInFlight = new Map();
+const fazerCardsOrderLastPolled = new Map();
+
+/**
+ * Check live FazerCards status for a single Processing BirrDrop order with
+ * per-order cooldown and in-flight coalescing so rapid buyer polls never spam FazerCards.
+ */
+export async function syncSingleFazerCardsOrder(
+  birrDropOrderId,
+  { cooldownMs = 5000, timeoutMs = 6000 } = {}
+) {
+  const cleanOrderId = String(birrDropOrderId || "").trim();
+  if (!cleanOrderId || !getFazerCardsApiKey()) {
+    return { checked: false, updated: false, order: null };
+  }
+
+  if (fazerCardsOrderPollInFlight.has(cleanOrderId)) {
+    return fazerCardsOrderPollInFlight.get(cleanOrderId);
+  }
+
+  const run = (async () => {
+    const db = await loadDb({ bypassCache: true });
+    const existing = (db.orders || []).find((o) => String(o.id) === cleanOrderId);
+    if (!existing) return { checked: false, updated: false, order: null };
+    if (existing.status !== "Processing") {
+      return { checked: false, updated: false, order: existing };
+    }
+    const supplierOrderId = String(existing.fazercards?.orderId || "").trim();
+    if (!supplierOrderId) {
+      return { checked: false, updated: false, order: existing };
+    }
+
+    const now = Date.now();
+    const memLast = fazerCardsOrderLastPolled.get(cleanOrderId) || 0;
+    const dbLast = existing.fazercards?.lastPolledAt
+      ? new Date(existing.fazercards.lastPolledAt).getTime()
+      : 0;
+    const lastPolled = Math.max(memLast, Number.isFinite(dbLast) ? dbLast : 0);
+    if (cooldownMs > 0 && now - lastPolled < cooldownMs) {
+      return { checked: false, updated: false, throttled: true, order: existing };
+    }
+
+    fazerCardsOrderLastPolled.set(cleanOrderId, now);
+    const upstreamRes = await callFazerCardsApi(`/orders/${encodeURIComponent(supplierOrderId)}`, {
+      method: "GET",
+      timeoutMs,
+      retries: 0
+    }).catch(() => null);
+
+    if (!upstreamRes || !upstreamRes.ok) {
+      return { checked: true, updated: false, order: existing };
+    }
+
+    const interpreted = interpretFazerCardsOrderResponse(upstreamRes);
+    const mutated = await mutateDb((draft) => {
+      const target = draft.orders.find((o) => String(o.id) === cleanOrderId);
+      if (!target) return { save: false, order: null, updated: false, walletBalance: null };
+
+      target.fazercards = {
+        ...(target.fazercards || {}),
+        lastPolledAt: new Date().toISOString()
+      };
+
+      if (target.status !== "Processing") {
+        return { save: false, order: target, updated: false, walletBalance: null };
+      }
+
+      if (interpreted.outcome === "delivered" || interpreted.outcome === "failed") {
+        const outcome = applyFazerCardsOutcome(draft, target, interpreted, { source: "buyer_poll" });
+        return {
+          save: true,
+          order: target,
+          updated: true,
+          outcome: interpreted.outcome,
+          refunded: outcome.refunded,
+          walletBalance: outcome.walletBalance
+        };
+      }
+
+      return { save: true, order: target, updated: false, outcome: interpreted.outcome, walletBalance: null };
+    });
+
+    return {
+      checked: true,
+      updated: Boolean(mutated.updated),
+      outcome: mutated.outcome || interpreted.outcome,
+      refunded: Boolean(mutated.refunded),
+      walletBalance: mutated.walletBalance,
+      order: mutated.order || existing
+    };
+  })();
+
+  fazerCardsOrderPollInFlight.set(cleanOrderId, run);
+  try {
+    return await run;
+  } finally {
+    fazerCardsOrderPollInFlight.delete(cleanOrderId);
+  }
+}
+
+export async function syncPendingFazerCardsOrders({
+  telegramId = null,
+  maxOrders = 3,
+  minIntervalMs = 10_000
+} = {}) {
+  if (!getFazerCardsApiKey()) return { checked: 0, delivered: 0 };
+  const db = await loadDb({ bypassCache: true });
+  const now = Date.now();
+  const candidates = (db.orders || []).filter((o) => {
+    if (!o || o.status !== "Processing") return false;
+    if (telegramId !== null && String(o.telegramId) !== String(telegramId)) return false;
+    if (!o.fazercards?.orderId) return false;
+    const lastPolled = o.fazercards?.lastPolledAt
+      ? new Date(o.fazercards.lastPolledAt).getTime()
+      : 0;
+    if (Number.isFinite(lastPolled) && now - lastPolled < minIntervalMs) return false;
+    return true;
+  });
+
+  let checked = 0;
+  let delivered = 0;
+  for (const ord of candidates.slice(0, maxOrders)) {
+    const res = await syncSingleFazerCardsOrder(ord.id, { cooldownMs: minIntervalMs, timeoutMs: 5000 }).catch(
+      () => null
+    );
+    if (res?.checked) checked++;
+    if (res?.updated && res?.outcome === "delivered") delivered++;
+  }
+  return { checked, delivered };
 }
 
 /**
@@ -1984,9 +2121,24 @@ export async function handleFazerCardsWebhook(req, res) {
       ? req.body
       : JSON.stringify(req.body || {});
 
-  const signature = req.headers?.["x-webhook-signature"] || "";
+  const signature =
+    req.headers?.["x-webhook-signature"] ||
+    req.headers?.["x-fazercards-signature"] ||
+    req.headers?.["x-signature"] ||
+    "";
   const sigCheck = verifyFazerCardsWebhookSignature(rawBody, signature, secret);
   if (!sigCheck.verified) {
+    console.warn("[fazercards-webhook] rejected 401:", {
+      reason: sigCheck.missingSecret
+        ? "missing_secret_env"
+        : sigCheck.missingSignature
+        ? "missing_signature_header"
+        : "signature_mismatch",
+      hasSecretEnv: Boolean(secret),
+      signatureHeaderPresent: Boolean(signature),
+      eventHeader: String(req.headers?.["x-webhook-event"] || ""),
+      bodyBytes: Buffer.byteLength(rawBody, "utf8")
+    });
     metric("fazercards.webhook_received", 1, { outcome: "unauthorized", event: "invalid_signature" });
     metric("fazercards.duration_ms", performance.now() - startedAt);
     return res.status(401).json({ ok: false, error: "Invalid webhook signature." });

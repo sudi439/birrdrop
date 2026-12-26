@@ -1193,13 +1193,84 @@ export async function syncPendingCheapToolsOrders({
   return { checked, delivered };
 }
 
+const cheapToolsOrderPollInFlight = new Map();
+const cheapToolsOrderLastPolled = new Map();
+
+/**
+ * Check live CheapTools status for a single Processing BirrDrop order with
+ * per-order cooldown and in-flight coalescing so rapid buyer polls never spam CheapTools.
+ */
+export async function syncSingleCheapToolsOrder(
+  birrDropOrderId,
+  { cooldownMs = 5000, timeoutMs = 5000 } = {}
+) {
+  const cleanOrderId = String(birrDropOrderId || "").trim();
+  if (!cleanOrderId || !getCheapToolsApiKey()) {
+    return { checked: false, updated: false, order: null };
+  }
+
+  if (cheapToolsOrderPollInFlight.has(cleanOrderId)) {
+    return cheapToolsOrderPollInFlight.get(cleanOrderId);
+  }
+
+  const run = (async () => {
+    const db = await loadDb({ bypassCache: true });
+    const existing = (db.orders || []).find((o) => String(o.id) === cleanOrderId);
+    if (!existing) return { checked: false, updated: false, order: null };
+    const needsSync =
+      existing.status === "Processing" ||
+      (existing.status === "Delivered" &&
+        (!existing.voucherCode || isRawSupplierJson(existing.voucherCode)));
+    if (!needsSync) {
+      return { checked: false, updated: false, order: existing };
+    }
+
+    const publicId = String(existing.cheaptoolsOrderId || existing.cheaptools?.orderId || "").trim();
+    if (!publicId) {
+      return { checked: false, updated: false, order: existing };
+    }
+
+    const now = Date.now();
+    const memLast = cheapToolsOrderLastPolled.get(cleanOrderId) || 0;
+    const dbLast = existing.cheaptools?.lastPolledAt
+      ? new Date(existing.cheaptools.lastPolledAt).getTime()
+      : 0;
+    const lastPolled = Math.max(memLast, Number.isFinite(dbLast) ? dbLast : 0);
+    if (cooldownMs > 0 && now - lastPolled < cooldownMs) {
+      return { checked: false, updated: false, throttled: true, order: existing };
+    }
+
+    cheapToolsOrderLastPolled.set(cleanOrderId, now);
+    const res = await syncBirrDropOrderWithCheapTools(publicId, cleanOrderId, { timeoutMs }).catch(
+      () => null
+    );
+    return {
+      checked: true,
+      updated: Boolean(res?.newlyDelivered),
+      outcome: res?.interpreted?.outcome || "pending",
+      order: res?.birrDropOrder || existing
+    };
+  })();
+
+  cheapToolsOrderPollInFlight.set(cleanOrderId, run);
+  try {
+    return await run;
+  } finally {
+    cheapToolsOrderPollInFlight.delete(cleanOrderId);
+  }
+}
+
 export function verifyCheapToolsWebhookSignature(rawBody, signatureHeader, secret) {
   const cleanSecret = String(secret || "").trim();
   if (!cleanSecret) return { verified: false, enforced: true, missingSecret: true };
-  const sig = String(signatureHeader || "").trim();
-  if (!sig) return { verified: false, enforced: true };
+  const sig = String(signatureHeader || "").trim().toLowerCase();
+  if (!sig) return { verified: false, enforced: true, missingSignature: true };
 
-  const hex = crypto.createHmac("sha256", cleanSecret).update(rawBody, "utf8").digest("hex");
+  const hex = crypto
+    .createHmac("sha256", cleanSecret)
+    .update(rawBody, "utf8")
+    .digest("hex")
+    .toLowerCase();
   for (const exp of [`sha256=${hex}`, hex]) {
     const a = Buffer.from(sig, "utf8");
     const b = Buffer.from(exp, "utf8");
@@ -1230,10 +1301,24 @@ export async function handleCheapToolsWebhook(req, res) {
       ? req.body
       : JSON.stringify(req.body || {});
   const signature =
-    req.headers?.["x-webhook-signature"] || req.headers?.["x-cheaptools-signature"] || "";
+    req.headers?.["x-webhook-signature"] ||
+    req.headers?.["x-cheaptools-signature"] ||
+    req.headers?.["x-signature"] ||
+    "";
 
   const sigCheck = verifyCheapToolsWebhookSignature(rawBody, signature, secret);
   if (!sigCheck.verified) {
+    console.warn("[cheaptools-webhook] rejected 401:", {
+      reason: sigCheck.missingSecret
+        ? "missing_secret_env"
+        : sigCheck.missingSignature
+        ? "missing_signature_header"
+        : "signature_mismatch",
+      hasSecretEnv: Boolean(secret),
+      signatureHeaderPresent: Boolean(signature),
+      eventHeader: String(req.headers?.["x-webhook-event"] || ""),
+      bodyBytes: Buffer.byteLength(rawBody, "utf8")
+    });
     metric("cheaptools.webhook_received", 1, { outcome: "unauthorized", event: "invalid_signature" });
     metric("cheaptools.duration_ms", performance.now() - startedAt);
     return res.status(401).json({ ok: false, error: "Invalid CheapTools webhook signature." });
@@ -1285,7 +1370,14 @@ export async function handleCheapToolsWebhook(req, res) {
   let webhookRedeemUrl =
     extractSupplierRedeemUrl(data) || extractSupplierRedeemUrl(payload) || null;
 
-  if (event === "order.fulfilled" && (!deliveredCode || !webhookRedeemUrl) && supplierOrderId && getCheapToolsApiKey()) {
+  const rawStatus = String(data.status ?? payload.status ?? "").trim().toLowerCase();
+  const normalizedEvent = event.toLowerCase();
+  const isSuccessEvent =
+    ["order.fulfilled", "order.completed", "order.delivered", "order.success"].includes(
+      normalizedEvent
+    ) || ["delivered", "completed", "success", "succeeded", "fulfilled"].includes(rawStatus);
+
+  if (isSuccessEvent && (!deliveredCode || !webhookRedeemUrl) && supplierOrderId && getCheapToolsApiKey()) {
     const fullRes = await getCheapToolsOrder(supplierOrderId).catch(() => null);
     if (fullRes?.ok) {
       const fullInterpreted = interpretCheapToolsResponse(fullRes);
@@ -1313,7 +1405,14 @@ export async function handleCheapToolsWebhook(req, res) {
       return { save: false, found: true, duplicate: true, order };
     }
 
-    if (event === "order.fulfilled" || event === "order.completed") {
+    const rawStatus = String(data.status ?? payload.status ?? "").trim().toLowerCase();
+    const normalizedEvent = event.toLowerCase();
+    const isSuccessEvent =
+      ["order.fulfilled", "order.completed", "order.delivered", "order.success"].includes(
+        normalizedEvent
+      ) || ["delivered", "completed", "success", "succeeded", "fulfilled"].includes(rawStatus);
+
+    if (isSuccessEvent) {
       const wasDelivered =
         order.status === "Delivered" &&
         Boolean(order.voucherCode) &&

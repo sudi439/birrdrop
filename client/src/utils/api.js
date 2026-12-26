@@ -112,6 +112,10 @@ export function fetchOrders(telegramId) {
   return request(`/orders/${encodeURIComponent(telegramId)}`);
 }
 
+export function fetchOrderLiveStatus(orderId) {
+  return request(`/orders/${encodeURIComponent(orderId)}/status`);
+}
+
 export function createDeposit(payload) {
   return request("/deposits", {
     method: "POST",

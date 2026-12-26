@@ -18,6 +18,7 @@ import {
   fetchCheapToolsOrderStatus,
   fetchDeposits,
   fetchGeminiAvailability,
+  fetchOrderLiveStatus,
   fetchOrders,
   fetchProducts,
   setTelegramInitData,
@@ -148,6 +149,78 @@ export default function App() {
   const hasPendingDeposits = deposits.some(
     (d) => d.status === "pending" || d.status === "pending_review"
   );
+
+  const processingSupplierOrderIdsKey = orders
+    .filter(
+      (o) =>
+        o &&
+        o.status === "Processing" &&
+        Boolean(o.fazercards?.orderId || o.cheaptoolsOrderId || o.cheaptools?.orderId)
+    )
+    .slice(0, 3)
+    .map((o) => String(o.id))
+    .join(",");
+
+  // Lightweight 6-second buyer-side live status fallback for Processing FazerCards / CheapTools orders
+  // while on the Orders or Wallet tab. Stops automatically once no Processing orders remain.
+  useEffect(() => {
+    if (!processingSupplierOrderIdsKey || !tgUser?.id) return undefined;
+    if (activeTab !== "orders" && activeTab !== "wallet") return undefined;
+
+    const orderIds = processingSupplierOrderIdsKey.split(",").filter(Boolean);
+    if (!orderIds.length) return undefined;
+
+    let cancelled = false;
+    let timerId = null;
+
+    const pollProcessingOrders = async () => {
+      if (cancelled) return;
+      if (document.visibilityState === "visible") {
+        try {
+          const results = await Promise.all(
+            orderIds.map((id) => fetchOrderLiveStatus(id).catch(() => null))
+          );
+          if (!cancelled) {
+            const freshById = new Map();
+            let latestBalance = null;
+            for (const res of results) {
+              if (res?.order?.id) freshById.set(String(res.order.id), res.order);
+              if (typeof res?.walletBalance === "number") latestBalance = res.walletBalance;
+            }
+            if (freshById.size > 0) {
+              setOrders((prev) =>
+                prev.map((o) => freshById.get(String(o.id)) || o)
+              );
+              setLastSyncedAt(new Date());
+            }
+            if (latestBalance !== null) {
+              setWalletBalance(latestBalance);
+            }
+          }
+        } catch {
+          // Keep polling quietly on transient errors
+        }
+      }
+      if (!cancelled) {
+        timerId = window.setTimeout(pollProcessingOrders, 6000);
+      }
+    };
+
+    const handleVisible = () => {
+      if (document.visibilityState === "visible" && !cancelled) {
+        if (timerId) window.clearTimeout(timerId);
+        pollProcessingOrders();
+      }
+    };
+
+    timerId = window.setTimeout(pollProcessingOrders, 6000);
+    document.addEventListener("visibilitychange", handleVisible);
+    return () => {
+      cancelled = true;
+      if (timerId) window.clearTimeout(timerId);
+      document.removeEventListener("visibilitychange", handleVisible);
+    };
+  }, [processingSupplierOrderIdsKey, tgUser?.id, activeTab]);
 
   // Dedicated 12-second batch status sync for active Gemini 3M reseller orders.
   useEffect(() => {
