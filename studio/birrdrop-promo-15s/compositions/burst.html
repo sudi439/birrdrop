@@ -1,0 +1,445 @@
+<template>
+  <style>
+    #root {
+      position: relative;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: var(--surface_bg, #0D0D0F);
+      font-family: "Inter", sans-serif;
+    }
+
+    /* Headline above: "Every game & subscription in one bot" */
+    #burst-headline {
+      position: absolute;
+      left: 160px;
+      top: 300px;
+      width: 760px;
+      text-align: center;
+      z-index: 30;
+    }
+
+    .burst-h-line {
+      font-size: 50px;
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+      color: #FFFFFF;
+      opacity: 0;
+    }
+
+    .burst-accent {
+      color: var(--brand_accent, #FF4D2D);
+    }
+
+    /* Phase 1: Orbital Motion Burst Stage (6 clean glowing-free rounded icons) */
+    #orbit-stage {
+      position: absolute;
+      left: 0;
+      top: 560px;
+      width: 1080px;
+      height: 820px;
+      z-index: 20;
+      transform-origin: 540px 410px;
+    }
+
+    .orbit-icon-card {
+      position: absolute;
+      left: 472px;
+      top: 342px;
+      width: 136px;
+      height: 136px;
+      border-radius: 28px;
+      background: #16161A;
+      border: 1px solid #2A2A32;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      opacity: 0;
+    }
+
+    .orbit-icon-svg {
+      width: 76px;
+      height: 76px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .orbit-icon-full {
+      width: 136px;
+      height: 136px;
+      object-fit: cover;
+      display: block;
+    }
+
+    /* Phase 2: Neat Stacked List of Dark Tiles + Crisp ETB Price Tags */
+    #price-list-shell {
+      position: absolute;
+      left: 170px;
+      top: 444px;
+      width: 740px;
+      z-index: 25;
+      background: #111115;
+      border: 1.5px solid #2A2A32;
+      border-radius: 30px;
+      padding: 20px;
+      opacity: 0;
+    }
+
+    .list-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 6px 14px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid #2A2A32;
+    }
+
+    .list-header-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #FFFFFF;
+    }
+
+    .list-header-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--brand_accent, #FF4D2D);
+    }
+
+    .list-header-badge {
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: #16161A;
+      border: 1px solid #2A2A32;
+      color: #D4D4DC;
+      font-size: 28px;
+      font-weight: 700;
+      line-height: 1.1;
+    }
+
+    .tile-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .price-tile {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #16161A;
+      border: 1px solid #2A2A32;
+      border-radius: 18px;
+      padding: 13px 18px;
+      opacity: 0;
+    }
+
+    .price-tile-featured {
+      border-color: var(--brand_accent, #FF4D2D);
+    }
+
+    .tile-left {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .tile-icon-box {
+      width: 62px;
+      height: 62px;
+      border-radius: 14px;
+      background: #0D0D0F;
+      border: 1px solid #2A2A32;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .tile-icon-svg {
+      width: 38px;
+      height: 38px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .tile-icon-full {
+      width: 62px;
+      height: 62px;
+      object-fit: cover;
+      display: block;
+    }
+
+    .tile-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .tile-name {
+      font-size: 30px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #FFFFFF;
+      line-height: 1.12;
+    }
+
+    .tile-sub {
+      font-size: 28px;
+      font-weight: 500;
+      color: #A1A1AA;
+      line-height: 1.12;
+    }
+
+    .tile-price {
+      padding: 10px 16px;
+      border-radius: 12px;
+      background: #0D0D0F;
+      border: 1px solid #2A2A32;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: #FFFFFF;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .tile-price-accent {
+      background: #241411;
+      border: 1.5px solid var(--brand_accent, #FF4D2D);
+      color: #FFFFFF;
+    }
+  </style>
+
+  <div id="root" data-composition-id="burst" data-width="1080" data-height="1920">
+    <!-- Headline Above -->
+    <div id="burst-headline">
+      <div id="bh-line-1" class="burst-h-line">Every game &amp; subscription</div>
+      <div id="bh-line-2" class="burst-h-line"><span class="burst-accent">in one bot</span></div>
+    </div>
+
+    <!-- Phase 1: 6 Clean Rounded Icons Swirling In -->
+    <div id="orbit-stage" data-layout-allow-overflow="true">
+      <div id="orb-1" class="orbit-icon-card">
+        <img class="orbit-icon-full" src="assets/images/pubg.webp" alt="PUBG UC" />
+      </div>
+      <div id="orb-2" class="orbit-icon-card">
+        <img class="orbit-icon-svg" src="assets/images/openai.svg" alt="ChatGPT Plus" />
+      </div>
+      <div id="orb-3" class="orbit-icon-card">
+        <img class="orbit-icon-svg" src="assets/images/gemini.svg" alt="Gemini" />
+      </div>
+      <div id="orb-4" class="orbit-icon-card">
+        <img class="orbit-icon-svg" src="assets/images/netflix.svg" alt="Netflix" />
+      </div>
+      <div id="orb-5" class="orbit-icon-card">
+        <img class="orbit-icon-svg" src="assets/images/canva.svg" alt="Canva Pro" />
+      </div>
+      <div id="orb-6" class="orbit-icon-card">
+        <img class="orbit-icon-svg" src="assets/images/spotify.svg" alt="Spotify" />
+      </div>
+    </div>
+
+    <!-- Phase 2: Neat Stacked List with Dark Tiles & Crisp ETB Price Tags -->
+    <div id="price-list-shell">
+      <div class="list-header">
+        <div class="list-header-left">
+          <span class="list-header-dot"></span>
+          <span>BirrDrop Catalog</span>
+        </div>
+        <div class="list-header-badge" data-layout-allow-safe-zone="true">Pay in ETB</div>
+      </div>
+
+      <div class="tile-stack">
+        <div id="tile-1" class="price-tile">
+          <div class="tile-left">
+            <div class="tile-icon-box">
+              <img class="tile-icon-full" src="assets/images/pubg.webp" alt="PUBG UC" />
+            </div>
+            <div class="tile-meta">
+              <div class="tile-name">PUBG UC</div>
+              <div class="tile-sub">UC &amp; Diamonds</div>
+            </div>
+          </div>
+          <div class="tile-price" data-layout-allow-safe-zone="true">180 ETB</div>
+        </div>
+
+        <div id="tile-2" class="price-tile price-tile-featured">
+          <div class="tile-left">
+            <div class="tile-icon-box">
+              <img class="tile-icon-svg" src="assets/images/netflix.svg" alt="Netflix" />
+            </div>
+            <div class="tile-meta">
+              <div class="tile-name">Netflix</div>
+              <div class="tile-sub">4K UHD • Instant</div>
+            </div>
+          </div>
+          <div class="tile-price tile-price-accent" data-layout-allow-safe-zone="true">300 ETB</div>
+        </div>
+
+        <div id="tile-3" class="price-tile">
+          <div class="tile-left">
+            <div class="tile-icon-box">
+              <img class="tile-icon-svg" src="assets/images/spotify.svg" alt="Spotify" />
+            </div>
+            <div class="tile-meta">
+              <div class="tile-name">Spotify</div>
+              <div class="tile-sub">Premium • 1 Month</div>
+            </div>
+          </div>
+          <div class="tile-price" data-layout-allow-safe-zone="true">350 ETB</div>
+        </div>
+
+        <div id="tile-4" class="price-tile">
+          <div class="tile-left">
+            <div class="tile-icon-box">
+              <img class="tile-icon-svg" src="assets/images/canva.svg" alt="Canva Pro" />
+            </div>
+            <div class="tile-meta">
+              <div class="tile-name">Canva Pro</div>
+              <div class="tile-sub">Pro Plan • Instant</div>
+            </div>
+          </div>
+          <div class="tile-price" data-layout-allow-safe-zone="true">450 ETB</div>
+        </div>
+
+        <div id="tile-5" class="price-tile">
+          <div class="tile-left">
+            <div class="tile-icon-box">
+              <img class="tile-icon-svg" src="assets/images/openai.svg" alt="ChatGPT Plus" />
+            </div>
+            <div class="tile-meta">
+              <div class="tile-name">ChatGPT Plus</div>
+              <div class="tile-sub">AI Plan • 1 Month</div>
+            </div>
+          </div>
+          <div class="tile-price" data-layout-allow-safe-zone="true">600 ETB</div>
+        </div>
+
+        <div id="tile-6" class="price-tile price-tile-featured">
+          <div class="tile-left">
+            <div class="tile-icon-box">
+              <img class="tile-icon-svg" src="assets/images/gemini.svg" alt="Gemini Plus" />
+            </div>
+            <div class="tile-meta">
+              <div class="tile-name">Gemini Plus</div>
+              <div class="tile-sub">AI Plus • Code</div>
+            </div>
+          </div>
+          <div class="tile-price tile-price-accent" data-layout-allow-safe-zone="true">800 ETB</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Local timeline: 0.00 -> 4.00s (Global: 6.00 -> 10.00s)
+    // Headline reveals snappily at top
+    tl.fromTo(
+      "#bh-line-1",
+      { opacity: 0, y: 24, filter: "blur(5px)" },
+      { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.28, ease: "power4.out" },
+      0.08
+    );
+    tl.fromTo(
+      "#bh-line-2",
+      { opacity: 0, y: 24, filter: "blur(5px)" },
+      { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.28, ease: "power4.out" },
+      0.22
+    );
+
+    // 6-icon swirl burst outward in hexagonal orbit with smooth motion blur
+    const orbitTargets = [
+      { id: "#orb-1", x: 0, y: -255 },
+      { id: "#orb-2", x: 230, y: -125 },
+      { id: "#orb-3", x: 230, y: 125 },
+      { id: "#orb-4", x: 0, y: 255 },
+      { id: "#orb-5", x: -230, y: 125 },
+      { id: "#orb-6", x: -230, y: -125 }
+    ];
+
+    tl.fromTo(
+      "#orbit-stage",
+      { rotation: -68, scale: 0.55 },
+      { rotation: 16, scale: 1.0, duration: 1.08, ease: "expo.out" },
+      0
+    );
+
+    orbitTargets.forEach((o, i) => {
+      tl.fromTo(
+        o.id,
+        { x: 0, y: 0, scale: 0.35, opacity: 0, rotation: 68, filter: "blur(7px)" },
+        {
+          x: o.x,
+          y: o.y,
+          scale: 1.0,
+          opacity: 1,
+          rotation: -16,
+          filter: "blur(0px)",
+          duration: 0.55,
+          ease: "expo.out"
+        },
+        0.02 + i * 0.03
+      );
+    });
+
+    // At 1.15s -> 1.45s: Swirl inward with quick motion blur and snap into neat stacked price list
+    tl.to(
+      "#orbit-stage",
+      { rotation: 95, scale: 0.42, opacity: 0, filter: "blur(8px)", duration: 0.28, ease: "power3.in" },
+      1.12
+    );
+
+    tl.fromTo(
+      "#price-list-shell",
+      { opacity: 0, y: 70, scale: 0.92, filter: "blur(5px)" },
+      { opacity: 1, y: 0, scale: 1.0, filter: "blur(0px)", duration: 0.34, ease: "power4.out" },
+      1.30
+    );
+
+    const tiles = ["#tile-1", "#tile-2", "#tile-3", "#tile-4", "#tile-5", "#tile-6"];
+    tiles.forEach((id, i) => {
+      tl.fromTo(
+        id,
+        { opacity: 0, x: i % 2 === 0 ? -42 : 42, y: 18, scale: 0.96, filter: "blur(4px)" },
+        {
+          opacity: 1,
+          x: 0,
+          y: 0,
+          scale: 1.0,
+          filter: "blur(0px)",
+          duration: 0.28,
+          ease: "power4.out"
+        },
+        1.38 + i * 0.055
+      );
+    });
+
+    // Subtle confident camera push-in while list is readable (1.8s -> 3.55s)
+    tl.to(
+      "#price-list-shell",
+      { scale: 1.022, duration: 1.75, ease: "none" },
+      1.80
+    );
+
+    // Smooth exit into Outro zoom-out at 4.00s (global 10.00s)
+    tl.to(
+      ["#price-list-shell", "#burst-headline"],
+      { scale: 0.88, opacity: 0, filter: "blur(6px)", duration: 0.28, ease: "power3.in" },
+      3.70
+    );
+
+    window.__timelines["burst"] = tl;
+  </script>
+</template>

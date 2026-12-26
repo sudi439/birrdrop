@@ -1,0 +1,323 @@
+<template>
+  <style>
+    #root {
+      position: relative;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: transparent;
+      font-family: "Inter", sans-serif;
+    }
+
+    /* Headline: "Top-ups Made For You" -> smoothly morphs into "Made For You" header above cards */
+    #cards-headline-center {
+      position: absolute;
+      left: 120px;
+      right: 120px;
+      top: 840px;
+      text-align: center;
+      font-size: 62px;
+      font-weight: 800;
+      letter-spacing: -0.034em;
+      line-height: 1.12;
+      color: #FFFFFF;
+      z-index: 25;
+      opacity: 0;
+    }
+
+    .hl-accent {
+      color: var(--brand_accent, #FF4D2D);
+    }
+
+    #cards-row-header {
+      position: absolute;
+      left: 120px;
+      right: 120px;
+      top: 560px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      z-index: 20;
+      opacity: 0;
+    }
+
+    .row-title {
+      font-size: 46px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      color: #FFFFFF;
+    }
+
+    .row-tag {
+      padding: 10px 20px;
+      border-radius: 999px;
+      background: rgba(22, 22, 26, 0.85);
+      border: 1px solid #2A2A32;
+      font-size: 28px;
+      font-weight: 700;
+      color: var(--brand_accent, #FF4D2D);
+    }
+
+    /* Horizontal Glide Track of 5 Sleek Frosted-Dark Product Cards */
+    #cards-track-viewport {
+      position: absolute;
+      left: 0;
+      top: 660px;
+      width: 1080px;
+      height: 540px;
+      overflow: visible;
+      z-index: 15;
+    }
+
+    #cards-track {
+      position: absolute;
+      left: 0;
+      top: 0;
+      display: flex;
+      flex-direction: row;
+      gap: 28px;
+      padding-left: 120px;
+      will-change: transform;
+    }
+
+    .prod-card {
+      width: 370px;
+      height: 492px;
+      border-radius: 26px;
+      background: rgba(22, 22, 26, 0.88);
+      border: 1px solid #2A2A32;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      flex-shrink: 0;
+      opacity: 0;
+    }
+
+    .prod-art-box {
+      position: relative;
+      width: 328px;
+      height: 274px;
+      border-radius: 18px;
+      background: #0D0D0F;
+      border: 1px solid #2A2A32;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .prod-art-full {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .prod-art-svg {
+      width: 136px;
+      height: 136px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .prod-num-badge {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      padding: 6px 14px;
+      border-radius: 10px;
+      background: rgba(13, 13, 15, 0.90);
+      border: 1px solid #2A2A32;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      font-weight: 800;
+      color: var(--brand_accent, #FF4D2D);
+      line-height: 1;
+    }
+
+    .prod-info {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-top: 14px;
+    }
+
+    .prod-name {
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      color: #FFFFFF;
+      line-height: 1.12;
+      white-space: nowrap;
+    }
+
+    .prod-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .prod-sub {
+      font-size: 28px;
+      font-weight: 500;
+      color: #A1A1AA;
+      line-height: 1.15;
+    }
+
+    .prod-price {
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: #241411;
+      border: 1px solid var(--brand_accent, #FF4D2D);
+      font-family: "JetBrains Mono", monospace;
+      font-size: 28px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: #FFFFFF;
+      white-space: nowrap;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-cards" data-width="1080" data-height="1920">
+    <!-- Hero Beat Headline: "Top-ups Made For You" -->
+    <div id="cards-headline-center">
+      Top-ups <span class="hl-accent">Made For You</span>
+    </div>
+
+    <!-- Settled Shelf Header -->
+    <div id="cards-row-header">
+      <div class="row-title">Made For You</div>
+      <div class="row-tag" data-layout-allow-safe-zone="true">Telebirr ETB</div>
+    </div>
+
+    <!-- 5 Sleek Dark Product Tiles (Accurate Live Storefront ETB Prices) -->
+    <div id="cards-track-viewport" data-layout-allow-overflow="true">
+      <div id="cards-track" data-layout-allow-overflow="true" data-layout-ignore="true">
+        <div id="pc-1" class="prod-card">
+          <div class="prod-art-box">
+            <img class="prod-art-full" src="assets/images/pubg.webp" alt="PUBG UC" />
+            <div class="prod-num-badge">01</div>
+          </div>
+          <div class="prod-info">
+            <div class="prod-name">PUBG UC</div>
+            <div class="prod-bottom">
+              <div class="prod-sub">60 UC</div>
+              <div class="prod-price">180 ETB</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="pc-2" class="prod-card">
+          <div class="prod-art-box">
+            <img class="prod-art-full" src="assets/images/free-fire.webp" alt="Free Fire Diamonds" />
+            <div class="prod-num-badge">02</div>
+          </div>
+          <div class="prod-info">
+            <div class="prod-name">Free Fire</div>
+            <div class="prod-bottom">
+              <div class="prod-sub">Diamonds</div>
+              <div class="prod-price">190 ETB</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="pc-3" class="prod-card">
+          <div class="prod-art-box">
+            <img class="prod-art-svg" src="assets/images/openai.svg" alt="ChatGPT Plus" />
+            <div class="prod-num-badge">03</div>
+          </div>
+          <div class="prod-info">
+            <div class="prod-name">ChatGPT Plus</div>
+            <div class="prod-bottom">
+              <div class="prod-sub">1 Month</div>
+              <div class="prod-price">450 ETB</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="pc-4" class="prod-card">
+          <div class="prod-art-box">
+            <img class="prod-art-svg" src="assets/images/gemini.svg" alt="Gemini Plus" />
+            <div class="prod-num-badge">04</div>
+          </div>
+          <div class="prod-info">
+            <div class="prod-name">Gemini Plus</div>
+            <div class="prod-bottom">
+              <div class="prod-sub">12 Months</div>
+              <div class="prod-price">800 ETB</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="pc-5" class="prod-card">
+          <div class="prod-art-box">
+            <img class="prod-art-svg" src="assets/images/netflix.svg" alt="Netflix 1M" />
+            <div class="prod-num-badge">05</div>
+          </div>
+          <div class="prod-info">
+            <div class="prod-name">Netflix 1M</div>
+            <div class="prod-bottom">
+              <div class="prod-sub">4K UHD</div>
+              <div class="prod-price">300 ETB</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Local: 0.00 -> 2.70s (Global: 2.55 -> 5.25s)
+    // 0.00 -> 0.72s: "Top-ups Made For You" scales up cleanly on the beat drop (ref 2.55 -> 3.25s)
+    tl.fromTo(
+      "#cards-headline-center",
+      { scale: 0.78, opacity: 0, filter: "blur(8px)" },
+      { scale: 1.0, opacity: 1, filter: "blur(0px)", duration: 0.36, ease: "expo.out" },
+      0
+    );
+    tl.to(
+      "#cards-headline-center",
+      { y: -220, scale: 0.86, opacity: 0, filter: "blur(6px)", duration: 0.28, ease: "power3.in" },
+      0.72
+    );
+
+    // 0.82 -> 2.38s: "Made For You" header locks cleanly above the gliding 5-card shelf
+    tl.fromTo(
+      "#cards-row-header",
+      { y: 26, opacity: 0, filter: "blur(5px)" },
+      { y: 0, opacity: 1, filter: "blur(0px)", duration: 0.32, ease: "power4.out" },
+      0.82
+    );
+
+    // Smooth horizontal glide across all 5 cards (PUBG UC, Free Fire Diamonds, ChatGPT Plus, Gemini Plus, Netflix 1M)
+    tl.fromTo(
+      "#cards-track",
+      { x: 520 },
+      { x: -1160, duration: 1.72, ease: "power2.inOut" },
+      0.86
+    );
+
+    const cards = ["#pc-1", "#pc-2", "#pc-3", "#pc-4", "#pc-5"];
+    cards.forEach((id, i) => {
+      tl.fromTo(
+        id,
+        { y: 60, scale: 0.92, opacity: 0, filter: "blur(5px)" },
+        { y: 0, scale: 1.0, opacity: 1, filter: "blur(0px)", duration: 0.32, ease: "power4.out" },
+        0.84 + i * 0.09
+      );
+    });
+
+    // Clean Apple whip-out off-left into Scene 3 at 2.70s (global 5.25s)
+    tl.to(
+      ["#cards-row-header", "#cards-track-viewport"],
+      { x: -240, opacity: 0, filter: "blur(10px)", duration: 0.24, ease: "power3.in" },
+      2.44
+    );
+
+    window.__timelines["scene-cards"] = tl;
+  </script>
+</template>

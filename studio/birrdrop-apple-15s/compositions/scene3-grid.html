@@ -1,0 +1,308 @@
+<template>
+  <style>
+    #root {
+      position: relative;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: transparent;
+      font-family: "Inter", sans-serif;
+    }
+
+    /* Phase 1: "Every game & subscription." sweeps cleanly from right (5.25 -> 6.00s) */
+    #grid-lead-text {
+      position: absolute;
+      left: 120px;
+      right: 120px;
+      top: 0;
+      bottom: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      z-index: 30;
+      opacity: 0;
+    }
+
+    .grid-lead-line {
+      font-size: 64px;
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.034em;
+      color: #FFFFFF;
+    }
+
+    /* Phase 2: Diagonal Tilted Wall of Dark-Mode BirrDrop Storefront Cards (6.00 -> 8.10s) */
+    #wall-camera {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      opacity: 0;
+      transform-origin: center center;
+    }
+
+    #wall-grid {
+      position: absolute;
+      left: -260px;
+      top: -120px;
+      width: 1620px;
+      display: grid;
+      grid-template-columns: repeat(4, 380px);
+      gap: 24px;
+      transform-origin: center center;
+    }
+
+    .w-card {
+      width: 380px;
+      height: 330px;
+      border-radius: 24px;
+      background: rgba(22, 22, 26, 0.92);
+      border: 1px solid #2A2A32;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .w-card-accent {
+      border-color: rgba(255, 77, 45, 0.72);
+    }
+
+    .w-art {
+      width: 100%;
+      height: 194px;
+      border-radius: 16px;
+      background: #0D0D0F;
+      border: 1px solid #2A2A32;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .w-art-full {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .w-art-svg {
+      width: 96px;
+      height: 96px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .w-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 10px;
+    }
+
+    .w-name {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #FFFFFF;
+      line-height: 1.15;
+    }
+
+    .w-price {
+      padding: 6px 12px;
+      border-radius: 10px;
+      background: #1E1311;
+      border: 1px solid #FF4D2D;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 26px;
+      font-weight: 800;
+      color: #FFFFFF;
+      white-space: nowrap;
+    }
+
+    /* Dark radial veil behind center text so "In one bot." pops with high contrast over the tilted wall */
+    #wall-scrim {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at 50% 50%, rgba(13, 13, 15, 0.82) 0%, rgba(13, 13, 15, 0.36) 46%, rgba(13, 13, 15, 0.14) 100%);
+      z-index: 20;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    /* Bold Tilted Kinetic Text in front of Wall: "In one bot." */
+    #grid-hero-text {
+      position: absolute;
+      left: 120px;
+      right: 120px;
+      top: 0;
+      bottom: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      z-index: 35;
+      opacity: 0;
+    }
+
+    .grid-hero-words {
+      font-size: 76px;
+      font-weight: 900;
+      letter-spacing: -0.038em;
+      color: #FFFFFF;
+      line-height: 1.06;
+      text-shadow: 0 8px 36px rgba(13, 13, 15, 0.92);
+    }
+
+    .accent-word {
+      color: var(--brand_accent, #FF4D2D);
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-grid" data-width="1080" data-height="1920">
+    <!-- Diagonal Storefront Wall (16 dark-mode live BirrDrop cards) -->
+    <div id="wall-camera" data-layout-ignore="true">
+      <div id="wall-grid">
+        <div class="w-card w-card-accent">
+          <div class="w-art"><img class="w-art-full" src="assets/images/pubg.webp" alt="PUBG UC" /></div>
+          <div class="w-row"><div class="w-name">PUBG UC</div><div class="w-price">180 ETB</div></div>
+        </div>
+        <div class="w-card">
+          <div class="w-art"><img class="w-art-svg" src="assets/images/gemini.svg" alt="Gemini Plus" /></div>
+          <div class="w-row"><div class="w-name">Gemini Plus</div><div class="w-price">800 ETB</div></div>
+        </div>
+        <div class="w-card">
+          <div class="w-art"><img class="w-art-full" src="assets/images/free-fire.webp" alt="Free Fire Diamonds" /></div>
+          <div class="w-row"><div class="w-name">Free Fire</div><div class="w-price">190 ETB</div></div>
+        </div>
+        <div class="w-card">
+          <div class="w-art"><img class="w-art-svg" src="assets/images/netflix.svg" alt="Netflix 1M" /></div>
+          <div class="w-row"><div class="w-name">Netflix 1M</div><div class="w-price">300 ETB</div></div>
+        </div>
+
+        <div class="w-card">
+          <div class="w-art"><img class="w-art-svg" src="assets/images/openai.svg" alt="ChatGPT Plus" /></div>
+          <div class="w-row"><div class="w-name">ChatGPT Plus</div><div class="w-price">450 ETB</div></div>
+        </div>
+        <div class="w-card w-card-accent">
+          <div class="w-art"><img class="w-art-full" src="assets/images/mlbb.webp" alt="MLBB Diamonds" /></div>
+          <div class="w-row"><div class="w-name">Diamonds</div><div class="w-price">50 ETB</div></div>
+        </div>
+        <div class="w-card">
+          <div class="w-art"><img class="w-art-svg" src="assets/images/spotify.svg" alt="Spotify 3M" /></div>
+          <div class="w-row"><div class="w-name">Spotify 3M</div><div class="w-price">300 ETB</div></div>
+        </div>
+        <div class="w-card">
+          <div class="w-art"><img class="w-art-svg" src="assets/images/canva.svg" alt="Canva Pro" /></div>
+          <div class="w-row"><div class="w-name">Canva Pro</div><div class="w-price">750 ETB</div></div>
+        </div>
+
+        <div class="w-card">
+          <div class="w-art"><img class="w-art-svg" src="assets/images/claude.svg" alt="Claude API" /></div>
+          <div class="w-row"><div class="w-name">Claude API</div><div class="w-price">440 ETB</div></div>
+        </div>
+        <div class="w-card">
+          <div class="w-art"><img class="w-art-full" src="assets/images/roblox.webp" alt="Roblox" /></div>
+          <div class="w-row"><div class="w-name">Roblox</div><div class="w-price">120 ETB</div></div>
+        </div>
+        <div class="w-card w-card-accent">
+          <div class="w-art"><img class="w-art-svg" src="assets/images/capcut.svg" alt="CapCut Pro" /></div>
+          <div class="w-row"><div class="w-name">CapCut Pro</div><div class="w-price">430 ETB</div></div>
+        </div>
+        <div class="w-card">
+          <div class="w-art"><img class="w-art-full" src="assets/images/8ball.jpg" alt="8 Ball Pool" /></div>
+          <div class="w-row"><div class="w-name">8 Ball Pool</div><div class="w-price">150 ETB</div></div>
+        </div>
+
+        <div class="w-card">
+          <div class="w-art"><img class="w-art-full" src="assets/images/valorant.webp" alt="Valorant VP" /></div>
+          <div class="w-row"><div class="w-name">Valorant VP</div><div class="w-price">550 ETB</div></div>
+        </div>
+        <div class="w-card">
+          <div class="w-art"><img class="w-art-full" src="assets/images/steam.webp" alt="Steam Wallet" /></div>
+          <div class="w-row"><div class="w-name">Steam Wallet</div><div class="w-price">1,050 ETB</div></div>
+        </div>
+        <div class="w-card">
+          <div class="w-art"><img class="w-art-svg" src="assets/images/gemini.svg" alt="Gemini Pro 3M" /></div>
+          <div class="w-row"><div class="w-name">Gemini Pro</div><div class="w-price">500 ETB</div></div>
+        </div>
+        <div class="w-card w-card-accent">
+          <div class="w-art"><img class="w-art-svg" src="assets/images/netflix.svg" alt="Netflix 1M" /></div>
+          <div class="w-row"><div class="w-name">Netflix 1M</div><div class="w-price">300 ETB</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="wall-scrim" data-layout-ignore="true"></div>
+
+    <!-- Lead Text: "Every game & subscription." -->
+    <div id="grid-lead-text">
+      <div class="grid-lead-line">Every game &amp;</div>
+      <div class="grid-lead-line">subscription.</div>
+    </div>
+
+    <!-- Diagonal Kinetic Text: "In one bot." -->
+    <div id="grid-hero-text">
+      <div class="grid-hero-words">In one <span class="accent-word">bot.</span></div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Local: 0.00 -> 2.85s (Global: 5.25 -> 8.10s)
+    // 0.00 -> 0.72s: "Every game & subscription." sweeps cleanly from right (ref 5.25 -> 5.95s)
+    tl.fromTo(
+      "#grid-lead-text",
+      { x: 220, opacity: 0, filter: "blur(9px)" },
+      { x: 0, opacity: 1, filter: "blur(0px)", duration: 0.34, ease: "expo.out" },
+      0
+    );
+    tl.to(
+      "#grid-lead-text",
+      { scale: 0.88, opacity: 0, filter: "blur(8px)", duration: 0.24, ease: "power3.in" },
+      0.66
+    );
+
+    // 0.80 -> 2.85s: Diagonal Tilted Wall of dark storefront cards glides across behind "In one bot."
+    tl.fromTo(
+      "#wall-camera",
+      { opacity: 0, scale: 0.88 },
+      { opacity: 1, scale: 1.08, duration: 1.78, ease: "power2.out" },
+      0.80
+    );
+    tl.fromTo(
+      "#wall-grid",
+      { rotation: -26, x: 180, y: 260 },
+      { rotation: -14, x: -240, y: -140, duration: 2.02, ease: "power1.inOut" },
+      0.80
+    );
+    tl.fromTo("#wall-scrim", { opacity: 0 }, { opacity: 1, duration: 0.35 }, 0.80);
+    tl.to("#wall-scrim", { opacity: 0.15, duration: 0.45 }, 1.85);
+
+    // "In one bot." pops tilted cleanly in front of the wall (ref "Every week." at 6.25 -> 7.45s)
+    tl.fromTo(
+      "#grid-hero-text",
+      { rotation: -12, scale: 0.86, opacity: 0, filter: "blur(6px)" },
+      { rotation: -20, scale: 1.04, opacity: 1, filter: "blur(0px)", duration: 0.38, ease: "expo.out" },
+      0.86
+    );
+    tl.to(
+      "#grid-hero-text",
+      { rotation: -16, scale: 1.14, opacity: 0, filter: "blur(8px)", duration: 0.32, ease: "power2.in" },
+      1.82
+    );
+
+    // Fast Apple motion-blur whip into the floating Checkout Card at 2.85s (global 8.10s)
+    tl.to(
+      "#wall-camera",
+      { scale: 1.32, opacity: 0, filter: "blur(12px)", duration: 0.24, ease: "power3.in" },
+      2.60
+    );
+
+    window.__timelines["scene-grid"] = tl;
+  </script>
+</template>

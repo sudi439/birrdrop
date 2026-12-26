@@ -1,0 +1,198 @@
+<!doctype html>
+<html
+  lang="en"
+  data-composition-variables='[
+    {"id":"brand_accent","type":"color","label":"Brand Accent","default":"#FF4D2D"},
+    {"id":"surface_bg","type":"color","label":"Background Charcoal","default":"#0D0D0F"},
+    {"id":"card_bg","type":"color","label":"Card Surface","default":"#16161A"},
+    {"id":"card_border","type":"color","label":"Border Color","default":"#2A2A32"},
+    {"id":"telegram_handle","type":"string","label":"Telegram Handle","default":"@BirrDropBot"}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>BirrDrop — 10s Peekly-Style Dark-Mode Promo</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root {
+        --brand_accent: #FF4D2D;
+        --surface_bg: #0D0D0F;
+        --card_bg: #16161A;
+        --card_border: #2A2A32;
+        --ink: #FFFFFF;
+        --ink-muted: #A1A1AA;
+        --font-display: "Inter", sans-serif;
+        --font-ui: "Inter", sans-serif;
+        --font-mono: "JetBrains Mono", monospace;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background: var(--surface_bg);
+        color: var(--ink);
+        font-family: var(--font-ui);
+        -webkit-font-smoothing: antialiased;
+      }
+      #root {
+        position: relative;
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background: var(--surface_bg);
+      }
+
+      /* Signature BirrDrop dark charcoal #0D0D0F + soft blurred #FF4D2D ambient radial glow */
+      #ambient-stage {
+        position: absolute;
+        inset: 0;
+        background: #0D0D0F;
+        overflow: hidden;
+        z-index: 0;
+        pointer-events: none;
+      }
+      .glow-cloud {
+        position: absolute;
+        border-radius: 50%;
+        filter: blur(140px);
+        will-change: transform, opacity;
+      }
+      #glow-bottom {
+        width: 1080px;
+        height: 1080px;
+        left: 0;
+        top: 1120px;
+        background: radial-gradient(circle, rgba(255, 77, 45, 0.48) 0%, rgba(175, 36, 12, 0.24) 46%, rgba(13, 13, 15, 0) 76%);
+      }
+      #glow-upper {
+        width: 780px;
+        height: 780px;
+        left: 150px;
+        top: 160px;
+        background: radial-gradient(circle, rgba(255, 77, 45, 0.24) 0%, rgba(140, 28, 10, 0.12) 48%, rgba(13, 13, 15, 0) 74%);
+        opacity: 0.45;
+      }
+      .stage-vignette {
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(circle at 50% 48%, rgba(13, 13, 15, 0) 36%, rgba(8, 8, 10, 0.60) 100%);
+      }
+
+      #scene-hook,
+      #scene-scroll,
+      #scene-punchline,
+      #scene-outro {
+        position: absolute;
+        inset: 0;
+        z-index: 10;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="10.5"
+      data-width="1080"
+      data-height="1920"
+      data-fps="60"
+    >
+      <div id="ambient-stage" data-layout-ignore="true">
+        <div id="glow-bottom" class="glow-cloud"></div>
+        <div id="glow-upper" class="glow-cloud"></div>
+        <div class="stage-vignette"></div>
+      </div>
+
+      <!-- 1. 0:00–0:01.95 Hook: Floating icons + "Still paying in dollars?" + rising #FF4D2D orb -->
+      <div
+        id="scene-hook"
+        class="clip"
+        data-composition-id="scene-hook"
+        data-composition-src="compositions/s1-hook.html"
+        data-start="0"
+        data-duration="1.95"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+      ></div>
+
+      <!-- 2. 0:01.95–0:04.55 Rapid Beat-Synced Vertical Price Scroll + Orange-Red Blur Wipe -->
+      <div
+        id="scene-scroll"
+        class="clip"
+        data-composition-id="scene-scroll"
+        data-composition-src="compositions/s2-scroll.html"
+        data-start="1.95"
+        data-duration="2.6"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+      ></div>
+
+      <!-- 3. 0:04.55–0:07.95 Orb Swoop & Punchline: "No dollar card needed." -->
+      <div
+        id="scene-punchline"
+        class="clip"
+        data-composition-id="scene-punchline"
+        data-composition-src="compositions/s3-punchline.html"
+        data-start="4.55"
+        data-duration="3.4"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+      ></div>
+
+      <!-- 4. 0:07.95–0:10.50 Minimal Centered Brand Reveal: BirrDrop + "@BirrDropBot • Pay with Telebirr (ETB)" (+0.5s hold) -->
+      <div
+        id="scene-outro"
+        class="clip"
+        data-composition-id="scene-outro"
+        data-composition-src="compositions/s4-outro.html"
+        data-start="7.95"
+        data-duration="2.55"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+      ></div>
+
+      <!-- Exact Original Audio Track Extracted from Reference Video -->
+      <audio
+        id="ref-audio"
+        class="clip"
+        src="assets/audio/ref-track.mp3"
+        data-start="0"
+        data-duration="10.5"
+        data-track-index="2"
+        data-volume="1"
+      ></audio>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+
+      // Smooth breathing ambient radial orange-red glow synchronized across the 10s arc
+      tl.to("#glow-bottom", { y: -180, scale: 1.12, duration: 2.0, ease: "sine.inOut" }, 0);
+      tl.to("#glow-bottom", { y: -420, scale: 1.24, opacity: 0.92, duration: 2.6, ease: "sine.inOut" }, 2.0);
+      tl.to("#glow-bottom", { y: -140, scale: 1.08, opacity: 0.78, duration: 3.4, ease: "sine.inOut" }, 4.6);
+      tl.to("#glow-bottom", { y: -320, scale: 1.15, opacity: 0.86, duration: 2.5, ease: "sine.out" }, 8.0);
+
+      tl.to("#glow-upper", { opacity: 0.85, y: 120, duration: 4.5, ease: "sine.inOut" }, 0);
+      tl.to("#glow-upper", { opacity: 0.55, y: 0, duration: 6.0, ease: "sine.inOut" }, 4.5);
+
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

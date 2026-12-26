@@ -1,0 +1,96 @@
+<template>
+  <style>
+    #root {
+      position: relative;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: transparent;
+      font-family: "Inter", sans-serif;
+    }
+
+    #kinetic-wrap {
+      position: absolute;
+      left: 120px;
+      right: 120px;
+      top: 0;
+      bottom: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 20;
+    }
+
+    #kinetic-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: center;
+      gap: 22px;
+      text-align: center;
+    }
+
+    .k-word {
+      font-size: 76px;
+      font-weight: 900;
+      letter-spacing: -0.036em;
+      line-height: 1.08;
+      color: #FFFFFF;
+      opacity: 0;
+    }
+
+    .k-word-accent {
+      color: var(--brand_accent, #FF4D2D);
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-kinetic" data-width="1080" data-height="1920">
+    <div id="kinetic-wrap">
+      <div id="kinetic-row">
+        <span id="kw-1" class="k-word">Buy</span>
+        <span id="kw-2" class="k-word k-word-accent">PUBG UC</span>
+        <span id="kw-3" class="k-word">In Birr.</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Local: 0.00 -> 1.15s (Global: 9.35 -> 10.50s)
+    // Exact left-to-right 3-beat staggered reveal matching "Start" -> "Selling" -> "Online"
+    tl.fromTo(
+      "#kw-1",
+      { x: -34, scale: 0.86, opacity: 0, filter: "blur(6px)" },
+      { x: 0, scale: 1.0, opacity: 1, filter: "blur(0px)", duration: 0.22, ease: "expo.out" },
+      0.02
+    );
+    tl.fromTo(
+      "#kw-2",
+      { x: -24, scale: 0.86, opacity: 0, filter: "blur(6px)" },
+      { x: 0, scale: 1.0, opacity: 1, filter: "blur(0px)", duration: 0.24, ease: "expo.out" },
+      0.26
+    );
+    tl.fromTo(
+      "#kw-3",
+      { x: -24, scale: 0.86, opacity: 0, filter: "blur(6px)" },
+      { x: 0, scale: 1.0, opacity: 1, filter: "blur(0px)", duration: 0.24, ease: "expo.out" },
+      0.52
+    );
+
+    // Subtle playful tilt & fast pop-out into centered BirrDrop Logo Outro at 10.50s
+    tl.fromTo(
+      "#kinetic-row",
+      { rotation: -2.5 },
+      { rotation: 1.5, duration: 0.86, ease: "power1.inOut" },
+      0.02
+    );
+    tl.to(
+      "#kinetic-wrap",
+      { scale: 0.78, opacity: 0, filter: "blur(10px)", duration: 0.20, ease: "power3.in" },
+      0.94
+    );
+
+    window.__timelines["scene-kinetic"] = tl;
+  </script>
+</template>

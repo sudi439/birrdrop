@@ -1,0 +1,135 @@
+<template>
+  <style>
+    #root {
+      position: relative;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: transparent;
+      font-family: "Inter", sans-serif;
+    }
+
+    #outro-flash {
+      position: absolute;
+      left: 540px;
+      top: 940px;
+      width: 720px;
+      height: 720px;
+      margin-left: -360px;
+      margin-top: -360px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255, 77, 45, 0.72) 0%, rgba(255, 77, 45, 0) 70%);
+      filter: blur(46px);
+      z-index: 10;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #outro-center {
+      position: absolute;
+      left: 120px;
+      right: 120px;
+      top: 0;
+      bottom: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 44px;
+      z-index: 20;
+    }
+
+    #outro-logo {
+      width: 580px;
+      height: auto;
+      display: block;
+    }
+
+    #outro-sub-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      padding: 18px 34px;
+      border-radius: 999px;
+      background: rgba(22, 22, 26, 0.90);
+      border: 1.5px solid #2A2A32;
+      opacity: 0;
+    }
+
+    .outro-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--brand_accent, #FF4D2D);
+      flex-shrink: 0;
+    }
+
+    .outro-sub-text {
+      font-size: 30px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      color: #FFFFFF;
+      white-space: nowrap;
+    }
+
+    .outro-sub-muted {
+      color: #D4D4DC;
+      font-weight: 600;
+    }
+
+    .outro-sub-accent {
+      color: var(--brand_accent, #FF4D2D);
+      font-weight: 800;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-outro" data-width="1080" data-height="1920">
+    <div id="outro-flash" data-layout-ignore="true"></div>
+
+    <div id="outro-center" data-layout-allow-overflow="true">
+      <img id="outro-logo" src="assets/images/birrdrop-logo.svg" alt="BirrDrop" />
+
+      <div id="outro-sub-pill" data-layout-allow-safe-zone="true">
+        <span class="outro-dot"></span>
+        <div class="outro-sub-text">
+          <span class="outro-sub-accent" data-var-text="telegram_handle">@BirrDropBot</span>
+          <span class="outro-sub-muted"> • Pay with Telebirr (ETB)</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Local: 0.00 -> 2.55s (Global: 7.95 -> 10.50s, extra +0.5s clean outro hold for TikTok/Reels)
+    // Exact Peekly 8.00s clean centered brand pop + minimal subtext
+    tl.fromTo(
+      "#outro-flash",
+      { scale: 0.35, opacity: 0.9 },
+      { scale: 1.45, opacity: 0, duration: 0.45, ease: "expo.out" },
+      0
+    );
+    tl.fromTo(
+      "#outro-logo",
+      { scale: 0.84, opacity: 0.2, filter: "blur(10px)" },
+      { scale: 1.0, opacity: 1, filter: "blur(0px)", duration: 0.34, ease: "expo.out" },
+      0
+    );
+    tl.fromTo(
+      "#outro-sub-pill",
+      { y: 20, opacity: 0.15, filter: "blur(5px)" },
+      { y: 0, opacity: 1, filter: "blur(0px)", duration: 0.32, ease: "power4.out" },
+      0.02
+    );
+
+    // Subtle crisp breathing settle across the extended hold into 10.50s
+    tl.to(
+      "#outro-center",
+      { scale: 1.022, duration: 2.0, ease: "none" },
+      0.52
+    );
+
+    window.__timelines["scene-outro"] = tl;
+  </script>
+</template>

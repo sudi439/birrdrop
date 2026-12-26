@@ -1,0 +1,136 @@
+<template>
+  <style>
+    #root {
+      position: relative;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: transparent;
+      font-family: "Inter", sans-serif;
+    }
+
+    #chat-stage {
+      position: absolute;
+      left: 120px;
+      right: 120px;
+      top: 0;
+      bottom: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 34px;
+      z-index: 20;
+      transform-origin: center center;
+    }
+
+    .bubble-row {
+      display: flex;
+      width: 100%;
+    }
+
+    .bubble-row-left {
+      justify-content: flex-start;
+    }
+
+    .bubble-row-right {
+      justify-content: flex-end;
+    }
+
+    .chat-bubble {
+      position: relative;
+      max-width: 720px;
+      padding: 32px 38px;
+      font-size: 40px;
+      font-weight: 600;
+      line-height: 1.24;
+      letter-spacing: -0.022em;
+      transform-origin: bottom left;
+    }
+
+    /* Dark grey incoming bubble (left) */
+    #bubble-1 {
+      background: #1D1D23;
+      border: 1px solid #2A2A32;
+      color: #F4F4F6;
+      border-radius: 34px 34px 34px 8px;
+      transform-origin: bottom left;
+    }
+
+    /* Orange-red outgoing reply bubble (right) */
+    #bubble-2 {
+      background: var(--brand_accent, #FF4D2D);
+      border: 1px solid #FF6A4E;
+      color: #FFFFFF;
+      border-radius: 34px 34px 8px 34px;
+      font-weight: 700;
+      transform-origin: bottom right;
+      opacity: 0;
+    }
+
+    .bubble-sender {
+      font-size: 28px;
+      font-weight: 600;
+      color: #8E8E98;
+      margin-bottom: 10px;
+      text-align: right;
+      padding-right: 10px;
+      opacity: 0;
+    }
+
+    .b-word-strong {
+      font-weight: 800;
+      color: #FFFFFF;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-chat" data-width="1080" data-height="1920">
+    <div id="chat-stage">
+      <div class="bubble-row bubble-row-left">
+        <div id="bubble-1" class="chat-bubble" data-layout-allow-safe-zone="true">
+          bro how do I buy <span class="b-word-strong">PUBG UC</span> without a dollar card?
+        </div>
+      </div>
+
+      <div>
+        <div id="sender-tag" class="bubble-sender" data-layout-ignore="true">Delivered</div>
+        <div class="bubble-row bubble-row-right">
+          <div id="bubble-2" class="chat-bubble" data-layout-allow-safe-zone="true">
+            You're not using <span class="b-word-strong">BirrDrop</span> yet?
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Local: 0.00 -> 2.05s (Global: 0.00 -> 2.05s)
+    // 0.00s: First chat bubble pops in snappily on Beat 1 (ref 0.00 -> 0.45s)
+    tl.fromTo(
+      "#bubble-1",
+      { scale: 0.72, y: 50, rotation: -3, opacity: 0.85, filter: "blur(6px)" },
+      { scale: 1.0, y: 0, rotation: 0, opacity: 1, filter: "blur(0px)", duration: 0.34, ease: "back.out(1.7)" },
+      0
+    );
+
+    // 0.92s: Bubble 1 shifts slightly upward as Bubble 2 pops in on Beat 2 (ref 0.95s)
+    tl.to("#bubble-1", { y: -14, duration: 0.28, ease: "power3.out" }, 0.92);
+    tl.fromTo(
+      "#bubble-2",
+      { scale: 0.68, y: 46, rotation: 3, opacity: 0, filter: "blur(6px)" },
+      { scale: 1.0, y: 0, rotation: 0, opacity: 1, filter: "blur(0px)", duration: 0.34, ease: "back.out(1.7)" },
+      0.94
+    );
+    tl.fromTo("#sender-tag", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.2, ease: "power2.out" }, 1.18);
+
+    // 1.78 -> 2.05s: Exact ref tilt & shrink away into the 2.05s radial orange-red wipe!
+    tl.to(
+      "#chat-stage",
+      { scale: 0.56, rotation: 6, opacity: 0, filter: "blur(10px)", duration: 0.26, ease: "power3.in" },
+      1.78
+    );
+
+    window.__timelines["scene-chat"] = tl;
+  </script>
+</template>

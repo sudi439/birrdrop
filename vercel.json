@@ -2,6 +2,7 @@
   "installCommand": "npm install && npm --prefix client install",
   "buildCommand": "npm --prefix client run build",
   "outputDirectory": "client/dist",
+  "regions": ["fra1"],
   "functions": {
     "api/**/*.js": {
       "maxDuration": 30

@@ -1,0 +1,201 @@
+<template>
+  <style>
+    #root {
+      position: relative;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: transparent;
+      font-family: "Inter", sans-serif;
+    }
+
+    /* Floating dark-tinted rounded icons arching softly above the headline */
+    #icons-arc {
+      position: absolute;
+      inset: 0;
+      z-index: 15;
+    }
+
+    .float-icon {
+      position: absolute;
+      width: 126px;
+      height: 126px;
+      border-radius: 30px;
+      background: rgba(22, 22, 26, 0.90);
+      border: 1.5px solid rgba(255, 77, 45, 0.34);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+    }
+
+    .fi-svg {
+      width: 66px;
+      height: 66px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .fi-full {
+      width: 126px;
+      height: 126px;
+      object-fit: cover;
+      display: block;
+    }
+
+    /* Exact Peekly upper arc layout adapted natively to 1080x1920 */
+    #fi-1 { left: 100px; top: 610px; } /* PUBG UC */
+    #fi-2 { left: 224px; top: 416px; } /* ChatGPT Plus */
+    #fi-3 { left: 477px; top: 332px; } /* Gemini */
+    #fi-4 { left: 730px; top: 416px; } /* Netflix */
+    #fi-5 { left: 854px; top: 610px; } /* Canva Pro */
+
+    /* Centered Hook Headline */
+    #hook-headline {
+      position: absolute;
+      left: 120px;
+      right: 120px;
+      top: 836px;
+      text-align: center;
+      z-index: 25;
+    }
+
+    .hook-line {
+      font-size: 64px;
+      font-weight: 800;
+      letter-spacing: -0.036em;
+      line-height: 1.1;
+      color: #FFFFFF;
+    }
+
+    .hook-accent {
+      color: var(--brand_accent, #FF4D2D);
+    }
+
+    /* Minimal Glowing #FF4D2D Orb rising from the bottom (replaces Peekly's blue orb mascot) */
+    #hook-orb-rig {
+      position: absolute;
+      left: 540px;
+      top: 1460px;
+      width: 620px;
+      height: 620px;
+      margin-left: -310px;
+      margin-top: -310px;
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    .orb-halo {
+      position: absolute;
+      inset: -110px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255, 77, 45, 0.56) 0%, rgba(255, 77, 45, 0.16) 48%, rgba(255, 77, 45, 0) 74%);
+      filter: blur(42px);
+    }
+
+    .orb-core {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: radial-gradient(circle at 38% 30%, #FF967D 0%, #FF4D2D 46%, #B42008 100%);
+      filter: blur(10px);
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-hook" data-width="1080" data-height="1920">
+    <!-- 5 Floating Dark-Tinted Brand Icons -->
+    <div id="icons-arc" data-layout-ignore="true">
+      <div id="fi-1" class="float-icon">
+        <img class="fi-full" src="assets/images/pubg.webp" alt="PUBG UC" />
+      </div>
+      <div id="fi-2" class="float-icon">
+        <img class="fi-svg" src="assets/images/openai.svg" alt="ChatGPT Plus" />
+      </div>
+      <div id="fi-3" class="float-icon">
+        <img class="fi-svg" src="assets/images/gemini.svg" alt="Gemini" />
+      </div>
+      <div id="fi-4" class="float-icon">
+        <img class="fi-svg" src="assets/images/netflix.svg" alt="Netflix" />
+      </div>
+      <div id="fi-5" class="float-icon">
+        <img class="fi-svg" src="assets/images/canva.svg" alt="Canva Pro" />
+      </div>
+    </div>
+
+    <!-- Centered Headline -->
+    <div id="hook-headline">
+      <div class="hook-line">Still paying</div>
+      <div class="hook-line">in <span class="hook-accent">dollars?</span></div>
+    </div>
+
+    <!-- Glowing #FF4D2D Orb Rising From Bottom -->
+    <div id="hook-orb-rig" data-layout-ignore="true">
+      <div class="orb-halo"></div>
+      <div class="orb-core"></div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Local: 0.00 -> 1.95s (Global: 0.00 -> 1.95s)
+    // Frame 0: Headline focuses sharply from soft blur (exact Peekly 0.00 -> 0.55s reveal)
+    tl.fromTo(
+      "#hook-headline",
+      { scale: 0.90, opacity: 0.35, filter: "blur(10px)" },
+      { scale: 1.0, opacity: 1, filter: "blur(0px)", duration: 0.50, ease: "power3.out" },
+      0
+    );
+
+    // 5 icons float in smoothly along the arc with subtle organic drift
+    const iconConfigs = [
+      { id: "#fi-1", sx: -90, sy: 80, r: -14, dx: 12, dy: -22 },
+      { id: "#fi-2", sx: -60, sy: 50, r: -8, dx: 8, dy: -28 },
+      { id: "#fi-3", sx: 0, sy: 40, r: 0, dx: 0, dy: -24 },
+      { id: "#fi-4", sx: 60, sy: 50, r: 8, dx: -8, dy: -28 },
+      { id: "#fi-5", sx: 90, sy: 80, r: 14, dx: -12, dy: -22 }
+    ];
+
+    iconConfigs.forEach((ic, i) => {
+      tl.fromTo(
+        ic.id,
+        { x: ic.sx, y: ic.sy, scale: 0.72, rotation: ic.r, opacity: 0.2, filter: "blur(8px)" },
+        { x: 0, y: 0, scale: 1.0, rotation: 0, opacity: 1, filter: "blur(0px)", duration: 0.48, ease: "expo.out" },
+        i * 0.045
+      );
+      tl.to(
+        ic.id,
+        { x: ic.dx, y: ic.dy, duration: 1.05, ease: "sine.inOut" },
+        0.52 + i * 0.03
+      );
+    });
+
+    // Glowing #FF4D2D orb rises smoothly from bottom edge toward the headline
+    tl.fromTo(
+      "#hook-orb-rig",
+      { y: 260, scale: 0.88 },
+      { y: 0, scale: 1.04, duration: 1.55, ease: "power2.out" },
+      0
+    );
+
+    // 1.66 -> 1.95s: Icons scatter & headline wipes cleanly as the orb compresses into the scroll pivot!
+    tl.to(
+      "#icons-arc",
+      { scale: 1.32, y: -120, opacity: 0, filter: "blur(10px)", duration: 0.26, ease: "power3.in" },
+      1.66
+    );
+    tl.to(
+      "#hook-headline",
+      { scale: 0.84, opacity: 0, filter: "blur(10px)", duration: 0.24, ease: "power3.in" },
+      1.66
+    );
+    tl.to(
+      "#hook-orb-rig",
+      { y: -500, scale: 0.21, duration: 0.28, ease: "expo.inOut" },
+      1.66
+    );
+
+    window.__timelines["scene-hook"] = tl;
+  </script>
+</template>

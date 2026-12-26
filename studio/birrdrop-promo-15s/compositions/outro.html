@@ -1,0 +1,221 @@
+<template>
+  <style>
+    #root {
+      position: relative;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: var(--surface_bg, #0D0D0F);
+      font-family: "Inter", sans-serif;
+    }
+
+    /* Smooth phone frame zoom-out ring that reveals the full clean canvas */
+    #outro-phone-frame {
+      position: absolute;
+      left: 257px;
+      top: 360px;
+      width: 566px;
+      height: 1200px;
+      border-radius: 56px;
+      background: #111115;
+      border: 2px solid var(--brand_accent, #FF4D2D);
+      box-shadow: inset 0 0 0 1px #2A2A32;
+      z-index: 5;
+      transform-origin: center center;
+    }
+
+    #outro-phone-inner {
+      position: absolute;
+      inset: 11px;
+      border-radius: 45px;
+      background: #0D0D0F;
+    }
+
+    /* Centered Lockup: BirrDrop Logo + @BirrDropBot CTA Pill + Telebirr Subtext */
+    #outro-lockup {
+      position: absolute;
+      left: 120px;
+      right: 120px;
+      top: 520px;
+      bottom: 520px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 20;
+    }
+
+    #outro-logo-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    #outro-logo-img {
+      width: 580px;
+      height: auto;
+      display: block;
+    }
+
+    #outro-cta-wrap {
+      margin-top: 52px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+      opacity: 0;
+    }
+
+    .cta-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 18px;
+      padding: 22px 44px;
+      border-radius: 999px;
+      background: #16161A;
+      border: 2px solid var(--brand_accent, #FF4D2D);
+    }
+
+    .tg-badge {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      background: var(--brand_accent, #FF4D2D);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .tg-handle {
+      font-size: 46px;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      color: #FFFFFF;
+      line-height: 1;
+    }
+
+    #outro-subtext {
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: #D4D4DC;
+      text-align: center;
+      line-height: 1.3;
+      white-space: nowrap;
+      opacity: 0;
+    }
+
+    .sub-dot {
+      color: var(--brand_accent, #FF4D2D);
+      margin: 0 10px;
+    }
+
+    #outro-underline {
+      margin-top: 26px;
+      width: 120px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--brand_accent, #FF4D2D);
+      opacity: 0;
+    }
+  </style>
+
+  <div id="root" data-composition-id="outro" data-width="1080" data-height="1920">
+    <!-- Sleek Phone Outline Zoom-Out Transition -->
+    <div id="outro-phone-frame" data-layout-ignore="true">
+      <div id="outro-phone-inner"></div>
+    </div>
+
+    <!-- Centered Logo & Telegram-Only CTA -->
+    <div id="outro-lockup">
+      <div id="outro-logo-wrap">
+        <img
+          id="outro-logo-img"
+          src="assets/images/birrdrop-logo.svg"
+          alt="BirrDrop"
+        />
+      </div>
+
+      <div id="outro-cta-wrap">
+        <div class="cta-pill">
+          <div class="tg-badge">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M21.2 4.3L3.1 11.3C1.9 11.8 1.9 12.5 2.9 12.8L7.5 14.2L18.2 7.5C18.7 7.2 19.2 7.4 18.8 7.7L10.1 15.5L9.8 20.1C10.3 20.1 10.5 19.9 10.8 19.6L13.1 17.4L17.9 20.9C18.8 21.4 19.4 21.1 19.6 20.1L22.6 5.8C22.9 4.5 22.1 3.9 21.2 4.3Z" fill="#FFFFFF"/>
+            </svg>
+          </div>
+          <div class="tg-handle" data-var-text="telegram_handle">@BirrDropBot</div>
+        </div>
+
+        <div id="outro-subtext" data-layout-allow-safe-zone="true">
+          Open in Telegram<span class="sub-dot">•</span>Pay with Telebirr (ETB)
+        </div>
+
+        <div id="outro-underline"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Local timeline: 0.00 -> 5.00s (Global: 10.00 -> 15.00s)
+    // 0.00 -> 1.05s: Smooth zoom-out from phone frame back to centered BirrDrop logo
+    tl.fromTo(
+      "#outro-phone-frame",
+      { scale: 1.15, opacity: 1 },
+      { scale: 0.88, opacity: 1, duration: 0.65, ease: "power3.out" },
+      0
+    );
+    tl.to(
+      "#outro-phone-frame",
+      { scale: 1.42, opacity: 0, filter: "blur(6px)", duration: 0.42, ease: "power2.inOut" },
+      0.68
+    );
+
+    tl.fromTo(
+      "#outro-logo-wrap",
+      { scale: 0.72, y: 120, opacity: 0, filter: "blur(5px)" },
+      { scale: 0.84, y: 120, opacity: 1, filter: "blur(0px)", duration: 0.55, ease: "power4.out" },
+      0.04
+    );
+
+    // Logo expands cleanly to hero scale & lifts into CTA lockup
+    tl.to(
+      "#outro-logo-wrap",
+      { scale: 1.0, y: 0, duration: 0.52, ease: "expo.out" },
+      0.85
+    );
+
+    // Reveal clean Telegram CTA pill + Telebirr subtext
+    tl.fromTo(
+      "#outro-cta-wrap",
+      { opacity: 0, y: 32, scale: 0.92, filter: "blur(4px)" },
+      { opacity: 1, y: 0, scale: 1.0, filter: "blur(0px)", duration: 0.44, ease: "power4.out" },
+      1.12
+    );
+
+    tl.fromTo(
+      "#outro-subtext",
+      { opacity: 0, y: 14 },
+      { opacity: 1, y: 0, duration: 0.36, ease: "power3.out" },
+      1.32
+    );
+
+    tl.fromTo(
+      "#outro-underline",
+      { opacity: 0, scaleX: 0.2 },
+      { opacity: 1, scaleX: 1.0, duration: 0.4, ease: "power3.out" },
+      1.48
+    );
+
+    // Confident, clean subtle camera settle through 5.00s
+    tl.to(
+      "#outro-lockup",
+      { scale: 1.022, duration: 3.1, ease: "none" },
+      1.85
+    );
+
+    window.__timelines["outro"] = tl;
+  </script>
+</template>
