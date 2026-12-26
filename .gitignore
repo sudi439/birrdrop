@@ -28,6 +28,7 @@ Thumbs.db
 raw-videos/
 style-reference/
 export/
+studio/
 
 .vercel
 .env*
