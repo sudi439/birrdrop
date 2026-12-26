@@ -1320,7 +1320,7 @@ const fazerCardsOrderLastPolled = new Map();
  */
 export async function syncSingleFazerCardsOrder(
   birrDropOrderId,
-  { cooldownMs = 5000, timeoutMs = 6000 } = {}
+  { cooldownMs = 5000, timeoutMs = 6000, source = "buyer_poll" } = {}
 ) {
   const cleanOrderId = String(birrDropOrderId || "").trim();
   if (!cleanOrderId || !getFazerCardsApiKey()) {
@@ -1379,7 +1379,7 @@ export async function syncSingleFazerCardsOrder(
       }
 
       if (interpreted.outcome === "delivered" || interpreted.outcome === "failed") {
-        const outcome = applyFazerCardsOutcome(draft, target, interpreted, { source: "buyer_poll" });
+        const outcome = applyFazerCardsOutcome(draft, target, interpreted, { source });
         return {
           save: true,
           order: target,
@@ -1388,6 +1388,10 @@ export async function syncSingleFazerCardsOrder(
           refunded: outcome.refunded,
           walletBalance: outcome.walletBalance
         };
+      }
+
+      if (interpreted.supplierStatus) {
+        target.fazercards.status = interpreted.supplierStatus;
       }
 
       return { save: true, order: target, updated: false, outcome: interpreted.outcome, walletBalance: null };
@@ -1413,10 +1417,12 @@ export async function syncSingleFazerCardsOrder(
 
 export async function syncPendingFazerCardsOrders({
   telegramId = null,
-  maxOrders = 3,
-  minIntervalMs = 10_000
+  maxOrders = 5,
+  minIntervalMs = 15_000,
+  timeoutMs = 5000,
+  source = "auto_poll"
 } = {}) {
-  if (!getFazerCardsApiKey()) return { checked: 0, delivered: 0 };
+  if (!getFazerCardsApiKey()) return { checked: 0, delivered: 0, failed: 0 };
   const db = await loadDb({ bypassCache: true });
   const now = Date.now();
   const candidates = (db.orders || []).filter((o) => {
@@ -1430,16 +1436,27 @@ export async function syncPendingFazerCardsOrders({
     return true;
   });
 
+  if (candidates.length === 0) return { checked: 0, delivered: 0, failed: 0 };
+
+  const results = await Promise.all(
+    candidates
+      .slice(0, maxOrders)
+      .map((ord) =>
+        syncSingleFazerCardsOrder(ord.id, { cooldownMs: minIntervalMs, timeoutMs, source }).catch(
+          () => null
+        )
+      )
+  );
+
   let checked = 0;
   let delivered = 0;
-  for (const ord of candidates.slice(0, maxOrders)) {
-    const res = await syncSingleFazerCardsOrder(ord.id, { cooldownMs: minIntervalMs, timeoutMs: 5000 }).catch(
-      () => null
-    );
+  let failed = 0;
+  for (const res of results) {
     if (res?.checked) checked++;
     if (res?.updated && res?.outcome === "delivered") delivered++;
+    if (res?.updated && res?.outcome === "failed") failed++;
   }
-  return { checked, delivered };
+  return { checked, delivered, failed };
 }
 
 /**

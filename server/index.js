@@ -2663,6 +2663,20 @@ app.get(
   "/api/admin/snapshot",
   requireAdmin,
   wrap(async (_req, res) => {
+    // Opportunistically reconcile open Processing FazerCards & CheapTools orders
+    // (throttled per order so admin 30s auto-sync flips completed orders to Delivered automatically)
+    await Promise.all([
+      syncPendingFazerCardsOrders({
+        maxOrders: 5,
+        minIntervalMs: 20_000,
+        timeoutMs: 4500,
+        source: "admin_auto_poll"
+      }).catch(() => {}),
+      syncPendingCheapToolsOrders({
+        maxOrders: 5,
+        minIntervalMs: 20_000
+      }).catch(() => {})
+    ]);
     const db = await loadDb({ bypassCache: true });
     res.json(buildAdminSnapshot(db));
   })
@@ -4629,17 +4643,35 @@ app.get(
       return res.status(auth.status).json({ ok: false, error: auth.error });
     }
 
-    const result = await ensureFreshSupplierStock({
-      force: true,
-      ttlMs: SUPPLIER_SYNC_TTL_MS,
-      skipUnconfigured: true,
-      includeProducts: false
-    });
+    const [result, fazercardsOrders, cheaptoolsOrders] = await Promise.all([
+      ensureFreshSupplierStock({
+        force: true,
+        ttlMs: SUPPLIER_SYNC_TTL_MS,
+        skipUnconfigured: true,
+        includeProducts: false
+      }),
+      syncPendingFazerCardsOrders({
+        maxOrders: 10,
+        minIntervalMs: 15_000,
+        timeoutMs: 5000,
+        source: "cron_poll"
+      }).catch(() => ({ checked: 0, delivered: 0, failed: 0 })),
+      syncPendingCheapToolsOrders({
+        maxOrders: 10,
+        minIntervalMs: 15_000
+      }).catch(() => ({ checked: 0, delivered: 0 }))
+    ]);
     metric("cron.sync_suppliers", 1, {
       outcome: result.warnings.length > 0 ? "partial" : "success"
     });
     metric("cron.sync_suppliers_duration_ms", performance.now() - startedAt);
-    return res.json(result);
+    return res.json({
+      ...result,
+      pendingOrdersSync: {
+        fazercards: fazercardsOrders,
+        cheaptools: cheaptoolsOrders
+      }
+    });
   })
 );
 
