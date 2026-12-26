@@ -14,11 +14,11 @@ import {
 import { resolveCustomerSellingPrice } from "./pricing.js";
 
 export const STOREFRONT_CATEGORIES = [
-  { id: "game-topups", label: "Game Top-Ups", shortLabel: "Game Top-Ups" },
-  { id: "gift-cards", label: "Gift Cards", shortLabel: "Gift Cards" },
+  { id: "game-topups", label: "Games", shortLabel: "Games" },
   { id: "ai-tools", label: "AI Tools", shortLabel: "AI Tools" },
-  { id: "streaming-music", label: "Streaming & Music", shortLabel: "Streaming" },
-  { id: "design-video", label: "Design & Video", shortLabel: "Design & Video" },
+  { id: "streaming-music", label: "Streaming", shortLabel: "Streaming" },
+  { id: "design-video", label: "Design", shortLabel: "Design" },
+  { id: "gift-cards", label: "Gift Cards", shortLabel: "Gift Cards" },
   { id: "social", label: "Social", shortLabel: "Social" },
   { id: "vpn-software", label: "VPN & Software", shortLabel: "VPN & Software" }
 ];
@@ -30,25 +30,38 @@ export const HIDDEN_STOREFRONT_GROUP_KEYS = new Set([
   "mobile-legends-gift-card"
 ]);
 
-// Curated mixed Popular shelf priority (max 8 in-stock grouped cards across categories)
+// Curated mixed Popular shelf priority (top-demand Ethiopian buyer picks first)
 const POPULAR_GROUP_PRIORITY = [
   "pubg-mobile-topup",
-  "gemini-ai",
-  "roblox-gift-card",
-  "chatgpt-ai",
-  "free-fire-topup",
-  "spotify-sub",
-  "capcut-design",
-  "surfshark-vpn",
-  "claude-ai",
-  "steam-wallet-gift-card",
   "mobile-legends-topup",
+  "chatgpt-ai",
+  "gemini-ai",
+  "netflix-sub",
   "canva-design",
+  "spotify-sub",
+  "prime-video-sub",
+  "free-fire-topup",
+  "capcut-design",
+  "claude-ai",
+  "roblox-gift-card",
+  "steam-wallet-gift-card",
+  "surfshark-vpn",
   "discord-social",
   "youtube-sub",
   "valorant-gift-card",
   "windows-soft"
 ];
+
+const GROUP_MERCH_BADGES = {
+  "pubg-mobile-topup": "popular",
+  "mobile-legends-topup": "popular",
+  "chatgpt-ai": "popular",
+  "netflix-sub": "popular",
+  "gemini-ai": "best-value",
+  "canva-design": "best-value",
+  "spotify-sub": "best-value",
+  "prime-video-sub": "best-value"
+};
 
 function isCodeLikeGame(product) {
   const name = String(product?.name || "");
@@ -742,6 +755,7 @@ export function buildGroupedCatalog(products = [], nowMs = Date.now()) {
       totalStock: allOutOfStock ? 0 : totalStock,
       allOutOfStock,
       isNew,
+      merchBadge: GROUP_MERCH_BADGES[group.groupKey] || null,
       durationPill,
       optionCount: group.options.length
     });
@@ -815,9 +829,17 @@ export function buildPopularGroupedShelf(groups = [], limit = 8) {
  * Build one horizontal row per category (only non-empty categories), OOS sorted last.
  */
 export function buildCategoryRows(groups = []) {
+  const priorityIndex = new Map(POPULAR_GROUP_PRIORITY.map((k, idx) => [k, idx]));
   const rows = [];
   for (const cat of STOREFRONT_CATEGORIES) {
-    const items = sortGroupsOutOfStockLast(groups.filter((g) => g.categoryId === cat.id));
+    const filtered = groups
+      .filter((g) => g.categoryId === cat.id)
+      .sort((a, b) => {
+        const pa = priorityIndex.has(a.groupKey) ? priorityIndex.get(a.groupKey) : 999;
+        const pb = priorityIndex.has(b.groupKey) ? priorityIndex.get(b.groupKey) : 999;
+        return pa - pb;
+      });
+    const items = sortGroupsOutOfStockLast(filtered);
     if (items.length > 0) {
       rows.push({
         id: cat.id,

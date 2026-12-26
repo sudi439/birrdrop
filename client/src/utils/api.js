@@ -1,4 +1,12 @@
-const API_BASE = "/api";
+const isCapacitorNative =
+  typeof window !== "undefined" &&
+  Boolean(
+    window.Capacitor?.isNativePlatform?.() ||
+      window.location?.protocol === "capacitor:"
+  );
+const API_BASE =
+  import.meta.env.VITE_API_BASE ||
+  (isCapacitorNative ? "https://birrdrop.vercel.app/api" : "/api");
 const SESSION_STORAGE_KEY = "birrdrop_buyer_session";
 let telegramInitData = "";
 let buyerSessionToken = "";

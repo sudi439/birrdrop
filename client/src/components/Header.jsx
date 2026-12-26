@@ -141,7 +141,7 @@ export default function Header({
             ref={inputRef}
             type="search"
             className="header-search-input"
-            placeholder="Search PUBG, Netflix, PSN…"
+            placeholder="Search PUBG UC, ChatGPT, Netflix..."
             aria-label="Search products"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}

@@ -7,9 +7,14 @@
   "scripts": {
     "build": "npm --prefix client run build",
     "dev:server": "npm --prefix server start",
-    "dev:client": "npm --prefix client run dev"
+    "dev:client": "npm --prefix client run dev",
+    "android:sync": "npm --prefix client run build && npx cap sync android",
+    "android:debug": "npm --prefix client run build && npx cap sync android && cd android && .\\gradlew.bat assembleDebug"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
     "@vercel/functions": "^4.0.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",

@@ -495,8 +495,8 @@ export default function ProductDetailPage({
         : needsId && !isVerified
           ? `Verify ${shortInputLabel} to buy`
           : insufficient
-            ? "Top up wallet"
-            : `Buy now — ${formatEtb(priceEtb)}`;
+            ? "Top up via Telebirr"
+            : `Pay with Telebirr — ${formatEtb(priceEtb)}`;
 
   const stickyDisabled = outOfStock || submitting || (needsId && verifying);
   const displayTitle = group?.title || normalizeDisplayTitle(activeProduct?.name || "");
@@ -788,6 +788,15 @@ export default function ProductDetailPage({
               className={`field pdp-id-field ${idPulse ? "pdp-id-focus" : ""}`}
               data-testid="pdp-uid-section"
             >
+              {uidConfig.mode !== "email" && (
+                <div className="pdp-trust-row" data-testid="pdp-no-password-pill">
+                  <span className="pdp-trust-pill">
+                    <Check size={12} strokeWidth={2.8} aria-hidden="true" />
+                    No Password Needed
+                  </span>
+                  <span className="pdp-trust-note">Direct UID top-up · Instant delivery</span>
+                </div>
+              )}
               {uidConfig.mode === "uid_zone" ? (
                 <>
                   <div className="uid-split-labels">

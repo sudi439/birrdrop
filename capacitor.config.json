@@ -1,0 +1,22 @@
+{
+  "appId": "com.birrdrop.app",
+  "appName": "BirrDrop",
+  "webDir": "client/dist",
+  "backgroundColor": "#0D0D0F",
+  "android": {
+    "backgroundColor": "#0D0D0F",
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "backgroundColor": "#0D0D0F",
+      "launchShowDuration": 1200,
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "overlaysWebView": false,
+      "style": "DARK",
+      "backgroundColor": "#0D0D0F"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BirrDrop</string>
+    <string name="title_activity_main">BirrDrop</string>
+    <string name="package_name">com.birrdrop.app</string>
+    <string name="custom_url_scheme">com.birrdrop.app</string>
+</resources>

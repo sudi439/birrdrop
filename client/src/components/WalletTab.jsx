@@ -2,9 +2,9 @@ import DepositForm from "./DepositForm.jsx";
 import { formatEtb } from "../utils/telegram.js";
 
 const DEPOSIT_STATUS_META = {
-  approved: { label: "Credited", cls: "credited" },
-  pending: { label: "Under Review", cls: "pending" },
-  pending_review: { label: "Under Review", cls: "pending" },
+  approved: { label: "Approved", cls: "credited" },
+  pending: { label: "Pending", cls: "pending" },
+  pending_review: { label: "Manual Review", cls: "pending" },
   rejected: { label: "Rejected", cls: "rejected" }
 };
 

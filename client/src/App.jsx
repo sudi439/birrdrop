@@ -866,8 +866,13 @@ export default function App() {
         <main className="main">
           {activeTab === "store" ? (
             <>
-              {/* 1. Promo Banner — visible across All and every category view (hidden only while searching) */}
-              {!isSearching && <Hero onPick={handleHeroPick} />}
+              {/* 1. Brand Hero + Fast Pill Search Bar (carousel hides while searching) */}
+              <Hero
+                onPick={handleHeroPick}
+                searchQuery={searchQuery}
+                onSearchChange={handleSearchChange}
+                hideCarousel={isSearching}
+              />
 
               {/* 2. Sticky single-row Category Chips (direct child of .main so sticky persists across entire scroll) */}
               <div ref={catalogRef} className="catalog-anchor" aria-hidden="true" />

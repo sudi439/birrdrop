@@ -3,8 +3,7 @@ import { CircleUser, ReceiptText, Store, Wallet } from "lucide-react";
 const TABS = [
   { key: "store", label: "Store", Icon: Store },
   { key: "wallet", label: "Wallet", Icon: Wallet },
-  { key: "orders", label: "Orders", Icon: ReceiptText },
-  { key: "account", label: "Account", Icon: CircleUser }
+  { key: "orders", label: "Orders", Icon: ReceiptText }, { key: "account", label: "Account", Icon: CircleUser }
 ];
 
 export default function BottomNav({ active, onChange, hasActiveOrders }) {
