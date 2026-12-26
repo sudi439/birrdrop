@@ -3722,18 +3722,18 @@ test("FazerCards GET API retries once on transient timeout/5xx and coalesces con
       return origFetch(url, init);
     };
 
-    // Concurrent calls coalesce into one retryable upstream cycle
+    // Concurrent calls coalesce into one retryable upstream cycle (even if /me times out, /balance retries & succeeds)
     const [acc1, acc2] = await Promise.all([fetchFazerCardsAccount(), fetchFazerCardsAccount()]);
     assert.equal(acc1.ok, true);
     assert.equal(acc1.balance, 42.75);
     assert.equal(acc2.balance, 42.75);
-    assert.equal(meAttempts, 2, "GET /me should retry once after initial timeout");
+    assert.equal(meAttempts, 1, "Heavy GET /me should fail fast without triggering 30s function timeout");
     assert.equal(balanceAttempts, 2, "GET /balance should retry once after initial 503");
 
     // Subsequent call within 20s TTL hits account cache without extra upstream traffic
     const acc3 = await fetchFazerCardsAccount();
     assert.equal(acc3.balance, 42.75);
-    assert.equal(meAttempts, 2);
+    assert.equal(meAttempts, 1);
 
     // POST must never auto-retry
     const postRes = await callFazerCardsApi("/orders/test-no-retry", {

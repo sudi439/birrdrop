@@ -65,7 +65,7 @@ export function clearFazerCardsCache() {
 
 export async function callFazerCardsApi(
   endpointPath,
-  { method = "GET", headers = {}, body = undefined, timeoutMs = 18000, retries = undefined } = {}
+  { method = "GET", headers = {}, body = undefined, timeoutMs = 12000, retries = undefined } = {}
 ) {
   const apiKey = getFazerCardsApiKey();
   if (!apiKey) {
@@ -296,10 +296,16 @@ export async function fetchFazerCardsAccount({ forceRefresh = false } = {}) {
 
   const startedAt = performance.now();
   inflightAccountPromise = (async () => {
-    const [meRes, balanceRes, webhookRes] = await Promise.all([
-      callFazerCardsApi("/me", { method: "GET", timeoutMs: 15000, retries: 1 }),
-      callFazerCardsApi("/balance", { method: "GET", timeoutMs: 15000, retries: 1 }),
-      callFazerCardsApi("/account/webhook", { method: "GET", timeoutMs: 12000, retries: 0 }).catch(() => ({
+    // /balance is lightweight (~0.5s) and gets 1 retry; /me computes full upstream
+    // order summaries and can stall, so keep it capped to 1 fast attempt so it never
+    // triggers a 30s Vercel 504 or blocks returning the live USD balance.
+    const [balanceRes, meRes, webhookRes] = await Promise.all([
+      callFazerCardsApi("/balance", { method: "GET", timeoutMs: 9000, retries: 1 }),
+      callFazerCardsApi("/me", { method: "GET", timeoutMs: 7000, retries: 0 }).catch(() => ({
+        ok: false,
+        data: {}
+      })),
+      callFazerCardsApi("/account/webhook", { method: "GET", timeoutMs: 6000, retries: 0 }).catch(() => ({
         ok: false,
         data: {}
       }))
