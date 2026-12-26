@@ -4,8 +4,8 @@ import { isCardOutOfStock, sortOutOfStockLast } from "./cardFormat.js";
 // Game artwork lives in client/public/images/games/*.webp;
 // AI & Subscription official full-color vector logos live in client/public/images/brands/*.svg.
 const BRAND = {
-  "pubg-uc": { mark: "UC", badge: "PUBG MOBILE", bg: "#0c1320", fg: "#fbf8f1", image: "/images/games/pubg-mobile.jpg", bannerImage: "/images/games/banners/pubg-mobile.jpg" },
-  "ff-diamonds": { mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.jpg" },
+  "pubg-uc": { mark: "UC", badge: "PUBG MOBILE", bg: "#0c1320", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp", bannerImage: "/images/games/banners/pubg-mobile.webp" },
+  "ff-diamonds": { mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.webp" },
   "xbox-gpu": { mark: "XB", badge: "XBOX", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/xbox-gpu.webp" },
   "psn-10": { mark: "PS", badge: "PSN", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/psn-10.webp" },
   "steam-10": { mark: "ST", badge: "STEAM", bg: "#141414", fg: "#f3ede2", image: "/images/games/steam-wallet.webp", bannerImage: "/images/games/banners/steam-wallet.webp" },
@@ -18,37 +18,37 @@ const BRAND = {
 const KEYWORD_BRANDS = [
   // Curated Top 10 Games & Passes (card thumbnails in /images/games/, 16:9 PDP banners in /images/games/banners/)
   // Note: New State & Delta Force checked before PUBG / Steam so they never inherit the wrong game's artwork
-  { match: /\bnew\s*state\b/i, mark: "NS", badge: "NEW STATE", bg: "#141414", fg: "#ffffff", image: "/images/games/new-state-mobile.jpg", squareImage: "/images/games/new-state-mobile.jpg", bannerImage: "/images/games/new-state-mobile.jpg" },
-  { match: /\bpubg\b/i, mark: "UC", badge: "PUBG MOBILE", bg: "#0c1320", fg: "#fbf8f1", image: "/images/games/pubg-mobile.jpg", bannerImage: "/images/games/banners/pubg-mobile.jpg" },
-  { match: /\bfree\s*fire\b/i, mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.jpg" },
+  { match: /\bnew\s*state\b/i, mark: "NS", badge: "NEW STATE", bg: "#141414", fg: "#ffffff", image: "/images/games/new-state-mobile.webp", squareImage: "/images/games/new-state-mobile.webp", bannerImage: "/images/games/new-state-mobile.webp" },
+  { match: /\bpubg\b/i, mark: "UC", badge: "PUBG MOBILE", bg: "#0c1320", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp", bannerImage: "/images/games/banners/pubg-mobile.webp" },
+  { match: /\bfree\s*fire\b/i, mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.webp" },
   { match: /\bmobile\s*legends\b/i, mark: "ML", badge: "MLBB", bg: "#141414", fg: "#ffffff", image: "/images/games/mobile-legends.webp", bannerImage: "/images/games/banners/mobile-legends.webp" },
   { match: /\bblood\s*strike\b/i, mark: "BS", badge: "STRIKE", bg: "#141414", fg: "#ffffff", image: "/images/games/blood-strike.webp", bannerImage: "/images/games/banners/blood-strike.webp" },
   { match: /\broblox\b/i, mark: "RB", badge: "ROBLOX", bg: "#141414", fg: "#ffffff", image: "/images/games/roblox.webp", bannerImage: "/images/games/banners/roblox.webp" },
   { match: /\bvalorant\b/i, mark: "VL", badge: "VALORANT", bg: "#141414", fg: "#ffffff", image: "/images/games/valorant.webp", bannerImage: "/images/games/banners/valorant.webp" },
   { match: /\bgenshin\b/i, mark: "GI", badge: "GENSHIN", bg: "#141414", fg: "#ffffff", image: "/images/games/genshin-impact.webp", bannerImage: "/images/games/banners/genshin-impact.webp" },
-  { match: /\bdelta\s*force\b/i, mark: "DF", badge: "DELTA FORCE", bg: "#141414", fg: "#ffffff", image: "/images/games/delta-force.jpg", squareImage: "/images/games/delta-force.jpg", bannerImage: "/images/games/delta-force.jpg" },
+  { match: /\bdelta\s*force\b/i, mark: "DF", badge: "DELTA FORCE", bg: "#141414", fg: "#ffffff", image: "/images/games/delta-force.webp", squareImage: "/images/games/delta-force.webp", bannerImage: "/images/games/delta-force.webp" },
   { match: /\bsteam\b/i, mark: "ST", badge: "STEAM", bg: "#141414", fg: "#f8fafc", image: "/images/games/steam-wallet.webp", bannerImage: "/images/games/banners/steam-wallet.webp" },
   { match: /\b(ea\s*sports|fc\s*2[456])\b/i, mark: "FC", badge: "EA FC 26", bg: "#141414", fg: "#ffffff", image: "/images/games/ea-fc-26.webp", bannerImage: "/images/games/banners/ea-fc-26.webp" },
   { match: /\bminecraft\b/i, mark: "MC", badge: "MINECRAFT", bg: "#141414", fg: "#ffffff", image: "/images/games/minecraft.webp", bannerImage: "/images/games/banners/minecraft.webp" },
 
   // Newly Restored Games, Passes & Boosters (official icons/artwork)
-  { match: /\b8\s*ball\s*pool\b/i, mark: "8B", badge: "8 BALL POOL", bg: "#141414", fg: "#ffffff", image: "/images/games/8-ball-pool.jpg", squareImage: "/images/games/8-ball-pool.jpg", bannerImage: "/images/games/8-ball-pool.jpg" },
-  { match: /\barena\s*breakout\s*:?\s*infinite\b/i, mark: "AB", badge: "ARENA INF", bg: "#141414", fg: "#ffffff", image: "/images/games/arena-breakout-infinite.jpg", squareImage: "/images/games/arena-breakout-infinite.jpg", bannerImage: "/images/games/arena-breakout-infinite.jpg" },
-  { match: /\barena\s*breakout\b/i, mark: "AB", badge: "ARENA", bg: "#141414", fg: "#ffffff", image: "/images/games/arena-breakout.jpg", squareImage: "/images/games/arena-breakout.jpg", bannerImage: "/images/games/arena-breakout.jpg" },
-  { match: /\bfarlight\s*84\b/i, mark: "F84", badge: "FARLIGHT 84", bg: "#141414", fg: "#ffffff", image: "/images/games/farlight-84.jpg", squareImage: "/images/games/farlight-84.jpg", bannerImage: "/images/games/farlight-84.jpg" },
-  { match: /\bnikke\b/i, mark: "NK", badge: "NIKKE", bg: "#141414", fg: "#ffffff", image: "/images/games/nikke.jpg", squareImage: "/images/games/nikke.jpg", bannerImage: "/images/games/nikke.jpg" },
-  { match: /\bhonkai\b/i, mark: "HSR", badge: "HONKAI", bg: "#141414", fg: "#ffffff", image: "/images/games/honkai-star-rail.jpg", squareImage: "/images/games/honkai-star-rail.jpg", bannerImage: "/images/games/honkai-star-rail.jpg" },
-  { match: /\bhonor\s*of\s*kings\b/i, mark: "HK", badge: "HOK", bg: "#141414", fg: "#ffffff", image: "/images/games/honor-of-kings.jpg", squareImage: "/images/games/honor-of-kings.jpg", bannerImage: "/images/games/honor-of-kings.jpg" },
-  { match: /\bmagic\s*chess\b/i, mark: "MC", badge: "MAGIC CHESS", bg: "#141414", fg: "#ffffff", image: "/images/games/magic-chess-gogo.jpg", squareImage: "/images/games/magic-chess-gogo.jpg", bannerImage: "/images/games/magic-chess-gogo.jpg" },
-  { match: /\bmarvel\s*rivals\b/i, mark: "MR", badge: "RIVALS", bg: "#141414", fg: "#ffffff", image: "/images/games/marvel-rivals.jpg", squareImage: "/images/games/marvel-rivals.jpg", bannerImage: "/images/games/marvel-rivals.jpg" },
-  { match: /\bwuthering\s*waves\b/i, mark: "WW", badge: "WUTHERING", bg: "#141414", fg: "#ffffff", image: "/images/games/wuthering-waves.jpg", squareImage: "/images/games/wuthering-waves.jpg", bannerImage: "/images/games/wuthering-waves.jpg" },
-  { match: /\byalla\s*ludo\b/i, mark: "YL", badge: "YALLA LUDO", bg: "#141414", fg: "#ffffff", image: "/images/games/yalla-ludo.jpg", squareImage: "/images/games/yalla-ludo.jpg", bannerImage: "/images/games/yalla-ludo.jpg" },
-  { match: /\bzenless\s*zone\s*zero\b/i, mark: "ZZZ", badge: "ZZZ", bg: "#141414", fg: "#ffffff", image: "/images/games/zenless-zone-zero.jpg", squareImage: "/images/games/zenless-zone-zero.jpg", bannerImage: "/images/games/zenless-zone-zero.jpg" },
-  { match: /\bexit\s*lag\b/i, mark: "EL", badge: "EXITLAG", bg: "#141414", fg: "#ffffff", image: "/images/games/exitlag.jpg", squareImage: "/images/games/exitlag.jpg", bannerImage: "/images/games/exitlag.jpg" },
-  { match: /\bgear\s*up\b/i, mark: "GU", badge: "GEARUP", bg: "#141414", fg: "#ffffff", image: "/images/games/gearup-booster.jpg", squareImage: "/images/games/gearup-booster.jpg", bannerImage: "/images/games/gearup-booster.jpg" },
-  { match: /\boverwatch\b/i, mark: "OW", badge: "OVERWATCH", bg: "#141414", fg: "#ffffff", image: "/images/games/overwatch.jpg", squareImage: "/images/games/overwatch.jpg", bannerImage: "/images/games/overwatch.jpg" },
+  { match: /\b8\s*ball\s*pool\b/i, mark: "8B", badge: "8 BALL POOL", bg: "#141414", fg: "#ffffff", image: "/images/games/8-ball-pool.webp", squareImage: "/images/games/8-ball-pool.webp", bannerImage: "/images/games/8-ball-pool.webp" },
+  { match: /\barena\s*breakout\s*:?\s*infinite\b/i, mark: "AB", badge: "ARENA INF", bg: "#141414", fg: "#ffffff", image: "/images/games/arena-breakout-infinite.webp", squareImage: "/images/games/arena-breakout-infinite.webp", bannerImage: "/images/games/arena-breakout-infinite.webp" },
+  { match: /\barena\s*breakout\b/i, mark: "AB", badge: "ARENA", bg: "#141414", fg: "#ffffff", image: "/images/games/arena-breakout.webp", squareImage: "/images/games/arena-breakout.webp", bannerImage: "/images/games/arena-breakout.webp" },
+  { match: /\bfarlight\s*84\b/i, mark: "F84", badge: "FARLIGHT 84", bg: "#141414", fg: "#ffffff", image: "/images/games/farlight-84.webp", squareImage: "/images/games/farlight-84.webp", bannerImage: "/images/games/farlight-84.webp" },
+  { match: /\bnikke\b/i, mark: "NK", badge: "NIKKE", bg: "#141414", fg: "#ffffff", image: "/images/games/nikke.webp", squareImage: "/images/games/nikke.webp", bannerImage: "/images/games/nikke.webp" },
+  { match: /\bhonkai\b/i, mark: "HSR", badge: "HONKAI", bg: "#141414", fg: "#ffffff", image: "/images/games/honkai-star-rail.webp", squareImage: "/images/games/honkai-star-rail.webp", bannerImage: "/images/games/honkai-star-rail.webp" },
+  { match: /\bhonor\s*of\s*kings\b/i, mark: "HK", badge: "HOK", bg: "#141414", fg: "#ffffff", image: "/images/games/honor-of-kings.webp", squareImage: "/images/games/honor-of-kings.webp", bannerImage: "/images/games/honor-of-kings.webp" },
+  { match: /\bmagic\s*chess\b/i, mark: "MC", badge: "MAGIC CHESS", bg: "#141414", fg: "#ffffff", image: "/images/games/magic-chess-gogo.webp", squareImage: "/images/games/magic-chess-gogo.webp", bannerImage: "/images/games/magic-chess-gogo.webp" },
+  { match: /\bmarvel\s*rivals\b/i, mark: "MR", badge: "RIVALS", bg: "#141414", fg: "#ffffff", image: "/images/games/marvel-rivals.webp", squareImage: "/images/games/marvel-rivals.webp", bannerImage: "/images/games/marvel-rivals.webp" },
+  { match: /\bwuthering\s*waves\b/i, mark: "WW", badge: "WUTHERING", bg: "#141414", fg: "#ffffff", image: "/images/games/wuthering-waves.webp", squareImage: "/images/games/wuthering-waves.webp", bannerImage: "/images/games/wuthering-waves.webp" },
+  { match: /\byalla\s*ludo\b/i, mark: "YL", badge: "YALLA LUDO", bg: "#141414", fg: "#ffffff", image: "/images/games/yalla-ludo.webp", squareImage: "/images/games/yalla-ludo.webp", bannerImage: "/images/games/yalla-ludo.webp" },
+  { match: /\bzenless\s*zone\s*zero\b/i, mark: "ZZZ", badge: "ZZZ", bg: "#141414", fg: "#ffffff", image: "/images/games/zenless-zone-zero.webp", squareImage: "/images/games/zenless-zone-zero.webp", bannerImage: "/images/games/zenless-zone-zero.webp" },
+  { match: /\bexit\s*lag\b/i, mark: "EL", badge: "EXITLAG", bg: "#141414", fg: "#ffffff", image: "/images/games/exitlag.webp", squareImage: "/images/games/exitlag.webp", bannerImage: "/images/games/exitlag.webp" },
+  { match: /\bgear\s*up\b/i, mark: "GU", badge: "GEARUP", bg: "#141414", fg: "#ffffff", image: "/images/games/gearup-booster.webp", squareImage: "/images/games/gearup-booster.webp", bannerImage: "/images/games/gearup-booster.webp" },
+  { match: /\boverwatch\b/i, mark: "OW", badge: "OVERWATCH", bg: "#141414", fg: "#ffffff", image: "/images/games/overwatch.webp", squareImage: "/images/games/overwatch.webp", bannerImage: "/images/games/overwatch.webp" },
   { match: /\brazer\s*gold\b/i, mark: "RG", badge: "RAZER GOLD", bg: "#18181b", fg: "#ffffff", image: "/images/brands/razer-gold.svg", isBrandLogo: true },
-  { match: /\bxbox\b/i, mark: "XB", badge: "XBOX", bg: "#141414", fg: "#ffffff", image: "/images/games/xbox-game-pass.jpg", squareImage: "/images/games/xbox-game-pass.jpg", bannerImage: "/images/games/xbox-game-pass.jpg" },
+  { match: /\bxbox\b/i, mark: "XB", badge: "XBOX", bg: "#141414", fg: "#ffffff", image: "/images/games/xbox-game-pass.webp", squareImage: "/images/games/xbox-game-pass.webp", bannerImage: "/images/games/xbox-game-pass.webp" },
 
   // AI Models & Platforms — crisp full-color SVGs in /images/brands/
   { match: /\b(gemini|google\s*ai|google\s*one|veo\s*3|veo3)\b/i, mark: "Gm", badge: "GEMINI", bg: "#161820", fg: "#ffffff", image: "/images/brands/gemini.svg", isBrandLogo: true },
@@ -159,9 +159,19 @@ function toSquarePath(imgPath) {
   return imgPath.replace(/\.(webp|jpg)$/, "-square.$1");
 }
 
+export function optimizeImageSrc(src) {
+  if (!src || typeof src !== "string") return null;
+  const trimmed = src.trim();
+  if (!trimmed) return null;
+  if (/^https:\/\//i.test(trimmed)) {
+    return `/api/img?url=${encodeURIComponent(trimmed)}`;
+  }
+  return trimmed;
+}
+
 export function brandFor(product = {}) {
-  const customImage = product?.imageUrl ? String(product.imageUrl).trim() : null;
-  const customBanner = product?.bannerImage ? String(product.bannerImage).trim() : null;
+  const customImage = optimizeImageSrc(product?.imageUrl);
+  const customBanner = optimizeImageSrc(product?.bannerImage);
 
   const known = BRAND[product?.id];
   if (known) {
@@ -213,7 +223,7 @@ export function brandFor(product = {}) {
 export const HERO_SLIDES = [
   {
     id: "games",
-    image: "/images/hero/hero-games.jpg",
+    image: "/images/hero/hero-games.webp",
     bg: "#161820",
     accent: "#ffb300",
     kicker: "Game Top-Ups",
@@ -223,7 +233,7 @@ export const HERO_SLIDES = [
   },
   {
     id: "cards",
-    image: "/images/hero/hero-cards.jpg",
+    image: "/images/hero/hero-cards.webp",
     bg: "#16191e",
     accent: "#24b456",
     kicker: "Gift Cards",
@@ -233,7 +243,7 @@ export const HERO_SLIDES = [
   },
   {
     id: "subs",
-    image: "/images/hero/hero-subs.jpg",
+    image: "/images/hero/hero-subs.webp",
     bg: "#181822",
     accent: "#ff4d30",
     kicker: "AI Tools & Subscriptions",

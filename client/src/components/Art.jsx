@@ -69,6 +69,9 @@ export default function Art({
   className = "",
   showBadge = false,
   durationPill = null,
+  priority = false,
+  width = 320,
+  height = 240,
   children
 }) {
   const brand = brandFor(product);
@@ -91,8 +94,11 @@ export default function Art({
         <img
           src={brand.image}
           alt=""
+          width={width}
+          height={height}
           className={brand.isBrandLogo ? "art-logo-img" : undefined}
-          loading="lazy"
+          loading={priority ? "eager" : "lazy"}
+          fetchPriority={priority ? "high" : undefined}
           decoding="async"
           onError={() => setFailed(true)}
         />

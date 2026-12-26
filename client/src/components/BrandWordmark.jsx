@@ -3,9 +3,13 @@ export default function BrandWordmark({ suffix = null }) {
     <div className="wordmark" aria-label={suffix ? `BirrDrop ${suffix}` : "BirrDrop"}>
       <img
         className="wordmark-mark"
-        src="/images/brand/birrdrop-mark-dark.jpg"
+        src="/images/brand/birrdrop-mark-dark.webp"
         alt=""
+        width={28}
+        height={28}
         aria-hidden="true"
+        loading="eager"
+        fetchPriority="high"
         decoding="async"
       />
       <span className="wordmark-text" aria-hidden="true">

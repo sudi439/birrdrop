@@ -25,7 +25,7 @@ export default function ProductGrid({ products, loading, onSelectProduct }) {
 
   return (
     <ul className="grid" aria-label="Digital products">
-      {orderedProducts.map((product) => {
+      {orderedProducts.map((product, idx) => {
         const minPrice = Math.min(...product.packages.map((p) => p.priceEtb));
         const display = formatCardDisplay(product);
         const stockState = getCardStockState(product);
@@ -42,6 +42,7 @@ export default function ProductGrid({ products, loading, onSelectProduct }) {
                 product={product}
                 className="card-art"
                 durationPill={display.durationPill}
+                priority={idx < 6}
               >
                 {stockState.outOfStock ? (
                   <span className="oos-stamp" data-testid="card-oos-pill">

@@ -47,14 +47,23 @@ export default function Hero({ onPick }) {
           pausedRef.current = true;
         }}
       >
-        {HERO_SLIDES.map((slide) => (
+        {HERO_SLIDES.map((slide, idx) => (
           <article
             key={slide.id}
             className="hero-slide"
             style={{ background: slide.bg, "--slide-accent": slide.accent || "#ffb300" }}
             aria-roledescription="slide"
           >
-            <img src={slide.image} alt="" onError={(e) => (e.currentTarget.style.display = "none")} />
+            <img
+              src={slide.image}
+              alt=""
+              width={960}
+              height={360}
+              loading={idx === 0 ? "eager" : "lazy"}
+              fetchPriority={idx === 0 ? "high" : undefined}
+              decoding="async"
+              onError={(e) => (e.currentTarget.style.display = "none")}
+            />
             <div className="hero-copy">
               <span className="hero-kicker">{slide.kicker}</span>
               <h2>{slide.title}</h2>

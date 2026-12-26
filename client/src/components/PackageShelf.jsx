@@ -21,6 +21,7 @@ export default function PackageShelf({
   hideBackButton = false,
   hideHeader = false,
   layout = "carousel",
+  eagerCount = 0,
   items,
   onSelect
 }) {
@@ -69,7 +70,7 @@ export default function PackageShelf({
 
       <ul className={isGrid ? "shelf-grid" : "shelf-track"}>
         {isGroupedList
-          ? orderedItems.map((group) => {
+          ? orderedItems.map((group, idx) => {
               const outOfStock = group.allOutOfStock;
               const showLowStock = !outOfStock && group.totalStock > 0 && group.totalStock <= 10;
               const stockText = showLowStock
@@ -92,6 +93,7 @@ export default function PackageShelf({
                       product={group.representativeProduct}
                       className="pkg-art"
                       durationPill={group.durationPill}
+                      priority={idx < eagerCount}
                     >
                       {outOfStock ? (
                         <span className="oos-stamp" data-testid="card-oos-pill">
@@ -132,7 +134,7 @@ export default function PackageShelf({
                 </li>
               );
             })
-          : orderedItems.map(({ product, pkg }) => {
+          : orderedItems.map(({ product, pkg }, idx) => {
               const display = formatCardDisplay(product, pkg);
               const stockState = getCardStockState(product, pkg);
               const showNew = isRecentlyAdded(product);
@@ -148,6 +150,7 @@ export default function PackageShelf({
                       product={product}
                       className="pkg-art"
                       durationPill={display.durationPill}
+                      priority={idx < eagerCount}
                     >
                       {stockState.outOfStock ? (
                         <span className="oos-stamp" data-testid="card-oos-pill">

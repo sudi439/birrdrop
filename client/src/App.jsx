@@ -836,6 +836,7 @@ export default function App() {
                     layout="grid"
                     title="Search results"
                     hideHeader
+                    eagerCount={6}
                     items={searchGridGroups}
                     onSelect={openGroup}
                   />
@@ -865,6 +866,7 @@ export default function App() {
                     backLabel="All"
                     onBack={handleBackFromExpanded}
                     hideBackButton={hasNativeBackButton}
+                    eagerCount={6}
                     items={activeCategoryGrid.items}
                     onSelect={openGroup}
                   />
@@ -876,17 +878,19 @@ export default function App() {
                     <PackageShelf
                       layout="carousel"
                       title="Popular"
+                      eagerCount={6}
                       items={popularGroups}
                       onSelect={openGroup}
                     />
                   )}
 
                   {/* 4. One horizontal row per category */}
-                  {categoryRows.map((row) => (
+                  {categoryRows.map((row, rowIdx) => (
                     <PackageShelf
                       key={row.id}
                       layout="carousel"
                       title={row.title}
+                      eagerCount={popularGroups.length === 0 && rowIdx === 0 ? 6 : 0}
                       actionLabel="See all"
                       onAction={() => {
                         setExpandedCategoryId(row.id);

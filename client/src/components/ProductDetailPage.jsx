@@ -600,6 +600,11 @@ export default function ProductDetailPage({
                     <img
                       src={heroSrc}
                       alt={displayTitle}
+                      width={800}
+                      height={450}
+                      loading="eager"
+                      fetchPriority="high"
+                      decoding="async"
                       className={`pdp-image ${isCenteredLogo
                         ? "pdp-image-logo"
                         : usingBanner

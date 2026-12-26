@@ -583,6 +583,101 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+function isPrivateOrLocalHostname(hostname) {
+  const h = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h) return true;
+  if (
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h.endsWith(".local") ||
+    h.endsWith(".internal") ||
+    h === "::1" ||
+    h === "0.0.0.0"
+  ) {
+    return true;
+  }
+  // IPv4 private / loopback / link-local / CGNAT / metadata ranges
+  const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  // IPv6 unique local / link-local
+  if (/^(fc|fd|fe80):/i.test(h)) return true;
+  return false;
+}
+
+// Cached external image proxy so any supplier-hosted https:// product image is
+// served fast from Vercel Edge CDN (fra1) with strong immutable/SWR caching.
+app.get(
+  "/api/img",
+  wrap(async (req, res) => {
+    const rawUrl = String(req.query.url || "").trim();
+    if (!rawUrl || rawUrl.length > 2048) {
+      return res.status(400).json({ error: "Missing or invalid image url." });
+    }
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ error: "Invalid image url." });
+    }
+    if (parsed.protocol !== "https:" || isPrivateOrLocalHostname(parsed.hostname)) {
+      return res.status(400).json({ error: "Only public https:// image URLs are allowed." });
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const upstream = await fetch(parsed.toString(), {
+        method: "GET",
+        redirect: "follow",
+        signal: controller.signal,
+        headers: {
+          Accept: "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8",
+          "User-Agent": "BirrDrop-ImageProxy/1.0"
+        }
+      });
+      if (!upstream.ok) {
+        return res.status(502).json({ error: "Upstream image fetch failed." });
+      }
+      const contentType = String(upstream.headers.get("content-type") || "")
+        .split(";")[0]
+        .trim()
+        .toLowerCase();
+      if (!contentType.startsWith("image/") || contentType === "image/svg+xml") {
+        return res.status(415).json({ error: "Upstream resource is not a supported raster image." });
+      }
+      const contentLength = Number(upstream.headers.get("content-length") || 0);
+      if (contentLength > 5 * 1024 * 1024) {
+        return res.status(413).json({ error: "Upstream image exceeds 5 MB limit." });
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.length === 0 || buf.length > 5 * 1024 * 1024) {
+        return res.status(413).json({ error: "Upstream image size invalid." });
+      }
+      res.setHeader("Content-Type", contentType);
+      res.setHeader(
+        "Cache-Control",
+        "public, max-age=604800, s-maxage=2592000, stale-while-revalidate=86400"
+      );
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      return res.status(200).send(buf);
+    } catch (err) {
+      if (err?.name === "AbortError") {
+        return res.status(504).json({ error: "Upstream image fetch timed out." });
+      }
+      return res.status(502).json({ error: "Upstream image fetch failed." });
+    } finally {
+      clearTimeout(timer);
+    }
+  })
+);
+
 app.post(
   "/api/auth/telegram",
   wrap(async (req, res) => {
