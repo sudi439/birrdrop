@@ -54,13 +54,18 @@ function setCache(key, value) {
   catalogCache.set(key, { at: Date.now(), value });
 }
 
+let accountCache = null;
+let inflightAccountPromise = null;
+const ACCOUNT_CACHE_TTL_MS = 20_000;
+
 export function clearFazerCardsCache() {
   catalogCache.clear();
+  accountCache = null;
 }
 
 export async function callFazerCardsApi(
   endpointPath,
-  { method = "GET", headers = {}, body = undefined, timeoutMs = 15000 } = {}
+  { method = "GET", headers = {}, body = undefined, timeoutMs = 18000, retries = undefined } = {}
 ) {
   const apiKey = getFazerCardsApiKey();
   if (!apiKey) {
@@ -76,6 +81,16 @@ export async function callFazerCardsApi(
     };
   }
 
+  const normalizedMethod = String(method || "GET").toUpperCase();
+  // Retry once automatically for idempotent GET requests on timeout / network error / 5xx / 429;
+  // never auto-retry POST requests (e.g., order creation) to prevent duplicate purchases.
+  const maxRetries =
+    retries !== undefined
+      ? Math.max(0, Math.floor(Number(retries) || 0))
+      : normalizedMethod === "GET"
+      ? 1
+      : 0;
+
   const url = `${getFazerCardsBaseUrl()}${endpointPath}`;
   const reqHeaders = {
     "X-API-Key": apiKey,
@@ -84,40 +99,51 @@ export async function callFazerCardsApi(
     ...headers
   };
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      method,
-      headers: reqHeaders,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: controller.signal
-    });
-    const text = await res.text();
-    let data = {};
-    try {
-      data = text ? JSON.parse(text) : {};
-    } catch {
-      data = { raw: text };
+  let lastResult = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (attempt > 0) {
+      await new Promise((resolve) => setTimeout(resolve, 350));
     }
-    return { ok: res.ok, status: res.status, data, timeout: false };
-  } catch (err) {
-    const isAbort = err?.name === "AbortError";
-    return {
-      ok: false,
-      status: 504,
-      data: {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        method: normalizedMethod,
+        headers: reqHeaders,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: controller.signal
+      });
+      const text = await res.text();
+      let data = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = { raw: text };
+      }
+      lastResult = { ok: res.ok, status: res.status, data, timeout: false };
+      if (res.ok || (res.status < 500 && res.status !== 429)) {
+        return lastResult;
+      }
+    } catch (err) {
+      const isAbort = err?.name === "AbortError";
+      lastResult = {
         ok: false,
-        error: isAbort
-          ? "FazerCards API request timed out."
-          : err?.message || "Network error contacting FazerCards.",
-        code: isAbort ? "supplier_timeout" : "supplier_network_error"
-      },
-      timeout: true
-    };
-  } finally {
-    clearTimeout(timer);
+        status: 504,
+        data: {
+          ok: false,
+          error: isAbort
+            ? "FazerCards API request timed out."
+            : err?.message || "Network error contacting FazerCards.",
+          code: isAbort ? "supplier_timeout" : "supplier_network_error"
+        },
+        timeout: true
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   }
+
+  return lastResult;
 }
 
 async function fetchPaginatedCategories(kind, { forceRefresh = false, maxPages = 8 } = {}) {
@@ -249,8 +275,7 @@ export async function fetchCategoryOffers(kind, categoryId, config, { forceRefre
   };
 }
 
-export async function fetchFazerCardsAccount() {
-  const startedAt = performance.now();
+export async function fetchFazerCardsAccount({ forceRefresh = false } = {}) {
   const apiKey = getFazerCardsApiKey();
   if (!apiKey) {
     return {
@@ -261,50 +286,69 @@ export async function fetchFazerCardsAccount() {
     };
   }
 
-  const [meRes, balanceRes, webhookRes] = await Promise.all([
-    callFazerCardsApi("/me", { method: "GET", timeoutMs: 10000 }),
-    callFazerCardsApi("/balance", { method: "GET", timeoutMs: 10000 }),
-    callFazerCardsApi("/account/webhook", { method: "GET", timeoutMs: 10000 }).catch(() => ({
-      ok: false,
-      data: {}
-    }))
-  ]);
-
-  metric("fazercards.duration_ms", performance.now() - startedAt);
-
-  if (!meRes.ok && !balanceRes.ok) {
-    return {
-      ok: false,
-      configured: true,
-      status: meRes.status || balanceRes.status || 502,
-      error:
-        meRes.data?.error ||
-        balanceRes.data?.error ||
-        "Failed to reach FazerCards account API."
-    };
+  if (!forceRefresh && accountCache && Date.now() - accountCache.at < ACCOUNT_CACHE_TTL_MS) {
+    return accountCache.value;
   }
 
-  const me = meRes.ok ? meRes.data : {};
-  const bal = balanceRes.ok ? balanceRes.data : {};
-  const balanceNum = Number(bal.balance ?? me.balance ?? 0);
+  if (inflightAccountPromise) {
+    return inflightAccountPromise;
+  }
 
-  return {
-    ok: true,
-    configured: true,
-    status: 200,
-    balance: Number.isFinite(balanceNum) ? balanceNum : 0,
-    balanceFormatted: String(bal.balance ?? balanceNum.toFixed(4)),
-    currency: String(bal.currency || "USD"),
-    account: {
-      login: me.login || null,
-      email: me.email || null,
-      plan: me.plan || null,
-      planExpiresAt: me.planExpiresAt || null,
-      subscriptionActive: Boolean(me.subscriptionActive),
-      summary: me.summary || { totalSpent: "0.0000", totalOrders: 0 }
-    },
-    webhook: webhookRes?.ok ? webhookRes.data?.webhook ?? null : null
-  };
+  const startedAt = performance.now();
+  inflightAccountPromise = (async () => {
+    const [meRes, balanceRes, webhookRes] = await Promise.all([
+      callFazerCardsApi("/me", { method: "GET", timeoutMs: 15000, retries: 1 }),
+      callFazerCardsApi("/balance", { method: "GET", timeoutMs: 15000, retries: 1 }),
+      callFazerCardsApi("/account/webhook", { method: "GET", timeoutMs: 12000, retries: 0 }).catch(() => ({
+        ok: false,
+        data: {}
+      }))
+    ]);
+
+    metric("fazercards.duration_ms", performance.now() - startedAt);
+
+    if (!meRes.ok && !balanceRes.ok) {
+      return {
+        ok: false,
+        configured: true,
+        status: meRes.status || balanceRes.status || 502,
+        error:
+          meRes.data?.error ||
+          balanceRes.data?.error ||
+          "Failed to reach FazerCards account API."
+      };
+    }
+
+    const me = meRes.ok ? meRes.data : {};
+    const bal = balanceRes.ok ? balanceRes.data : {};
+    const balanceNum = Number(bal.balance ?? me.balance ?? 0);
+
+    const value = {
+      ok: true,
+      configured: true,
+      status: 200,
+      balance: Number.isFinite(balanceNum) ? balanceNum : 0,
+      balanceFormatted: String(bal.balance ?? balanceNum.toFixed(4)),
+      currency: String(bal.currency || "USD"),
+      account: {
+        login: me.login || null,
+        email: me.email || null,
+        plan: me.plan || null,
+        planExpiresAt: me.planExpiresAt || null,
+        subscriptionActive: Boolean(me.subscriptionActive),
+        summary: me.summary || { totalSpent: "0.0000", totalOrders: 0 }
+      },
+      webhook: webhookRes?.ok ? webhookRes.data?.webhook ?? null : null
+    };
+    accountCache = { at: Date.now(), value };
+    return value;
+  })();
+
+  try {
+    return await inflightAccountPromise;
+  } finally {
+    inflightAccountPromise = null;
+  }
 }
 
 function extractDeliveredCode(payload) {

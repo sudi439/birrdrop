@@ -3667,3 +3667,86 @@ test("Full product descriptions (300+ chars, multi-line, nested HTML) persist un
     });
   }
 });
+
+test("FazerCards GET API retries once on transient timeout/5xx and coalesces concurrent account checks (while POST never retries)", async () => {
+  const { callFazerCardsApi, clearFazerCardsCache, fetchFazerCardsAccount } = await import("./fazercards.js");
+  const origFetch = global.fetch;
+  const prevKey = process.env.FAZERCARDS_API_KEY;
+  process.env.FAZERCARDS_API_KEY = "fc-retry-test-key";
+  clearFazerCardsCache();
+
+  let meAttempts = 0;
+  let balanceAttempts = 0;
+  let postAttempts = 0;
+
+  try {
+    global.fetch = async (url, init) => {
+      const s = String(url);
+      if (s.includes("/me")) {
+        meAttempts++;
+        if (meAttempts === 1) {
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          throw err;
+        }
+        return new Response(JSON.stringify({ login: "birrdrop_fc", plan: "Pro", balance: 42.75 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      if (s.includes("/balance")) {
+        balanceAttempts++;
+        if (balanceAttempts === 1) {
+          return new Response(JSON.stringify({ error: "Upstream busy" }), {
+            status: 503,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+        return new Response(JSON.stringify({ balance: "42.7500", currency: "USD" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      if (s.includes("/account/webhook")) {
+        return new Response(JSON.stringify({ webhook: null }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      if (s.includes("/orders/test-no-retry")) {
+        postAttempts++;
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        throw err;
+      }
+      return origFetch(url, init);
+    };
+
+    // Concurrent calls coalesce into one retryable upstream cycle
+    const [acc1, acc2] = await Promise.all([fetchFazerCardsAccount(), fetchFazerCardsAccount()]);
+    assert.equal(acc1.ok, true);
+    assert.equal(acc1.balance, 42.75);
+    assert.equal(acc2.balance, 42.75);
+    assert.equal(meAttempts, 2, "GET /me should retry once after initial timeout");
+    assert.equal(balanceAttempts, 2, "GET /balance should retry once after initial 503");
+
+    // Subsequent call within 20s TTL hits account cache without extra upstream traffic
+    const acc3 = await fetchFazerCardsAccount();
+    assert.equal(acc3.balance, 42.75);
+    assert.equal(meAttempts, 2);
+
+    // POST must never auto-retry
+    const postRes = await callFazerCardsApi("/orders/test-no-retry", {
+      method: "POST",
+      body: { id: "1" },
+      timeoutMs: 2000
+    });
+    assert.equal(postRes.ok, false);
+    assert.equal(postAttempts, 1, "POST requests must never auto-retry");
+  } finally {
+    global.fetch = origFetch;
+    clearFazerCardsCache();
+    if (prevKey === undefined) delete process.env.FAZERCARDS_API_KEY;
+    else process.env.FAZERCARDS_API_KEY = prevKey;
+  }
+});

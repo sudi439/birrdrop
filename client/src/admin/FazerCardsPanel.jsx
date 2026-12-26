@@ -196,7 +196,12 @@ export default function FazerCardsPanel({
           onUnauthorized?.();
           return;
         }
-        setAccount({ ok: false, configured: err.status !== 503, error: err.message });
+        // Preserve any previously known good balance/account details on transient timeouts
+        setAccount((prev) =>
+          prev?.ok
+            ? { ...prev, transientError: err.message }
+            : { ok: false, configured: err.status !== 503, error: err.message }
+        );
         if (!silent) onFlash?.(err.message || "Could not refresh FazerCards balance.", true);
       } finally {
         setLoadingAccount(false);
@@ -258,7 +263,9 @@ export default function FazerCardsPanel({
     lastSyncedAt: fcLastSyncedAt,
     syncNow: fcSyncNow,
     error: fcSyncError
-  } = useAutoSync(({ reason, silent }) => loadCatalog({ refresh: reason === "manual", silent }), 90_000);
+  } = useAutoSync(({ reason, silent }) => loadCatalog({ refresh: reason === "manual", silent }), 90_000, {
+    enabled: !syncingStock && !importingBusy && !importingPopular && !removingBusy && !unimportingHidden
+  });
 
   const hiddenCounts = useMemo(() => {
     let fazercards = 0;
@@ -465,6 +472,9 @@ export default function FazerCardsPanel({
   };
 
   const handleSyncStockAndWholesale = async () => {
+    if (syncingStock || fcAutoSyncing || loadingAccount || loadingCatalog || importingBusy) {
+      return;
+    }
     setSyncingStock(true);
     setSyncProgress("Starting sync…");
     let offset = 0;
@@ -806,10 +816,23 @@ export default function FazerCardsPanel({
     });
   }, [sentOrders, sentQuery, sentFilter]);
 
-  const isConnected = Boolean(account?.ok);
-  const displayBalanceUsd = remainingBalanceUsd ?? (account?.ok ? Number(account.balance || 0) : 0);
+  const hasKnownBalance =
+    remainingBalanceUsd !== null && Number.isFinite(Number(remainingBalanceUsd));
+  const isConnected = Boolean(account?.ok || hasKnownBalance);
+  const displayBalanceUsd = hasKnownBalance
+    ? Number(remainingBalanceUsd)
+    : account?.ok
+    ? Number(account.balance || 0)
+    : 0;
   const anyBusy =
-    loadingCatalog || syncingStock || importingBusy || importingPopular || removingBusy || unimportingHidden;
+    loadingCatalog ||
+    loadingAccount ||
+    fcAutoSyncing ||
+    syncingStock ||
+    importingBusy ||
+    importingPopular ||
+    removingBusy ||
+    unimportingHidden;
 
   return (
     <section className="sup-panel" data-testid="admin-fazercards-panel">
@@ -823,7 +846,11 @@ export default function FazerCardsPanel({
               </span>
             ) : (
               <span className="sup-tag warn" data-testid="fazercards-conn-status">
-                {loadingAccount ? "Checking…" : "Key Required"}
+                {loadingAccount || fcAutoSyncing
+                  ? "Checking…"
+                  : account?.configured === false
+                  ? "Key Required"
+                  : "Retrying…"}
               </span>
             )}
             {account?.account?.login && (
@@ -854,7 +881,13 @@ export default function FazerCardsPanel({
             data-testid="fazercards-sync-stock-btn"
           >
             <RefreshCw size={12} className={syncingStock ? "spin" : ""} aria-hidden="true" />
-            <span>{syncingStock ? syncProgress || "Syncing…" : "Sync Stock & Prices"}</span>
+            <span>
+              {syncingStock
+                ? syncProgress || "Syncing…"
+                : fcAutoSyncing || loadingAccount
+                ? "Syncing…"
+                : "Sync Stock & Prices"}
+            </span>
           </button>
           {fcSyncError ? (
             <span className="ops-autosync-pill warn" title={fcSyncError}>
@@ -999,7 +1032,7 @@ export default function FazerCardsPanel({
               className="sup-stat-refresh"
               title="Refresh FazerCards USD balance"
               aria-label="Refresh FazerCards USD balance"
-              disabled={loadingAccount}
+              disabled={loadingAccount || syncingStock || fcAutoSyncing}
               onClick={() => loadAccount({ silent: false })}
             >
               <RefreshCw size={11} className={loadingAccount ? "spin" : ""} />
