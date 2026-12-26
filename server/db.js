@@ -385,7 +385,6 @@ const SEED_DATA = {
     webhookSecret: ""
   },
   productViews: {},
-  reviews: [],
   migrations: {
     geminiPrice850: true,
     geminiSeededV1: true,
@@ -500,10 +499,6 @@ function normalizeDb(db) {
   }
   if (!db.productViews || typeof db.productViews !== "object" || Array.isArray(db.productViews)) {
     db.productViews = {};
-    migrated = true;
-  }
-  if (!Array.isArray(db.reviews)) {
-    db.reviews = [];
     migrated = true;
   }
   if (!Array.isArray(db.redemptions)) {

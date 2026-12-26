@@ -448,40 +448,6 @@ export function parseDescriptionBlocks(rawText, productName = "") {
   return { blocks, hasSteps };
 }
 
-function formatReviewDate(rev) {
-  if (rev?.date) return String(rev.date);
-  if (rev?.createdAt) {
-    try {
-      return new Date(rev.createdAt).toLocaleDateString(undefined, {
-        month: "short",
-        day: "numeric",
-        year: "numeric"
-      });
-    } catch {
-      return "";
-    }
-  }
-  return "Verified";
-}
-
-function normalizeRealReviews(product) {
-  const raw = Array.isArray(product?.stats?.reviews)
-    ? product.stats.reviews
-    : Array.isArray(product?.reviews)
-    ? product.reviews
-    : [];
-  return raw
-    .filter((r) => r && (r.comment || r.text || r.rating))
-    .map((r, idx) => ({
-      id: r.id || `real-${product.id}-${idx}`,
-      author: String(r.author || r.buyerName || r.username || "BirrDrop Buyer").trim(),
-      date: formatReviewDate(r),
-      rating: Math.max(1, Math.min(5, Number(r.rating || 5))),
-      comment: String(r.comment || r.text || "").trim(),
-      verified: true
-    }));
-}
-
 export function getProductDetails(product = {}) {
   const deliveryMode = inferDeliveryMode(product);
   const deliveryTypeLabel = DELIVERY_MODE_LABELS[deliveryMode] || "Digital Delivery";
@@ -516,18 +482,6 @@ export function getProductDetails(product = {}) {
   const inputHint = inferInputHint(product, deliveryMode);
 
   const liveStats = product?.stats || null;
-  const realReviews = normalizeRealReviews(product);
-  const avgRating =
-    realReviews.length > 0
-      ? typeof liveStats?.rating === "number"
-        ? liveStats.rating
-        : Number(
-            (
-              realReviews.reduce((sum, r) => sum + Number(r.rating || 5), 0) /
-              realReviews.length
-            ).toFixed(1)
-          )
-      : null;
 
   return {
     deliveryMode,
@@ -543,9 +497,6 @@ export function getProductDetails(product = {}) {
     useRealStats: true,
     views: String(Number(liveStats?.views ?? 0)),
     sold: String(Number(liveStats?.sold ?? 0)),
-    rating: avgRating,
-    reviewCount: Number(liveStats?.reviewCount ?? realReviews.length),
-    reviews: realReviews,
     specs: [
       { label: "Delivery", value: deliveryTypeLabel },
       { label: "Region", value: region },

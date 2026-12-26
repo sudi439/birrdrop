@@ -60,7 +60,6 @@ export default function App() {
   const [selectedGroupKey, setSelectedGroupKey] = useState(null);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedPackageId, setSelectedPackageId] = useState(null);
-  const [focusReviews, setFocusReviews] = useState(false);
 
   const [orders, setOrders] = useState([]);
   const [deposits, setDeposits] = useState([]);
@@ -499,23 +498,21 @@ export default function App() {
     return map;
   }, [groupedCatalog]);
 
-  const openGroup = (group, packageId = null, shouldFocusReviews = false) => {
+  const openGroup = (group, packageId = null) => {
     if (!group) return;
     setSelectedGroupKey(group.groupKey);
     setSelectedProduct(group.representativeProduct || group.members?.[0] || null);
     setSelectedPackageId(packageId);
-    setFocusReviews(Boolean(shouldFocusReviews));
     window.scrollTo({ top: 0 });
   };
 
-  const openProduct = (product, packageId = null, shouldFocusReviews = false) => {
+  const openProduct = (product, packageId = null) => {
     if (!product) return;
     const { groupKey } = classifyProductGroup(product);
     const matchingGroup = groupedCatalog.find((g) => g.groupKey === groupKey) || null;
     setSelectedGroupKey(matchingGroup ? matchingGroup.groupKey : null);
     setSelectedProduct(product);
     setSelectedPackageId(packageId);
-    setFocusReviews(Boolean(shouldFocusReviews));
     window.scrollTo({ top: 0 });
   };
 
@@ -523,7 +520,6 @@ export default function App() {
     setSelectedGroupKey(null);
     setSelectedProduct(null);
     setSelectedPackageId(null);
-    setFocusReviews(false);
   };
 
   const scrollToCatalog = () => {
@@ -781,7 +777,6 @@ export default function App() {
           product={activeProduct}
           group={activeGroup}
           initialPackageId={selectedPackageId}
-          focusReviews={focusReviews}
           walletBalance={walletBalance}
           submitting={submittingOrder}
           theme={theme}
@@ -932,9 +927,7 @@ export default function App() {
                 selectedOrderId={selectedOrderId}
                 onSelectOrderId={setSelectedOrderId}
                 hideBackButton={hasNativeBackButton || showWebHeaderBack}
-                onViewProduct={(prod, pkgId, shouldFocusReviews) =>
-                  openProduct(prod, pkgId, shouldFocusReviews)
-                }
+                onViewProduct={(prod, pkgId) => openProduct(prod, pkgId)}
                 onRefresh={handleManualOrdersRefresh}
                 refreshing={refreshingAccount}
                 lastSyncedAt={lastSyncedAt}

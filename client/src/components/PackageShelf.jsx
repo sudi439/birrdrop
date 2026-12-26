@@ -1,5 +1,4 @@
-import { ArrowLeft, ArrowRight, Star } from "lucide-react";
-import { getProductDetails } from "../utils/productDetails.js";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import {
   formatCardDisplay,
   getCardStockState,
@@ -137,7 +136,6 @@ export default function PackageShelf({
               const display = formatCardDisplay(product, pkg);
               const stockState = getCardStockState(product, pkg);
               const showNew = isRecentlyAdded(product);
-              const rating = getProductDetails(product).rating;
 
               return (
                 <li key={`${product.id}:${pkg.id}`}>
@@ -165,12 +163,7 @@ export default function PackageShelf({
                     <span className="pkg-body">
                       <span className="pkg-head-row">
                         <span className="pkg-name">{display.title}</span>
-                        {rating !== null ? (
-                          <span className="mini-rating" aria-label={`Rated ${rating.toFixed(1)}`}>
-                            <Star size={10} fill="currentColor" strokeWidth={2} aria-hidden="true" />
-                            {rating.toFixed(1)}
-                          </span>
-                        ) : showNew ? (
+                        {showNew ? (
                           <span
                             className="pkg-new-badge"
                             aria-label="New product"

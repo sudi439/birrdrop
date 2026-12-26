@@ -18,7 +18,6 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  Star,
   X
 } from "lucide-react";
 import { brandFor } from "../utils/brand.js";
@@ -746,26 +745,12 @@ export default function OrderHistory({
               className="od-action-btn"
               disabled={!onViewProduct || !matchedProduct}
               onClick={() =>
-                matchedProduct && onViewProduct?.(matchedProduct, activeOrder.packageId, false)
+                matchedProduct && onViewProduct?.(matchedProduct, activeOrder.packageId)
               }
               data-testid="od-view-product-btn"
             >
               <span>View product</span>
             </button>
-            {isDelivered && (
-              <button
-                type="button"
-                className="od-action-btn accent"
-                disabled={!onViewProduct || !matchedProduct}
-                onClick={() =>
-                  matchedProduct && onViewProduct?.(matchedProduct, activeOrder.packageId, true)
-                }
-                data-testid="od-write-review-btn"
-              >
-                <Star size={13} strokeWidth={2.2} aria-hidden="true" />
-                <span>Write a review</span>
-              </button>
-            )}
           </div>
         </section>
 

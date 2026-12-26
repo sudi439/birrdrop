@@ -1,5 +1,4 @@
-import { ArrowRight, Star } from "lucide-react";
-import { getProductDetails } from "../utils/productDetails.js";
+import { ArrowRight } from "lucide-react";
 import {
   formatCardDisplay,
   getCardStockState,
@@ -31,7 +30,6 @@ export default function ProductGrid({ products, loading, onSelectProduct }) {
         const display = formatCardDisplay(product);
         const stockState = getCardStockState(product);
         const showNew = isRecentlyAdded(product);
-        const rating = getProductDetails(product).rating;
 
         return (
           <li key={product.id}>
@@ -59,12 +57,7 @@ export default function ProductGrid({ products, loading, onSelectProduct }) {
               <span className="card-body">
                 <span className="pkg-head-row">
                   <span className="card-name">{display.title}</span>
-                  {rating !== null ? (
-                    <span className="mini-rating" aria-label={`Rated ${rating.toFixed(1)}`}>
-                      <Star size={10} fill="currentColor" strokeWidth={2} aria-hidden="true" />
-                      {rating.toFixed(1)}
-                    </span>
-                  ) : showNew ? (
+                  {showNew ? (
                     <span className="pkg-new-badge" aria-label="New product" data-testid="card-new-badge">
                       New
                     </span>

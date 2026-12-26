@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
-  BadgeCheck,
   Bell,
   Check,
   ChevronDown,
@@ -13,7 +12,6 @@ import {
   Moon,
   PackageCheck,
   ShoppingBag,
-  Star,
   Sun
 } from "lucide-react";
 import { lookupAccount, recordProductView } from "../utils/api.js";
@@ -150,29 +148,10 @@ function FormattedDescription({ text, productName }) {
   );
 }
 
-function Stars({ value = 5, size = 13 }) {
-  const filled = Math.round(value);
-  return (
-    <span className="pdp-stars" aria-label={`${value.toFixed(1)} out of 5 stars`}>
-      {[1, 2, 3, 4, 5].map((n) => (
-        <Star
-          key={n}
-          size={size}
-          className={n <= filled ? "pdp-star on" : "pdp-star"}
-          fill={n <= filled ? "currentColor" : "none"}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-      ))}
-    </span>
-  );
-}
-
 export default function ProductDetailPage({
   product,
   group = null,
   initialPackageId = null,
-  focusReviews = false,
   walletBalance,
   submitting,
   theme,
@@ -275,7 +254,6 @@ export default function ProductDetailPage({
   const lookupSeqRef = useRef(0);
   const idFieldRef = useRef(null);
   const idInputRef = useRef(null);
-  const reviewsRef = useRef(null);
 
   const [openSections, setOpenSections] = useState({
     howItWorks: true,
@@ -313,14 +291,8 @@ export default function ProductDetailPage({
     setBannerFailed(false);
     setImgFailed(false);
     setLocalError("");
-    if (focusReviews) {
-      window.setTimeout(() => {
-        reviewsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 120);
-    } else {
-      window.scrollTo({ top: 0 });
-    }
-  }, [groupIdentityKey, initialPackageId, focusReviews]);
+    window.scrollTo({ top: 0 });
+  }, [groupIdentityKey, initialPackageId]);
 
   // When switching between member SKUs inside a grouped card, clear stale verification
   useEffect(() => {
@@ -670,16 +642,6 @@ export default function ProductDetailPage({
           </div>
 
           <h1 className="pdp-title">{displayTitle}</h1>
-
-          {details.reviewCount > 0 && details.rating !== null && (
-            <div className="pdp-rating-row">
-              <Stars value={details.rating} size={13} />
-              <strong>{details.rating.toFixed(1)}</strong>
-              <span className="pdp-muted">
-                ({details.reviewCount} verified {details.reviewCount === 1 ? "review" : "reviews"})
-              </span>
-            </div>
-          )}
 
           {/* Compact 3-Item Flat Spec Strip */}
           <div className="pdp-spec-strip" data-testid="pdp-spec-strip" aria-label="Product specifications">
@@ -1097,51 +1059,6 @@ export default function ProductDetailPage({
             )}
           </div>
         </section>
-
-        {/* 5. Real Verified Reviews Only */}
-        {details.reviews.length > 0 && (
-          <section className="pdp-reviews" ref={reviewsRef} aria-label="Customer reviews">
-            <div className="pdp-reviews-head">
-              <div>
-                <h2>Verified Buyer Reviews</h2>
-                <p className="pdp-reviews-note">Only verified BirrDrop buyers can leave reviews.</p>
-              </div>
-              <div className="pdp-score-box">
-                <strong className="pdp-score-num">{details.rating.toFixed(1)}</strong>
-                <Stars value={details.rating} size={12} />
-                <span>{details.reviewCount} verified</span>
-              </div>
-            </div>
-
-            <ul className="pdp-review-list">
-              {details.reviews.map((rev) => (
-                <li key={rev.id} className="pdp-review-card">
-                  <div className="pdp-review-top">
-                    <div className="pdp-reviewer">
-                      <span className="pdp-rev-avatar" aria-hidden="true">
-                        {rev.author.slice(0, 1).toUpperCase()}
-                      </span>
-                      <div>
-                        <strong>{rev.author}</strong>
-                        <span className="pdp-verified-tag">
-                          <BadgeCheck size={12} strokeWidth={2.4} aria-hidden="true" />
-                          Verified purchase
-                        </span>
-                      </div>
-                    </div>
-                    <span className="pdp-rev-date">{rev.date}</span>
-                  </div>
-
-                  <div className="pdp-rev-stars">
-                    <Stars value={rev.rating} size={12} />
-                  </div>
-
-                  <p className="pdp-rev-comment">{rev.comment}</p>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
       </div>
 
       {/* 6. Sticky Bottom Action Bar pinned above BottomNav */}

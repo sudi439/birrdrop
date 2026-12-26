@@ -740,28 +740,12 @@ function attachProductStats(db, product) {
     (o) => o.productId === product.id && o.status === "Delivered"
   ).length;
   const views = Number(db.productViews?.[product.id] || 0);
-  const productReviews = (db.reviews || [])
-    .filter((r) => r.productId === product.id)
-    .sort(newestFirst);
-  const reviewCount = productReviews.length;
-  const rating =
-    reviewCount > 0
-      ? Number(
-          (
-            productReviews.reduce((sum, r) => sum + Number(r.rating || 5), 0) /
-            reviewCount
-          ).toFixed(1)
-        )
-      : null;
 
   return {
     ...product,
     stats: {
       views,
-      sold,
-      reviewCount,
-      rating,
-      reviews: productReviews
+      sold
     }
   };
 }
