@@ -486,7 +486,7 @@ export default function FazerCardsPanel({
     try {
       while (true) {
         const res = await adminApi.fazercardsSync({
-          recalculatePrices: false,
+          recalculatePrices: true,
           offset,
           limit: 40
         });

@@ -891,7 +891,10 @@ test("13. Admin source-prices export endpoint enforces auth, groups by supplier,
   const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
   await mutateDb((db) => {
     const ct = db.products.find((p) => p.id === "stock-cheaptools-one");
-    if (ct && ct.packages?.[0]) ct.packages[0].wholesaleUsd = 4.5;
+    if (ct && ct.packages?.[0]) {
+      ct.manualPriceLock = true;
+      ct.packages[0].wholesaleUsd = 4.5;
+    }
     const fc = db.products.find((p) => p.id === "stock-pubg-multi");
     if (fc && fc.packages?.[0]) fc.packages[0].wholesaleUsd = 0.85;
     return { save: true };
@@ -2700,13 +2703,14 @@ test("PDF price list matches live storefront product page 1-for-1 across custom 
 
   await mutateDb((db) => {
     db.products.push(
-      // 1. Synced CheapTools API product with emojis/em-dash & wholesaleUsd
+      // 1. Synced CheapTools API product with emojis/em-dash & wholesaleUsd (custom locked retail price)
       {
         id: "pdf-parity-chatgpt",
         name: "🔥 ChatGPT Plus — Shared ✨",
         category: "Subscriptions",
         fulfillmentType: "auto_cheaptools",
         cheaptoolsVariantId: 88101,
+        manualPriceLock: true,
         visible: true,
         stock: 14,
         inStock: true,
@@ -2931,13 +2935,14 @@ test("Internal Profit Report PDF computes Buy USD, Buy ETB, Selling ETB, Profit 
     db.cheaptoolsConfig = { ...(db.cheaptoolsConfig || {}), exchangeRateEtb: 200 };
     db.fazercardsConfig = { ...(db.fazercardsConfig || {}), exchangeRateEtb: 200 };
     db.products.push(
-      // 1. Exact Netflix Premium 4K UHD 1M verification case
+      // 1. Exact Netflix Premium 4K UHD 1M verification case (custom locked 300 ETB retail)
       {
         id: "profit-test-netflix-1m",
         name: "Netflix Premium 4K UHD 1M",
         category: "Subscriptions",
         fulfillmentType: "auto_cheaptools",
         cheaptoolsVariantId: 91001,
+        manualPriceLock: true,
         visible: true,
         stock: 1,
         inStock: true,
@@ -2980,6 +2985,7 @@ test("Internal Profit Report PDF computes Buy USD, Buy ETB, Selling ETB, Profit 
         category: "Subscriptions",
         fulfillmentType: "auto_cheaptools",
         cheaptoolsVariantId: 91002,
+        manualPriceLock: true,
         visible: true,
         stock: 3,
         inStock: true,
@@ -3748,5 +3754,285 @@ test("FazerCards GET API retries once on transient timeout/5xx and coalesces con
     clearFazerCardsCache();
     if (prevKey === undefined) delete process.env.FAZERCARDS_API_KEY;
     else process.env.FAZERCARDS_API_KEY = prevKey;
+  }
+});
+
+test("Supplier sync matches by stable SKU/ID across title renames, updates baseCostUsd, and dynamically recalculates ETB on sync, storefront, and OOS items", async () => {
+  const adminHeaders = { Authorization: `Bearer ${process.env.ADMIN_TOKEN}` };
+  const prevCtKey = process.env.CHEAPTOOLS_API_KEY;
+  const prevFcKey = process.env.FAZERCARDS_API_KEY;
+  process.env.CHEAPTOOLS_API_KEY = "test-ct-dynamic-key";
+  process.env.FAZERCARDS_API_KEY = "test-fc-dynamic-key";
+
+  const { calculateNiceEtbPrice } = await import("./pricing.js");
+  const { clearFazerCardsCache } = await import("./fazercards.js");
+  const { clearLocalSupplierSyncMeta } = await import("./db.js");
+  clearFazerCardsCache();
+  clearLocalSupplierSyncMeta();
+
+  await mutateDb((db) => {
+    db.cheaptoolsConfig = {
+      ...(db.cheaptoolsConfig || {}),
+      exchangeRateEtb: 200,
+      markupMode: "percent",
+      markupValue: 25
+    };
+    db.fazercardsConfig = {
+      ...(db.fazercardsConfig || {}),
+      exchangeRateEtb: 200,
+      markupMode: "percent",
+      markupValue: 20
+    };
+    db.products.push(
+      // 1. CheapTools item matched by cheaptoolsVariantId even when supplier renames title & raises USD cost
+      {
+        id: "dyn-ct-rename-var",
+        name: "ChatGPT Plus 1M",
+        category: "Subscriptions",
+        fulfillmentType: "auto_cheaptools",
+        cheaptoolsProductId: 7701,
+        cheaptoolsVariantId: 77011,
+        cheaptoolsSlug: "chatgpt-plus-1m-dyn",
+        visible: true,
+        stock: 5,
+        inStock: true,
+        baseCostUsd: 2.0,
+        wholesaleUsd: 2.0,
+        priceEtb: 500,
+        packages: [
+          {
+            id: "ct-dyn-1",
+            label: "1 Month",
+            priceEtb: 500,
+            baseCostUsd: 2.0,
+            wholesaleUsd: 2.0,
+            stock: 5,
+            inStock: true,
+            active: true
+          }
+        ]
+      },
+      // 2. CheapTools item where supplier recreated variant ID but kept stable cheaptoolsSlug & renamed title
+      {
+        id: "dyn-ct-rename-slug",
+        name: "Canva Pro 1M",
+        category: "Subscriptions",
+        fulfillmentType: "auto_cheaptools",
+        cheaptoolsProductId: 7702,
+        cheaptoolsVariantId: 999999,
+        cheaptoolsSlug: "canva-pro-1m-dyn",
+        visible: true,
+        stock: 3,
+        inStock: true,
+        baseCostUsd: 1.0,
+        wholesaleUsd: 1.0,
+        priceEtb: 250,
+        packages: [
+          {
+            id: "ct-dyn-2",
+            label: "1 Month",
+            priceEtb: 250,
+            baseCostUsd: 1.0,
+            wholesaleUsd: 1.0,
+            stock: 3,
+            inStock: true,
+            active: true
+          }
+        ]
+      },
+      // 3. Out-of-stock CheapTools item with an old stale multiplied price (must recalculate dynamically, never stay stale)
+      {
+        id: "dyn-ct-oos-stale",
+        name: "Old Stale OOS Item",
+        category: "Subscriptions",
+        fulfillmentType: "auto_cheaptools",
+        cheaptoolsProductId: 7703,
+        cheaptoolsVariantId: 77031,
+        cheaptoolsSlug: "old-stale-oos-item",
+        visible: true,
+        stock: 0,
+        inStock: false,
+        baseCostUsd: 2.0,
+        wholesaleUsd: 2.0,
+        priceEtb: 9990,
+        packages: [
+          {
+            id: "ct-dyn-oos",
+            label: "1 Month",
+            priceEtb: 9990,
+            baseCostUsd: 2.0,
+            wholesaleUsd: 2.0,
+            stock: 0,
+            inStock: false,
+            active: true
+          }
+        ]
+      },
+      // 4. FazerCards item matched by fazercardsCategoryId + fazercardsCardId across offer rename & USD cost increase
+      {
+        id: "dyn-fc-rename",
+        name: "PUBG Mobile UC",
+        category: "Game Top-Ups",
+        fulfillmentType: "auto_fazercards",
+        fazercardsCategoryId: "pubg_dyn",
+        visible: true,
+        stock: 10,
+        inStock: true,
+        packages: [
+          {
+            id: "fc-dyn-60",
+            label: "60 UC",
+            fazercardsCardId: "uc_60_global",
+            priceEtb: 240,
+            baseCostUsd: 1.0,
+            wholesaleUsd: 1.0,
+            stock: 10,
+            inStock: true,
+            active: true
+          }
+        ]
+      }
+    );
+    return { save: true };
+  });
+
+  const origFetch = global.fetch;
+  global.fetch = async (url, init) => {
+    const s = String(url);
+    if (s.includes("cheaptools.shop")) {
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 7701,
+              name: "ChatGPT Plus 1 Month (Renamed v2)",
+              slug: "chatgpt-plus-1m-dyn",
+              variants: [
+                { id: 77011, name: "1 Month Pro", price: "3.00", in_stock: true, available_count: 11 }
+              ]
+            },
+            {
+              id: 7799,
+              name: "Canva Pro Team 1 Month (Renamed)",
+              slug: "canva-pro-1m-dyn",
+              variants: [
+                { id: 77991, name: "1M", price: "1.50", in_stock: true, available_count: 8 }
+              ]
+            }
+          ]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (s.includes("fazercards") && s.includes("/topups/offers")) {
+      return new Response(
+        JSON.stringify({
+          offers: [
+            {
+              card_id: "uc_60_global",
+              name: "PUBG 60 UC Instant (Renamed)",
+              price: 1.5,
+              in_stock: true,
+              stock: 25
+            }
+          ]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return origFetch(url, init);
+  };
+
+  try {
+    // 1. Trigger CheapTools sync (default now recalculates dynamic ETB prices)
+    const ctSync = await api("/api/cheaptools/sync", {
+      method: "POST",
+      headers: adminHeaders,
+      body: {}
+    });
+    assert.equal(ctSync.status, 200);
+    assert.equal(ctSync.data.ok, true);
+
+    const expectedCtVarEtb = calculateNiceEtbPrice(3.0, {
+      rate: 200,
+      markupMode: "percent",
+      markupValue: 25
+    });
+    const expectedCtSlugEtb = calculateNiceEtbPrice(1.5, {
+      rate: 200,
+      markupMode: "percent",
+      markupValue: 25
+    });
+    const expectedCtOosEtb = calculateNiceEtbPrice(2.0, {
+      rate: 200,
+      markupMode: "percent",
+      markupValue: 25
+    });
+
+    const dbAfterCt = await loadDb({ bypassCache: true });
+    const varItem = dbAfterCt.products.find((p) => p.id === "dyn-ct-rename-var");
+    assert.equal(varItem.inStock, true, "Renamed CheapTools item must remain linked & in stock");
+    assert.equal(varItem.stock, 11);
+    assert.equal(varItem.baseCostUsd, 3.0);
+    assert.equal(varItem.wholesaleUsd, 3.0);
+    assert.equal(varItem.packages[0].baseCostUsd, 3.0);
+    assert.equal(varItem.packages[0].priceEtb, expectedCtVarEtb);
+
+    const slugItem = dbAfterCt.products.find((p) => p.id === "dyn-ct-rename-slug");
+    assert.equal(slugItem.inStock, true, "Slug fallback must re-link recreated variant ID cleanly");
+    assert.equal(slugItem.cheaptoolsVariantId, 77991);
+    assert.equal(slugItem.stock, 8);
+    assert.equal(slugItem.baseCostUsd, 1.5);
+    assert.equal(slugItem.packages[0].priceEtb, expectedCtSlugEtb);
+
+    const oosItem = dbAfterCt.products.find((p) => p.id === "dyn-ct-oos-stale");
+    assert.equal(oosItem.inStock, false);
+    assert.equal(oosItem.packages[0].priceEtb, expectedCtOosEtb, "OOS item must not keep stale 9990 ETB price");
+
+    // 2. Trigger FazerCards sync -> keeps SKU linked across offer rename & recalculates ETB from new $1.50 cost
+    const fcSync = await api("/api/fazercards/sync", {
+      method: "POST",
+      headers: adminHeaders,
+      body: {}
+    });
+    assert.equal(fcSync.status, 200);
+    assert.equal(fcSync.data.ok, true);
+
+    const expectedFcEtb = calculateNiceEtbPrice(1.5, {
+      rate: 200,
+      markupMode: "percent",
+      markupValue: 20
+    });
+    const dbAfterFc = await loadDb({ bypassCache: true });
+    const fcItem = dbAfterFc.products.find((p) => p.id === "dyn-fc-rename");
+    assert.equal(fcItem.inStock, true);
+    assert.equal(fcItem.packages[0].baseCostUsd, 1.5);
+    assert.equal(fcItem.packages[0].wholesaleUsd, 1.5);
+    assert.equal(fcItem.packages[0].priceEtb, expectedFcEtb);
+
+    // 3. Changing exchange rate dynamically updates storefront GET /api/products immediately without leaking baseCostUsd
+    await mutateDb((db) => {
+      db.cheaptoolsConfig.exchangeRateEtb = 220;
+      return { save: true };
+    });
+    const expectedCtVarAt220 = calculateNiceEtbPrice(3.0, {
+      rate: 220,
+      markupMode: "percent",
+      markupValue: 25
+    });
+    const storeRes = await api("/api/products");
+    assert.equal(storeRes.status, 200);
+    const storeVar = storeRes.data.products.find((p) => p.id === "dyn-ct-rename-var");
+    assert.ok(storeVar);
+    assert.equal(storeVar.packages[0].priceEtb, expectedCtVarAt220);
+    assert.equal(storeVar.baseCostUsd, undefined, "Public storefront must never leak baseCostUsd");
+    assert.equal(storeVar.packages[0].baseCostUsd, undefined, "Public package must never leak baseCostUsd");
+  } finally {
+    global.fetch = origFetch;
+    clearFazerCardsCache();
+    if (prevCtKey === undefined) delete process.env.CHEAPTOOLS_API_KEY;
+    else process.env.CHEAPTOOLS_API_KEY = prevCtKey;
+    if (prevFcKey === undefined) delete process.env.FAZERCARDS_API_KEY;
+    else process.env.FAZERCARDS_API_KEY = prevFcKey;
   }
 });

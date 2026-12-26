@@ -33,10 +33,12 @@ import { curateStorefrontProducts } from "./gamesCurated.js";
 import { registerGeminiRoutes, sanitizeOrder } from "./gemini.js";
 import { registerRedeemRoutes } from "./redeem.js";
 import {
+  buildCheapToolsLookupMaps,
   executeCheapToolsFulfillmentForOrder,
   fetchCheapToolsCatalog,
   fetchCheapToolsFullDescription,
   isTruncatedDescription,
+  matchLiveCheapToolsProduct,
   registerCheapToolsRoutes,
   sanitizeSupplierDescription,
   syncPendingCheapToolsOrders
@@ -69,7 +71,13 @@ import {
   restoreProductStockOnRefund,
   syncOutOfStockTimestamps
 } from "./stock.js";
-import { formatCustomerEtb, resolveCustomerSellingPrice } from "./pricing.js";
+import {
+  applyDynamicSupplierPricing,
+  calculateNiceEtbPrice,
+  formatCustomerEtb,
+  getSupplierPricingConfig,
+  resolveCustomerSellingPrice
+} from "./pricing.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../.env.local") });
@@ -677,7 +685,7 @@ function getStorefrontVisibleProducts(db) {
       continue;
     }
     const pricedPackages = (decorated.packages || []).map((pkg) => {
-      const resolved = resolveCustomerSellingPrice(decorated, pkg);
+      const resolved = resolveCustomerSellingPrice(decorated, pkg, db);
       return {
         ...pkg,
         priceEtb: resolved.priceEtb,
@@ -685,7 +693,7 @@ function getStorefrontVisibleProducts(db) {
         isOnSale: resolved.isOnSale
       };
     });
-    const prodResolved = resolveCustomerSellingPrice(decorated, pricedPackages[0] || null);
+    const prodResolved = resolveCustomerSellingPrice(decorated, pricedPackages[0] || null, db);
     products.push({
       ...decorated,
       priceEtb: prodResolved.priceEtb,
@@ -709,6 +717,7 @@ function getStorefrontVisibleProducts(db) {
 function stripWholesaleFieldsForPublic(product) {
   if (!product || typeof product !== "object") return product;
   const {
+    baseCostUsd: _bc,
     wholesaleUsd: _w,
     costUsd: _cu,
     costEtb: _ce,
@@ -721,6 +730,7 @@ function stripWholesaleFieldsForPublic(product) {
     safeProd.packages = safeProd.packages.map((pkg) => {
       if (!pkg || typeof pkg !== "object") return pkg;
       const {
+        baseCostUsd: _pbc,
         wholesaleUsd: _pw,
         costUsd: _pcu,
         costEtb: _pce,
@@ -1025,7 +1035,7 @@ app.post(
         if (pkgStockInfo && (!pkgStockInfo.inStock || pkgStockInfo.stock <= 0)) {
           return { save: false, status: 400, error: "Selected package is currently out of stock." };
         }
-        const serverPriceEtb = resolveCustomerSellingPrice(product, pkg).priceEtb;
+        const serverPriceEtb = resolveCustomerSellingPrice(product, pkg, db).priceEtb;
         if (!isStrictPositiveFiniteNumber(serverPriceEtb)) {
           return { save: false, status: 400, error: "Product pricing is invalid. Please contact support." };
         }
@@ -2019,7 +2029,7 @@ function buildAdminSnapshot(db) {
     deposits: buildAdminDeposits(db),
     orders: buildAdminOrders(db),
     products: (db.products || []).map((p) => ({
-      ...decorateProductWithStock(p, db),
+      ...applyDynamicSupplierPricing(decorateProductWithStock(p, db), db),
       detectedRedeemUrl: detectAutoRedeemUrlForProduct(p),
       supplierKey: classifyProductSupplier(p).key,
       supplierHidden: isProductHiddenBySupplierKillSwitch(p, supplierVisibility)
@@ -3356,7 +3366,7 @@ app.get(
     const supplierVisibility = getSupplierVisibilityFromDb(db);
     res.json({
       products: (db.products || []).map((p) => ({
-        ...decorateProductWithStock(p, db),
+        ...applyDynamicSupplierPricing(decorateProductWithStock(p, db), db),
         detectedRedeemUrl: detectAutoRedeemUrlForProduct(p),
         supplierKey: classifyProductSupplier(p).key,
         supplierHidden: isProductHiddenBySupplierKillSwitch(p, supplierVisibility)
@@ -3447,19 +3457,19 @@ app.get(
         activePkgs.length > 0
           ? [...activePkgs].sort(
               (a, b) =>
-                resolveCustomerSellingPrice(prod, a).priceEtb -
-                resolveCustomerSellingPrice(prod, b).priceEtb
+                resolveCustomerSellingPrice(prod, a, db).priceEtb -
+                resolveCustomerSellingPrice(prod, b, db).priceEtb
             )
           : [null];
       const multiPkg = orderedPkgs.length > 1;
 
       for (const pkg of orderedPkgs) {
-        const rawUsd = pkg?.wholesaleUsd ?? prod.wholesaleUsd;
+        const rawUsd = pkg?.baseCostUsd ?? pkg?.wholesaleUsd ?? prod.baseCostUsd ?? prod.wholesaleUsd;
         const parsedUsd = Number(rawUsd);
         const wholesaleUsd = Number.isFinite(parsedUsd) && parsedUsd > 0 ? parsedUsd : null;
 
         // Shared single-source-of-truth customer selling price (identical to GET /api/products & ProductDetailPage)
-        const resolvedPrice = resolveCustomerSellingPrice(prod, pkg);
+        const resolvedPrice = resolveCustomerSellingPrice(prod, pkg, db);
         const retailEtb = resolvedPrice.priceEtb;
         const compareAtPriceEtb = resolvedPrice.compareAtPriceEtb;
 
@@ -3936,11 +3946,7 @@ export async function ensureFreshSupplierStock({
           return { error: msg };
         }
 
-        const ctByVariant = new Map();
-        for (const item of ctRes.body.products) {
-          const vid = Number(item?.variant_id);
-          if (Number.isFinite(vid) && vid > 0) ctByVariant.set(vid, item);
-        }
+        const ctMaps = buildCheapToolsLookupMaps(ctRes.body.products);
 
         // Heal any existing CheapTools products whose stored description is still truncated ("...")
         const preSyncSnap = await loadDb({ bypassCache: true });
@@ -3951,7 +3957,7 @@ export async function ensureFreshSupplierStock({
           if (prod.fulfillmentType !== "auto_cheaptools" && !(Number.isFinite(vid) && vid > 0)) {
             continue;
           }
-          const live = Number.isFinite(vid) && vid > 0 ? ctByVariant.get(vid) : null;
+          const live = matchLiveCheapToolsProduct(prod, ctMaps);
           const slug = String(live?.slug || prod.cheaptoolsSlug || "").trim();
           if (slug && isTruncatedDescription(prod.description)) {
             truncatedSlugs.add(slug);
@@ -3990,7 +3996,7 @@ export async function ensureFreshSupplierStock({
             if (!Number.isFinite(vid) || vid <= 0) continue;
             matched++;
 
-            const live = ctByVariant.get(vid);
+            const live = matchLiveCheapToolsProduct(prod, ctMaps);
             const isInStock = Boolean(
               live && live.in_stock === true && Number(live.available_count || 0) > 0
             );
@@ -3998,8 +4004,18 @@ export async function ensureFreshSupplierStock({
               ? Math.max(0, Math.floor(Number(live.available_count || 0)))
               : 0;
             const liveUsd = Number(live?.price_usd ?? live?.price ?? 0);
+            const pricingCfg = getSupplierPricingConfig(prod, db);
             let changed = false;
 
+            // Keep stable supplier IDs synced if matched via productId/slug fallback
+            if (live && Number(live.variant_id) > 0 && Number(prod.cheaptoolsVariantId) !== Number(live.variant_id)) {
+              prod.cheaptoolsVariantId = Number(live.variant_id);
+              changed = true;
+            }
+            if (live && Number(live.productId) > 0 && Number(prod.cheaptoolsProductId) !== Number(live.productId)) {
+              prod.cheaptoolsProductId = Number(live.productId);
+              changed = true;
+            }
             if (live?.slug && prod.cheaptoolsSlug !== live.slug) {
               prod.cheaptoolsSlug = live.slug;
               changed = true;
@@ -4036,30 +4052,58 @@ export async function ensureFreshSupplierStock({
               prod.outOfStock = !isInStock;
               changed = true;
             }
-            if (Number.isFinite(liveUsd) && liveUsd > 0 && Number(prod.wholesaleUsd) !== liveUsd) {
-              prod.wholesaleUsd = liveUsd;
-              changed = true;
+            if (Number.isFinite(liveUsd) && liveUsd > 0) {
+              if (Number(prod.wholesaleUsd) !== liveUsd) {
+                prod.wholesaleUsd = liveUsd;
+                changed = true;
+              }
+              if (Number(prod.baseCostUsd) !== liveUsd) {
+                prod.baseCostUsd = liveUsd;
+                changed = true;
+              }
             }
-            // Preserve all custom/live storefront retail `priceEtb` / `salePriceEtb` untouched
-            if (Array.isArray(prod.packages) && prod.packages[0]) {
-              if (prod.packages[0].stock !== nextStock) {
-                prod.packages[0].stock = nextStock;
-                changed = true;
+            if (Array.isArray(prod.packages) && prod.packages.length > 0) {
+              let minPkgPrice = Infinity;
+              for (let idx = 0; idx < prod.packages.length; idx++) {
+                const pkg = prod.packages[idx];
+                if (idx === 0) {
+                  if (pkg.stock !== nextStock) {
+                    pkg.stock = nextStock;
+                    changed = true;
+                  }
+                  if (pkg.inStock !== isInStock) {
+                    pkg.inStock = isInStock;
+                    changed = true;
+                  }
+                  if (Number.isFinite(liveUsd) && liveUsd > 0) {
+                    if (Number(pkg.wholesaleUsd) !== liveUsd) {
+                      pkg.wholesaleUsd = liveUsd;
+                      changed = true;
+                    }
+                    if (Number(pkg.baseCostUsd) !== liveUsd) {
+                      pkg.baseCostUsd = liveUsd;
+                      changed = true;
+                    }
+                  }
+                  if (!isInStock && pkg.tag !== "Out of Stock") {
+                    pkg.tag = "Out of Stock";
+                    changed = true;
+                  }
+                }
+                const effectiveUsd = Number(pkg.baseCostUsd ?? pkg.wholesaleUsd ?? (idx === 0 ? liveUsd : 0));
+                if (pricingCfg && effectiveUsd > 0 && !prod.manualPriceLock && !pkg.manualPriceLock) {
+                  const nextEtb = calculateNiceEtbPrice(effectiveUsd, pricingCfg);
+                  if (nextEtb > 0 && pkg.priceEtb !== nextEtb) {
+                    pkg.priceEtb = nextEtb;
+                    changed = true;
+                  }
+                }
+                if (Number(pkg.priceEtb) > 0 && Number(pkg.priceEtb) < minPkgPrice) {
+                  minPkgPrice = Number(pkg.priceEtb);
+                }
               }
-              if (prod.packages[0].inStock !== isInStock) {
-                prod.packages[0].inStock = isInStock;
-                changed = true;
-              }
-              if (
-                Number.isFinite(liveUsd) &&
-                liveUsd > 0 &&
-                Number(prod.packages[0].wholesaleUsd) !== liveUsd
-              ) {
-                prod.packages[0].wholesaleUsd = liveUsd;
-                changed = true;
-              }
-              if (!isInStock && prod.packages[0].tag !== "Out of Stock") {
-                prod.packages[0].tag = "Out of Stock";
+              if (!prod.manualPriceLock && Number.isFinite(minPkgPrice) && prod.priceEtb !== undefined && prod.priceEtb !== minPkgPrice) {
+                prod.priceEtb = minPkgPrice;
                 changed = true;
               }
             }
@@ -4187,43 +4231,64 @@ export async function ensureFreshSupplierStock({
 
             matched++;
             const offersById = new Map(offers.map((o) => [String(o.card_id), o]));
+            const fcPricingCfg = getSupplierPricingConfig(prod, db);
             let changed = false;
             let totalStock = 0;
             let matchedPkgCount = 0;
+            let minPkgPrice = Infinity;
 
             for (const pkg of prod.packages || []) {
               const liveOffer = pkg.fazercardsCardId
                 ? offersById.get(String(pkg.fazercardsCardId))
                 : null;
-              if (!liveOffer) continue;
-              matchedPkgCount++;
-              const offerInStock =
-                liveOffer.inStock !== false &&
-                (liveOffer.stock === null || Number(liveOffer.stock) > 0);
-              const pkgStockVal = offerInStock
-                ? liveOffer.stock !== null && Number.isFinite(Number(liveOffer.stock))
-                  ? Math.max(0, Math.floor(Number(liveOffer.stock)))
-                  : 25
-                : 0;
-              if (offerInStock && pkg.active !== false) {
-                totalStock += pkgStockVal;
+              if (liveOffer) {
+                matchedPkgCount++;
+                const offerInStock =
+                  liveOffer.inStock !== false &&
+                  (liveOffer.stock === null || Number(liveOffer.stock) > 0);
+                const pkgStockVal = offerInStock
+                  ? liveOffer.stock !== null && Number.isFinite(Number(liveOffer.stock))
+                    ? Math.max(0, Math.floor(Number(liveOffer.stock)))
+                    : 25
+                  : 0;
+                if (offerInStock && pkg.active !== false) {
+                  totalStock += pkgStockVal;
+                }
+                if (pkg.stock !== pkgStockVal) {
+                  pkg.stock = pkgStockVal;
+                  changed = true;
+                }
+                if (pkg.inStock !== offerInStock) {
+                  pkg.inStock = offerInStock;
+                  changed = true;
+                }
+                const liveUsd = Number(liveOffer.price_usd);
+                if (Number.isFinite(liveUsd) && liveUsd > 0) {
+                  if (Number(pkg.wholesaleUsd) !== liveUsd) {
+                    pkg.wholesaleUsd = liveUsd;
+                    changed = true;
+                  }
+                  if (Number(pkg.baseCostUsd) !== liveUsd) {
+                    pkg.baseCostUsd = liveUsd;
+                    changed = true;
+                  }
+                }
               }
-              if (pkg.stock !== pkgStockVal) {
-                pkg.stock = pkgStockVal;
-                changed = true;
+              const effectiveUsd = Number(pkg.baseCostUsd ?? pkg.wholesaleUsd ?? 0);
+              if (fcPricingCfg && effectiveUsd > 0 && !prod.manualPriceLock && !pkg.manualPriceLock) {
+                const nextEtb = calculateNiceEtbPrice(effectiveUsd, fcPricingCfg);
+                if (nextEtb > 0 && pkg.priceEtb !== nextEtb) {
+                  pkg.priceEtb = nextEtb;
+                  changed = true;
+                }
               }
-              if (pkg.inStock !== offerInStock) {
-                pkg.inStock = offerInStock;
-                changed = true;
+              if (Number(pkg.priceEtb) > 0 && Number(pkg.priceEtb) < minPkgPrice) {
+                minPkgPrice = Number(pkg.priceEtb);
               }
-              if (
-                Number.isFinite(Number(liveOffer.price_usd)) &&
-                Number(liveOffer.price_usd) > 0 &&
-                Number(pkg.wholesaleUsd) !== Number(liveOffer.price_usd)
-              ) {
-                pkg.wholesaleUsd = Number(liveOffer.price_usd);
-                changed = true;
-              }
+            }
+            if (!prod.manualPriceLock && Number.isFinite(minPkgPrice) && prod.priceEtb !== undefined && prod.priceEtb !== minPkgPrice) {
+              prod.priceEtb = minPkgPrice;
+              changed = true;
             }
 
             if (matchedPkgCount > 0) {

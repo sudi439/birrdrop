@@ -461,7 +461,7 @@ export default function CheapToolsCatalogPanel({
   const handleSyncStockAndWholesale = async () => {
     setSyncingStock(true);
     try {
-      const res = await adminApi.cheaptoolsSync({ recalculatePrices: false });
+      const res = await adminApi.cheaptoolsSync({ recalculatePrices: true });
       onFlash?.(
         `Synced ${res.syncedCount}/${res.totalImported} imported items (` +
           `${res.backInStockCount} back in stock, ${res.newlyOutOfStockCount} out of stock, ` +

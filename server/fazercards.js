@@ -1754,7 +1754,7 @@ export async function handleOrderFulfill(
       if (pkg.active === false) {
         return { save: false, status: 400, error: "Selected package is currently unavailable." };
       }
-      const serverPriceEtb = resolveCustomerSellingPrice(product, pkg).priceEtb;
+      const serverPriceEtb = resolveCustomerSellingPrice(product, pkg, db).priceEtb;
       if (!Number.isFinite(serverPriceEtb) || serverPriceEtb <= 0) {
         return { save: false, status: 400, error: "Product pricing is invalid. Please contact support." };
       }
@@ -2173,7 +2173,7 @@ async function runWithConcurrency(items, concurrency, worker) {
  * WITHOUT overwriting custom product artwork, descriptions, or edited titles.
  */
 export async function syncImportedFazerCardsStockAndPrices({
-  recalculatePrices = false,
+  recalculatePrices = true,
   offset = 0,
   limit = null
 } = {}) {
@@ -2261,9 +2261,11 @@ export async function syncImportedFazerCardsStockAndPrices({
       );
       const isInStock = availableOffers.length > 0;
 
-      // Update each package's wholesale USD, live stock, & tag without overwriting custom names/art/descriptions
+      // Update each package's wholesale USD (`baseCostUsd` + `wholesaleUsd`), live stock, & dynamic ETB price
+      // matched strictly by stable supplier offer ID (`fazercardsCardId`), never by title string
       let matchedActiveCount = 0;
       let computedStock = 0;
+      let minPkgPrice = Infinity;
       for (const pkg of prod.packages || []) {
         const liveOffer = pkg.fazercardsCardId ? offersById.get(String(pkg.fazercardsCardId)) : null;
         if (liveOffer) {
@@ -2281,10 +2283,16 @@ export async function syncImportedFazerCardsStockAndPrices({
             pkg.inStock = offerInStock;
             changed = true;
           }
-          if (liveOffer.price_usd > 0 && Number(pkg.wholesaleUsd) !== Number(liveOffer.price_usd)) {
-            pkg.wholesaleUsd = liveOffer.price_usd;
-            wholesaleUpdatedCount++;
-            changed = true;
+          if (liveOffer.price_usd > 0) {
+            if (Number(pkg.wholesaleUsd) !== Number(liveOffer.price_usd)) {
+              pkg.wholesaleUsd = liveOffer.price_usd;
+              pkg.baseCostUsd = liveOffer.price_usd;
+              wholesaleUpdatedCount++;
+              changed = true;
+            } else if (Number(pkg.baseCostUsd) !== Number(liveOffer.price_usd)) {
+              pkg.baseCostUsd = liveOffer.price_usd;
+              changed = true;
+            }
           }
           const nextPkgTag = offerInStock
             ? pkg.tag === "Out of Stock"
@@ -2295,14 +2303,38 @@ export async function syncImportedFazerCardsStockAndPrices({
             pkg.tag = nextPkgTag;
             changed = true;
           }
-          if (recalculatePrices && liveOffer.price_usd > 0 && !prod.manualPriceLock && !pkg.manualPriceLock) {
-            const nextEtb = computeEtbPrice(liveOffer.price_usd, cfg);
+          const effectiveUsd = Number(liveOffer.price_usd > 0 ? liveOffer.price_usd : pkg.baseCostUsd ?? pkg.wholesaleUsd ?? 0);
+          if (recalculatePrices && effectiveUsd > 0 && !prod.manualPriceLock && !pkg.manualPriceLock) {
+            const nextEtb = computeEtbPrice(effectiveUsd, cfg);
+            if (nextEtb > 0 && pkg.priceEtb !== nextEtb) {
+              pkg.priceEtb = nextEtb;
+              changed = true;
+            }
+          }
+        } else if (recalculatePrices && !prod.manualPriceLock && !pkg.manualPriceLock) {
+          // Recalculate stale OOS/unmatched package ETB price from current baseCostUsd + active rate/markup
+          const fallbackUsd = Number(pkg.baseCostUsd ?? pkg.wholesaleUsd ?? 0);
+          if (fallbackUsd > 0) {
+            const nextEtb = computeEtbPrice(fallbackUsd, cfg);
             if (nextEtb > 0 && pkg.priceEtb !== nextEtb) {
               pkg.priceEtb = nextEtb;
               changed = true;
             }
           }
         }
+        if (Number(pkg.priceEtb) > 0 && Number(pkg.priceEtb) < minPkgPrice) {
+          minPkgPrice = Number(pkg.priceEtb);
+        }
+      }
+      if (
+        recalculatePrices &&
+        !prod.manualPriceLock &&
+        Number.isFinite(minPkgPrice) &&
+        prod.priceEtb !== undefined &&
+        prod.priceEtb !== minPkgPrice
+      ) {
+        prod.priceEtb = minPkgPrice;
+        changed = true;
       }
 
       // If an OOS product had only a placeholder package and is now back in stock, hydrate real offers!
@@ -2809,7 +2841,7 @@ export function registerFazerCardsRoutes(
     wrap(async (req, res) => {
       const body = req.body || {};
       const out = await syncImportedFazerCardsStockAndPrices({
-        recalculatePrices: Boolean(body.recalculatePrices),
+        recalculatePrices: body.recalculatePrices !== false,
         offset: body.offset ?? 0,
         limit: body.limit ?? null
       });

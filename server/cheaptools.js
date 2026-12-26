@@ -1413,8 +1413,63 @@ function suggestEtbPrice(usdPrice, rate = 200, marginPct = 25, markupMode = "per
   });
 }
 
+/**
+ * Build lookup maps for matching imported CheapTools products strictly by stable supplier IDs / SKU / slug
+ * (never by title string so minor supplier renames keep the product linked).
+ */
+export function buildCheapToolsLookupMaps(liveProducts = []) {
+  const byVariant = new Map();
+  const byProductId = new Map();
+  const bySlug = new Map();
+
+  for (const item of liveProducts || []) {
+    if (!item) continue;
+    const vid = Number(item.variant_id ?? item.variantId);
+    if (Number.isFinite(vid) && vid > 0) {
+      byVariant.set(vid, item);
+    }
+    const pid = Number(item.productId ?? item.product_id);
+    if (Number.isFinite(pid) && pid > 0) {
+      if (!byProductId.has(pid)) byProductId.set(pid, []);
+      byProductId.get(pid).push(item);
+    }
+    const slug = String(item.slug || "").trim().toLowerCase();
+    if (slug) {
+      if (!bySlug.has(slug)) bySlug.set(slug, []);
+      bySlug.get(slug).push(item);
+    }
+  }
+
+  return { byVariant, byProductId, bySlug };
+}
+
+/**
+ * Match a stored BirrDrop product to a live CheapTools item strictly by stable supplier ID / SKU / slug:
+ * 1. Exact `cheaptoolsVariantId`
+ * 2. Unique `cheaptoolsProductId` (when supplier recreated variant under same product ID)
+ * 3. Unique `cheaptoolsSlug` (when supplier recreated IDs under same slug)
+ */
+export function matchLiveCheapToolsProduct(prod, maps) {
+  if (!prod || !maps) return null;
+  const vid = Number(prod.cheaptoolsVariantId);
+  if (Number.isFinite(vid) && vid > 0 && maps.byVariant.has(vid)) {
+    return maps.byVariant.get(vid);
+  }
+  const pid = Number(prod.cheaptoolsProductId);
+  if (Number.isFinite(pid) && pid > 0) {
+    const candidates = maps.byProductId.get(pid) || [];
+    if (candidates.length === 1) return candidates[0];
+  }
+  const slug = String(prod.cheaptoolsSlug || "").trim().toLowerCase();
+  if (slug) {
+    const candidates = maps.bySlug.get(slug) || [];
+    if (candidates.length === 1) return candidates[0];
+  }
+  return null;
+}
+
 export async function syncImportedCheapToolsStockAndPrices({
-  recalculatePrices = false,
+  recalculatePrices = true,
   refreshDescriptions = false,
   maxDescriptionHeal = 12
 } = {}) {
@@ -1431,10 +1486,7 @@ export async function syncImportedCheapToolsStockAndPrices({
     };
   }
 
-  const byVariant = new Map();
-  for (const item of catalogRes.body.products || []) {
-    byVariant.set(Number(item.variant_id), item);
-  }
+  const ctMaps = buildCheapToolsLookupMaps(catalogRes.body.products || []);
 
   // Pre-fetch full untruncated descriptions ONLY for already-existing products whose
   // stored description is currently truncated with "..." (or when refreshDescriptions=true).
@@ -1444,8 +1496,7 @@ export async function syncImportedCheapToolsStockAndPrices({
   for (const prod of preDb.products || []) {
     if (prod.manualDescriptionLock) continue;
     if (prod.fulfillmentType !== "auto_cheaptools" && !prod.cheaptoolsVariantId) continue;
-    const vid = Number(prod.cheaptoolsVariantId);
-    const live = byVariant.get(vid);
+    const live = matchLiveCheapToolsProduct(prod, ctMaps);
     if (!live?.slug) continue;
     if (refreshDescriptions || isTruncatedDescription(prod.description)) {
       slugsToFetch.add(live.slug);
@@ -1486,7 +1537,7 @@ export async function syncImportedCheapToolsStockAndPrices({
       if (!Number.isFinite(vid) || vid <= 0) continue;
       totalImported++;
 
-      const live = byVariant.get(vid);
+      const live = matchLiveCheapToolsProduct(prod, ctMaps);
       const wasInStock = (prod.stock ?? 0) > 0 && prod.supplierInStock !== false;
       let changed = false;
 
@@ -1504,11 +1555,47 @@ export async function syncImportedCheapToolsStockAndPrices({
           newlyOutOfStockCount++;
           changed = true;
         }
+        // Recalculate stale OOS ETB price dynamically from current baseCostUsd / rate / markup
+        if (recalculatePrices && !prod.manualPriceLock && Array.isArray(prod.packages)) {
+          let minPkgPrice = Infinity;
+          for (const pkg of prod.packages) {
+            const pkgUsd = Number(pkg.baseCostUsd ?? pkg.wholesaleUsd ?? prod.baseCostUsd ?? prod.wholesaleUsd ?? 0);
+            if (pkgUsd > 0 && !pkg.manualPriceLock) {
+              const nextEtb = suggestEtbPrice(
+                pkgUsd,
+                pricing.exchangeRateEtb,
+                pricing.markupValue,
+                pricing.markupMode
+              );
+              if (nextEtb > 0 && pkg.priceEtb !== nextEtb) {
+                pkg.priceEtb = nextEtb;
+                changed = true;
+              }
+            }
+            if (Number(pkg.priceEtb) > 0 && Number(pkg.priceEtb) < minPkgPrice) {
+              minPkgPrice = Number(pkg.priceEtb);
+            }
+          }
+          if (Number.isFinite(minPkgPrice) && prod.priceEtb !== undefined && prod.priceEtb !== minPkgPrice) {
+            prod.priceEtb = minPkgPrice;
+            changed = true;
+          }
+        }
         if (syncOutOfStockTimestamps(prod, { inStock: false, db })) {
           changed = true;
         }
         if (changed) syncedCount++;
         continue;
+      }
+
+      // Keep stable supplier IDs synced if matched via productId/slug fallback
+      if (Number(live.variant_id) > 0 && Number(prod.cheaptoolsVariantId) !== Number(live.variant_id)) {
+        prod.cheaptoolsVariantId = Number(live.variant_id);
+        changed = true;
+      }
+      if (Number(live.productId) > 0 && Number(prod.cheaptoolsProductId) !== Number(live.productId)) {
+        prod.cheaptoolsProductId = Number(live.productId);
+        changed = true;
       }
 
       const isInStock = live.in_stock === true && Number(live.available_count || 0) > 0;
@@ -1549,6 +1636,17 @@ export async function syncImportedCheapToolsStockAndPrices({
         changed = true;
       }
 
+      if (Number(live.price_usd) > 0) {
+        if (Number(prod.wholesaleUsd) !== Number(live.price_usd)) {
+          prod.wholesaleUsd = Number(live.price_usd);
+          changed = true;
+        }
+        if (Number(prod.baseCostUsd) !== Number(live.price_usd)) {
+          prod.baseCostUsd = Number(live.price_usd);
+          changed = true;
+        }
+      }
+
       // Never overwrite prod.imageUrl, prod.name, or manually edited admin descriptions!
       // Only replace truncated "..." supplier descriptions (or when explicitly refreshing descriptions).
       const fetchedFull = live.slug ? fullDescBySlug.get(live.slug) : null;
@@ -1581,9 +1679,13 @@ export async function syncImportedCheapToolsStockAndPrices({
         for (let idx = 0; idx < prod.packages.length; idx++) {
           const pkg = prod.packages[idx];
           if (idx === 0) {
-            if (Number(pkg.wholesaleUsd) !== Number(live.price_usd)) {
-              pkg.wholesaleUsd = live.price_usd;
+            if (Number(live.price_usd) > 0 && Number(pkg.wholesaleUsd) !== Number(live.price_usd)) {
+              pkg.wholesaleUsd = Number(live.price_usd);
+              pkg.baseCostUsd = Number(live.price_usd);
               wholesaleUpdatedCount++;
+              changed = true;
+            } else if (Number(live.price_usd) > 0 && Number(pkg.baseCostUsd) !== Number(live.price_usd)) {
+              pkg.baseCostUsd = Number(live.price_usd);
               changed = true;
             }
             if (pkg.tag !== nextTag) {
@@ -1599,7 +1701,7 @@ export async function syncImportedCheapToolsStockAndPrices({
               changed = true;
             }
           }
-          const pkgUsd = Number(pkg.wholesaleUsd ?? (idx === 0 ? live.price_usd : 0));
+          const pkgUsd = Number(pkg.baseCostUsd ?? pkg.wholesaleUsd ?? (idx === 0 ? live.price_usd : 0));
           if (recalculatePrices && pkgUsd > 0 && !prod.manualPriceLock && !pkg.manualPriceLock) {
             const nextEtb = suggestEtbPrice(
               pkgUsd,
@@ -2169,7 +2271,7 @@ export function registerCheapToolsRoutes(
     requireAdmin,
     wrap(async (req, res) => {
       const out = await syncImportedCheapToolsStockAndPrices({
-        recalculatePrices: Boolean(req.body?.recalculatePrices),
+        recalculatePrices: req.body?.recalculatePrices !== false,
         refreshDescriptions: Boolean(req.body?.refreshDescriptions),
         maxDescriptionHeal: req.body?.maxDescriptionHeal
       });
