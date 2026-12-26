@@ -1052,12 +1052,15 @@ ul {
 .pkg-art {
   width: 100%;
   aspect-ratio: 4 / 3;
-  background: #14161d;
+  background: #0d0d0f;
   border-bottom: 1px solid var(--line);
 }
 
-.pkg-art img {
-  object-fit: contain;
+.pkg-art:not(.art-logo) img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
 }
 
 .pkg-body {
