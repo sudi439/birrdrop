@@ -104,14 +104,6 @@ export default function PackageShelf({
                           <i className="pkg-stock-dot" aria-hidden="true" />
                           {stockText}
                         </span>
-                      ) : group.merchBadge === "popular" ? (
-                        <span className="pkg-merch-pill popular" data-testid="card-popular-pill">
-                          Popular
-                        </span>
-                      ) : group.merchBadge === "best-value" ? (
-                        <span className="pkg-merch-pill best-value" data-testid="card-best-value-pill">
-                          Best Value
-                        </span>
                       ) : null}
                     </Art>
                     <span className="pkg-body">

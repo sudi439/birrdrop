@@ -84,11 +84,11 @@ const isOpenStatus = (status) =>
   status === "Manual Review";
 
 const STATUS_META = {
-  pending_approval: { label: "Pending", tone: "wait" },
-  approved_failed: { label: "Manual Review", tone: "wait" },
+  pending_approval: { label: "Pending Approval", tone: "wait" },
+  approved_failed: { label: "Processing", tone: "wait" },
   "Pending Fulfillment": { label: "Processing", tone: "wait" },
   Processing: { label: "Processing", tone: "info" },
-  "Manual Review": { label: "Manual Review", tone: "wait" },
+  "Manual Review": { label: "Processing", tone: "wait" },
   Delivered: { label: "Delivered", tone: "good" },
   Refunded: { label: "Refunded", tone: "bad" }
 };

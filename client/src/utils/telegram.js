@@ -8,7 +8,7 @@ const DEV_USER = {
 
 const THEME_CHROME = {
   light: { header: "#FFFFFF", background: "#F4F6F8", bottomBar: "#FFFFFF" },
-  dark: { header: "#0D0D0F", background: "#0D0D0F", bottomBar: "#0D0D0F" }
+  dark: { header: "#16171D", background: "#121216", bottomBar: "#16171D" }
 };
 
 /**

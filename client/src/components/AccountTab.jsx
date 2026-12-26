@@ -109,7 +109,7 @@ export default function AccountTab({ user, walletBalance, orders, isMockUser = f
         >
           <ol className="me-steps">
             <li>
-              <strong>Add money.</strong> Open the Wallet tab, send via Telebirr to the account shown, then submit
+              <strong>Add money.</strong> Open the Wallet tab, send Telebirr or CBE to the account shown, then submit
               your transaction reference. Your balance is credited once we confirm the payment.
             </li>
             <li>

@@ -321,7 +321,7 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
       {/* 2. Sole Active Payment Method: Telebirr */}
       <div className="wlt-method-badge-row" data-testid="wallet-method-telebirr">
         <span className="wlt-method-active-pill">Telebirr</span>
-        <span className="wlt-method-note">Instant ETB deposits via Telebirr</span>
+        <span className="wlt-method-note">Only Telebirr deposits are supported right now</span>
       </div>
 
       {/* 3. Transfer Instructions */}
