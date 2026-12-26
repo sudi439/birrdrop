@@ -4,7 +4,7 @@ import { isCardOutOfStock, sortOutOfStockLast } from "./cardFormat.js";
 // Game artwork lives in client/public/images/games/*.webp;
 // AI & Subscription official full-color vector logos live in client/public/images/brands/*.svg.
 const BRAND = {
-  "pubg-uc": { mark: "UC", badge: "PUBG MOBILE", bg: "#0c1320", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp", bannerImage: "/images/games/banners/pubg-mobile.webp" },
+  "pubg-uc": { mark: "UC", badge: "PUBG MOBILE", bg: "#0c1320", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp?v=2", squareImage: "/images/games/pubg-mobile-square.webp?v=2", bannerImage: "/images/games/banners/pubg-mobile.webp" },
   "ff-diamonds": { mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.webp" },
   "xbox-gpu": { mark: "XB", badge: "XBOX", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/xbox-gpu.webp" },
   "psn-10": { mark: "PS", badge: "PSN", bg: "#14161d", fg: "#fbf8f1", image: "/images/products/psn-10.webp" },
@@ -19,7 +19,7 @@ const KEYWORD_BRANDS = [
   // Curated Top 10 Games & Passes (card thumbnails in /images/games/, 16:9 PDP banners in /images/games/banners/)
   // Note: New State & Delta Force checked before PUBG / Steam so they never inherit the wrong game's artwork
   { match: /\bnew\s*state\b/i, mark: "NS", badge: "NEW STATE", bg: "#141414", fg: "#ffffff", image: "/images/games/new-state-mobile.webp", squareImage: "/images/games/new-state-mobile.webp", bannerImage: "/images/games/new-state-mobile.webp" },
-  { match: /\bpubg\b/i, mark: "UC", badge: "PUBG MOBILE", bg: "#0c1320", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp", bannerImage: "/images/games/banners/pubg-mobile.webp" },
+  { match: /\bpubg\b/i, mark: "UC", badge: "PUBG MOBILE", bg: "#0c1320", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp?v=2", squareImage: "/images/games/pubg-mobile-square.webp?v=2", bannerImage: "/images/games/banners/pubg-mobile.webp" },
   { match: /\bfree\s*fire\b/i, mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.webp" },
   { match: /\bmobile\s*legends\b/i, mark: "ML", badge: "MLBB", bg: "#141414", fg: "#ffffff", image: "/images/games/mobile-legends.webp", bannerImage: "/images/games/banners/mobile-legends.webp" },
   { match: /\bblood\s*strike\b/i, mark: "BS", badge: "STRIKE", bg: "#141414", fg: "#ffffff", image: "/images/games/blood-strike.webp", bannerImage: "/images/games/banners/blood-strike.webp" },
@@ -148,15 +148,17 @@ const FALLBACK_PALETTE = [
 ];
 
 function toSquarePath(imgPath) {
+  if (!imgPath) return null;
+  const [basePath, query = ""] = String(imgPath).split("?");
   if (
-    !imgPath ||
-    (!imgPath.startsWith("/images/products/") && !imgPath.startsWith("/images/games/")) ||
-    (!imgPath.endsWith(".webp") && !imgPath.endsWith(".jpg"))
+    (!basePath.startsWith("/images/products/") && !basePath.startsWith("/images/games/")) ||
+    (!basePath.endsWith(".webp") && !basePath.endsWith(".jpg"))
   ) {
-    return imgPath || null;
+    return imgPath;
   }
-  if (imgPath.endsWith("-square.webp") || imgPath.endsWith("-square.jpg")) return imgPath;
-  return imgPath.replace(/\.(webp|jpg)$/, "-square.$1");
+  if (basePath.endsWith("-square.webp") || basePath.endsWith("-square.jpg")) return imgPath;
+  const sq = basePath.replace(/\.(webp|jpg)$/, "-square.$1");
+  return query ? `${sq}?${query}` : sq;
 }
 
 export function optimizeImageSrc(src) {
