@@ -21,7 +21,7 @@ const KEYWORD_BRANDS = [
   { match: /\bnew\s*state\b/i, mark: "NS", badge: "NEW STATE", bg: "#141414", fg: "#ffffff", image: "/images/games/new-state-mobile.webp", squareImage: "/images/games/new-state-mobile.webp", bannerImage: "/images/games/new-state-mobile.webp" },
   { match: /\bpubg\b/i, mark: "UC", badge: "PUBG MOBILE", bg: "#0c1320", fg: "#fbf8f1", image: "/images/games/pubg-mobile.webp?v=2", squareImage: "/images/games/pubg-mobile-square.webp?v=2", bannerImage: "/images/games/banners/pubg-mobile.webp" },
   { match: /\bfree\s*fire\b/i, mark: "FF", badge: "FREE FIRE", bg: "#141414", fg: "#fbf8f1", image: "/images/games/free-fire.webp", bannerImage: "/images/games/banners/free-fire.webp" },
-  { match: /\bmobile\s*legends\b/i, mark: "ML", badge: "MLBB", bg: "#141414", fg: "#ffffff", image: "/images/games/mobile-legends.webp", bannerImage: "/images/games/banners/mobile-legends.webp" },
+  { match: /\bmobile\s*legends\b/i, mark: "ML", badge: "MLBB", bg: "#141414", fg: "#ffffff", image: "/images/games/mobile-legends.webp?v=2", squareImage: "/images/games/mobile-legends-square.webp?v=2", bannerImage: "/images/games/banners/mobile-legends.webp?v=2" },
   { match: /\bblood\s*strike\b/i, mark: "BS", badge: "STRIKE", bg: "#141414", fg: "#ffffff", image: "/images/games/blood-strike.webp", bannerImage: "/images/games/banners/blood-strike.webp" },
   { match: /\broblox\b/i, mark: "RB", badge: "ROBLOX", bg: "#141414", fg: "#ffffff", image: "/images/games/roblox.webp", bannerImage: "/images/games/banners/roblox.webp" },
   { match: /\bvalorant\b/i, mark: "VL", badge: "VALORANT", bg: "#141414", fg: "#ffffff", image: "/images/games/valorant.webp", bannerImage: "/images/games/banners/valorant.webp" },
