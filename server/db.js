@@ -641,6 +641,7 @@ export async function loadDb({ bypassCache = false } = {}) {
 export function invalidateDbCache() {
   memCacheDb = null;
   memCacheExpiresAt = 0;
+  deleteRedisCacheKey(CATEGORIES_CACHE_KEY).catch(() => {});
 }
 
 /**
@@ -770,6 +771,104 @@ export async function setSupplierLastSyncedAt(supplier, isoTimestamp) {
 
 export function clearLocalSupplierSyncMeta() {
   localSupplierSyncMeta.clear();
+}
+
+const localJsonCache = new Map();
+export const CATEGORIES_CACHE_KEY = "birrdrop:cache:categories:v1";
+
+/**
+ * Read a JSON payload from Upstash Redis (with in-process TTL Map fallback).
+ */
+export async function getRedisJsonCache(key) {
+  const cleanKey = String(key || "").trim();
+  if (!cleanKey) return null;
+
+  const localHit = localJsonCache.get(cleanKey);
+  if (localHit && localHit.expiresAt > Date.now()) {
+    return localHit.value;
+  }
+  if (localHit) {
+    localJsonCache.delete(cleanKey);
+  }
+
+  const upstash = getUpstashConfig();
+  if (!upstash) return null;
+
+  try {
+    const res = await fetch(upstash.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${upstash.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(["GET", cleanKey])
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json?.error || json?.result == null) return null;
+    const parsed = typeof json.result === "string" ? JSON.parse(json.result) : json.result;
+    if (parsed && typeof parsed === "object") {
+      localJsonCache.set(cleanKey, { value: parsed, expiresAt: Date.now() + 60_000 });
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Write a JSON payload to Upstash Redis with an EX TTL (default 15 minutes),
+ * plus an in-process cache entry for warm serverless invocations.
+ */
+export async function setRedisJsonCache(key, value, ttlSeconds = 900) {
+  const cleanKey = String(key || "").trim();
+  if (!cleanKey || value === undefined) return false;
+  const ttl = Math.max(30, Math.min(3600, Math.floor(Number(ttlSeconds) || 900)));
+
+  localJsonCache.set(cleanKey, { value, expiresAt: Date.now() + Math.min(ttl * 1000, 120_000) });
+
+  const upstash = getUpstashConfig();
+  if (!upstash) return true;
+
+  try {
+    const res = await fetch(upstash.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${upstash.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(["SET", cleanKey, JSON.stringify(value), "EX", String(ttl)])
+    });
+    const json = await res.json().catch(() => ({}));
+    return Boolean(res.ok && !json?.error);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Delete a cached key from both in-process memory and Upstash Redis (best-effort).
+ */
+export async function deleteRedisCacheKey(key) {
+  const cleanKey = String(key || "").trim();
+  if (!cleanKey) return;
+  localJsonCache.delete(cleanKey);
+
+  const upstash = getUpstashConfig();
+  if (!upstash) return;
+
+  try {
+    await fetch(upstash.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${upstash.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(["DEL", cleanKey])
+    });
+  } catch {
+    // Non-fatal
+  }
 }
 
 /**

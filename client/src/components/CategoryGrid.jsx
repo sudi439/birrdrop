@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import {
   Gamepad2,
   Gift,
@@ -22,18 +22,33 @@ const CATEGORY_ICONS = {
   "vpn-software": Shield
 };
 
-export default function CategoryGrid({
+const CHIPS = [{ id: "all", label: "All" }, ...STOREFRONT_CATEGORIES];
+
+const CategoryCard = memo(function CategoryCard({ chip, active, empty, onSelect }) {
+  const Icon = CATEGORY_ICONS[chip.id] || LayoutGrid;
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      disabled={empty}
+      className={`cat-chip ${active ? "active" : ""} ${empty ? "empty" : ""}`}
+      onClick={() => onSelect?.(chip.id)}
+      data-testid={`store-cat-${chip.id}`}
+    >
+      <Icon size={14} strokeWidth={2.1} className="cat-chip-icon" aria-hidden="true" />
+      <span className="cat-chip-label">{chip.label}</span>
+    </button>
+  );
+});
+
+const CategoryGrid = memo(function CategoryGrid({
   activeCategoryId = "all",
   counts = {},
   loading = false,
   onSelect
 }) {
   const trackRef = useRef(null);
-
-  const chips = [
-    { id: "all", label: "All" },
-    ...STOREFRONT_CATEGORIES
-  ];
 
   // Keep the active chip smoothly visible when switching via Hero CTA or BackButton
   useEffect(() => {
@@ -57,28 +72,23 @@ export default function CategoryGrid({
         role="tablist"
         aria-label="Store categories"
       >
-        {chips.map((chip) => {
-          const Icon = CATEGORY_ICONS[chip.id] || LayoutGrid;
+        {CHIPS.map((chip) => {
           const active = activeCategoryId === chip.id;
           const count = chip.id === "all" ? null : counts[chip.id];
           const empty = !loading && chip.id !== "all" && count === 0;
           return (
-            <button
+            <CategoryCard
               key={chip.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              disabled={empty}
-              className={`cat-chip ${active ? "active" : ""} ${empty ? "empty" : ""}`}
-              onClick={() => onSelect?.(chip.id)}
-              data-testid={`store-cat-${chip.id}`}
-            >
-              <Icon size={14} strokeWidth={2.1} className="cat-chip-icon" aria-hidden="true" />
-              <span className="cat-chip-label">{chip.label}</span>
-            </button>
+              chip={chip}
+              active={active}
+              empty={empty}
+              onSelect={onSelect}
+            />
           );
         })}
       </div>
     </nav>
   );
-}
+});
+
+export default CategoryGrid;

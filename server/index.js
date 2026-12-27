@@ -6,10 +6,12 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { metric } from "@vercel/functions";
 import {
+  CATEGORIES_CACHE_KEY,
   deleteReceiptProofKeys,
   getAutomationSettingsFromDb,
   getCategoriesFromDb,
   getPaymentAccountsFromDb,
+  getRedisJsonCache,
   getStorageStatus,
   getStorefrontFiltersFromDb,
   getSupplierLastSyncedAt,
@@ -22,11 +24,16 @@ import {
   saveReceiptProofRecord,
   setAutomationSettingsInDb,
   setCategoriesInDb,
+  setRedisJsonCache,
   setSupplierLastSyncedAt,
   setSupplierVisibilityInDb,
   withRedisLock,
   withRedisLocks
 } from "./db.js";
+import {
+  buildStorefrontCategorySummaries,
+  filterProductsByStorefrontCategory
+} from "./storefrontCategories.js";
 import { lookupAccount } from "./lookup.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
 import { curateStorefrontProducts } from "./gamesCurated.js";
@@ -45,6 +52,7 @@ import {
   syncSingleCheapToolsOrder
 } from "./cheaptools.js";
 import {
+  checkFazerCardsSkuAvailability,
   executeFazerCardsFulfillmentForOrder,
   fetchCategoryOffers,
   getFazerCardsApiKey,
@@ -430,6 +438,7 @@ function sanitizeOrderForCustomer(order, product = null) {
   return {
     ...publicFields,
     note: sanitizeCustomerOrderNote(publicFields.note),
+    ...(base.refundReason ? { refundReason: sanitizeCustomerOrderNote(base.refundReason) } : {}),
     canRefreshStatus,
     ...(isUidDirect ? { isUidTopUp: true } : {}),
     redeemUrl: resolveRedeemUrl(base, product)
@@ -870,11 +879,43 @@ app.use("/api/admin", (req, res, next) => {
   return requireAdmin(req, res, next);
 });
 
+// Lightweight cached storefront category summary (metadata + item counts only;
+// does NOT ship all 280+ packages). Cached in Upstash Redis (15m TTL) + Vercel Edge CDN.
+app.get(
+  "/api/categories",
+  wrap(async (req, res) => {
+    const forceRefresh = req.query?.refresh === "1";
+    res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");
+
+    if (!forceRefresh) {
+      const cached = await getRedisJsonCache(CATEGORIES_CACHE_KEY);
+      if (cached && Array.isArray(cached.categories)) {
+        res.setHeader("X-BirrDrop-Cache", "HIT");
+        return res.json(cached);
+      }
+    }
+
+    const db = await loadDb();
+    const { products: visibleStoreProducts } = getStorefrontVisibleProducts(db);
+    const categories = buildStorefrontCategorySummaries(visibleStoreProducts);
+    const payload = {
+      categories,
+      totalItems: categories.reduce((sum, c) => sum + c.itemCount, 0),
+      totalPackages: categories.reduce((sum, c) => sum + c.packageCount, 0),
+      cachedAt: new Date().toISOString()
+    };
+
+    await setRedisJsonCache(CATEGORIES_CACHE_KEY, payload, 900);
+    res.setHeader("X-BirrDrop-Cache", "MISS");
+    return res.json(payload);
+  })
+);
+
 app.get(
   "/api/products",
   wrap(async (req, res) => {
     setNoStoreHeaders(res);
-    const { category, q } = req.query;
+    const { category, categoryId, q } = req.query;
     // TTL-gated background supplier stock sync (120s per supplier, locked in Redis, non-blocking on error/timeout)
     try {
       await Promise.race([
@@ -909,6 +950,10 @@ app.get(
         return a.idx - b.idx;
       })
       .map((x) => x.p);
+
+    if (categoryId && String(categoryId).trim() && String(categoryId).trim().toLowerCase() !== "all") {
+      products = filterProductsByStorefrontCategory(products, String(categoryId).trim());
+    }
 
     if (category && category !== "All") {
       if (category === "Games & Passes") {
@@ -1057,6 +1102,38 @@ app.post(
     if (!resolvedTelegramId || !productId || !packageId) {
       metric("orders.created", 1, { outcome: "rejected" });
       return res.status(400).json({ error: "telegramId, productId, and packageId are required." });
+    }
+
+    // Real-time pre-checkout FazerCards availability check BEFORE touching wallet or creating an order
+    try {
+      const preDb = await loadDb();
+      const preProduct = (preDb.products || []).find((p) => p.id === productId);
+      const prePkg = preProduct?.packages?.find((item) => item.id === packageId);
+      if (preProduct && prePkg) {
+        const preFcMap = resolveFazerCardsMapping(preProduct, prePkg);
+        if (preFcMap.enabled) {
+          const avail = await checkFazerCardsSkuAvailability(
+            preFcMap,
+            preDb.fazercardsConfig || {}
+          );
+          if (!avail.available) {
+            metric("orders.created", 1, { outcome: "fazercards_unavailable" });
+            metric("orders.duration_ms", performance.now() - startedAt);
+            return res.status(409).json({
+              code: "SKU_UNAVAILABLE",
+              error: "Currently unavailable — please try again later."
+            });
+          }
+        }
+      }
+    } catch (availErr) {
+      console.warn("[orders] Pre-checkout FazerCards availability check failed:", availErr?.message || availErr);
+      metric("orders.created", 1, { outcome: "fazercards_unavailable" });
+      metric("orders.duration_ms", performance.now() - startedAt);
+      return res.status(503).json({
+        code: "SKU_UNAVAILABLE",
+        error: "Currently unavailable — please try again later."
+      });
     }
 
     const lockRes = await withRedisLock(`birrdrop:lock:wallet:${resolvedTelegramId}`, 15, () =>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Header from "./components/Header.jsx";
 import Hero from "./components/Hero.jsx";
 import CategoryGrid from "./components/CategoryGrid.jsx";
-import PackageShelf from "./components/PackageShelf.jsx";
+import PackageShelf, { ShelfSkeleton } from "./components/PackageShelf.jsx";
 import ProductDetailPage from "./components/ProductDetailPage.jsx";
 import BottomNav from "./components/BottomNav.jsx";
 import DesktopFooter from "./components/DesktopFooter.jsx";
@@ -15,6 +15,7 @@ import {
   cancelGeminiOrder,
   createDeposit,
   createOrder,
+  fetchCategories,
   fetchCheapToolsCatalog,
   fetchCheapToolsOrderStatus,
   fetchDeposits,
@@ -58,6 +59,23 @@ export default function App() {
   });
   const [allProducts, setAllProducts] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
+  const [loadingCategoryId, setLoadingCategoryId] = useState(null);
+  const loadedCategoriesRef = useRef(new Set());
+  const fullCatalogLoadedRef = useRef(false);
+
+  // Instant-hydrate category metadata from localStorage so returning users see
+  // category cards/counts immediately while /api/categories refreshes in background.
+  const [categorySummaries, setCategorySummaries] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem("birrdrop_categories_cache_v1");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed?.categories) ? parsed.categories : null;
+    } catch {
+      return null;
+    }
+  });
+  const [loadingCategories, setLoadingCategories] = useState(() => !categorySummaries);
 
   const [selectedGroupKey, setSelectedGroupKey] = useState(null);
   const [selectedProduct, setSelectedProduct] = useState(null);
@@ -262,8 +280,57 @@ export default function App() {
     };
   }, [hasActiveGeminiOrders, tgUser]);
 
+  // Lightweight cached category summary fetch on mount (Edge + Upstash Redis cached).
+  useEffect(() => {
+    let cancelled = false;
+    fetchCategories()
+      .then((res) => {
+        if (cancelled || !Array.isArray(res?.categories)) return;
+        setCategorySummaries(res.categories);
+        setLoadingCategories(false);
+        try {
+          window.localStorage.setItem(
+            "birrdrop_categories_cache_v1",
+            JSON.stringify({ categories: res.categories, cachedAt: Date.now() })
+          );
+        } catch {
+          // Ignore storage quota / private-mode restrictions
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLoadingCategories(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const loadCategoryProducts = useCallback(async (catId) => {
+    const cleanId = String(catId || "").trim().toLowerCase();
+    if (!cleanId || cleanId === "all") return;
+    if (fullCatalogLoadedRef.current || loadedCategoriesRef.current.has(cleanId)) return;
+
+    setLoadingCategoryId(cleanId);
+    try {
+      const data = await fetchProducts("All", "", { categoryId: cleanId });
+      const fetched = Array.isArray(data?.products) ? data.products : [];
+      loadedCategoriesRef.current.add(cleanId);
+      if (fetched.length > 0) {
+        setAllProducts((prev) => {
+          const byId = new Map(prev.map((p) => [String(p.id), p]));
+          for (const p of fetched) byId.set(String(p.id), p);
+          return Array.from(byId.values());
+        });
+      }
+    } catch {
+      // Fall back silently to full catalog sync
+    } finally {
+      setLoadingCategoryId((curr) => (curr === cleanId ? null : curr));
+    }
+  }, []);
+
   const loadCatalog = useCallback(async ({ silent = false } = {}) => {
-    if (!silent) setLoadingProducts(true);
+    if (!silent && !fullCatalogLoadedRef.current) setLoadingProducts(true);
     try {
       const [data, geminiAvail] = await Promise.all([
         fetchProducts("All", ""),
@@ -278,6 +345,7 @@ export default function App() {
         }
         return p;
       });
+      fullCatalogLoadedRef.current = true;
       setAllProducts(hydrated);
       return hydrated;
     } catch (err) {
@@ -566,64 +634,90 @@ export default function App() {
   const categoryCounts = useMemo(() => {
     const map = {};
     for (const cat of STOREFRONT_CATEGORIES) map[cat.id] = 0;
+    if (groupedCatalog.length > 0 && fullCatalogLoadedRef.current) {
+      for (const g of groupedCatalog) {
+        map[g.categoryId] = (map[g.categoryId] || 0) + 1;
+      }
+      return map;
+    }
+    if (Array.isArray(categorySummaries) && categorySummaries.length > 0) {
+      for (const c of categorySummaries) {
+        if (c && c.id) map[c.id] = Number(c.itemCount || 0);
+      }
+      return map;
+    }
     for (const g of groupedCatalog) {
       map[g.categoryId] = (map[g.categoryId] || 0) + 1;
     }
     return map;
-  }, [groupedCatalog]);
+  }, [groupedCatalog, categorySummaries]);
 
-  const openGroup = (group, packageId = null) => {
+  const openGroup = useCallback((group, packageId = null) => {
     if (!group) return;
     setSelectedGroupKey(group.groupKey);
     setSelectedProduct(group.representativeProduct || group.members?.[0] || null);
     setSelectedPackageId(packageId);
     window.scrollTo({ top: 0 });
-  };
+  }, []);
 
-  const openProduct = (product, packageId = null) => {
-    if (!product) return;
-    const { groupKey } = classifyProductGroup(product);
-    const matchingGroup = groupedCatalog.find((g) => g.groupKey === groupKey) || null;
-    setSelectedGroupKey(matchingGroup ? matchingGroup.groupKey : null);
-    setSelectedProduct(product);
-    setSelectedPackageId(packageId);
-    window.scrollTo({ top: 0 });
-  };
+  const openProduct = useCallback(
+    (product, packageId = null) => {
+      if (!product) return;
+      const { groupKey } = classifyProductGroup(product);
+      const matchingGroup = groupedCatalog.find((g) => g.groupKey === groupKey) || null;
+      setSelectedGroupKey(matchingGroup ? matchingGroup.groupKey : null);
+      setSelectedProduct(product);
+      setSelectedPackageId(packageId);
+      window.scrollTo({ top: 0 });
+    },
+    [groupedCatalog]
+  );
 
-  const closeProduct = () => {
+  const closeProduct = useCallback(() => {
     setSelectedGroupKey(null);
     setSelectedProduct(null);
     setSelectedPackageId(null);
-  };
+  }, []);
 
-  const scrollToCatalog = () => {
+  const scrollToCatalog = useCallback(() => {
     window.requestAnimationFrame(() => {
       catalogRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
-  };
+  }, []);
 
-  const handleSelectCategory = (catId) => {
-    setSearchQuery("");
-    setExpandedCategoryId(null);
-    const nextId = catId || "all";
-    setActiveCategoryId(nextId);
-    if (nextId !== "all") {
+  const handleSelectCategory = useCallback(
+    (catId) => {
+      setSearchQuery("");
+      setExpandedCategoryId(null);
+      const nextId = catId || "all";
+      setActiveCategoryId(nextId);
+      if (nextId !== "all") {
+        loadCategoryProducts(nextId);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    },
+    [loadCategoryProducts]
+  );
+
+  const handleHeroPick = useCallback(
+    (catId) => {
+      setSearchQuery("");
+      setExpandedCategoryId(null);
+      const nextId = catId || "all";
+      setActiveCategoryId(nextId);
+      if (nextId !== "all") {
+        loadCategoryProducts(nextId);
+      }
       window.scrollTo({ top: 0, behavior: "smooth" });
-    }
-  };
+    },
+    [loadCategoryProducts]
+  );
 
-  const handleHeroPick = (catId) => {
-    setSearchQuery("");
-    setExpandedCategoryId(null);
-    setActiveCategoryId(catId || "all");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-
-  const handleBackFromExpanded = () => {
+  const handleBackFromExpanded = useCallback(() => {
     setExpandedCategoryId(null);
     setActiveCategoryId("all");
     scrollToCatalog();
-  };
+  }, [scrollToCatalog]);
 
   const searchGridGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -878,7 +972,7 @@ export default function App() {
               <CategoryGrid
                 activeCategoryId={expandedCategoryId || activeCategoryId}
                 counts={categoryCounts}
-                loading={loadingProducts}
+                loading={loadingCategories && loadingProducts}
                 onSelect={handleSelectCategory}
               />
 
@@ -900,8 +994,15 @@ export default function App() {
                 </div>
               )}
 
-              {loadingProducts ? (
-                <p className="empty">Loading catalog…</p>
+              {activeCategoryGrid &&
+              loadingCategoryId === activeCategoryGrid.id &&
+              activeCategoryGrid.items.length === 0 ? (
+                <ShelfSkeleton layout="grid" title={activeCategoryGrid.title} count={6} />
+              ) : loadingProducts && allProducts.length === 0 ? (
+                <>
+                  <ShelfSkeleton layout="carousel" title="Popular" count={5} />
+                  <ShelfSkeleton layout="carousel" title="Game Top-Ups" count={5} />
+                </>
               ) : isSearching ? (
                 searchGridGroups.length === 0 ? (
                   <div className="empty">

@@ -84,8 +84,15 @@ export async function authTelegram(payload) {
   return data;
 }
 
-export function fetchProducts(category = "All", query = "") {
+export function fetchCategories() {
+  return request("/categories", {
+    cache: "default"
+  });
+}
+
+export function fetchProducts(category = "All", query = "", { categoryId = "" } = {}) {
   const params = new URLSearchParams();
+  if (categoryId && categoryId !== "all") params.set("categoryId", categoryId);
   if (category && category !== "All") params.set("category", category);
   if (query.trim()) params.set("q", query.trim());
   const qs = params.toString();

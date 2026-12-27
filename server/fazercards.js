@@ -1048,8 +1048,19 @@ export function interpretFazerCardsOrderResponse(apiRes) {
   const supplierRedeemUrl =
     extractSupplierRedeemUrl(supplierOrder) || extractSupplierRedeemUrl(data) || null;
   const errorMessage =
-    String(data.error || data.message || data.detail || "").trim() || null;
-  const errorCode = String(data.code || "").trim() || null;
+    String(
+      supplierOrder?.failure_reason ||
+        supplierOrder?.reason ||
+        supplierOrder?.error ||
+        supplierOrder?.message ||
+        data.failure_reason ||
+        data.reason ||
+        data.error ||
+        data.message ||
+        data.detail ||
+        ""
+    ).trim() || null;
+  const errorCode = String(supplierOrder?.code || data.code || "").trim() || null;
 
   if (apiRes.ok && data.ok !== false) {
     if (classified === "delivered") {
@@ -1097,6 +1108,103 @@ export function interpretFazerCardsOrderResponse(apiRes) {
     errorCode: errorCode || `http_${apiRes.status || 502}`,
     httpStatus: apiRes.status || 502
   };
+}
+
+function sanitizeRefundReasonForBuyer(rawReason) {
+  const cleaned = String(rawReason || "")
+    .replace(/\bFazerCards\b/gi, "Fulfillment provider")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+  return cleaned || "Item temporarily unavailable or rejected by game server.";
+}
+
+/**
+ * Send a concise Telegram notification via @BirrDropBot when a FazerCards order
+ * is automatically refunded to the buyer's BirrDrop ETB wallet.
+ * Best-effort and non-blocking; never throws.
+ */
+export async function sendTelegramRefundNotification(order, reason) {
+  try {
+    const botToken = String(process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || "").trim();
+    const chatId = String(order?.telegramId || "").trim();
+    if (!botToken || !/^-?\d{5,}$/.test(chatId)) {
+      return { sent: false, skipped: true };
+    }
+
+    const amountStr = Number(order.priceEtb || 0).toLocaleString("en-US");
+    const itemLabel = [order.productName, order.packageLabel].filter(Boolean).join(" — ") || "Digital Item";
+    const safeReason = sanitizeRefundReasonForBuyer(reason || order.refundReason);
+
+    const text = [
+      `↩️ Order Refunded — BirrDrop`,
+      ``,
+      `Your order for ${itemLabel} could not be completed, and ${amountStr} ETB has been automatically refunded to your BirrDrop wallet.`,
+      ``,
+      `Order ID: ${order.id}`,
+      `Reason: ${safeReason}`
+    ].join("\n");
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text,
+          disable_web_page_preview: true
+        }),
+        signal: controller.signal
+      });
+      return { sent: res.ok, status: res.status };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err) {
+    console.warn("[fazercards] Telegram refund notification failed:", err?.message || err);
+    return { sent: false, error: err?.message || "network_error" };
+  }
+}
+
+/**
+ * Real-time pre-checkout availability check against FazerCards live endpoints
+ * (`GET /topups/offers` for topup, `GET /giftcards/cards` for gift_card).
+ */
+export async function checkFazerCardsSkuAvailability(mapping, config = {}) {
+  if (!mapping?.enabled || !mapping.categoryId || !mapping.cardId) {
+    return { available: true, skipped: true };
+  }
+  if (!getFazerCardsApiKey()) {
+    return { available: false, reason: "FazerCards API key is not configured." };
+  }
+
+  const offersRes = await fetchCategoryOffers(mapping.kind, mapping.categoryId, config, {
+    forceRefresh: true
+  });
+  if (!offersRes.ok) {
+    return {
+      available: false,
+      reason: offersRes.error || "Could not verify live SKU availability."
+    };
+  }
+
+  const targetCardId = String(mapping.cardId).trim().toLowerCase();
+  const matched = (offersRes.offers || []).find(
+    (o) =>
+      String(o.card_id || "").trim().toLowerCase() === targetCardId ||
+      String(o.offer_id || "").trim().toLowerCase() === targetCardId
+  );
+
+  if (!matched) {
+    return { available: false, reason: "SKU not found in live catalog." };
+  }
+  if (matched.inStock === false || (typeof matched.stock === "number" && matched.stock <= 0)) {
+    return { available: false, reason: "SKU is currently out of stock." };
+  }
+
+  return { available: true, offer: matched };
 }
 
 /**
@@ -1156,11 +1264,14 @@ export function applyFazerCardsOutcome(
     return { refunded: false, walletBalance: null };
   }
 
-  // Failed (including autoBuyMode) -> log supplier error for admin review, mark Refunded,
+  // Failed / Refunded -> log supplier reason, mark Refunded,
   // and refund ETB wallet atomically ONCE (idempotent via walletRefunded)
+  const rawFailureReason = String(interpreted.error || "Order rejected by supplier").trim().slice(0, 220);
+  const buyerFailureReason = sanitizeRefundReasonForBuyer(rawFailureReason);
+
   if (autoBuyMode) {
     order.autoBuyFailed = true;
-    order.autoBuyError = String(interpreted.error || "Supplier API error").slice(0, 220);
+    order.autoBuyError = rawFailureReason;
   }
 
   let walletBalance = null;
@@ -1184,10 +1295,12 @@ export function applyFazerCardsOutcome(
 
   order.status = "Refunded";
   order.refundedAt = order.refundedAt || nowIso;
-  order.note = `Unable to complete automatically — ${Number(
+  order.refundReason = buyerFailureReason;
+  order.fazercards.refundReason = rawFailureReason;
+  order.note = `Refunded ${Number(
     order.priceEtb || 0
-  ).toLocaleString("en-US")} ETB has been refunded to your BirrDrop wallet.`;
-  return { refunded: refundedNow, walletBalance };
+  ).toLocaleString("en-US")} ETB to your BirrDrop wallet. Reason: ${buyerFailureReason}`;
+  return { refunded: refundedNow, walletBalance, refundReason: buyerFailureReason };
 }
 
 export function resolveFazerCardsMapping(product, pkg) {
@@ -1269,6 +1382,10 @@ export async function executeFazerCardsFulfillmentForOrder(
     }
   } else {
     finalized = await applyUpdate();
+  }
+
+  if (finalized.refunded && finalized.order) {
+    await sendTelegramRefundNotification(finalized.order, finalized.order.refundReason).catch(() => {});
   }
 
   metric("fazercards.order_fulfilled", 1, {
@@ -1365,37 +1482,54 @@ export async function syncSingleFazerCardsOrder(
     }
 
     const interpreted = interpretFazerCardsOrderResponse(upstreamRes);
-    const mutated = await mutateDb((draft) => {
-      const target = draft.orders.find((o) => String(o.id) === cleanOrderId);
-      if (!target) return { save: false, order: null, updated: false, walletBalance: null };
+    const applyPollUpdate = () =>
+      mutateDb((draft) => {
+        const target = draft.orders.find((o) => String(o.id) === cleanOrderId);
+        if (!target) return { save: false, order: null, updated: false, walletBalance: null };
 
-      target.fazercards = {
-        ...(target.fazercards || {}),
-        lastPolledAt: new Date().toISOString()
-      };
-
-      if (target.status !== "Processing") {
-        return { save: false, order: target, updated: false, walletBalance: null };
-      }
-
-      if (interpreted.outcome === "delivered" || interpreted.outcome === "failed") {
-        const outcome = applyFazerCardsOutcome(draft, target, interpreted, { source });
-        return {
-          save: true,
-          order: target,
-          updated: true,
-          outcome: interpreted.outcome,
-          refunded: outcome.refunded,
-          walletBalance: outcome.walletBalance
+        target.fazercards = {
+          ...(target.fazercards || {}),
+          lastPolledAt: new Date().toISOString()
         };
-      }
 
-      if (interpreted.supplierStatus) {
-        target.fazercards.status = interpreted.supplierStatus;
-      }
+        if (target.status !== "Processing") {
+          return { save: false, order: target, updated: false, walletBalance: null };
+        }
 
-      return { save: true, order: target, updated: false, outcome: interpreted.outcome, walletBalance: null };
-    });
+        if (interpreted.outcome === "delivered" || interpreted.outcome === "failed") {
+          const outcome = applyFazerCardsOutcome(draft, target, interpreted, { source });
+          return {
+            save: true,
+            order: target,
+            updated: true,
+            outcome: interpreted.outcome,
+            refunded: outcome.refunded,
+            walletBalance: outcome.walletBalance
+          };
+        }
+
+        if (interpreted.supplierStatus) {
+          target.fazercards.status = interpreted.supplierStatus;
+        }
+
+        return { save: true, order: target, updated: false, outcome: interpreted.outcome, walletBalance: null };
+      });
+
+    let mutated;
+    if (interpreted.outcome === "failed" && existing.telegramId) {
+      const lockRes = await defaultWithRedisLock(
+        `birrdrop:lock:wallet:${String(existing.telegramId)}`,
+        15,
+        applyPollUpdate
+      );
+      mutated = lockRes.locked ? lockRes.value : await applyPollUpdate();
+    } else {
+      mutated = await applyPollUpdate();
+    }
+
+    if (mutated.refunded && mutated.order) {
+      await sendTelegramRefundNotification(mutated.order, mutated.order.refundReason).catch(() => {});
+    }
 
     return {
       checked: true,
@@ -2208,57 +2342,85 @@ export async function handleFazerCardsWebhook(req, res) {
     }
   }
 
-  const updated = await mutateDb((draft) => {
-    const order = draft.orders.find(
+  const applyWebhookUpdate = () =>
+    mutateDb((draft) => {
+      const order = draft.orders.find(
+        (o) =>
+          (supplierOrderId && String(o.fazercards?.orderId || "") === supplierOrderId) ||
+          (externalId && String(o.id) === externalId)
+      );
+      if (!order) {
+        return { save: false, found: false };
+      }
+
+      // Event deduplication
+      const seen = Array.isArray(order.fazercards?.processedEventIds)
+        ? order.fazercards.processedEventIds
+        : [];
+      if (eventId && seen.includes(eventId)) {
+        return { save: false, found: true, duplicate: true, order };
+      }
+
+      if (classified === "unknown") {
+        return { save: false, found: true, ignored: true, order };
+      }
+
+      // Don't regress an already Delivered order back to Processing
+      if (order.status === "Delivered" && classified === "processing") {
+        return { save: false, found: true, ignored: true, order };
+      }
+
+      const interpreted = {
+        outcome: classified,
+        supplierOrderId: supplierOrderId || order.fazercards?.orderId || null,
+        supplierStatus: rawStatus || classified,
+        deliveredCode,
+        redeemUrl: webhookRedeemUrl,
+        error: classified === "failed" ? errorDetail || "FazerCards reported order failure." : null,
+        errorCode: classified === "failed" ? "webhook_failed" : null,
+        httpStatus: 200
+      };
+
+      const outcome = applyFazerCardsOutcome(draft, order, interpreted, { source: "webhook" });
+      if (eventId) {
+        order.fazercards.processedEventIds = [...seen.slice(-19), eventId];
+      }
+
+      return {
+        save: true,
+        found: true,
+        outcome: classified,
+        refunded: outcome.refunded,
+        order
+      };
+    });
+
+  let updated;
+  if (classified === "failed") {
+    const snap = await loadDb({ bypassCache: true }).catch(() => null);
+    const matchedOrd = snap?.orders?.find(
       (o) =>
         (supplierOrderId && String(o.fazercards?.orderId || "") === supplierOrderId) ||
         (externalId && String(o.id) === externalId)
     );
-    if (!order) {
-      return { save: false, found: false };
+    const targetTgId = matchedOrd?.telegramId ? String(matchedOrd.telegramId) : "";
+    if (targetTgId) {
+      const lockRes = await defaultWithRedisLock(
+        `birrdrop:lock:wallet:${targetTgId}`,
+        15,
+        applyWebhookUpdate
+      );
+      updated = lockRes.locked ? lockRes.value : await applyWebhookUpdate();
+    } else {
+      updated = await applyWebhookUpdate();
     }
+  } else {
+    updated = await applyWebhookUpdate();
+  }
 
-    // Event deduplication
-    const seen = Array.isArray(order.fazercards?.processedEventIds)
-      ? order.fazercards.processedEventIds
-      : [];
-    if (eventId && seen.includes(eventId)) {
-      return { save: false, found: true, duplicate: true, order };
-    }
-
-    if (classified === "unknown") {
-      return { save: false, found: true, ignored: true, order };
-    }
-
-    // Don't regress an already Delivered order back to Processing
-    if (order.status === "Delivered" && classified === "processing") {
-      return { save: false, found: true, ignored: true, order };
-    }
-
-    const interpreted = {
-      outcome: classified,
-      supplierOrderId: supplierOrderId || order.fazercards?.orderId || null,
-      supplierStatus: rawStatus || classified,
-      deliveredCode,
-      redeemUrl: webhookRedeemUrl,
-      error: classified === "failed" ? errorDetail || "FazerCards reported order failure." : null,
-      errorCode: classified === "failed" ? "webhook_failed" : null,
-      httpStatus: 200
-    };
-
-    const outcome = applyFazerCardsOutcome(draft, order, interpreted, { source: "webhook" });
-    if (eventId) {
-      order.fazercards.processedEventIds = [...seen.slice(-19), eventId];
-    }
-
-    return {
-      save: true,
-      found: true,
-      outcome: classified,
-      refunded: outcome.refunded,
-      order
-    };
-  });
+  if (updated.refunded && updated.order) {
+    await sendTelegramRefundNotification(updated.order, updated.order.refundReason).catch(() => {});
+  }
 
   metric("fazercards.duration_ms", performance.now() - startedAt);
   metric("fazercards.webhook_received", 1, {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { brandFor } from "../utils/brand.js";
 
 // Minimal geometric icon per product so buyers recognize the brand at a glance.
@@ -64,7 +64,7 @@ function BrandGlyph({ id }) {
 
 // Product artwork on its brand colour. Falls back to the coloured mark if the
 // image file is missing.
-export default function Art({
+const Art = memo(function Art({
   product,
   className = "",
   showBadge = false,
@@ -119,4 +119,6 @@ export default function Art({
       {children}
     </span>
   );
-}
+});
+
+export default Art;

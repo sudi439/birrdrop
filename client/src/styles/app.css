@@ -1048,6 +1048,56 @@ ul {
   transform: scale(0.98);
 }
 
+/* Skeleton placeholder cards (exact .pkg dimensions, zero layout shift) */
+@keyframes birrdrop-skeleton-pulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+.pkg-skeleton {
+  pointer-events: none;
+  cursor: default;
+}
+
+.pkg-skeleton .pkg-art.skeleton-shimmer {
+  display: block;
+  background: var(--surface-2, #1c1e26);
+  animation: birrdrop-skeleton-pulse 1.35s ease-in-out infinite;
+}
+
+.skeleton-bar {
+  display: block;
+  border-radius: 6px;
+  background: var(--surface-2, #1c1e26);
+  animation: birrdrop-skeleton-pulse 1.35s ease-in-out infinite;
+}
+
+.skeleton-title {
+  width: 120px;
+  height: 16px;
+}
+
+.skeleton-name {
+  width: 78%;
+  height: 13px;
+  margin-bottom: 6px;
+}
+
+.skeleton-sub {
+  width: 52%;
+  height: 10px;
+  margin-bottom: 10px;
+}
+
+.skeleton-price {
+  width: 64%;
+  height: 14px;
+}
+
 .pkg-art {
   width: 100%;
   aspect-ratio: 4 / 3;
