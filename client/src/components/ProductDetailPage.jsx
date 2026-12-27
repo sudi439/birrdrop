@@ -1029,6 +1029,21 @@ export default function ProductDetailPage({
           )}
 
           {localError && <p className="note warn">{localError}</p>}
+
+          {/* Desktop-only inline Buy Now footer inside right sticky column (hidden < 1024px) */}
+          <div className="pdp-desktop-cta" role="region" aria-label="Desktop purchase summary">
+            <div className="pdp-sticky-price">
+              <span>Total</span>
+              <strong>{formatEtb(priceEtb)}</strong>
+            </div>
+            <button
+              type="submit"
+              className={`pdp-sticky-btn ${outOfStock ? "out out-red" : ""}`}
+              disabled={stickyDisabled}
+            >
+              {stickyBtnLabel}
+            </button>
+          </div>
         </form>
 
         {/* 4. Collapsible How It Works, About, & Important Notes */}

@@ -828,6 +828,9 @@ export default function App() {
           walletBalance={walletBalance}
           onOpenWallet={() => goToTab("wallet")}
           onTopUp={openTopUpFlow}
+          activeTab={activeTab}
+          onChangeTab={goToTab}
+          hasActiveOrders={hasActiveOrders}
           showBack={showWebHeaderBack}
           onBack={handleWebHeaderBack}
           searchOpen={searchOpen}

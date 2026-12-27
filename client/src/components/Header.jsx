@@ -1,7 +1,14 @@
 import { useEffect, useRef } from "react";
-import { ArrowLeft, Moon, Plus, Search, Sun, Wallet, X } from "lucide-react";
+import { ArrowLeft, CircleUser, Moon, Plus, ReceiptText, Search, Store, Sun, Wallet, X } from "lucide-react";
 import { formatEtb } from "../utils/telegram.js";
 import BrandWordmark from "./BrandWordmark.jsx";
+
+const DESKTOP_TABS = [
+  { key: "store", label: "Store", Icon: Store },
+  { key: "wallet", label: "Wallet", Icon: Wallet },
+  { key: "orders", label: "Orders", Icon: ReceiptText },
+  { key: "account", label: "Account", Icon: CircleUser }
+];
 
 // A/B layout toggle:
 // true  -> Compact inline wallet pill inside the top navbar row
@@ -12,6 +19,9 @@ export default function Header({
   walletBalance,
   onOpenWallet,
   onTopUp,
+  activeTab = "store",
+  onChangeTab = null,
+  hasActiveOrders = false,
   showBack = false,
   onBack = null,
   searchOpen,
@@ -85,6 +95,29 @@ export default function Header({
           )}
           <BrandWordmark />
         </div>
+
+        {onChangeTab && (
+          <nav className="topbar-desktop-nav" aria-label="Primary navigation">
+            {DESKTOP_TABS.map(({ key, label, Icon }) => {
+              const on = activeTab === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={`topbar-nav-link ${on ? "on" : ""}`}
+                  aria-current={on ? "page" : undefined}
+                  onClick={() => onChangeTab(key)}
+                >
+                  <Icon size={15} strokeWidth={on ? 2.25 : 1.9} aria-hidden="true" />
+                  <span>{label}</span>
+                  {key === "orders" && hasActiveOrders && (
+                    <span className="topbar-nav-dot" aria-label="Orders in progress" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
         <div className="topbar-actions">
           {USE_COMPACT_HEADER_WALLET && (
