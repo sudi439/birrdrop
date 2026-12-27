@@ -57,8 +57,19 @@ export default function App() {
       return "dark";
     }
   });
-  const [allProducts, setAllProducts] = useState([]);
-  const [loadingProducts, setLoadingProducts] = useState(true);
+  // Instant-hydrate storefront product cards from localStorage so returning
+  // mobile users see Popular & Category cards at 0ms while refreshing silently.
+  const [allProducts, setAllProducts] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem("birrdrop_catalog_cache_v1");
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed?.products) ? parsed.products : [];
+    } catch {
+      return [];
+    }
+  });
+  const [loadingProducts, setLoadingProducts] = useState(() => allProducts.length === 0);
   const [loadingCategoryId, setLoadingCategoryId] = useState(null);
   const loadedCategoriesRef = useRef(new Set());
   const fullCatalogLoadedRef = useRef(false);
@@ -329,11 +340,13 @@ export default function App() {
     }
   }, []);
 
-  const loadCatalog = useCallback(async ({ silent = false } = {}) => {
-    if (!silent && !fullCatalogLoadedRef.current) setLoadingProducts(true);
+  const loadCatalog = useCallback(async ({ silent = false, fresh = false } = {}) => {
+    if (!silent && !fullCatalogLoadedRef.current && allProducts.length === 0) {
+      setLoadingProducts(true);
+    }
     try {
       const [data, geminiAvail] = await Promise.all([
-        fetchProducts("All", ""),
+        fetchProducts("All", "", { fresh }),
         fetchGeminiAvailability().catch(() => null)
       ]);
       const hydrated = (data.products || []).map((p) => {
@@ -347,6 +360,14 @@ export default function App() {
       });
       fullCatalogLoadedRef.current = true;
       setAllProducts(hydrated);
+      try {
+        window.localStorage.setItem(
+          "birrdrop_catalog_cache_v1",
+          JSON.stringify({ products: hydrated, cachedAt: Date.now() })
+        );
+      } catch {
+        // Ignore storage quota / private-mode restrictions
+      }
       return hydrated;
     } catch (err) {
       if (!silent) showToast(err.message, true);
@@ -416,8 +437,8 @@ export default function App() {
   }) => {
     setSubmittingOrder(true);
     try {
-      // Pre-checkout live stock re-check (uses server Redis TTL guard; never lets buyers order OOS items)
-      const freshCatalog = await loadCatalog({ silent: true }).catch(() => null);
+      // Pre-checkout live stock re-check (bypasses Edge/Redis cache; never lets buyers order OOS items)
+      const freshCatalog = await loadCatalog({ silent: true, fresh: true }).catch(() => null);
       if (Array.isArray(freshCatalog)) {
         const freshProd = freshCatalog.find((p) => String(p.id) === String(productId));
         if (!freshProd) {

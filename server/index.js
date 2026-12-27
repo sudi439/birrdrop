@@ -7,6 +7,7 @@ import dotenv from "dotenv";
 import { metric } from "@vercel/functions";
 import {
   CATEGORIES_CACHE_KEY,
+  PRODUCTS_CACHE_KEY_PREFIX,
   deleteReceiptProofKeys,
   getAutomationSettingsFromDb,
   getCategoriesFromDb,
@@ -16,6 +17,7 @@ import {
   getStorefrontFiltersFromDb,
   getSupplierLastSyncedAt,
   getSupplierVisibilityFromDb,
+  invalidateCatalogCaches,
   invalidateDbCache,
   loadDb,
   loadReceiptProofRecord,
@@ -885,6 +887,8 @@ app.get(
   "/api/categories",
   wrap(async (req, res) => {
     const forceRefresh = req.query?.refresh === "1";
+    res.removeHeader("Pragma");
+    res.removeHeader("Expires");
     res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");
 
     if (!forceRefresh) {
@@ -914,18 +918,43 @@ app.get(
 app.get(
   "/api/products",
   wrap(async (req, res) => {
-    setNoStoreHeaders(res);
-    const { category, categoryId, q } = req.query;
-    // TTL-gated background supplier stock sync (120s per supplier, locked in Redis, non-blocking on error/timeout)
-    try {
-      await Promise.race([
-        ensureFreshSupplierStock({ ttlMs: SUPPLIER_SYNC_TTL_MS, skipUnconfigured: true }),
-        new Promise((resolve) => setTimeout(resolve, 6000))
-      ]);
-    } catch {
-      // Never fail storefront load if a supplier API is slow or unreachable
+    const { category, categoryId, q, fresh } = req.query;
+    const cleanQuery = String(q || "").trim();
+    const cleanCatId = String(categoryId || "").trim().toLowerCase();
+    const cleanLegacyCat = String(category || "").trim();
+    const isFreshRequest = fresh === "1" || fresh === "true";
+    const isCacheablePublicRead =
+      !isFreshRequest &&
+      !cleanQuery &&
+      (!cleanLegacyCat || cleanLegacyCat === "All");
+
+    // Trigger TTL-gated supplier stock sync non-blockingly in the background
+    // so storefront page loads never stall waiting on external supplier APIs.
+    ensureFreshSupplierStock({ ttlMs: SUPPLIER_SYNC_TTL_MS, skipUnconfigured: true }).catch(
+      () => {}
+    );
+
+    const productCacheKey = isCacheablePublicRead
+      ? cleanCatId && cleanCatId !== "all"
+        ? `${PRODUCTS_CACHE_KEY_PREFIX}cat:${cleanCatId}`
+        : `${PRODUCTS_CACHE_KEY_PREFIX}all`
+      : null;
+
+    if (isCacheablePublicRead && productCacheKey) {
+      res.removeHeader("Pragma");
+      res.removeHeader("Expires");
+      res.setHeader("Cache-Control", "public, s-maxage=60, stale-while-revalidate=300");
+
+      const cached = await getRedisJsonCache(productCacheKey);
+      if (cached && Array.isArray(cached.products)) {
+        res.setHeader("X-BirrDrop-Cache", "HIT");
+        return res.json(cached);
+      }
+    } else {
+      setNoStoreHeaders(res);
     }
-    const db = await loadDb({ bypassCache: true });
+
+    const db = await loadDb({ bypassCache: isFreshRequest });
     const {
       products: visibleStoreProducts,
       visibleCategories,
@@ -951,21 +980,21 @@ app.get(
       })
       .map((x) => x.p);
 
-    if (categoryId && String(categoryId).trim() && String(categoryId).trim().toLowerCase() !== "all") {
-      products = filterProductsByStorefrontCategory(products, String(categoryId).trim());
+    if (cleanCatId && cleanCatId !== "all") {
+      products = filterProductsByStorefrontCategory(products, cleanCatId);
     }
 
-    if (category && category !== "All") {
-      if (category === "Games & Passes") {
+    if (cleanLegacyCat && cleanLegacyCat !== "All") {
+      if (cleanLegacyCat === "Games & Passes") {
         products = products.filter((p) =>
           ["Games & Passes", "Game Currencies", "Game Passes"].includes(p.category)
         );
       } else {
-        products = products.filter((p) => p.category === category);
+        products = products.filter((p) => p.category === cleanLegacyCat);
       }
     }
-    if (q && String(q).trim()) {
-      const query = String(q).trim().toLowerCase();
+    if (cleanQuery) {
+      const query = cleanQuery.toLowerCase();
       products = products.filter(
         (p) =>
           p.name.toLowerCase().includes(query) ||
@@ -983,7 +1012,7 @@ app.get(
     const storefrontFilters = getStorefrontFiltersFromDb(db).filter((f) => f.visible !== false);
     const automation = getAutomationSettingsFromDb(db);
 
-    res.json({
+    const payload = {
       products: products.map((p) => stripWholesaleFieldsForPublic(attachProductStats(db, p))),
       categories: storefrontCategories,
       categoryRecords: visibleCategories,
@@ -995,7 +1024,14 @@ app.get(
       maintenanceMode: Boolean(automation.maintenanceMode),
       stockSyncedAt: db.settings?.stockSync?.lastSyncedAt || null,
       filteredOutCount: hiddenRegionalCount
-    });
+    };
+
+    if (isCacheablePublicRead && productCacheKey) {
+      await setRedisJsonCache(productCacheKey, payload, 120);
+      res.setHeader("X-BirrDrop-Cache", "MISS");
+    }
+
+    res.json(payload);
   })
 );
 
@@ -1453,6 +1489,8 @@ app.post(
         result.body.refunded = true;
       }
     }
+
+    invalidateCatalogCaches().catch(() => {});
 
     metric("orders.created", 1, {
       outcome: result.body.order?.status || "pending_approval",

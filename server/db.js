@@ -641,7 +641,7 @@ export async function loadDb({ bypassCache = false } = {}) {
 export function invalidateDbCache() {
   memCacheDb = null;
   memCacheExpiresAt = 0;
-  deleteRedisCacheKey(CATEGORIES_CACHE_KEY).catch(() => {});
+  invalidateCatalogCaches().catch(() => {});
 }
 
 /**
@@ -775,6 +775,41 @@ export function clearLocalSupplierSyncMeta() {
 
 const localJsonCache = new Map();
 export const CATEGORIES_CACHE_KEY = "birrdrop:cache:categories:v1";
+export const PRODUCTS_CACHE_KEY_PREFIX = "birrdrop:cache:products:v1:";
+const KNOWN_PRODUCT_CACHE_KEYS = [
+  `${PRODUCTS_CACHE_KEY_PREFIX}all`,
+  `${PRODUCTS_CACHE_KEY_PREFIX}cat:game-topups`,
+  `${PRODUCTS_CACHE_KEY_PREFIX}cat:gift-cards`,
+  `${PRODUCTS_CACHE_KEY_PREFIX}cat:ai-tools`,
+  `${PRODUCTS_CACHE_KEY_PREFIX}cat:streaming-music`,
+  `${PRODUCTS_CACHE_KEY_PREFIX}cat:design-video`,
+  `${PRODUCTS_CACHE_KEY_PREFIX}cat:social`,
+  `${PRODUCTS_CACHE_KEY_PREFIX}cat:vpn-software`
+];
+
+/**
+ * Invalidate cached public catalog summaries & product lists across memory and Upstash Redis.
+ */
+export async function invalidateCatalogCaches() {
+  const keys = [CATEGORIES_CACHE_KEY, ...KNOWN_PRODUCT_CACHE_KEYS];
+  for (const k of keys) localJsonCache.delete(k);
+
+  const upstash = getUpstashConfig();
+  if (!upstash) return;
+
+  try {
+    await fetch(upstash.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${upstash.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(["DEL", ...keys])
+    });
+  } catch {
+    // Non-fatal
+  }
+}
 
 /**
  * Read a JSON payload from Upstash Redis (with in-process TTL Map fallback).

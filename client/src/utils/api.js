@@ -90,18 +90,24 @@ export function fetchCategories() {
   });
 }
 
-export function fetchProducts(category = "All", query = "", { categoryId = "" } = {}) {
+export function fetchProducts(category = "All", query = "", { categoryId = "", fresh = false } = {}) {
   const params = new URLSearchParams();
   if (categoryId && categoryId !== "all") params.set("categoryId", categoryId);
   if (category && category !== "All") params.set("category", category);
   if (query.trim()) params.set("q", query.trim());
+  if (fresh) params.set("fresh", "1");
   const qs = params.toString();
+  if (fresh || query.trim()) {
+    return request(`/products${qs ? `?${qs}` : ""}`, {
+      cache: "no-store",
+      headers: {
+        "Cache-Control": "no-store",
+        Pragma: "no-cache"
+      }
+    });
+  }
   return request(`/products${qs ? `?${qs}` : ""}`, {
-    cache: "no-store",
-    headers: {
-      "Cache-Control": "no-store",
-      Pragma: "no-cache"
-    }
+    cache: "default"
   });
 }
 
