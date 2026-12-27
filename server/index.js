@@ -9,6 +9,7 @@ import {
   CATEGORIES_CACHE_KEY,
   PRODUCTS_CACHE_KEY_PREFIX,
   deleteReceiptProofKeys,
+  getAllProductViews,
   getAutomationSettingsFromDb,
   getCategoriesFromDb,
   getPaymentAccountsFromDb,
@@ -17,8 +18,10 @@ import {
   getStorefrontFiltersFromDb,
   getSupplierLastSyncedAt,
   getSupplierVisibilityFromDb,
+  incrementProductView,
   invalidateCatalogCaches,
   invalidateDbCache,
+  loadCatalogOnly,
   loadDb,
   loadReceiptProofRecord,
   mutateDb,
@@ -899,8 +902,8 @@ app.get(
       }
     }
 
-    const db = await loadDb();
-    const { products: visibleStoreProducts } = getStorefrontVisibleProducts(db);
+    const catalogDb = await loadCatalogOnly();
+    const { products: visibleStoreProducts } = getStorefrontVisibleProducts(catalogDb);
     const categories = buildStorefrontCategorySummaries(visibleStoreProducts);
     const payload = {
       categories,
@@ -955,6 +958,7 @@ app.get(
     }
 
     const db = await loadDb({ bypassCache: isFreshRequest });
+    db.productViews = await getAllProductViews(db.productViews);
     const {
       products: visibleStoreProducts,
       visibleCategories,
@@ -1041,16 +1045,12 @@ app.post(
     const productId = String(req.params.id || "").trim();
     if (!productId) return res.status(400).json({ error: "productId is required." });
 
-    const result = await mutateDb((db) => {
-      const exists = db.products.some((p) => p.id === productId);
-      if (!exists) return { save: false, status: 404, error: "Product not found." };
-      if (!db.productViews || typeof db.productViews !== "object") db.productViews = {};
-      db.productViews[productId] = Number(db.productViews[productId] || 0) + 1;
-      return { save: true, views: db.productViews[productId] };
-    });
+    const catalog = await loadCatalogOnly();
+    const exists = (catalog.products || []).some((p) => p.id === productId);
+    if (!exists) return res.status(404).json({ error: "Product not found." });
 
-    if (result.error) return res.status(result.status).json({ error: result.error });
-    return res.json({ views: result.views });
+    const views = await incrementProductView(productId);
+    return res.json({ views });
   })
 );
 
@@ -1061,8 +1061,8 @@ app.post(
     if (!productId) {
       return res.status(400).json({ error: "productId is required." });
     }
-    const db = await loadDb();
-    const product = db.products.find((p) => p.id === productId);
+    const catalog = await loadCatalogOnly();
+    const product = (catalog.products || []).find((p) => p.id === productId);
     if (!product) {
       return res.status(404).json({ error: "Product not found." });
     }
@@ -1142,15 +1142,15 @@ app.post(
 
     // Real-time pre-checkout FazerCards availability check BEFORE touching wallet or creating an order
     try {
-      const preDb = await loadDb();
-      const preProduct = (preDb.products || []).find((p) => p.id === productId);
+      const preCatalog = await loadCatalogOnly();
+      const preProduct = (preCatalog.products || []).find((p) => p.id === productId);
       const prePkg = preProduct?.packages?.find((item) => item.id === packageId);
       if (preProduct && prePkg) {
         const preFcMap = resolveFazerCardsMapping(preProduct, prePkg);
         if (preFcMap.enabled) {
           const avail = await checkFazerCardsSkuAvailability(
             preFcMap,
-            preDb.fazercardsConfig || {}
+            preCatalog.fazercardsConfig || {}
           );
           if (!avail.available) {
             metric("orders.created", 1, { outcome: "fazercards_unavailable" });
@@ -2128,8 +2128,8 @@ app.get(
   "/api/settings/payment-accounts",
   wrap(async (_req, res) => {
     setNoStoreHeaders(res);
-    const db = await loadDb({ bypassCache: true });
-    res.json({ paymentAccounts: getPaymentAccountsFromDb(db) });
+    const catalog = await loadCatalogOnly({ bypassCache: true });
+    res.json({ paymentAccounts: getPaymentAccountsFromDb(catalog) });
   })
 );
 
@@ -2793,6 +2793,7 @@ app.get(
       }).catch(() => {})
     ]);
     const db = await loadDb({ bypassCache: true });
+    db.productViews = await getAllProductViews(db.productViews);
     res.json(buildAdminSnapshot(db));
   })
 );

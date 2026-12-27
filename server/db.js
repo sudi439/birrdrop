@@ -13,6 +13,14 @@ const DB_PATH = process.env.VERCEL
   ? path.join(os.tmpdir(), "birrdrop-db.json")
   : path.join(__dirname, "db.json");
 const REDIS_KEY = "birrdrop:db:v1";
+export const CATALOG_REDIS_KEY = "birrdrop:catalog";
+export const VIEWS_REDIS_KEY = "birrdrop:views";
+const CATALOG_FIELDS = ["products", "settings", "geminiConfig", "fazercardsConfig"];
+
+let memCacheCatalog = null;
+let memCacheCatalogExpiresAt = 0;
+let lastSavedCatalogJson = null;
+const localProductViews = new Map();
 
 const getUpstashConfig = () => {
   const directUrl = String(process.env.UPSTASH_REDIS_REST_URL || "").trim().replace(/\/+$/, "");
@@ -571,37 +579,261 @@ function writeLocalDb(db) {
   fs.renameSync(tmpPath, DB_PATH);
 }
 
+function extractCatalogSlice(db) {
+  return {
+    products: Array.isArray(db?.products) ? db.products : [],
+    settings: db?.settings && typeof db.settings === "object" ? db.settings : {},
+    geminiConfig: db?.geminiConfig && typeof db.geminiConfig === "object" ? db.geminiConfig : {},
+    fazercardsConfig:
+      db?.fazercardsConfig && typeof db.fazercardsConfig === "object" ? db.fazercardsConfig : {}
+  };
+}
+
+function extractStateSlice(db) {
+  const state = { ...(db || {}) };
+  for (const field of CATALOG_FIELDS) {
+    delete state[field];
+  }
+  return state;
+}
+
+function updateCatalogMemCache(catalogSlice) {
+  memCacheCatalog = structuredClone(catalogSlice);
+  memCacheCatalogExpiresAt = Date.now() + READ_CACHE_TTL_MS;
+}
+
 async function readUpstashDb(upstash) {
+  // Single HTTP round-trip: fetch transactional state (birrdrop:db:v1) + catalog (birrdrop:catalog)
   const res = await fetch(upstash.url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${upstash.token}`,
       "Content-Type": "application/json"
     },
-    body: JSON.stringify(["GET", REDIS_KEY])
+    body: JSON.stringify(["MGET", REDIS_KEY, CATALOG_REDIS_KEY])
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json?.error) {
-    throw new Error(`Upstash Redis GET failed: ${json?.error || `HTTP ${res.status}`}`);
+    throw new Error(`Upstash Redis MGET failed: ${json?.error || `HTTP ${res.status}`}`);
   }
-  if (json.result == null) return null;
-  return typeof json.result === "string" ? JSON.parse(json.result) : json.result;
+  const [rawState, rawCatalog] = Array.isArray(json.result) ? json.result : [null, null];
+  if (rawState == null && rawCatalog == null) return null;
+
+  const stateObj =
+    rawState == null
+      ? {}
+      : typeof rawState === "string"
+      ? JSON.parse(rawState)
+      : rawState;
+
+  if (rawCatalog != null) {
+    const catalogObj =
+      typeof rawCatalog === "string" ? JSON.parse(rawCatalog) : rawCatalog;
+    lastSavedCatalogJson = JSON.stringify(extractCatalogSlice(catalogObj));
+    updateCatalogMemCache(catalogObj);
+    return { ...stateObj, ...catalogObj };
+  }
+
+  // Auto-seed birrdrop:catalog cleanly from legacy birrdrop:db:v1 on first read (zero downtime)
+  const extractedCatalog = extractCatalogSlice(stateObj);
+  const catalogJson = JSON.stringify(extractedCatalog);
+  try {
+    await fetch(upstash.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${upstash.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(["SET", CATALOG_REDIS_KEY, catalogJson])
+    });
+    lastSavedCatalogJson = catalogJson;
+    updateCatalogMemCache(extractedCatalog);
+  } catch (err) {
+    console.warn("[db] Auto-seed birrdrop:catalog failed (non-fatal):", err?.message || err);
+  }
+  return stateObj;
 }
 
 async function writeUpstashDb(upstash, db) {
-  const payload = JSON.stringify(db);
+  const catalogSlice = extractCatalogSlice(db);
+  const catalogJson = JSON.stringify(catalogSlice);
+  const stateJson = JSON.stringify(extractStateSlice(db));
+  const catalogChanged = catalogJson !== lastSavedCatalogJson;
+
+  updateCatalogMemCache(catalogSlice);
+
+  if (catalogChanged) {
+    // Write both keys in a single Upstash /pipeline round-trip
+    const res = await fetch(`${upstash.url}/pipeline`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${upstash.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify([
+        ["SET", REDIS_KEY, stateJson],
+        ["SET", CATALOG_REDIS_KEY, catalogJson]
+      ])
+    });
+    const json = await res.json().catch(() => ([]));
+    if (!res.ok || !Array.isArray(json) || json.some((item) => item?.error)) {
+      const errMsg = Array.isArray(json)
+        ? json.find((item) => item?.error)?.error || `HTTP ${res.status}`
+        : `HTTP ${res.status}`;
+      throw new Error(`Upstash Redis pipeline SET failed: ${errMsg}`);
+    }
+    lastSavedCatalogJson = catalogJson;
+    invalidateCatalogCaches().catch(() => {});
+    return;
+  }
+
+  // Catalog unchanged -> write ONLY lightweight transactional state (no 123KB products blob!)
   const res = await fetch(upstash.url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${upstash.token}`,
       "Content-Type": "application/json"
     },
-    body: JSON.stringify(["SET", REDIS_KEY, payload])
+    body: JSON.stringify(["SET", REDIS_KEY, stateJson])
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json?.error) {
     throw new Error(`Upstash Redis SET failed: ${json?.error || `HTTP ${res.status}`}`);
   }
+}
+
+/**
+ * Load ONLY birrdrop:catalog (products + settings + supplier configs) without
+ * downloading users, orders, or deposits from birrdrop:db:v1.
+ * Auto-falls back to loadDb() on first cold run to trigger birrdrop:catalog auto-seeding.
+ */
+export async function loadCatalogOnly({ bypassCache = false } = {}) {
+  if (!bypassCache && memCacheCatalog && Date.now() < memCacheCatalogExpiresAt) {
+    return structuredClone(memCacheCatalog);
+  }
+
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    try {
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["GET", CATALOG_REDIS_KEY])
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && !json?.error && json.result != null) {
+        const parsed =
+          typeof json.result === "string" ? JSON.parse(json.result) : json.result;
+        const slice = extractCatalogSlice(parsed);
+        lastSavedCatalogJson = JSON.stringify(slice);
+        updateCatalogMemCache(slice);
+        return structuredClone(slice);
+      }
+    } catch {
+      // Fall through to full loadDb() fallback
+    }
+  }
+
+  const fullDb = await loadDb({ bypassCache });
+  const slice = extractCatalogSlice(fullDb);
+  updateCatalogMemCache(slice);
+  return structuredClone(slice);
+}
+
+/**
+ * Atomically increment a product's view counter via Upstash Redis HINCRBY
+ * (no global DB lock, no full-DB read/write).
+ */
+export async function incrementProductView(productId) {
+  const cleanId = String(productId || "").trim();
+  if (!cleanId) return 0;
+
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    try {
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["HINCRBY", VIEWS_REDIS_KEY, cleanId, "1"])
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && !json?.error && Number.isFinite(Number(json?.result))) {
+        const count = Number(json.result);
+        localProductViews.set(cleanId, count);
+        return count;
+      }
+    } catch (err) {
+      console.warn("[db] HINCRBY birrdrop:views failed:", err?.message || err);
+    }
+  }
+
+  const next = Number(localProductViews.get(cleanId) || 0) + 1;
+  localProductViews.set(cleanId, next);
+  return next;
+}
+
+/**
+ * Fetch all atomic product view counts from Redis Hash `birrdrop:views` and merge
+ * with legacy `db.productViews` so historical counts are preserved seamlessly.
+ */
+export async function getAllProductViews(fallbackViews = {}) {
+  const merged = {};
+  if (fallbackViews && typeof fallbackViews === "object") {
+    for (const [k, v] of Object.entries(fallbackViews)) {
+      const n = Number(v || 0);
+      if (Number.isFinite(n) && n > 0) merged[k] = n;
+    }
+  }
+
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    try {
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["HGETALL", VIEWS_REDIS_KEY])
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && !json?.error && json?.result != null) {
+        const raw = json.result;
+        if (Array.isArray(raw)) {
+          for (let i = 0; i + 1 < raw.length; i += 2) {
+            const field = String(raw[i]);
+            const val = Number(raw[i + 1] || 0);
+            if (Number.isFinite(val) && val > 0) {
+              merged[field] = Number(merged[field] || 0) + val;
+            }
+          }
+        } else if (typeof raw === "object") {
+          for (const [field, valRaw] of Object.entries(raw)) {
+            const val = Number(valRaw || 0);
+            if (Number.isFinite(val) && val > 0) {
+              merged[field] = Number(merged[field] || 0) + val;
+            }
+          }
+        }
+        return merged;
+      }
+    } catch {
+      // Fall back gracefully to legacy + local counts
+    }
+  }
+
+  for (const [field, val] of localProductViews.entries()) {
+    if (Number.isFinite(val) && val > 0) {
+      merged[field] = Number(merged[field] || 0) + val;
+    }
+  }
+  return merged;
 }
 
 function updateMemCache(db) {
@@ -641,6 +873,9 @@ export async function loadDb({ bypassCache = false } = {}) {
 export function invalidateDbCache() {
   memCacheDb = null;
   memCacheExpiresAt = 0;
+  memCacheCatalog = null;
+  memCacheCatalogExpiresAt = 0;
+  lastSavedCatalogJson = null;
   invalidateCatalogCaches().catch(() => {});
 }
 
