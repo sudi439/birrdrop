@@ -322,12 +322,18 @@ export default function ProductDetailPage({
   const needsId =
     !isSdkRedeemProduct &&
     Boolean(activeProduct?.requiresId ?? activeProduct?.inputType !== "none");
+  const requiresLiveLookup = needsId && uidConfig.supportsLiveLookup !== false;
+  const localIdCheck = useMemo(
+    () => (needsId ? validateUidInputs(uidConfig, targetAccount, zoneId, server) : { ok: true }),
+    [needsId, uidConfig, targetAccount, zoneId, server]
+  );
   const priceEtb = selectedOption?.priceEtb || selectedPkg?.priceEtb || 0;
   const insufficient = selectedPkg ? walletBalance < priceEtb : false;
   const currentCompositeKey = buildUidCompositeKey(uidConfig, targetAccount, zoneId, server);
   const isVerified =
     isSdkRedeemProduct ||
     !needsId ||
+    (!requiresLiveLookup && localIdCheck.ok) ||
     Boolean(verifiedAccount && verifiedAccount.compositeKey === currentCompositeKey);
   const isDark = theme === "dark";
   const totalAlerts = activeOrdersCount + pendingDepositsCount;
@@ -414,7 +420,7 @@ export default function ProductDetailPage({
 
   // Automatically verify once the buyer pauses typing a valid-looking ID (and Zone/Server if required).
   useEffect(() => {
-    if (!needsId || outOfStock || !activeProduct) return undefined;
+    if (!requiresLiveLookup || outOfStock || !activeProduct) return undefined;
     if (!targetAccount.trim()) {
       lookupSeqRef.current++;
       setVerifying(false);
@@ -430,7 +436,7 @@ export default function ProductDetailPage({
       runLookup(targetAccount, zoneId, server);
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [needsId, outOfStock, activeProduct, uidConfig, targetAccount, zoneId, server, runLookup]);
+  }, [requiresLiveLookup, outOfStock, activeProduct, uidConfig, targetAccount, zoneId, server, runLookup]);
 
   const toggleSection = (key) => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -449,7 +455,7 @@ export default function ProductDetailPage({
         focusPlayerIdField();
         return;
       }
-      if (!isVerified) {
+      if (requiresLiveLookup && !isVerified) {
         focusPlayerIdField();
         const verified = await runLookup(targetAccount, zoneId, server);
         if (!verified) return;
@@ -462,7 +468,7 @@ export default function ProductDetailPage({
       return;
     }
 
-    const cleanUid = targetAccount.trim();
+    const cleanUid = localIdCheck.uid || targetAccount.trim();
     const cleanZone = uidConfig.mode === "uid_zone" ? sanitizeZoneId(zoneId) : "";
     const cleanServer = uidConfig.mode === "uid_server" ? String(server || "").trim() : "";
     const canonicalTarget = needsId
@@ -490,10 +496,12 @@ export default function ProductDetailPage({
     ? "Out of Stock"
     : submitting
       ? "Placing order…"
-      : needsId && verifying
+      : requiresLiveLookup && verifying
         ? "Verifying…"
         : needsId && !isVerified
-          ? `Verify ${shortInputLabel} to buy`
+          ? requiresLiveLookup
+            ? `Verify ${shortInputLabel} to buy`
+            : `Enter ${shortInputLabel} to buy`
           : insufficient
             ? "Top up wallet"
             : `Buy now — ${formatEtb(priceEtb)}`;
@@ -919,15 +927,17 @@ export default function ProductDetailPage({
                       }}
                       data-testid="pdp-uid-input"
                     />
-                    <button
-                      type="button"
-                      className="btn-small pdp-verify-btn"
-                      disabled={outOfStock || verifying || !targetAccount.trim()}
-                      onClick={() => runLookup(targetAccount, zoneId, server)}
-                      data-testid="pdp-verify-btn"
-                    >
-                      {verifying ? "Checking…" : "Verify"}
-                    </button>
+                    {requiresLiveLookup && (
+                      <button
+                        type="button"
+                        className="btn-small pdp-verify-btn"
+                        disabled={outOfStock || verifying || !targetAccount.trim()}
+                        onClick={() => runLookup(targetAccount, zoneId, server)}
+                        data-testid="pdp-verify-btn"
+                      >
+                        {verifying ? "Checking…" : "Verify"}
+                      </button>
+                    )}
                   </div>
                 </>
               )}
@@ -935,6 +945,20 @@ export default function ProductDetailPage({
               <p className="pdp-input-hint" data-testid="pdp-input-hint">
                 {uidConfig.helperText || details.inputHint}
               </p>
+
+              {!requiresLiveLookup && localIdCheck.ok && targetAccount.trim() && (
+                <div className="verify-box format-only" role="status" data-testid="verified-account">
+                  <span className="verify-check" aria-hidden="true">
+                    <Check size={13} />
+                  </span>
+                  <div className="verify-info">
+                    <strong className="verify-nick">
+                      {shortInputLabel} ready — double-check before buying
+                    </strong>
+                    <span className="verify-sub">{localIdCheck.uid || targetAccount.trim()}</span>
+                  </div>
+                </div>
+              )}
 
               {verifying && (
                 <div className="verify-status loading" role="status">

@@ -40,6 +40,7 @@ export function getGameUidConfig(product = {}) {
     return {
       gameKey: "pubg_mobile",
       mode: "single",
+      supportsLiveLookup: true,
       shortLabel: "Character ID",
       primaryLabel: "Character ID",
       primaryPlaceholder: "e.g. 5123456789",
@@ -54,6 +55,7 @@ export function getGameUidConfig(product = {}) {
     return {
       gameKey: "free_fire",
       mode: "single",
+      supportsLiveLookup: true,
       shortLabel: "Player UID",
       primaryLabel: "Player UID",
       primaryPlaceholder: "e.g. 2481920341",
@@ -68,6 +70,7 @@ export function getGameUidConfig(product = {}) {
     return {
       gameKey: "mobile_legends",
       mode: "uid_zone",
+      supportsLiveLookup: true,
       shortLabel: "Player ID",
       primaryLabel: "User ID",
       primaryPlaceholder: "e.g. 123456789",
@@ -103,13 +106,14 @@ export function getGameUidConfig(product = {}) {
     return {
       gameKey: "blood_strike",
       mode: "single",
+      supportsLiveLookup: false,
       shortLabel: "User ID",
       primaryLabel: "User ID",
       primaryPlaceholder: "e.g. 1234567890",
       numericOnly: true,
       minDigits: 6,
       maxDigits: 15,
-      helperText: "Find your User ID in Blood Strike under your in-game Profile."
+      helperText: "Find your User ID in Blood Strike under your in-game Profile. Double-check before buying."
     };
   }
 
@@ -198,8 +202,9 @@ export function validateUidInputs(config, userId, zoneId, server) {
     return { ok: false, error: `Please enter your ${config.primaryLabel}.` };
   }
 
+  let normalizedUid = uid;
   if (config.numericOnly) {
-    const cleanDigits = uid.replace(/-/g, "");
+    const cleanDigits = uid.replace(/[\s-]+/g, "");
     const min = config.minDigits || 6;
     const max = config.maxDigits || 15;
     if (!new RegExp(`^\\d{${min},${max}}$`).test(cleanDigits) || /^0+$/.test(cleanDigits)) {
@@ -211,6 +216,7 @@ export function validateUidInputs(config, userId, zoneId, server) {
             : `${config.primaryLabel} must be ${min} to ${max} digits.`
       };
     }
+    normalizedUid = cleanDigits;
   } else if (uid.length < 3) {
     return { ok: false, error: `${config.primaryLabel} must be at least 3 characters.` };
   }
@@ -230,5 +236,5 @@ export function validateUidInputs(config, userId, zoneId, server) {
     return { ok: false, error: "Please select your game server." };
   }
 
-  return { ok: true, uid, zone, server: srv };
+  return { ok: true, uid: normalizedUid, zone, server: srv };
 }

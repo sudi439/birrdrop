@@ -161,7 +161,8 @@ export async function lookupAccount(product, inputOrAccountId) {
       return { ok: false, status: 400, error: "Please select your Genshin Impact server (Europe, America, Asia, or TW, HK, MO)." };
     }
   } else if (gameType === "blood_strike") {
-    if (!/^\d{6,15}$/.test(userId) || /^0+$/.test(userId)) {
+    const cleanBsUid = userId.replace(/[\s-]+/g, "");
+    if (!/^\d{6,15}$/.test(cleanBsUid) || /^0+$/.test(cleanBsUid)) {
       return { ok: false, status: 400, error: "User ID must be 6 to 15 digits." };
     }
   } else if (extraFieldKey === "server") {
@@ -387,6 +388,28 @@ export async function lookupAccount(product, inputOrAccountId) {
           ok: false,
           status: 503,
           error: "Verification rate limit reached — please wait a moment and try again."
+        };
+      }
+
+      if (
+        res.status === 400 &&
+        /not\s+available\s+for\s+this\s+category/i.test(String(data?.error || rawText || ""))
+      ) {
+        return {
+          ok: true,
+          status: 200,
+          account: {
+            accountId: canonicalAccountId,
+            userId,
+            zoneId: zoneId || null,
+            server: server || null,
+            nickname: null,
+            region: server || region || "Global",
+            provider: product.name,
+            source: "format",
+            formatOnly: true,
+            note: "ID format valid — double-check before buying"
+          }
         };
       }
 
