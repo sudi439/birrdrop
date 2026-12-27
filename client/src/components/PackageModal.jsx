@@ -79,25 +79,7 @@ export default function PackageModal({
     [product.id, product.inputLabel]
   );
 
-  // Automatically verify once the buyer pauses typing a valid-looking ID.
-  useEffect(() => {
-    if (!needsId || outOfStock) return undefined;
-    const clean = targetAccount.trim();
-    if (!clean) {
-      lookupSeqRef.current++;
-      setVerifying(false);
-      setVerifiedAccount(null);
-      setVerifyError("");
-      return undefined;
-    }
-    if (!isReadyForAutoLookup(product, clean)) {
-      return undefined;
-    }
-    const timer = window.setTimeout(() => {
-      runLookup(clean);
-    }, 450);
-    return () => window.clearTimeout(timer);
-  }, [needsId, outOfStock, product, targetAccount, runLookup]);
+  // Explicit lookup only: never auto-verify while typing or pasting.
 
   const handleSubmit = async (e) => {
     e.preventDefault();

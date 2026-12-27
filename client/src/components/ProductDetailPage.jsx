@@ -431,25 +431,18 @@ export default function ProductDetailPage({
     ]
   );
 
-  // Automatically verify once the buyer pauses typing a valid-looking ID (and Zone/Server if required).
-  useEffect(() => {
-    if (!requiresLiveLookup || outOfStock || !activeProduct) return undefined;
-    if (!targetAccount.trim()) {
-      lookupSeqRef.current++;
-      setVerifying(false);
-      setVerifiedAccount(null);
-      setVerifyError("");
-      return undefined;
-    }
-    const check = validateUidInputs(uidConfig, targetAccount, zoneId, server);
-    if (!check.ok) {
-      return undefined;
-    }
-    const timer = window.setTimeout(() => {
+  // Explicit lookup only: never auto-verify while typing, pasting, or blurring.
+  // Pressing Enter inside an ID input triggers Verify explicitly when format is valid.
+  const handleIdKeyDown = (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (!requiresLiveLookup || outOfStock || verifying) return;
+    if (localIdCheck.ok) {
       runLookup(targetAccount, zoneId, server);
-    }, 450);
-    return () => window.clearTimeout(timer);
-  }, [requiresLiveLookup, outOfStock, activeProduct, uidConfig, targetAccount, zoneId, server, runLookup]);
+    } else if (localIdCheck.error) {
+      setVerifyError(localIdCheck.error);
+    }
+  };
 
   const toggleSection = (key) => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -833,6 +826,7 @@ export default function ProductDetailPage({
                         setTargetAccount(e.target.value);
                         invalidateVerification();
                       }}
+                      onKeyDown={handleIdKeyDown}
                       data-testid="pdp-uid-input"
                     />
                     <input
@@ -847,12 +841,13 @@ export default function ProductDetailPage({
                         setZoneId(sanitizeZoneId(e.target.value));
                         invalidateVerification();
                       }}
+                      onKeyDown={handleIdKeyDown}
                       data-testid="pdp-zone-input"
                     />
                     <button
                       type="button"
                       className="btn-small pdp-verify-btn"
-                      disabled={outOfStock || verifying || !targetAccount.trim() || !zoneId.trim()}
+                      disabled={outOfStock || verifying || !localIdCheck.ok}
                       onClick={() => runLookup(targetAccount, zoneId, server)}
                       data-testid="pdp-verify-btn"
                     >
@@ -889,6 +884,7 @@ export default function ProductDetailPage({
                         }
                         invalidateVerification();
                       }}
+                      onKeyDown={handleIdKeyDown}
                       data-testid="pdp-uid-input"
                     />
                     <select
@@ -911,7 +907,7 @@ export default function ProductDetailPage({
                     <button
                       type="button"
                       className="btn-small pdp-verify-btn"
-                      disabled={outOfStock || verifying || !targetAccount.trim()}
+                      disabled={outOfStock || verifying || !localIdCheck.ok}
                       onClick={() => runLookup(targetAccount, zoneId, server)}
                       data-testid="pdp-verify-btn"
                     >
@@ -938,13 +934,14 @@ export default function ProductDetailPage({
                         setTargetAccount(e.target.value);
                         invalidateVerification();
                       }}
+                      onKeyDown={handleIdKeyDown}
                       data-testid="pdp-uid-input"
                     />
                     {requiresLiveLookup && (
                       <button
                         type="button"
                         className="btn-small pdp-verify-btn"
-                        disabled={outOfStock || verifying || !targetAccount.trim()}
+                        disabled={outOfStock || verifying || !localIdCheck.ok}
                         onClick={() => runLookup(targetAccount, zoneId, server)}
                         data-testid="pdp-verify-btn"
                       >
