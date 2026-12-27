@@ -554,7 +554,7 @@ export default function App() {
   const groupedCatalog = useMemo(() => buildGroupedCatalog(allProducts), [allProducts]);
 
   const popularGroups = useMemo(
-    () => buildPopularGroupedShelf(groupedCatalog, 8),
+    () => buildPopularGroupedShelf(groupedCatalog, 12),
     [groupedCatalog]
   );
 
