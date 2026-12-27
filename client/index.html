@@ -26,6 +26,17 @@
 <body>
   <div id="root"></div>
   <script type="module" src="/src/main.jsx"></script>
+  <script>
+    if (
+      "serviceWorker" in navigator &&
+      !window.Capacitor?.isNativePlatform?.() &&
+      !(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData)
+    ) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      });
+    }
+  </script>
 </body>
 
 </html>
