@@ -7288,6 +7288,12 @@ ul {
     color: #f05232;
   }
 
+  .cat-chip:focus,
+  .cat-chip:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+
   /* 4. Fluid Responsive Product Grid (4 cols @ 1024px, 5 cols @ 1280px, 6 cols @ 1600px) */
   .shelf {
     margin-bottom: 30px;
@@ -7307,24 +7313,30 @@ ul {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 16px;
+    margin: 0;
+    padding: 2px 0 8px;
     overflow: visible;
     scroll-snap-type: none;
-    padding-bottom: 0;
   }
 
   .shelf-track > li,
   .shelf-grid > li,
   .grid > li {
-    flex: unset;
-    width: auto;
+    flex: none;
+    width: 100%;
+    max-width: none;
     min-width: 0;
     display: flex;
   }
 
+  .shelf-track .pkg,
+  .shelf-grid .pkg,
   .pkg,
   .card {
     position: relative;
     width: 100%;
+    max-width: none;
+    min-width: 0;
     height: 100%;
     border-radius: 12px;
     transition: border-color 0.18s ease, transform 0.18s ease, background-color 0.18s ease;
