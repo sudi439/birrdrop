@@ -318,33 +318,35 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
 
   return (
     <div className="wlt-deposit-stack">
-      {/* 2. Sole Active Payment Method: Telebirr */}
-      <div className="wlt-method-badge-row" data-testid="wallet-method-telebirr">
-        <span className="wlt-method-active-pill">Telebirr</span>
-        <span className="wlt-method-note">Only Telebirr deposits are supported right now</span>
-      </div>
-
-      {/* 3. Transfer Instructions */}
-      <div className="wlt-account-row">
-        <div className="wlt-account-meta">
-          <span className="wlt-account-kicker">Send to {account.label}</span>
-          <span className="wlt-account-num" data-testid="wallet-account-number">
-            {loadingAccounts ? "Loading account…" : account.accountNumber}
-          </span>
-          <span className="wlt-account-name">
-            {loadingAccounts ? "Fetching receiving details" : account.accountName}
-          </span>
+      <div className="wlt-transfer-group">
+        {/* 2. Sole Active Payment Method: Telebirr */}
+        <div className="wlt-method-badge-row" data-testid="wallet-method-telebirr">
+          <span className="wlt-method-active-pill">Telebirr</span>
+          <span className="wlt-method-note">Only Telebirr deposits are supported right now</span>
         </div>
-        <button
-          type="button"
-          className="wlt-copy-btn"
-          disabled={loadingAccounts}
-          onClick={handleCopyAccount}
-          data-testid="wallet-copy-account"
-        >
-          {copiedAccount ? <Check size={13} strokeWidth={2.5} /> : <Copy size={13} strokeWidth={2.2} />}
-          <span>{copiedAccount ? "Copied" : "Copy"}</span>
-        </button>
+
+        {/* 3. Transfer Instructions */}
+        <div className="wlt-account-row">
+          <div className="wlt-account-meta">
+            <span className="wlt-account-kicker">Send to {account.label}</span>
+            <span className="wlt-account-num" data-testid="wallet-account-number">
+              {loadingAccounts ? "Loading account…" : account.accountNumber}
+            </span>
+            <span className="wlt-account-name">
+              {loadingAccounts ? "Fetching receiving details" : account.accountName}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="wlt-copy-btn"
+            disabled={loadingAccounts}
+            onClick={handleCopyAccount}
+            data-testid="wallet-copy-account"
+          >
+            {copiedAccount ? <Check size={13} strokeWidth={2.5} /> : <Copy size={13} strokeWidth={2.2} />}
+            <span>{copiedAccount ? "Copied" : "Copy"}</span>
+          </button>
+        </div>
       </div>
 
       <form className="wlt-form" onSubmit={handleSubmit} noValidate>

@@ -7032,6 +7032,15 @@ ul {
   display: none;
 }
 
+/* Structural wrappers are transparent on mobile (< 1024px) */
+.wlt-transfer-group,
+.me-page,
+.me-grid,
+.me-col-left,
+.me-col-right {
+  display: contents;
+}
+
 /* Keep mobile Popular carousel strictly at 8 items (identical to before) */
 @media (max-width: 1023px) {
   .shelf[data-testid="shelf-popular"] .shelf-track > li:nth-child(n + 9) {
@@ -7473,17 +7482,123 @@ ul {
     max-width: 260px;
   }
 
-  /* Balanced desktop widths for Wallet, Orders & Account tabs */
-  .wlt-page,
+  /* 1. Desktop Wallet Page: 1120px 2-column grid (1fr left | 1.25fr right) */
+  .wlt-page {
+    max-width: 1120px;
+    width: 100%;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: 1fr 1.25fr;
+    gap: 24px;
+    align-items: start;
+  }
+
+  .wlt-balance-card {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  #wallet-topup-section {
+    display: contents;
+  }
+
+  #wallet-topup-section > .wlt-card-head {
+    display: none;
+  }
+
+  .wlt-deposit-stack {
+    display: contents;
+  }
+
+  .wlt-transfer-group {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    grid-column: 1;
+    grid-row: 2;
+    padding: 20px;
+    border-radius: 14px;
+    background: var(--card);
+    border: 1px solid var(--line);
+  }
+
+  .wlt-form {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    padding: 22px 24px;
+    border-radius: 14px;
+    background: var(--card);
+    border: 1px solid var(--line);
+  }
+
+  .wlt-section {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    margin-top: 4px;
+  }
+
+  /* 2. Desktop Orders Page: full 1120px width aligned with footer */
+  .orders-page-head,
   .orders-wrap,
-  .od-detail-page,
-  .page-head,
+  .od-detail-page {
+    max-width: 1120px;
+    width: 100%;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .order-filters {
+    width: 100%;
+  }
+
+  .od-empty-state {
+    padding: 48px 24px;
+  }
+
+  /* 3. Desktop Account Page: 1120px 2-column grid (1fr left | 1.2fr right) */
+  .me-page {
+    display: block;
+    max-width: 1120px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  .me-page > .page-head {
+    max-width: none;
+    margin-left: 0;
+    margin-right: 0;
+    margin-bottom: 20px;
+  }
+
+  .me-grid {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr;
+    gap: 24px;
+    align-items: start;
+  }
+
+  .me-col-left {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .me-col-right {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .me-col-right .section-head {
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+
   .me-card,
   .me-stats,
   .me-list {
-    max-width: 920px;
-    margin-left: auto;
-    margin-right: auto;
+    max-width: none;
+    margin: 0;
   }
 
   /* Full-Width Desktop Trust Strip & 4-Column Footer */
