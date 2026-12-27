@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { metric } from "@vercel/functions";
 import { loadDb, mutateDb, withRedisLock } from "./db.js";
+import { enqueueJob, sendTelegramMessageDirect } from "./queue.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
 import { restoreProductStockOnRefund, syncOutOfStockTimestamps } from "./stock.js";
@@ -1090,20 +1091,23 @@ async function notifyTelegramOrderDelivered(order) {
     "Open the BirrDrop app -> Orders to reveal your code/credentials."
   ].join("\n");
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
-  try {
-    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text }),
-      signal: controller.signal
-    });
-  } catch {
-    // Non-blocking notification
-  } finally {
-    clearTimeout(timer);
-  }
+  const safeOrderKey = String(order.id || "ord").replace(/[^a-zA-Z0-9_-]/g, "-");
+  await enqueueJob(
+    "notify-telegram",
+    {
+      chatId,
+      text,
+      disableWebPagePreview: true,
+      orderId: order.id,
+      kind: "delivered"
+    },
+    {
+      deduplicationId: `bd-tg-delivered-${safeOrderKey}`,
+      retries: 3,
+      fallbackFn: () =>
+        sendTelegramMessageDirect({ chatId, text, disableWebPagePreview: true })
+    }
+  ).catch(() => {});
 }
 
 export async function syncBirrDropOrderWithCheapTools(

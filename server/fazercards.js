@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { metric } from "@vercel/functions";
 import { getAutomationSettingsFromDb, loadDb, mutateDb, withRedisLock as defaultWithRedisLock } from "./db.js";
+import { enqueueJob, sendTelegramMessageDirect } from "./queue.js";
 import { sanitizeOrder } from "./gemini.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
 import {
@@ -1145,23 +1146,24 @@ export async function sendTelegramRefundNotification(order, reason) {
       `Reason: ${safeReason}`
     ].join("\n");
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text,
-          disable_web_page_preview: true
-        }),
-        signal: controller.signal
-      });
-      return { sent: res.ok, status: res.status };
-    } finally {
-      clearTimeout(timer);
-    }
+    const safeOrderKey = String(order.id || "ord").replace(/[^a-zA-Z0-9_-]/g, "-");
+    const res = await enqueueJob(
+      "notify-telegram",
+      {
+        chatId,
+        text,
+        disableWebPagePreview: true,
+        orderId: order.id,
+        kind: "refund"
+      },
+      {
+        deduplicationId: `bd-tg-refund-${safeOrderKey}`,
+        retries: 3,
+        fallbackFn: () =>
+          sendTelegramMessageDirect({ chatId, text, disableWebPagePreview: true })
+      }
+    );
+    return { sent: Boolean(res?.queued || res?.value?.ok), ...res };
   } catch (err) {
     console.warn("[fazercards] Telegram refund notification failed:", err?.message || err);
     return { sent: false, error: err?.message || "network_error" };

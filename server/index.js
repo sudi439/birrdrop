@@ -39,6 +39,12 @@ import {
   buildStorefrontCategorySummaries,
   filterProductsByStorefrontCategory
 } from "./storefrontCategories.js";
+import {
+  buildTimeBucketDedupId,
+  enqueueJob,
+  sendTelegramMessageDirect,
+  verifyQStashRequest
+} from "./queue.js";
 import { lookupAccount } from "./lookup.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
 import { curateStorefrontProducts } from "./gamesCurated.js";
@@ -931,11 +937,18 @@ app.get(
       !cleanQuery &&
       (!cleanLegacyCat || cleanLegacyCat === "All");
 
-    // Trigger TTL-gated supplier stock sync non-blockingly in the background
-    // so storefront page loads never stall waiting on external supplier APIs.
-    ensureFreshSupplierStock({ ttlMs: SUPPLIER_SYNC_TTL_MS, skipUnconfigured: true }).catch(
-      () => {}
-    );
+    // Enqueue TTL-gated supplier stock sync asynchronously via Upstash QStash
+    // (deduplicated per 2-min window; local dev falls back to non-blocking direct call).
+    enqueueJob(
+      "sync-suppliers",
+      { ttlMs: SUPPLIER_SYNC_TTL_MS },
+      {
+        deduplicationId: buildTimeBucketDedupId("sync-suppliers", 120, "global"),
+        retries: 3,
+        fallbackFn: () =>
+          ensureFreshSupplierStock({ ttlMs: SUPPLIER_SYNC_TTL_MS, skipUnconfigured: true })
+      }
+    ).catch(() => {});
 
     const productCacheKey = isCacheablePublicRead
       ? cleanCatId && cleanCatId !== "all"
@@ -1564,19 +1577,34 @@ app.get(
     const auth = resolveRequestTelegramUser(req, null, req.params.telegramId);
     if (auth.error) return res.status(auth.status).json({ error: auth.error });
     const targetId = String(auth.user.id);
-    // Opportunistically poll pending FazerCards & CheapTools orders (throttled per order)
-    await Promise.all([
-      syncPendingFazerCardsOrders({
+    // Enqueue pending FazerCards & CheapTools order polling asynchronously via QStash
+    // (deduplicated per 15s window per user; falls back to direct poll in local dev/tests).
+    await enqueueJob(
+      "sync-pending-orders",
+      {
         telegramId: targetId,
         maxOrders: 3,
-        minIntervalMs: 10_000
-      }).catch(() => {}),
-      syncPendingCheapToolsOrders({
-        telegramId: targetId,
-        maxOrders: 3,
-        minIntervalMs: 15_000
-      }).catch(() => {})
-    ]);
+        minIntervalMs: 10_000,
+        source: "buyer_orders_tab"
+      },
+      {
+        deduplicationId: buildTimeBucketDedupId("sync-pending-orders", 15, targetId),
+        retries: 3,
+        fallbackFn: () =>
+          Promise.all([
+            syncPendingFazerCardsOrders({
+              telegramId: targetId,
+              maxOrders: 3,
+              minIntervalMs: 10_000
+            }).catch(() => {}),
+            syncPendingCheapToolsOrders({
+              telegramId: targetId,
+              maxOrders: 3,
+              minIntervalMs: 15_000
+            }).catch(() => {})
+          ])
+      }
+    ).catch(() => {});
     const db = await loadDb({ bypassCache: true });
     res.json({ orders: getUserOrders(db, targetId) });
   })
@@ -2778,20 +2806,34 @@ app.get(
   "/api/admin/snapshot",
   requireAdmin,
   wrap(async (_req, res) => {
-    // Opportunistically reconcile open Processing FazerCards & CheapTools orders
-    // (throttled per order so admin 30s auto-sync flips completed orders to Delivered automatically)
-    await Promise.all([
-      syncPendingFazerCardsOrders({
+    // Enqueue pending FazerCards & CheapTools order reconciliation asynchronously via QStash
+    // (deduplicated per 20s window; falls back to direct poll in local dev/tests).
+    await enqueueJob(
+      "sync-pending-orders",
+      {
         maxOrders: 5,
         minIntervalMs: 20_000,
         timeoutMs: 4500,
         source: "admin_auto_poll"
-      }).catch(() => {}),
-      syncPendingCheapToolsOrders({
-        maxOrders: 5,
-        minIntervalMs: 20_000
-      }).catch(() => {})
-    ]);
+      },
+      {
+        deduplicationId: buildTimeBucketDedupId("sync-pending-orders", 20, "admin"),
+        retries: 3,
+        fallbackFn: () =>
+          Promise.all([
+            syncPendingFazerCardsOrders({
+              maxOrders: 5,
+              minIntervalMs: 20_000,
+              timeoutMs: 4500,
+              source: "admin_auto_poll"
+            }).catch(() => {}),
+            syncPendingCheapToolsOrders({
+              maxOrders: 5,
+              minIntervalMs: 20_000
+            }).catch(() => {})
+          ])
+      }
+    ).catch(() => {});
     const db = await loadDb({ bypassCache: true });
     db.productViews = await getAllProductViews(db.productViews);
     res.json(buildAdminSnapshot(db));
@@ -4747,6 +4789,77 @@ function isValidCronRequest(req) {
   }
   return { ok: true };
 }
+
+// Signature-verified Upstash QStash background job worker.
+// Handles supplier stock syncs, pending order polling, and Telegram notifications
+// asynchronously outside user HTTP request lifecycles with automatic retries.
+app.post(
+  "/api/jobs/run",
+  wrap(async (req, res) => {
+    setNoStoreHeaders(res);
+    const sigCheck = await verifyQStashRequest(req);
+    if (!sigCheck.valid) {
+      return res.status(401).json({
+        ok: false,
+        error: "Invalid QStash signature.",
+        reason: sigCheck.reason
+      });
+    }
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const jobType = String(body.type || "").trim();
+    const payload = body.payload && typeof body.payload === "object" ? body.payload : {};
+
+    if (jobType === "sync-suppliers") {
+      const ttlMs = Number(payload.ttlMs) > 0 ? Number(payload.ttlMs) : SUPPLIER_SYNC_TTL_MS;
+      const result = await ensureFreshSupplierStock({ ttlMs, skipUnconfigured: true });
+      return res.json({ ok: true, type: jobType, result });
+    }
+
+    if (jobType === "sync-pending-orders") {
+      const telegramId = payload.telegramId ? String(payload.telegramId) : null;
+      const maxOrders = Number(payload.maxOrders) > 0 ? Math.min(20, Number(payload.maxOrders)) : 5;
+      const minIntervalMs = Number(payload.minIntervalMs) >= 0 ? Number(payload.minIntervalMs) : 15_000;
+      const timeoutMs = Number(payload.timeoutMs) > 0 ? Number(payload.timeoutMs) : 5000;
+      const source = String(payload.source || "qstash_worker");
+
+      const [fazercards, cheaptools] = await Promise.all([
+        syncPendingFazerCardsOrders({
+          telegramId,
+          maxOrders,
+          minIntervalMs,
+          timeoutMs,
+          source
+        }).catch((err) => ({ error: err?.message || "fazercards_poll_failed" })),
+        syncPendingCheapToolsOrders({
+          telegramId,
+          maxOrders,
+          minIntervalMs
+        }).catch((err) => ({ error: err?.message || "cheaptools_poll_failed" }))
+      ]);
+      return res.json({ ok: true, type: jobType, fazercards, cheaptools });
+    }
+
+    if (jobType === "notify-telegram") {
+      const tgRes = await sendTelegramMessageDirect({
+        chatId: payload.chatId,
+        text: payload.text,
+        disableWebPagePreview: payload.disableWebPagePreview !== false
+      });
+      if (!tgRes.ok && tgRes.retryable) {
+        // Return 500 so Upstash QStash retries with exponential backoff
+        return res.status(500).json({
+          ok: false,
+          type: jobType,
+          error: tgRes.error || "Transient Telegram API failure"
+        });
+      }
+      return res.json({ ok: true, type: jobType, result: tgRes });
+    }
+
+    return res.status(400).json({ ok: false, error: `Unknown job type: ${jobType || "(empty)"}` });
+  })
+);
 
 app.get(
   "/api/cron/sync-suppliers",
