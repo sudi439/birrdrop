@@ -5,6 +5,7 @@ import CategoryGrid from "./components/CategoryGrid.jsx";
 import PackageShelf from "./components/PackageShelf.jsx";
 import ProductDetailPage from "./components/ProductDetailPage.jsx";
 import BottomNav from "./components/BottomNav.jsx";
+import DesktopFooter from "./components/DesktopFooter.jsx";
 import SupportFab from "./components/SupportFab.jsx";
 import WalletTab from "./components/WalletTab.jsx";
 import AccountTab from "./components/AccountTab.jsx";
@@ -1019,6 +1020,10 @@ export default function App() {
             </>
           )}
         </main>
+      )}
+
+      {!pdpOpen && (
+        <DesktopFooter onSelectCategory={handleSelectCategory} onChangeTab={goToTab} />
       )}
 
       {!pdpOpen && (

@@ -129,6 +129,12 @@ export default function PackageShelf({
                           <ArrowRight size={14} strokeWidth={2.5} />
                         </span>
                       </span>
+                      {!outOfStock && (
+                        <span className="pkg-hover-cta" aria-hidden="true">
+                          <span>{group.optionCount > 1 ? "View options" : "Buy now"}</span>
+                          <ArrowRight size={13} strokeWidth={2.5} />
+                        </span>
+                      )}
                     </span>
                   </button>
                 </li>
@@ -187,6 +193,12 @@ export default function PackageShelf({
                           <ArrowRight size={14} strokeWidth={2.5} />
                         </span>
                       </span>
+                      {!outOfStock && (
+                        <span className="pkg-hover-cta" aria-hidden="true">
+                          <span>{group.optionCount > 1 ? "View options" : "Buy now"}</span>
+                          <ArrowRight size={13} strokeWidth={2.5} />
+                        </span>
+                      )}
                     </span>
                   </button>
                 </li>

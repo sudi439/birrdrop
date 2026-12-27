@@ -96,30 +96,53 @@ export default function Header({
           <BrandWordmark />
         </div>
 
-        {onChangeTab && (
-          <nav className="topbar-desktop-nav" aria-label="Primary navigation">
-            {DESKTOP_TABS.map(({ key, label, Icon }) => {
-              const on = activeTab === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className={`topbar-nav-link ${on ? "on" : ""}`}
-                  aria-current={on ? "page" : undefined}
-                  onClick={() => onChangeTab(key)}
-                >
-                  <Icon size={15} strokeWidth={on ? 2.25 : 1.9} aria-hidden="true" />
-                  <span>{label}</span>
-                  {key === "orders" && hasActiveOrders && (
-                    <span className="topbar-nav-dot" aria-label="Orders in progress" />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        )}
+        <div className="topbar-desktop-search" role="search">
+          <Search size={16} strokeWidth={2.1} className="topbar-desktop-search-icon" aria-hidden="true" />
+          <input
+            type="search"
+            className="topbar-desktop-search-input"
+            placeholder="Search games, gift cards, AI tools..."
+            aria-label="Search games, gift cards, AI tools"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            data-testid="desktop-search-input"
+          />
+          {hasSearch && (
+            <button
+              type="button"
+              className="topbar-desktop-search-clear"
+              onClick={() => onSearchChange("")}
+              aria-label="Clear search"
+            >
+              <X size={14} strokeWidth={2.4} />
+            </button>
+          )}
+        </div>
 
         <div className="topbar-actions">
+          {onChangeTab && (
+            <nav className="topbar-desktop-nav" aria-label="Primary navigation">
+              {DESKTOP_TABS.map(({ key, label, Icon }) => {
+                const on = activeTab === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`topbar-nav-link ${on ? "on" : ""}`}
+                    aria-current={on ? "page" : undefined}
+                    onClick={() => onChangeTab(key)}
+                  >
+                    <Icon size={15} strokeWidth={on ? 2.25 : 1.9} aria-hidden="true" />
+                    <span>{label}</span>
+                    {key === "orders" && hasActiveOrders && (
+                      <span className="topbar-nav-dot" aria-label="Orders in progress" />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+
           {USE_COMPACT_HEADER_WALLET && (
             <div
               role="button"
@@ -146,7 +169,7 @@ export default function Header({
 
           <button
             type="button"
-            className={`icon-btn ${searchOpen || hasSearch ? "on" : ""}`}
+            className={`icon-btn topbar-mobile-search-btn ${searchOpen || hasSearch ? "on" : ""}`}
             onClick={onToggleSearch}
             aria-label={searchOpen ? "Close search" : "Search products"}
             aria-expanded={searchOpen}
