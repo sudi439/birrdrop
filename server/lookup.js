@@ -6,6 +6,130 @@
 
 const GENSHIN_SERVERS = new Set(["Europe", "America", "Asia", "TW, HK, MO"]);
 
+function extractExternalNickname(payload) {
+  if (!payload || typeof payload !== "object") return null;
+  const candidates = [
+    payload.username,
+    payload.nickname,
+    payload.player_name,
+    payload.playerName,
+    payload.ign,
+    payload.name,
+    payload.data?.username,
+    payload.data?.nickname,
+    payload.data?.player_name,
+    payload.data?.playerName,
+    payload.data?.ign,
+    payload.data?.name,
+    payload.result?.username,
+    payload.result?.nickname,
+    payload.result?.player_name,
+    payload.result?.ign,
+    payload.account?.username,
+    payload.account?.nickname
+  ];
+  for (const val of candidates) {
+    if (typeof val === "string" && val.trim().length > 0 && val.trim().length <= 64) {
+      return val.trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * External Blood Strike nickname lookup helper.
+ * Queries BLOOD_STRIKE_LOOKUP_URL (supports `{playerId}` / `{region}` placeholders or appends `?userId=...`)
+ * with a short timeout (~4.5s). Falls back gracefully to `{ ok: true, username: null, verified: false }`
+ * whenever the endpoint is unconfigured, unreachable, or times out so checkout is never blocked.
+ */
+export async function lookupBloodStrikePlayer(playerId, { region = null, timeoutMs = 4500 } = {}) {
+  const cleanId = String(playerId || "").replace(/[\s-]+/g, "").trim();
+  const rawUrl = String(process.env.BLOOD_STRIKE_LOOKUP_URL || "").trim();
+  if (!cleanId || !rawUrl) {
+    return { ok: true, username: null, verified: false };
+  }
+
+  let targetUrl = rawUrl;
+  if (/\{(?:playerId|userId|uid|id)\}/i.test(targetUrl)) {
+    targetUrl = targetUrl.replace(/\{(?:playerId|userId|uid|id)\}/gi, encodeURIComponent(cleanId));
+  } else {
+    const sep = targetUrl.includes("?") ? "&" : "?";
+    targetUrl = `${targetUrl}${sep}userId=${encodeURIComponent(cleanId)}`;
+  }
+  if (/\{region\}/i.test(targetUrl)) {
+    targetUrl = targetUrl.replace(/\{region\}/gi, encodeURIComponent(String(region || "Global")));
+  }
+
+  const headers = { Accept: "application/json" };
+  const apiKey = String(process.env.BLOOD_STRIKE_LOOKUP_KEY || "").trim();
+  if (apiKey) {
+    try {
+      const host = new URL(targetUrl).hostname;
+      if (host.endsWith("rapidapi.com")) {
+        headers["X-RapidAPI-Key"] = apiKey;
+        headers["X-RapidAPI-Host"] = String(process.env.BLOOD_STRIKE_LOOKUP_HOST || host).trim();
+      } else {
+        headers["X-API-Key"] = apiKey;
+        headers.Authorization = `Bearer ${apiKey}`;
+      }
+    } catch {
+      headers["X-API-Key"] = apiKey;
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(targetUrl, {
+      method: "GET",
+      headers,
+      signal: controller.signal
+    });
+    const rawText = await res.text().catch(() => "");
+    console.log(
+      `[bloodstrike-lookup] status=${res.status} body=${rawText.slice(0, 300)}`
+    );
+    let data = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      data = {};
+    }
+
+    if (res.status === 404 || data?.valid === false || data?.found === false) {
+      return {
+        ok: false,
+        notFound: true,
+        username: null,
+        verified: false,
+        error: "Blood Strike player not found. Double-check your User ID and try again."
+      };
+    }
+
+    if (res.ok) {
+      const username = extractExternalNickname(data);
+      if (username) {
+        return {
+          ok: true,
+          username,
+          verified: true,
+          region: data?.region || data?.data?.region || region || "Global"
+        };
+      }
+    }
+
+    // Unreachable/unexpected response — graceful format-only fallback
+    return { ok: true, username: null, verified: false };
+  } catch (err) {
+    console.warn(
+      `[bloodstrike-lookup] fallback_format_only error=${err?.message || "timeout"}`
+    );
+    return { ok: true, username: null, verified: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function detectGameType(product = {}) {
   const hint = `${product.id || ""} ${product.name || ""} ${product.fazercardsCategoryId || ""}`.toLowerCase();
   if (/\bpubg\b/.test(hint)) return "pubg_mobile";
@@ -448,6 +572,54 @@ export async function lookupAccount(product, inputOrAccountId) {
         error: "Verification service busy — please try again."
       };
     }
+  }
+
+  // 2b. External Blood Strike live nickname lookup (with graceful format-only fallback)
+  if (gameType === "blood_strike") {
+    const cleanBsId = userId.replace(/[\s-]+/g, "");
+    const bsRes = await lookupBloodStrikePlayer(cleanBsId, { region });
+    if (!bsRes.ok && bsRes.notFound) {
+      return {
+        ok: false,
+        status: 404,
+        error: bsRes.error || "Blood Strike player not found. Double-check your User ID."
+      };
+    }
+    if (bsRes.verified && bsRes.username) {
+      return {
+        ok: true,
+        status: 200,
+        account: {
+          accountId: cleanBsId,
+          userId: cleanBsId,
+          zoneId: null,
+          server: null,
+          nickname: bsRes.username,
+          region: bsRes.region || region || "Global",
+          provider: product.name,
+          source: "bloodstrike_external",
+          verified: true,
+          formatOnly: false
+        }
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      account: {
+        accountId: cleanBsId,
+        userId: cleanBsId,
+        zoneId: null,
+        server: null,
+        nickname: null,
+        region: region || "Global",
+        provider: product.name,
+        source: "format",
+        verified: false,
+        formatOnly: true,
+        note: "ID format valid — double-check before buying"
+      }
+    };
   }
 
   // 3. Honest format-only validation ONLY for games where FazerCards genuinely does not offer

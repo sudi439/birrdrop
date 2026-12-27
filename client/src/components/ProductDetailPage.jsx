@@ -400,6 +400,19 @@ export default function ProductDetailPage({
         return nextAccount;
       } catch (err) {
         if (seq !== lookupSeqRef.current) return null;
+        if (uidConfig.allowFormatFallback && !/not\s+found/i.test(String(err?.message || ""))) {
+          const fallbackAccount = {
+            accountId: canonicalAccountId,
+            userId: check.uid,
+            nickname: null,
+            formatOnly: true,
+            note: "ID format valid — double-check before buying",
+            compositeKey
+          };
+          setVerifiedAccount(fallbackAccount);
+          setVerifyError("");
+          return fallbackAccount;
+        }
         setVerifiedAccount(null);
         setVerifyError(err.message);
         return null;

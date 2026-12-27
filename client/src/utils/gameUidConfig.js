@@ -106,14 +106,15 @@ export function getGameUidConfig(product = {}) {
     return {
       gameKey: "blood_strike",
       mode: "single",
-      supportsLiveLookup: false,
+      supportsLiveLookup: true,
+      allowFormatFallback: true,
       shortLabel: "User ID",
       primaryLabel: "User ID",
       primaryPlaceholder: "e.g. 1234567890",
       numericOnly: true,
       minDigits: 6,
       maxDigits: 15,
-      helperText: "Find your User ID in Blood Strike under your in-game Profile. Double-check before buying."
+      helperText: "Find your User ID in Blood Strike under your in-game Profile."
     };
   }
 
