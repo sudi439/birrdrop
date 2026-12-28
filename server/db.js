@@ -141,19 +141,31 @@ export function getDefaultAutomationSettings() {
     autoApproveDeposits: false,
     autoBuyOrders: false,
     maintenanceMode: false,
+    fazercardsEnabled: false,
+    fazercardsEnvLocked: String(process.env.FAZERCARDS_ENABLED || "").trim().toLowerCase() === "false",
     launchPromoEnabled: true,
     launchPromoText: DEFAULT_LAUNCH_PROMO_TEXT,
     updatedAt: null
   };
 }
 
+export function isFazerCardsEnabledInDb(db) {
+  const envVal = String(process.env.FAZERCARDS_ENABLED || "").trim().toLowerCase();
+  if (envVal === "false") return false;
+  const saved = db?.settings?.automation;
+  return Boolean(saved?.fazercardsEnabled === true);
+}
+
 export function getAutomationSettingsFromDb(db) {
   const saved = db?.settings?.automation || {};
   const rawText = typeof saved.launchPromoText === "string" ? saved.launchPromoText.trim() : "";
+  const envForcedOff = String(process.env.FAZERCARDS_ENABLED || "").trim().toLowerCase() === "false";
   return {
     autoApproveDeposits: Boolean(saved.autoApproveDeposits),
     autoBuyOrders: Boolean(saved.autoBuyOrders),
     maintenanceMode: Boolean(saved.maintenanceMode),
+    fazercardsEnabled: envForcedOff ? false : Boolean(saved.fazercardsEnabled === true),
+    fazercardsEnvLocked: envForcedOff,
     launchPromoEnabled:
       typeof saved.launchPromoEnabled === "boolean" ? saved.launchPromoEnabled : true,
     launchPromoText: rawText || DEFAULT_LAUNCH_PROMO_TEXT,
@@ -164,6 +176,7 @@ export function getAutomationSettingsFromDb(db) {
 export function setAutomationSettingsInDb(db, updates = {}) {
   if (!db.settings || typeof db.settings !== "object") db.settings = {};
   const prev = getAutomationSettingsFromDb(db);
+  const envForcedOff = String(process.env.FAZERCARDS_ENABLED || "").trim().toLowerCase() === "false";
   const nextText =
     typeof updates.launchPromoText === "string"
       ? updates.launchPromoText.trim().slice(0, 160) || DEFAULT_LAUNCH_PROMO_TEXT
@@ -181,6 +194,12 @@ export function setAutomationSettingsInDb(db, updates = {}) {
       typeof updates.maintenanceMode === "boolean"
         ? updates.maintenanceMode
         : prev.maintenanceMode,
+    fazercardsEnabled: envForcedOff
+      ? false
+      : typeof updates.fazercardsEnabled === "boolean"
+      ? updates.fazercardsEnabled
+      : prev.fazercardsEnabled,
+    fazercardsEnvLocked: envForcedOff,
     launchPromoEnabled:
       typeof updates.launchPromoEnabled === "boolean"
         ? updates.launchPromoEnabled
@@ -1114,6 +1133,49 @@ export async function setRedisJsonCache(key, value, ttlSeconds = 900) {
   } catch {
     return false;
   }
+}
+
+const localDedupKeys = new Map();
+
+/**
+ * Atomically claim a deduplication key in Upstash Redis (`SET key 1 NX EX ttlSeconds`).
+ * Returns `true` if this caller claimed it first, `false` if already seen within TTL.
+ */
+export async function claimRedisDedupKey(key, ttlSeconds = 86_400) {
+  const cleanKey = String(key || "").trim();
+  if (!cleanKey) return true;
+  const ttl = Math.max(60, Math.floor(Number(ttlSeconds) || 86_400));
+
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    try {
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["SET", cleanKey, "1", "NX", "EX", String(ttl)])
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && !json?.error) {
+        return json?.result === "OK";
+      }
+    } catch {
+      // Fall back to in-process dedup
+    }
+  }
+
+  const now = Date.now();
+  const exp = localDedupKeys.get(cleanKey);
+  if (exp && exp > now) return false;
+  localDedupKeys.set(cleanKey, now + ttl * 1000);
+  if (localDedupKeys.size > 2000) {
+    for (const [k, v] of localDedupKeys.entries()) {
+      if (v <= now) localDedupKeys.delete(k);
+    }
+  }
+  return true;
 }
 
 /**

@@ -21,6 +21,7 @@ import {
   incrementProductView,
   invalidateCatalogCaches,
   invalidateDbCache,
+  isFazerCardsEnabledInDb,
   loadCatalogOnly,
   loadDb,
   loadReceiptProofRecord,
@@ -72,6 +73,17 @@ import {
   syncPendingFazerCardsOrders,
   syncSingleFazerCardsOrder
 } from "./fazercards.js";
+import {
+  buildBulkEpinOrderParams,
+  executeBulkEpinFulfillmentForOrder,
+  getBalance as getBulkEpinBalance,
+  isBulkEpinConfigured,
+  quoteOrder as quoteBulkEpinOrder,
+  registerBulkEpinRoutes,
+  resolveBulkEpinMapping,
+  syncPendingBulkEpinOrders,
+  syncSingleBulkEpinOrder
+} from "./bulkepin.js";
 import {
   extractCanonicalReferenceOffline,
   extractReferenceTokens,
@@ -438,13 +450,18 @@ function sanitizeOrderForCustomer(order, product = null) {
     autoBuyError,
     cheaptools,
     fazercards,
+    bulkepin,
     ...publicFields
   } = base;
 
   const canRefreshStatus = Boolean(
     base.status === "Processing" && (cheaptoolsOrderId || cheaptools?.orderId)
   );
-  const isUidDirect = Boolean(fazercards || base.deliveryType === "UID Top-Up");
+  const isUidDirect = Boolean(
+    fazercards ||
+      (bulkepin && bulkepin.kind === "topups") ||
+      base.deliveryType === "UID Top-Up"
+  );
 
   return {
     ...publicFields,
@@ -747,6 +764,13 @@ app.post(
 );
 
 function classifyProductSupplier(product) {
+  if (
+    product?.supplier === "bulkepin" ||
+    product?.fulfillmentType === "auto_bulkepin" ||
+    String(product?.bulkepinProductKey || product?.bulkepinCategoryId || "").trim()
+  ) {
+    return { key: "bulkepin", label: "Bulk Epin" };
+  }
   if (product?.fulfillmentType === "auto_cheaptools" || Number(product?.cheaptoolsVariantId) > 0) {
     return { key: "cheaptools", label: "CheapTools" };
   }
@@ -756,16 +780,34 @@ function classifyProductSupplier(product) {
   return { key: "manual", label: "Manual / Gemini" };
 }
 
-function isProductHiddenBySupplierKillSwitch(product, supplierVisibility) {
-  if (!supplierVisibility) return false;
+function hasNonFazerCardsBackupMapping(product) {
+  if (!product) return false;
+  if (Number(product.cheaptoolsVariantId) > 0) return true;
+  if (String(product.bulkepinProductKey || product.bulkepinCategoryId || "").trim()) return true;
+  if (Array.isArray(product.packages)) {
+    return product.packages.some(
+      (pkg) =>
+        pkg &&
+        pkg.active !== false &&
+        Boolean(String(pkg.bulkepinProductKey || pkg.bulkepinCategoryId || "").trim())
+    );
+  }
+  return false;
+}
+
+function isProductHiddenBySupplierKillSwitch(product, supplierVisibility, fazercardsEnabled = true) {
   const supplier = classifyProductSupplier(product);
-  if (supplier.key === "cheaptools" && supplierVisibility.hideCheapTools) return true;
-  if (supplier.key === "fazercards" && supplierVisibility.hideFazerCards) return true;
+  if (supplier.key === "cheaptools" && supplierVisibility?.hideCheapTools) return true;
+  if (supplier.key === "fazercards") {
+    if (supplierVisibility?.hideFazerCards) return true;
+    if (!fazercardsEnabled && !hasNonFazerCardsBackupMapping(product)) return true;
+  }
   return false;
 }
 
 function getStorefrontVisibleProducts(db) {
   const supplierVisibility = getSupplierVisibilityFromDb(db);
+  const fazercardsEnabled = isFazerCardsEnabledInDb(db);
   const allCategories = getCategoriesFromDb(db);
   const visibleCategories = allCategories.filter((c) => c.visible);
   const catByLower = new Map(allCategories.map((c) => [c.name.toLowerCase(), c]));
@@ -775,7 +817,7 @@ function getStorefrontVisibleProducts(db) {
   let products = [];
   for (const p of db.products || []) {
     if (p.visible === false) continue;
-    if (isProductHiddenBySupplierKillSwitch(p, supplierVisibility)) continue;
+    if (isProductHiddenBySupplierKillSwitch(p, supplierVisibility, fazercardsEnabled)) continue;
 
     const catKey = String(p.category || "").trim().toLowerCase();
     const catRec = catByLower.get(catKey);
@@ -1153,31 +1195,97 @@ app.post(
       return res.status(400).json({ error: "telegramId, productId, and packageId are required." });
     }
 
-    // Real-time pre-checkout FazerCards availability check BEFORE touching wallet or creating an order
+    // Real-time pre-checkout supplier availability / quote check BEFORE touching wallet or creating an order
+    let resolvedSupplierRoute = null;
     try {
       const preCatalog = await loadCatalogOnly();
       const preProduct = (preCatalog.products || []).find((p) => p.id === productId);
       const prePkg = preProduct?.packages?.find((item) => item.id === packageId);
       if (preProduct && prePkg) {
+        const fazercardsEnabled = isFazerCardsEnabledInDb(preCatalog);
+        const preBeMap = resolveBulkEpinMapping(preProduct, prePkg);
         const preFcMap = resolveFazerCardsMapping(preProduct, prePkg);
-        if (preFcMap.enabled) {
-          const avail = await checkFazerCardsSkuAvailability(
-            preFcMap,
-            preCatalog.fazercardsConfig || {}
-          );
-          if (!avail.available) {
-            metric("orders.created", 1, { outcome: "fazercards_unavailable" });
-            metric("orders.duration_ms", performance.now() - startedAt);
-            return res.status(409).json({
-              code: "SKU_UNAVAILABLE",
-              error: "Currently unavailable — please try again later."
+
+        const tryBulkEpinQuote = async (mapping) => {
+          const quotePayload = buildBulkEpinOrderParams(mapping, {
+            targetAccount,
+            quantity: 1
+          });
+          return quoteBulkEpinOrder(quotePayload);
+        };
+
+        if (preBeMap.enabled) {
+          const qRes = await tryBulkEpinQuote(preBeMap);
+          if (!qRes.ok || !qRes.canPay) {
+            metric("orders.created", 1, {
+              outcome: qRes.transient ? "bulkepin_transient" : "bulkepin_unavailable"
             });
+            metric("orders.duration_ms", performance.now() - startedAt);
+            return res.status(qRes.transient ? 503 : 409).json({
+              code: qRes.transient ? "SUPPLIER_TEMPORARILY_BUSY" : "SKU_UNAVAILABLE",
+              error: qRes.transient
+                ? "Supplier temporarily busy — please try again in a moment."
+                : "Currently unavailable — please try again later."
+            });
+          }
+          resolvedSupplierRoute = "bulkepin";
+        } else if (preFcMap.enabled) {
+          if (!fazercardsEnabled) {
+            // FazerCards Shutdown Toggle is OFF: route straight to Bulk Epin if mapped, else block
+            if (preBeMap.failoverReady) {
+              const qRes = await tryBulkEpinQuote(preBeMap);
+              if (qRes.ok && qRes.canPay) {
+                resolvedSupplierRoute = "bulkepin";
+              } else {
+                metric("orders.created", 1, { outcome: "bulkepin_unavailable" });
+                metric("orders.duration_ms", performance.now() - startedAt);
+                return res.status(qRes.transient ? 503 : 409).json({
+                  code: qRes.transient ? "SUPPLIER_TEMPORARILY_BUSY" : "SKU_UNAVAILABLE",
+                  error: "Currently unavailable — please try again later."
+                });
+              }
+            } else {
+              metric("orders.created", 1, { outcome: "fazercards_disabled" });
+              metric("orders.duration_ms", performance.now() - startedAt);
+              return res.status(409).json({
+                code: "SKU_UNAVAILABLE",
+                error: "Currently unavailable — please try again later."
+              });
+            }
+          } else {
+            const avail = await checkFazerCardsSkuAvailability(
+              preFcMap,
+              preCatalog.fazercardsConfig || {}
+            ).catch(() => ({ available: false }));
+            if (avail.available) {
+              resolvedSupplierRoute = "fazercards";
+            } else if (preBeMap.failoverReady) {
+              // Optional FazerCards -> Bulk Epin failover when FazerCards is OOS or errors
+              const qRes = await tryBulkEpinQuote(preBeMap);
+              if (qRes.ok && qRes.canPay) {
+                resolvedSupplierRoute = "bulkepin";
+              } else {
+                metric("orders.created", 1, { outcome: "fazercards_unavailable" });
+                metric("orders.duration_ms", performance.now() - startedAt);
+                return res.status(409).json({
+                  code: "SKU_UNAVAILABLE",
+                  error: "Currently unavailable — please try again later."
+                });
+              }
+            } else {
+              metric("orders.created", 1, { outcome: "fazercards_unavailable" });
+              metric("orders.duration_ms", performance.now() - startedAt);
+              return res.status(409).json({
+                code: "SKU_UNAVAILABLE",
+                error: "Currently unavailable — please try again later."
+              });
+            }
           }
         }
       }
     } catch (availErr) {
-      console.warn("[orders] Pre-checkout FazerCards availability check failed:", availErr?.message || availErr);
-      metric("orders.created", 1, { outcome: "fazercards_unavailable" });
+      console.warn("[orders] Pre-checkout supplier availability check failed:", availErr?.message || availErr);
+      metric("orders.created", 1, { outcome: "supplier_unavailable" });
       metric("orders.duration_ms", performance.now() - startedAt);
       return res.status(503).json({
         code: "SKU_UNAVAILABLE",
@@ -1219,7 +1327,8 @@ app.post(
           return { save: false, status: 404, error: "Product not found." };
         }
         const supplierVisibility = getSupplierVisibilityFromDb(db);
-        if (isProductHiddenBySupplierKillSwitch(product, supplierVisibility)) {
+        const fazercardsEnabled = isFazerCardsEnabledInDb(db);
+        if (isProductHiddenBySupplierKillSwitch(product, supplierVisibility, fazercardsEnabled)) {
           return {
             save: false,
             status: 503,
@@ -1292,8 +1401,16 @@ app.post(
           product.fulfillmentType === "auto_cheaptools" &&
           Number.isFinite(Number(product.cheaptoolsVariantId)) &&
           Number(product.cheaptoolsVariantId) > 0;
+        const bulkepinMap = resolveBulkEpinMapping(product, pkg);
         const fazercardsMap = resolveFazerCardsMapping(product, pkg);
-        const isAutoFazerCards = !isAutoCheapTools && fazercardsMap.enabled;
+        const isAutoBulkEpin =
+          !isAutoCheapTools &&
+          (resolvedSupplierRoute === "bulkepin" || bulkepinMap.enabled);
+        const isAutoFazerCards =
+          !isAutoCheapTools &&
+          !isAutoBulkEpin &&
+          fazercardsEnabled &&
+          fazercardsMap.enabled;
         const cleanNick = String(verifiedNickname || "").trim().slice(0, 80);
         const requestedEmail = String(req.body?.customerEmail || req.body?.customer_email || "").trim() || null;
         const wholesaleUsd =
@@ -1320,12 +1437,21 @@ app.post(
               variantId: Number(product.cheaptoolsVariantId),
               customerEmail: requestedEmail || trimmedTarget || ""
             };
+          } else if (isAutoBulkEpin) {
+            initialStatus = "Processing";
+            initialNote = "Order confirmed — preparing your digital item.";
+            autoBuyDispatch = {
+              vendor: "bulkepin",
+              bulkepinMap,
+              targetAccount: trimmedTarget
+            };
           } else if (isAutoFazerCards) {
             initialStatus = "Processing";
             initialNote = "Order confirmed — preparing your digital item.";
             autoBuyDispatch = {
               vendor: "fazercards",
               fazercardsMap,
+              bulkepinFallback: bulkepinMap.failoverReady ? bulkepinMap : null,
               targetAccount: trimmedTarget
             };
           } else if (isSdkActivationProduct) {
@@ -1362,6 +1488,8 @@ app.post(
           deliveryType: product.deliveryType,
           fulfillmentType: isAutoCheapTools
             ? "auto_cheaptools"
+            : isAutoBulkEpin
+            ? "auto_bulkepin"
             : isAutoFazerCards
             ? "auto_fazercards"
             : product.fulfillmentType || "manual",
@@ -1397,6 +1525,22 @@ app.post(
                   error: null,
                   message: null,
                   dispatchedAt: autoBuyEnabled ? nowIso : null,
+                  updatedAt: nowIso
+                }
+              }
+            : {}),
+          ...(isAutoBulkEpin
+            ? {
+                bulkepin: {
+                  kind: bulkepinMap.kind,
+                  productKey: bulkepinMap.productKey,
+                  offerId: bulkepinMap.offerId,
+                  fieldKey: bulkepinMap.fieldKey,
+                  orderId: null,
+                  status: autoBuyEnabled ? "processing" : "pending_approval",
+                  codes: null,
+                  delivery: null,
+                  error: null,
                   updatedAt: nowIso
                 }
               }
@@ -1485,6 +1629,22 @@ app.post(
       if (fulfilledCt.refunded) {
         result.body.refunded = true;
       }
+    } else if (result.autoBuyDispatch?.vendor === "bulkepin") {
+      const fulfilledBe = await executeBulkEpinFulfillmentForOrder(
+        result.body.order.id,
+        result.autoBuyDispatch.bulkepinMap,
+        result.autoBuyDispatch.targetAccount,
+        { autoBuyMode: true, telegramId: resolvedTelegramId }
+      );
+      if (fulfilledBe.order) {
+        result.body.order = sanitizeOrderForCustomer(fulfilledBe.order, result.productSnapshot);
+      }
+      if (typeof fulfilledBe.walletBalance === "number") {
+        result.body.walletBalance = fulfilledBe.walletBalance;
+      }
+      if (fulfilledBe.refunded) {
+        result.body.refunded = true;
+      }
     } else if (result.autoBuyDispatch?.vendor === "fazercards") {
       const fulfilledFc = await executeFazerCardsFulfillmentForOrder(
         result.body.order.id,
@@ -1543,8 +1703,16 @@ app.get(
         (existing.status === "Delivered" && !existing.voucherCode)) &&
       Boolean(existing.cheaptoolsOrderId || existing.cheaptools?.orderId);
     const needsFazerCardsSync = isProcessing && Boolean(existing.fazercards?.orderId);
+    const needsBulkEpinSync = isProcessing && Boolean(existing.bulkepin?.orderId);
 
-    if (needsFazerCardsSync) {
+    if (needsBulkEpinSync) {
+      const syncRes = await syncSingleBulkEpinOrder(existing.id, {
+        cooldownMs: 5000,
+        timeoutMs: 5500,
+        source: "buyer_poll"
+      }).catch(() => null);
+      polled = Boolean(syncRes?.checked);
+    } else if (needsFazerCardsSync) {
       const syncRes = await syncSingleFazerCardsOrder(existing.id, {
         cooldownMs: 5000,
         timeoutMs: 5500
@@ -1592,6 +1760,11 @@ app.get(
         retries: 3,
         fallbackFn: () =>
           Promise.all([
+            syncPendingBulkEpinOrders({
+              telegramId: targetId,
+              maxOrders: 3,
+              minIntervalMs: 10_000
+            }).catch(() => {}),
             syncPendingFazerCardsOrders({
               telegramId: targetId,
               maxOrders: 3,
@@ -2356,6 +2529,8 @@ app.get(
       autoApproveDeposits: settings.autoApproveDeposits,
       autoBuyOrders: settings.autoBuyOrders,
       maintenanceMode: settings.maintenanceMode,
+      fazercardsEnabled: settings.fazercardsEnabled,
+      fazercardsEnvLocked: settings.fazercardsEnvLocked,
       launchPromoEnabled: settings.launchPromoEnabled,
       launchPromoText: settings.launchPromoText,
       updatedAt: settings.updatedAt
@@ -2371,12 +2546,13 @@ app.patch(
     const hasDep = typeof body.autoApproveDeposits === "boolean";
     const hasBuy = typeof body.autoBuyOrders === "boolean";
     const hasMaint = typeof body.maintenanceMode === "boolean";
+    const hasFcEnabled = typeof body.fazercardsEnabled === "boolean";
     const hasPromo = typeof body.launchPromoEnabled === "boolean";
     const hasPromoText = typeof body.launchPromoText === "string";
-    if (!hasDep && !hasBuy && !hasMaint && !hasPromo && !hasPromoText) {
+    if (!hasDep && !hasBuy && !hasMaint && !hasFcEnabled && !hasPromo && !hasPromoText) {
       return res.status(400).json({
         error:
-          "Provide at least one setting field: autoApproveDeposits, autoBuyOrders, maintenanceMode, launchPromoEnabled, or launchPromoText."
+          "Provide at least one setting field: autoApproveDeposits, autoBuyOrders, maintenanceMode, fazercardsEnabled, launchPromoEnabled, or launchPromoText."
       });
     }
 
@@ -2391,9 +2567,14 @@ app.patch(
         enabled: String(result.settings.maintenanceMode)
       });
     }
+    if (hasFcEnabled) {
+      metric("admin.fazercards_toggled", 1, {
+        enabled: String(result.settings.fazercardsEnabled)
+      });
+    }
 
     console.log(
-      `[admin-settings] updatedAt=${result.settings.updatedAt} autoApproveDeposits=${result.settings.autoApproveDeposits} autoBuyOrders=${result.settings.autoBuyOrders} maintenanceMode=${result.settings.maintenanceMode} launchPromoEnabled=${result.settings.launchPromoEnabled}`
+      `[admin-settings] updatedAt=${result.settings.updatedAt} autoApproveDeposits=${result.settings.autoApproveDeposits} autoBuyOrders=${result.settings.autoBuyOrders} maintenanceMode=${result.settings.maintenanceMode} fazercardsEnabled=${result.settings.fazercardsEnabled} launchPromoEnabled=${result.settings.launchPromoEnabled}`
     );
 
     return res.json({
@@ -2402,6 +2583,8 @@ app.patch(
       autoApproveDeposits: result.settings.autoApproveDeposits,
       autoBuyOrders: result.settings.autoBuyOrders,
       maintenanceMode: result.settings.maintenanceMode,
+      fazercardsEnabled: result.settings.fazercardsEnabled,
+      fazercardsEnvLocked: result.settings.fazercardsEnvLocked,
       launchPromoEnabled: result.settings.launchPromoEnabled,
       launchPromoText: result.settings.launchPromoText,
       updatedAt: result.settings.updatedAt
@@ -2821,6 +3004,12 @@ app.get(
         retries: 3,
         fallbackFn: () =>
           Promise.all([
+            syncPendingBulkEpinOrders({
+              maxOrders: 5,
+              minIntervalMs: 20_000,
+              timeoutMs: 4500,
+              source: "admin_auto_poll"
+            }).catch(() => {}),
             syncPendingFazerCardsOrders({
               maxOrders: 5,
               minIntervalMs: 20_000,
@@ -2836,7 +3025,16 @@ app.get(
     ).catch(() => {});
     const db = await loadDb({ bypassCache: true });
     db.productViews = await getAllProductViews(db.productViews);
-    res.json(buildAdminSnapshot(db));
+    const fazercardsEnabled = isFazerCardsEnabledInDb(db);
+    const bulkepinBalance = isBulkEpinConfigured()
+      ? await getBulkEpinBalance().catch(() => null)
+      : null;
+    res.json({
+      ...buildAdminSnapshot(db),
+      fazercardsBalance: fazercardsEnabled ? undefined : null,
+      bulkepinConfigured: isBulkEpinConfigured(),
+      bulkepinBalance
+    });
   })
 );
 
@@ -4212,13 +4410,14 @@ export async function ensureFreshSupplierStock({
     !force && (isTimestampFresh(fcLastTs, ttlMs, nowMs) || isTimestampFresh(fcAttemptTs, ttlMs, nowMs));
 
   const ctHasKey = Boolean(getCheapToolsApiKey());
-  const fcHasKey = Boolean(getFazerCardsApiKey());
+  const fcEnabled = isFazerCardsEnabledInDb(preDb);
+  const fcHasKey = fcEnabled && Boolean(getFazerCardsApiKey());
   const metaFresh = !force && isTimestampFresh(savedSync.lastSyncedAt, ttlMs, nowMs);
 
   const ctNeedsRun =
     ctProducts.length > 0 && !ctFresh && (ctHasKey || (!skipUnconfigured && !metaFresh));
   const fcNeedsRun =
-    fcProducts.length > 0 && !fcFresh && (fcHasKey || (!skipUnconfigured && !metaFresh));
+    fcEnabled && fcProducts.length > 0 && !fcFresh && (fcHasKey || (!skipUnconfigured && !metaFresh));
 
   // Fast path: all configured suppliers are fresh (< 2 min old) — skip external API calls completely
   if (!ctNeedsRun && !fcNeedsRun) {
@@ -4816,6 +5015,22 @@ app.post(
       return res.json({ ok: true, type: jobType, result });
     }
 
+    if (jobType === "sync-bulkepin-order") {
+      const orderId = String(payload.orderId || "").trim();
+      const supplierOrderId = String(payload.supplierOrderId || "").trim() || null;
+      const source = String(payload.source || "bulkepin_webhook");
+      if (!orderId && !supplierOrderId) {
+        return res.status(400).json({ ok: false, error: "orderId or supplierOrderId is required." });
+      }
+      const result = await syncSingleBulkEpinOrder(orderId || supplierOrderId, {
+        cooldownMs: 0,
+        timeoutMs: 7000,
+        source,
+        supplierOrderIdOverride: supplierOrderId
+      });
+      return res.json({ ok: true, type: jobType, result });
+    }
+
     if (jobType === "sync-pending-orders") {
       const telegramId = payload.telegramId ? String(payload.telegramId) : null;
       const maxOrders = Number(payload.maxOrders) > 0 ? Math.min(20, Number(payload.maxOrders)) : 5;
@@ -4823,7 +5038,14 @@ app.post(
       const timeoutMs = Number(payload.timeoutMs) > 0 ? Number(payload.timeoutMs) : 5000;
       const source = String(payload.source || "qstash_worker");
 
-      const [fazercards, cheaptools] = await Promise.all([
+      const [bulkepin, fazercards, cheaptools] = await Promise.all([
+        syncPendingBulkEpinOrders({
+          telegramId,
+          maxOrders,
+          minIntervalMs,
+          timeoutMs,
+          source
+        }).catch((err) => ({ error: err?.message || "bulkepin_poll_failed" })),
         syncPendingFazerCardsOrders({
           telegramId,
           maxOrders,
@@ -4837,7 +5059,7 @@ app.post(
           minIntervalMs
         }).catch((err) => ({ error: err?.message || "cheaptools_poll_failed" }))
       ]);
-      return res.json({ ok: true, type: jobType, fazercards, cheaptools });
+      return res.json({ ok: true, type: jobType, bulkepin, fazercards, cheaptools });
     }
 
     if (jobType === "notify-telegram") {
@@ -4872,13 +5094,19 @@ app.get(
       return res.status(auth.status).json({ ok: false, error: auth.error });
     }
 
-    const [result, fazercardsOrders, cheaptoolsOrders] = await Promise.all([
+    const [result, bulkepinOrders, fazercardsOrders, cheaptoolsOrders] = await Promise.all([
       ensureFreshSupplierStock({
         force: true,
         ttlMs: SUPPLIER_SYNC_TTL_MS,
         skipUnconfigured: true,
         includeProducts: false
       }),
+      syncPendingBulkEpinOrders({
+        maxOrders: 10,
+        minIntervalMs: 15_000,
+        timeoutMs: 5000,
+        source: "cron_poll"
+      }).catch(() => ({ checked: 0, delivered: 0, failed: 0 })),
       syncPendingFazerCardsOrders({
         maxOrders: 10,
         minIntervalMs: 15_000,
@@ -5923,6 +6151,11 @@ registerFazerCardsRoutes(app, {
   hasBotToken: () => Boolean(getBotToken()),
   withRedisLock,
   assertNoClientFinancialOverrides
+});
+
+registerBulkEpinRoutes(app, {
+  wrap,
+  requireAdmin
 });
 
 registerAdminAgentRoutes(app, {

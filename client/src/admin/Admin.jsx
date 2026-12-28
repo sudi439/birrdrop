@@ -473,6 +473,8 @@ export default function Admin() {
     autoApproveDeposits: false,
     autoBuyOrders: false,
     maintenanceMode: false,
+    fazercardsEnabled: false,
+    fazercardsEnvLocked: false,
     updatedAt: null
   });
   const [savingAutomationKey, setSavingAutomationKey] = useState(null);
@@ -586,6 +588,8 @@ export default function Admin() {
           autoApproveDeposits: Boolean(snap.automationSettings.autoApproveDeposits),
           autoBuyOrders: Boolean(snap.automationSettings.autoBuyOrders),
           maintenanceMode: Boolean(snap.automationSettings.maintenanceMode),
+          fazercardsEnabled: Boolean(snap.automationSettings.fazercardsEnabled),
+          fazercardsEnvLocked: Boolean(snap.automationSettings.fazercardsEnvLocked),
           updatedAt: snap.automationSettings.updatedAt || null
         });
       }
@@ -721,6 +725,8 @@ export default function Admin() {
           autoApproveDeposits: Boolean(res.settings.autoApproveDeposits),
           autoBuyOrders: Boolean(res.settings.autoBuyOrders),
           maintenanceMode: Boolean(res.settings.maintenanceMode),
+          fazercardsEnabled: Boolean(res.settings.fazercardsEnabled),
+          fazercardsEnvLocked: Boolean(res.settings.fazercardsEnvLocked),
           updatedAt: res.settings.updatedAt || null
         });
       }
@@ -729,6 +735,12 @@ export default function Admin() {
           nextVal
             ? "Maintenance Mode enabled — new checkouts are paused."
             : "Store is LIVE — checkouts resumed."
+        );
+      } else if (field === "fazercardsEnabled") {
+        flash(
+          nextVal
+            ? "FazerCards enabled — FazerCards products and auto-dispatch are ON."
+            : "FazerCards shut down — FazerCards-only items hidden and dispatch disabled."
         );
       } else {
         const label = field === "autoApproveDeposits" ? "Auto-Deposit" : "Auto-Buy";
@@ -1753,6 +1765,47 @@ export default function Admin() {
                   {automationSettings.autoBuyOrders ? "AUTO" : "MANUAL"}
                 </span>
                 <span className={`adm-switch-track ${automationSettings.autoBuyOrders ? "on" : ""}`} aria-hidden="true">
+                  <span className="adm-switch-thumb" />
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={automationSettings.fazercardsEnabled}
+              className={`adm-auto-item ${automationSettings.fazercardsEnabled ? "on" : ""}`}
+              disabled={
+                savingAutomationKey === "fazercardsEnabled" ||
+                automationSettings.fazercardsEnvLocked
+              }
+              onClick={() => handleToggleAutomation("fazercardsEnabled")}
+              data-testid="toggle-fazercards-enabled"
+              title={
+                automationSettings.fazercardsEnvLocked
+                  ? "Locked OFF via FAZERCARDS_ENABLED=false environment variable"
+                  : "Shutdown toggle for FazerCards supplier"
+              }
+            >
+              <span className="adm-auto-label">FazerCards (Shutdown)</span>
+              <span className="adm-auto-right">
+                <span
+                  className={`adm-auto-pill ${
+                    automationSettings.fazercardsEnabled ? "auto" : "manual"
+                  }`}
+                >
+                  {automationSettings.fazercardsEnvLocked
+                    ? "OFF (ENV)"
+                    : automationSettings.fazercardsEnabled
+                    ? "ON"
+                    : "OFF"}
+                </span>
+                <span
+                  className={`adm-switch-track ${
+                    automationSettings.fazercardsEnabled ? "on" : ""
+                  }`}
+                  aria-hidden="true"
+                >
                   <span className="adm-switch-thumb" />
                 </span>
               </span>
