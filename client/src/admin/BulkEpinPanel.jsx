@@ -20,16 +20,88 @@ const BULKEPIN_KINDS = [
   { id: "giftcards", label: "Gift Cards" },
   { id: "gamekeys", label: "Game Keys" },
   { id: "telegram-stars", label: "Telegram Stars" },
-  { id: "telegram-premium", label: "Telegram Premium" }
+  { id: "telegram-premium", label: "Telegram Premium" },
+  { id: "steam-topup", label: "Steam Top-Up" }
 ];
+
+const DIRECT_OFFER_KINDS = new Set([
+  "telegram-stars",
+  "telegram-premium",
+  "steam-topup"
+]);
 
 const KIND_LABELS = {
   topups: "Top-Up",
   giftcards: "Gift Card",
   gamekeys: "Game Key",
   "telegram-stars": "TG Stars",
-  "telegram-premium": "TG Premium"
+  "telegram-premium": "TG Premium",
+  "steam-topup": "Steam Top-Up"
 };
+
+const LOCKED_REGION_CODES = [
+  "BD", "PK", "ID", "PH", "TH", "TW", "LATAM", "EU", "CIS",
+  "BR", "TR", "VN", "KR", "JP", "CN", "IN", "MY", "SG"
+];
+
+const LOCKED_REGION_WORDS = [
+  "bangladesh", "pakistan", "indonesia", "philippines", "thailand",
+  "taiwan", "latin america", "europe", "brazil", "turkey", "vietnam",
+  "korea", "japan", "china", "india", "malaysia", "singapore", "russia"
+];
+
+const LOCKED_CODE_RE = new RegExp(
+  `(?:^|[\\s(\\/\\-_\\[])(?:${LOCKED_REGION_CODES.join("|")})(?:$|[\\s)\\/\\-_\\]])`,
+  "i"
+);
+const LOCKED_WORD_RE = new RegExp(`\\b(?:${LOCKED_REGION_WORDS.join("|")})\\b`, "i");
+const GLOBAL_OR_MENA_RE = /(?:^|[\s(\/\-_\[])(?:global|ww|worldwide|mena|middle\s*east|auto|international)(?:$|[\s)\/\-_\]])/i;
+const US_REGION_RE = /(?:^|[\s(\/\-_\[])(?:us|usa|united\s*states)(?:$|[\s)\/\-_\]])/i;
+
+function evaluateEthiopiaCompatibility(item, kind) {
+  if (DIRECT_OFFER_KINDS.has(kind)) {
+    return { allowed: true, badge: "Global", usOnly: false };
+  }
+  const region = String(item?.region || "").trim();
+  const name = String(item?.name || item?.title || "").trim();
+  const id = String(item?.id || item?.category_id || item?.game_id || "").trim();
+  const combined = `${region} ${name} ${id}`;
+
+  const isGlobalOrMena = GLOBAL_OR_MENA_RE.test(region) || GLOBAL_OR_MENA_RE.test(name);
+  const isUs = US_REGION_RE.test(region) || US_REGION_RE.test(name) || /_us$/i.test(id);
+  const isLocked =
+    LOCKED_CODE_RE.test(region) ||
+    LOCKED_WORD_RE.test(region) ||
+    LOCKED_CODE_RE.test(name) ||
+    LOCKED_WORD_RE.test(name) ||
+    new RegExp(`_(?:${LOCKED_REGION_CODES.join("|").toLowerCase()})$`, "i").test(id);
+
+  if (kind === "topups") {
+    if (isLocked && !isGlobalOrMena) {
+      return { allowed: false, badge: region || "Region Locked", usOnly: false };
+    }
+    return {
+      allowed: true,
+      badge: region || (isGlobalOrMena ? "Global" : ""),
+      usOnly: false
+    };
+  }
+
+  // giftcards & gamekeys
+  if (isGlobalOrMena) {
+    return { allowed: true, badge: region || "Global", usOnly: false };
+  }
+  if (isUs && !isLocked) {
+    return { allowed: true, badge: "US Account Only", usOnly: true };
+  }
+  if (isLocked || item?.region_restriction) {
+    return { allowed: false, badge: region || "Region Locked", usOnly: false };
+  }
+  if (!region) {
+    return { allowed: true, badge: "", usOnly: false };
+  }
+  return { allowed: false, badge: region, usOnly: false };
+}
 
 const ORDER_STATUS_META = {
   completed: { label: "Delivered", tone: "good" },
@@ -77,7 +149,15 @@ function formatShortWhen(iso) {
 }
 
 function getProductKey(item) {
-  return String(item?.id ?? item?.slug ?? item?.key ?? item?.category_id ?? "").trim();
+  return String(
+    item?.id ??
+      item?.category_id ??
+      item?.game_id ??
+      item?.manual_service_id ??
+      item?.slug ??
+      item?.key ??
+      ""
+  ).trim();
 }
 
 function getProductTitle(item) {
@@ -122,9 +202,12 @@ export default function BulkEpinPanel({
   // Catalog & Importer
   const [kind, setKind] = useState("topups");
   const [search, setSearch] = useState("");
+  const [ethiopiaOnly, setEthiopiaOnly] = useState(true);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogItems, setCatalogItems] = useState([]);
+  const [catalogTotal, setCatalogTotal] = useState(0);
   const [catalogError, setCatalogError] = useState("");
+  const [directOffersMode, setDirectOffersMode] = useState(false);
 
   // Expanded offer drawer
   const [expandedKey, setExpandedKey] = useState("");
@@ -279,24 +362,58 @@ export default function BulkEpinPanel({
   );
 
   const loadCatalog = useCallback(
-    async (targetKind = kind, targetSearch = search) => {
+    async (targetKind = kind, targetSearch = search, { refresh = false } = {}) => {
+      const isDirect = DIRECT_OFFER_KINDS.has(targetKind);
       setCatalogLoading(true);
       setCatalogError("");
+      setDirectOffersMode(isDirect);
+
       try {
         const res = await adminApi.bulkepinCatalog({
           kind: targetKind,
-          search: targetSearch
+          search: isDirect ? "" : targetSearch,
+          refresh
         });
         if (!res?.ok) {
           setCatalogItems([]);
-          setCatalogError(res?.error || "Failed to load Bulk Epin catalog.");
+          setCatalogTotal(0);
+          setOffersData(null);
+          setCatalogError(res?.error || `Bulk Epin request failed (${res?.status || "error"}).`);
+          return;
+        }
+
+        if (res.pricing) {
+          setExchangeRateEtb(String(res.pricing.rate ?? 200));
+          setMarkupMode(res.pricing.markupMode === "flat" ? "flat" : "percent");
+          setMarkupValue(String(res.pricing.markupValue ?? 25));
+        }
+
+        if (isDirect || res.directOffers) {
+          const directTitle =
+            BULKEPIN_KINDS.find((k) => k.id === targetKind)?.label || targetKind;
+          setCatalogItems([]);
+          setCatalogTotal(Array.isArray(res.offers) ? res.offers.length : 0);
+          setExpandedKey(targetKind);
+          setExpandedProduct({ id: targetKind, name: directTitle, kind: targetKind });
+          setOffersData(res);
+          setOffersError("");
+          setSelectedOfferIds(
+            new Set((res.offers || []).map((o) => String(o.offer_id)).filter(Boolean))
+          );
+          const existing = linkedByKey.get(targetKind.toLowerCase());
+          setMapTargetProductId(existing ? existing.id : "");
+          setImportCategoryId(
+            existing?.category ||
+              (targetKind === "steam-topup" ? "game-topups" : "subscriptions")
+          );
         } else {
-          setCatalogItems(Array.isArray(res.products) ? res.products : []);
-          if (res.pricing) {
-            setExchangeRateEtb(String(res.pricing.rate ?? 200));
-            setMarkupMode(res.pricing.markupMode === "flat" ? "flat" : "percent");
-            setMarkupValue(String(res.pricing.markupValue ?? 25));
-          }
+          const list = Array.isArray(res.items)
+            ? res.items
+            : Array.isArray(res.products)
+            ? res.products
+            : [];
+          setCatalogItems(list);
+          setCatalogTotal(Number(res.total) || list.length);
         }
       } catch (err) {
         if (err.status === 401) {
@@ -304,12 +421,18 @@ export default function BulkEpinPanel({
           return;
         }
         setCatalogItems([]);
-        setCatalogError(err.message || "Failed to load Bulk Epin catalog.");
+        setCatalogTotal(0);
+        setOffersData(null);
+        setCatalogError(
+          err.status
+            ? `HTTP ${err.status}: ${err.message || "Failed to load Bulk Epin catalog."}`
+            : err.message || "Failed to load Bulk Epin catalog."
+        );
       } finally {
         setCatalogLoading(false);
       }
     },
-    [kind, search, onUnauthorized]
+    [kind, search, linkedByKey, onUnauthorized]
   );
 
   const loadSentOrders = useCallback(
@@ -348,7 +471,7 @@ export default function BulkEpinPanel({
   const handleRefreshAll = async () => {
     await Promise.all([
       loadHealthAndBalance({ forceRefresh: true, silent: true }),
-      loadCatalog(kind, search),
+      loadCatalog(kind, search, { refresh: true }),
       loadSentOrders({ silent: true })
     ]);
     onFlash?.("Bulk Epin refreshed.");
@@ -610,6 +733,34 @@ export default function BulkEpinPanel({
     }
   };
 
+  const visibleCatalogItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return catalogItems
+      .map((item) => ({
+        item,
+        compat: evaluateEthiopiaCompatibility(item, kind)
+      }))
+      .filter(({ item, compat }) => {
+        if (ethiopiaOnly && !compat.allowed) return false;
+        if (!q) return true;
+        return (
+          getProductKey(item).toLowerCase().includes(q) ||
+          getProductTitle(item).toLowerCase().includes(q) ||
+          String(item.region || "").toLowerCase().includes(q) ||
+          String(item.platform || "").toLowerCase().includes(q)
+        );
+      });
+  }, [catalogItems, kind, ethiopiaOnly, search]);
+
+  const hiddenByRegionCount = useMemo(() => {
+    if (!ethiopiaOnly || directOffersMode) return 0;
+    let blocked = 0;
+    for (const item of catalogItems) {
+      if (!evaluateEthiopiaCompatibility(item, kind).allowed) blocked++;
+    }
+    return blocked;
+  }, [catalogItems, kind, ethiopiaOnly, directOffersMode]);
+
   const filteredImported = useMemo(() => {
     const q = importedQuery.trim().toLowerCase();
     if (!q) return importedBulkEpinProducts;
@@ -831,7 +982,9 @@ export default function BulkEpinPanel({
           data-testid="be-subtab-catalog"
         >
           <span>Catalog &amp; Importer</span>
-          <span className="sup-count mono">{catalogItems.length}</span>
+          <span className="sup-count mono">
+            {directOffersMode ? offersData?.offers?.length || 0 : visibleCatalogItems.length}
+          </span>
         </button>
         <button
           type="button"
@@ -942,18 +1095,20 @@ export default function BulkEpinPanel({
 
           <div className="adm-card sup-card">
             <div className="sup-toolbar">
-              <div className="sup-search">
-                <Search size={13} aria-hidden="true" />
-                <input
-                  type="search"
-                  placeholder="Search games, gift cards, keys, or Telegram…"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") loadCatalog(kind, search);
-                  }}
-                />
-              </div>
+              {!directOffersMode && (
+                <div className="sup-search">
+                  <Search size={13} aria-hidden="true" />
+                  <input
+                    type="search"
+                    placeholder="Search games, gift cards, keys, or region…"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") loadCatalog(kind, search);
+                    }}
+                  />
+                </div>
+              )}
 
               <select
                 className="sup-select"
@@ -969,25 +1124,220 @@ export default function BulkEpinPanel({
                 ))}
               </select>
 
-              <div className="sup-toolbar-actions">
-                <button
-                  type="button"
-                  className="btn-small"
-                  disabled={catalogLoading}
-                  onClick={() => loadCatalog(kind, search)}
+              {!directOffersMode && (
+                <div
+                  className="sup-seg"
+                  role="group"
+                  aria-label="Region compatibility filter"
+                  data-testid="be-region-filter"
                 >
-                  <Search size={12} aria-hidden="true" />
-                  <span>Search</span>
-                </button>
+                  <button
+                    type="button"
+                    className={ethiopiaOnly ? "on" : ""}
+                    onClick={() => setEthiopiaOnly(true)}
+                  >
+                    Ethiopia Compatible ({visibleCatalogItems.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={!ethiopiaOnly ? "on" : ""}
+                    onClick={() => setEthiopiaOnly(false)}
+                  >
+                    All Regions ({catalogTotal || catalogItems.length})
+                  </button>
+                </div>
+              )}
+
+              <div className="sup-toolbar-actions">
+                {!directOffersMode && hiddenByRegionCount > 0 && (
+                  <span className="sup-meta-item mono">
+                    {hiddenByRegionCount} region-locked hidden
+                  </span>
+                )}
+                {!directOffersMode && (
+                  <button
+                    type="button"
+                    className="btn-small"
+                    disabled={catalogLoading}
+                    onClick={() => loadCatalog(kind, search)}
+                  >
+                    <Search size={12} aria-hidden="true" />
+                    <span>Search</span>
+                  </button>
+                )}
               </div>
             </div>
 
             {catalogError ? (
-              <p className="adm-empty">{catalogError}</p>
-            ) : catalogLoading && catalogItems.length === 0 ? (
+              <div className="sup-notice warn" role="alert" data-testid="bulkepin-catalog-error">
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>
+                  <strong>Catalog error:</strong> {catalogError}
+                </span>
+              </div>
+            ) : catalogLoading && !directOffersMode && catalogItems.length === 0 ? (
               <p className="adm-empty">Loading Bulk Epin catalog…</p>
-            ) : catalogItems.length === 0 ? (
-              <p className="adm-empty">No Bulk Epin products found.</p>
+            ) : directOffersMode ? (
+              <div className="sup-offers-drawer" data-testid="bulkepin-direct-offers-panel">
+                {catalogLoading ? (
+                  <p className="adm-empty">Loading {KIND_LABELS[kind] || kind} offers…</p>
+                ) : !offersData?.offers?.length ? (
+                  <p className="adm-empty">No active offers returned for {kind}.</p>
+                ) : (
+                  <>
+                    <div className="sup-offers-bar">
+                      <select
+                        className="sup-select sup-offers-target"
+                        value={mapTargetProductId}
+                        onChange={(e) => setMapTargetProductId(e.target.value)}
+                        aria-label="Target BirrDrop product"
+                      >
+                        <option value="">Create new BirrDrop product</option>
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            Update existing: {p.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      {!mapTargetProductId && (
+                        <select
+                          className="sup-select"
+                          value={importCategoryId}
+                          onChange={(e) => setImportCategoryId(e.target.value)}
+                          aria-label="Storefront category"
+                        >
+                          {(categoriesList.length > 0
+                            ? categoriesList
+                            : [
+                                { id: "game-topups", name: "Game Top-Ups" },
+                                { id: "gift-cards", name: "Gift Cards" },
+                                { id: "subscriptions", name: "Subscriptions" }
+                              ]
+                          ).map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      {Array.isArray(offersData.fields) && offersData.fields.length > 0 && (
+                        <div className="sup-tags">
+                          {offersData.fields.map((f) => (
+                            <span
+                              key={f.key}
+                              className="sup-tag muted mono"
+                              title={`${f.label} (${f.type})`}
+                            >
+                              {f.key}
+                              {f.required ? "*" : ""}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        className="btn-small adm-btn-primary"
+                        disabled={importing || selectedOfferIds.size === 0}
+                        onClick={handleImportSelected}
+                        data-testid="bulkepin-direct-import-btn"
+                      >
+                        <Download size={12} aria-hidden="true" />
+                        <span>
+                          {importing
+                            ? "Importing…"
+                            : mapTargetProductId
+                            ? `Update (${selectedOfferIds.size})`
+                            : `Import (${selectedOfferIds.size})`}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="adm-table-wrap">
+                      <table className="adm-table sup-table sup-subtable">
+                        <thead>
+                          <tr>
+                            <th style={{ width: 32 }}>
+                              <input
+                                type="checkbox"
+                                aria-label="Select all offers"
+                                checked={
+                                  offersData.offers.length > 0 &&
+                                  selectedOfferIds.size === offersData.offers.length
+                                }
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedOfferIds(
+                                      new Set(offersData.offers.map((o) => String(o.offer_id)))
+                                    );
+                                  } else {
+                                    setSelectedOfferIds(new Set());
+                                  }
+                                }}
+                              />
+                            </th>
+                            <th>Offer</th>
+                            <th>Offer ID</th>
+                            <th className="num">Cost USD</th>
+                            <th className="num">Retail ETB</th>
+                            <th className="num">Profit</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {offersData.offers.map((o) => {
+                            const oid = String(o.offer_id);
+                            const retailEtb = computePreviewEtb(
+                              o.price_usd,
+                              numericRate,
+                              markupMode,
+                              numericMarkup
+                            );
+                            const costEtb = Math.round(Number(o.price_usd || 0) * numericRate);
+                            const profitEtb = retailEtb - costEtb;
+                            return (
+                              <tr key={oid}>
+                                <td>
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedOfferIds.has(oid)}
+                                    onChange={() => toggleOfferSelection(oid)}
+                                  />
+                                </td>
+                                <td className="sup-primary-text">{o.name || oid}</td>
+                                <td>
+                                  <code className="sup-mono-id">{oid}</code>
+                                </td>
+                                <td className="num mono">
+                                  ${Number(o.price_usd || 0).toFixed(4)}
+                                </td>
+                                <td className="num mono strong">
+                                  {retailEtb.toLocaleString("en-US")} ETB
+                                </td>
+                                <td className="num">
+                                  <span
+                                    className={`sup-tag ${profitEtb >= 0 ? "good" : "bad"} mono`}
+                                  >
+                                    {profitEtb >= 0 ? "+" : ""}
+                                    {profitEtb.toLocaleString("en-US")} ETB
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : visibleCatalogItems.length === 0 ? (
+              <p className="adm-empty">
+                {catalogItems.length > 0 && ethiopiaOnly
+                  ? "No Ethiopia-compatible products match your search. Switch to All Regions to view region-locked items."
+                  : "No Bulk Epin products found."}
+              </p>
             ) : (
               <div className="adm-table-wrap sup-table-scroll" data-testid="bulkepin-catalog-table">
                 <table className="adm-table sup-table">
@@ -995,14 +1345,14 @@ export default function BulkEpinPanel({
                     <tr>
                       <th>Key</th>
                       <th>Product</th>
-                      <th>Kind</th>
+                      <th>Region</th>
                       <th>Status</th>
                       <th className="num">From ETB</th>
                       <th className="r">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {catalogItems.map((item) => {
+                    {visibleCatalogItems.map(({ item, compat }) => {
                       const key = getProductKey(item);
                       const title = getProductTitle(item);
                       const linked = linkedByKey.get(key.toLowerCase());
@@ -1029,12 +1379,24 @@ export default function BulkEpinPanel({
                                 <span className="sup-sub-text">
                                   {linked
                                     ? `${linked.packages?.length || 0} tiers mapped`
-                                    : item.region || item.category || KIND_LABELS[kind] || kind}
+                                    : item.platform || KIND_LABELS[kind] || kind}
                                 </span>
                               </div>
                             </td>
                             <td>
-                              <span className="sup-tag muted">{KIND_LABELS[kind] || kind}</span>
+                              <div className="sup-tags">
+                                {compat.usOnly ? (
+                                  <span className="sup-tag warn">US Account Only</span>
+                                ) : compat.badge ? (
+                                  <span
+                                    className={`sup-tag ${compat.allowed ? "muted" : "bad"}`}
+                                  >
+                                    {compat.badge}
+                                  </span>
+                                ) : (
+                                  <span className="sup-tag muted">Global</span>
+                                )}
+                              </div>
                             </td>
                             <td>
                               <div className="sup-tags">

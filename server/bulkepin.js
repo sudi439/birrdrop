@@ -141,32 +141,118 @@ export async function getBalance({ forceRefresh = false } = {}) {
   return { ...result, cached: false };
 }
 
-export async function listProducts(kind = "topups", search = "") {
-  const params = new URLSearchParams();
-  if (kind) params.set("kind", String(kind).trim());
-  if (search && String(search).trim()) params.set("search", String(search).trim());
-  const qs = params.toString();
-  const res = await callBulkEpinApi(`/products${qs ? `?${qs}` : ""}`, {
-    method: "GET",
-    timeoutMs: 12_000,
-    retries: 1
-  });
-  if (!res.ok) {
-    return {
-      ok: false,
-      status: res.status,
-      items: [],
-      error: res.data?.error || res.data?.message || `HTTP ${res.status}`
-    };
+const DIRECT_OFFER_KINDS = new Set([
+  "telegram-stars",
+  "telegram-premium",
+  "steam-topup"
+]);
+
+function extractItemRegion(item) {
+  const direct = String(item?.region || "").trim();
+  if (direct) return direct;
+  const note = String(item?.note || "");
+  const noteMatch = note.match(/Region:\s*([^\r\n]+)/i);
+  if (noteMatch && noteMatch[1]) return noteMatch[1].trim();
+  const name = String(item?.name || item?.title || "");
+  const parenMatch = name.match(/\(([^()]{2,24})\)\s*$/);
+  if (parenMatch && parenMatch[1]) return parenMatch[1].trim();
+  return "";
+}
+
+function normalizeProductItem(item, kind) {
+  if (!item || typeof item !== "object") return null;
+  const id = String(
+    item.category_id ?? item.game_id ?? item.manual_service_id ?? item.id ?? item.slug ?? ""
+  ).trim();
+  if (!id) return null;
+  const name = String(item.name || item.title || id).trim();
+  const region = extractItemRegion(item);
+  return {
+    ...item,
+    id,
+    name,
+    kind,
+    region,
+    platform: String(item.platform || "").trim(),
+    note: String(item.note || "").trim(),
+    imageurl: item.imageurl || item.image || null,
+    region_restriction: Boolean(item.region_restriction)
+  };
+}
+
+export async function listProducts(kind = "topups", search = "", { refresh = false } = {}) {
+  const normKind = normalizeBulkEpinKind(kind);
+  const normSearch = String(search || "").trim();
+  const cacheKey = `products:${normKind}:${normSearch.toLowerCase()}`;
+  if (!refresh) {
+    const cached = getCache(cacheKey);
+    if (cached) return { ...cached, cached: true };
   }
-  const items = Array.isArray(res.data?.products)
-    ? res.data.products
-    : Array.isArray(res.data?.items)
-    ? res.data.items
-    : Array.isArray(res.data?.data)
-    ? res.data.data
-    : [];
-  return { ok: true, status: res.status, items, raw: res.data };
+
+  const limit = 200;
+  const maxPages = 10;
+  const allItems = [];
+  let total = null;
+  let offset = 0;
+  let lastStatus = 200;
+
+  for (let page = 0; page < maxPages; page++) {
+    const params = new URLSearchParams();
+    params.set("kind", normKind);
+    params.set("limit", String(limit));
+    params.set("offset", String(offset));
+    if (normSearch) params.set("search", normSearch);
+
+    const res = await callBulkEpinApi(`/products?${params.toString()}`, {
+      method: "GET",
+      timeoutMs: 12_000,
+      retries: 1
+    });
+    lastStatus = res.status || 502;
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: lastStatus,
+        kind: normKind,
+        total: 0,
+        items: [],
+        products: [],
+        error: res.data?.error || res.data?.message || `HTTP ${lastStatus}`
+      };
+    }
+
+    const pageItems = Array.isArray(res.data?.items)
+      ? res.data.items
+      : Array.isArray(res.data?.products)
+      ? res.data.products
+      : Array.isArray(res.data?.data)
+      ? res.data.data
+      : [];
+
+    if (Number.isFinite(Number(res.data?.total))) {
+      total = Number(res.data.total);
+    }
+
+    for (const rawItem of pageItems) {
+      const normalized = normalizeProductItem(rawItem, normKind);
+      if (normalized) allItems.push(normalized);
+    }
+
+    if (pageItems.length < limit) break;
+    offset += pageItems.length;
+    if (total !== null && offset >= total) break;
+  }
+
+  const result = {
+    ok: true,
+    status: lastStatus,
+    kind: normKind,
+    total: total !== null ? total : allItems.length,
+    items: allItems,
+    products: allItems
+  };
+  setCache(cacheKey, result, 120_000);
+  return { ...result, cached: false };
 }
 
 export function normalizeBulkEpinRequiredFields(rawFields) {
@@ -264,9 +350,10 @@ export function computeBulkEpinEtbPrice(priceUsd, config = {}) {
 }
 
 export async function getOffers(kind = "topups", id = "") {
+  const normKind = normalizeBulkEpinKind(kind);
   const params = new URLSearchParams();
-  if (kind) params.set("kind", String(kind).trim());
-  if (id) params.set("id", String(id).trim());
+  if (normKind) params.set("kind", normKind);
+  if (id && !DIRECT_OFFER_KINDS.has(normKind)) params.set("id", String(id).trim());
   const qs = params.toString();
   const res = await callBulkEpinApi(`/offers${qs ? `?${qs}` : ""}`, {
     method: "GET",
@@ -283,6 +370,55 @@ export async function getOffers(kind = "topups", id = "") {
       error: res.data?.error || res.data?.message || `HTTP ${res.status}`
     };
   }
+
+  // Extract root required fields from ui.fields, fields, or required_params (for direct-offer kinds)
+  const rawRootFields = Array.isArray(res.data?.ui?.fields) && res.data.ui.fields.length > 0
+    ? res.data.ui.fields
+    : Array.isArray(res.data?.fields) && res.data.fields.length > 0
+    ? res.data.fields
+    : [];
+
+  let fields = normalizeBulkEpinRequiredFields(rawRootFields);
+  if (fields.length === 0 && Array.isArray(res.data?.required_params)) {
+    const excludeKeys = new Set(["quantity", "months", "currency", "amount", "offer_id", "category_id"]);
+    const userParams = res.data.required_params.filter(
+      (p) => p && !excludeKeys.has(String(p.name || p.key || "").trim())
+    );
+    fields = normalizeBulkEpinRequiredFields(userParams);
+  }
+
+  // Direct-offer kind: telegram-stars (priced per star)
+  if (normKind === "telegram-stars" && Number(res.data?.price_per_star_usd) > 0) {
+    const perStar = Number(res.data.price_per_star_usd);
+    const starTiers = [50, 100, 250, 500, 1000, 2500];
+    const offers = starTiers.map((qty) => ({
+      offer_id: String(qty),
+      name: `${qty} Telegram Stars`,
+      price_usd: Math.round(qty * perStar * 10000) / 10000,
+      stock: null,
+      inStock: true,
+      fields,
+      raw: { quantity: qty, price_per_star_usd: perStar }
+    }));
+    return { ok: true, status: res.status, transient: false, offers, fields, raw: res.data };
+  }
+
+  // Direct-offer kind: steam-topup (rates map by currency)
+  if (normKind === "steam-topup" && res.data?.rates && typeof res.data.rates === "object") {
+    const usdRate = Number(res.data.rates.USD ?? 1) || 1;
+    const amounts = [5, 10, 20, 25, 50, 100];
+    const offers = amounts.map((amt) => ({
+      offer_id: `usd_${amt}`,
+      name: `Steam Wallet $${amt} USD`,
+      price_usd: Math.round(amt * usdRate * 10000) / 10000,
+      stock: null,
+      inStock: true,
+      fields,
+      raw: { currency: "USD", amount: amt, rate: usdRate }
+    }));
+    return { ok: true, status: res.status, transient: false, offers, fields, raw: res.data };
+  }
+
   const rawOffers = Array.isArray(res.data?.offers)
     ? res.data.offers
     : Array.isArray(res.data?.items)
@@ -290,26 +426,27 @@ export async function getOffers(kind = "topups", id = "") {
     : Array.isArray(res.data?.data)
     ? res.data.data
     : [];
-  const rawRootFields = Array.isArray(res.data?.ui?.fields)
-    ? res.data.ui.fields
-    : Array.isArray(res.data?.fields)
-    ? res.data.fields
-    : [];
-  const fields = normalizeBulkEpinRequiredFields(rawRootFields);
+
   const offers = rawOffers.map((o) => {
-    const offerId = String(o.offer_id ?? o.id ?? "").trim();
+    const months = Number(o.months || 0);
+    const offerId = String(
+      o.offer_id ?? o.id ?? (months > 0 ? `${months}m` : "")
+    ).trim();
+    const defaultName =
+      months > 0 ? `Telegram Premium (${months} Months)` : offerId;
     const priceUsd = Number(o.price_usd ?? o.price ?? 0);
     const hasStock = o.stock !== undefined && o.stock !== null;
     const stock = hasStock ? Math.max(0, Math.floor(Number(o.stock))) : null;
-    const offerRawFields = Array.isArray(o.ui?.fields)
-      ? o.ui.fields
-      : Array.isArray(o.fields)
-      ? o.fields
-      : null;
+    const offerRawFields =
+      Array.isArray(o.ui?.fields) && o.ui.fields.length > 0
+        ? o.ui.fields
+        : Array.isArray(o.fields) && o.fields.length > 0
+        ? o.fields
+        : null;
     const offerFields = offerRawFields ? normalizeBulkEpinRequiredFields(offerRawFields) : fields;
     return {
       offer_id: offerId,
-      name: String(o.name ?? o.title ?? offerId).trim(),
+      name: String(o.name ?? o.title ?? defaultName).trim(),
       price_usd: Number.isFinite(priceUsd) ? priceUsd : 0,
       stock,
       inStock: o.available === false ? false : hasStock ? stock > 0 : true,
@@ -327,6 +464,7 @@ function normalizeBulkEpinKind(rawKind) {
   if (k === "gamekey" || k === "gamekeys" || k === "game_key" || k === "game_keys") return "gamekeys";
   if (k === "telegram-stars" || k === "telegram_stars") return "telegram-stars";
   if (k === "telegram-premium" || k === "telegram_premium") return "telegram-premium";
+  if (k === "steam-topup" || k === "steam_topup") return "steam-topup";
   return k || "topups";
 }
 
@@ -1378,10 +1516,12 @@ export async function syncImportedBulkEpinStockAndPrices({
  */
 export async function importBulkEpinProduct(body = {}) {
   const kind = normalizeBulkEpinKind(body.kind || "topups");
-  const productKey = String(body.productKey || body.id || "").trim();
+  const productKey = String(
+    body.productKey || body.id || (DIRECT_OFFER_KINDS.has(kind) ? kind : "")
+  ).trim();
   const displayName = String(body.name || productKey).trim();
   const category = String(body.category || (kind === "topups" ? "Game Currencies" : "Subscriptions")).trim();
-  const existingProductId = String(body.existingProductId || "").trim();
+  const existingProductId = String(body.existingProductId || body.targetProductId || "").trim();
   const selectedOfferIds = Array.isArray(body.offerIds)
     ? new Set(body.offerIds.map((x) => String(x || "").trim()).filter(Boolean))
     : null;
@@ -1569,11 +1709,36 @@ export function registerBulkEpinRoutes(app, { wrap, requireAdmin }) {
     "/api/bulkepin/catalog",
     requireAdmin,
     wrap(async (req, res) => {
-      const kind = String(req.query?.kind || "topups").trim();
+      const kind = normalizeBulkEpinKind(req.query?.kind || "topups");
       const id = String(req.query?.id || "").trim();
       const search = String(req.query?.q || req.query?.search || "").trim();
+      const refresh = req.query?.refresh === "1" || req.query?.refresh === "true";
       const db = await loadDb();
       const pricing = resolveBulkEpinPricingConfig(db);
+
+      if (DIRECT_OFFER_KINDS.has(kind)) {
+        const offersRes = await getOffers(kind, "");
+        if (!offersRes.ok) {
+          return res.status(offersRes.status || 502).json({
+            ...offersRes,
+            directOffers: true,
+            kind,
+            pricing
+          });
+        }
+        const enrichedOffers = (offersRes.offers || []).map((o) => ({
+          ...o,
+          priceEtb: computeBulkEpinEtbPrice(o.price_usd, pricing)
+        }));
+        return res.status(200).json({
+          ...offersRes,
+          directOffers: true,
+          kind,
+          productKey: kind,
+          offers: enrichedOffers,
+          pricing
+        });
+      }
 
       if (id) {
         const offersRes = await getOffers(kind, id);
@@ -1590,7 +1755,8 @@ export function registerBulkEpinRoutes(app, { wrap, requireAdmin }) {
           pricing
         });
       }
-      const listRes = await listProducts(kind, search);
+
+      const listRes = await listProducts(kind, search, { refresh });
       return res.status(listRes.ok ? 200 : listRes.status || 502).json({ ...listRes, pricing });
     })
   );

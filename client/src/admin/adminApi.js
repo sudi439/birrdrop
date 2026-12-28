@@ -181,11 +181,12 @@ export const adminApi = {
   bulkepinPing: () => callRoot("/bulkepin/ping"),
   bulkepinBalance: (refresh = false) =>
     callRoot(`/bulkepin/balance${refresh ? "?refresh=1" : ""}`),
-  bulkepinCatalog: ({ kind = "topups", id = "", search = "" } = {}) => {
+  bulkepinCatalog: ({ kind = "topups", id = "", search = "", refresh = false } = {}) => {
     const params = new URLSearchParams();
     if (kind) params.set("kind", kind);
     if (id) params.set("id", id);
     if (search) params.set("search", search);
+    if (refresh) params.set("refresh", "1");
     return callRoot(`/bulkepin/catalog?${params.toString()}`);
   },
   bulkepinSync: (payload = {}) =>
