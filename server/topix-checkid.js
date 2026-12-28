@@ -102,6 +102,54 @@ export function resolveTopixGameCode(product) {
   return null;
 }
 
+// Games whose Topix /checkid slug is confirmed active and authoritative for 404s.
+// For other games, Topix returns 404 even when the slug is unsupported, so callers
+// should treat 404 as a non-blocking fallback instead of rejecting valid buyer UIDs.
+export const TOPIX_AUTHORITATIVE_GAMES = new Set([
+  "pubgm",
+  "genshin",
+  "mlbb",
+  "freefire_me",
+  "freefire",
+  "robux_viaid"
+]);
+
+const GENSHIN_SERVER_MAP = {
+  europe: "os_euro",
+  eu: "os_euro",
+  os_euro: "os_euro",
+  america: "os_usa",
+  us: "os_usa",
+  usa: "os_usa",
+  na: "os_usa",
+  os_usa: "os_usa",
+  asia: "os_asia",
+  os_asia: "os_asia",
+  tw_hk_mo: "os_cht",
+  "tw, hk, mo": "os_cht",
+  "tw hk mo": "os_cht",
+  sar: "os_cht",
+  cht: "os_cht",
+  os_cht: "os_cht"
+};
+
+export function normalizeTopixServerId(game, serverid = "") {
+  const cleanGame = String(game || "").trim().toLowerCase();
+  const raw = String(serverid || "").trim();
+
+  if (cleanGame === "genshin") {
+    if (!raw) return "";
+    const key = raw.toLowerCase().replace(/\s+/g, " ");
+    return GENSHIN_SERVER_MAP[key] || raw;
+  }
+
+  if (cleanGame === "bloodstrikeme" || cleanGame === "bloodstrike") {
+    return raw || "-1";
+  }
+
+  return raw;
+}
+
 export async function checkTopixPlayerId({
   game,
   userid,
@@ -110,94 +158,115 @@ export async function checkTopixPlayerId({
 } = {}) {
   const cleanGame = String(game || "").trim();
   const cleanUserId = String(userid || "").trim();
-  const cleanServerId = String(serverid || "").trim();
+  const cleanServerId = normalizeTopixServerId(cleanGame, serverid);
 
   if (!cleanGame || !cleanUserId) {
     return { ok: false, fallback: true, nickname: null, region: null, error: "Game or user ID missing." };
   }
 
-  const apiKey = String(process.env.TOPIX_API_KEY || "").trim();
-  const payload = {
-    game: cleanGame,
-    userid: cleanUserId,
-    ...(cleanServerId ? { serverid: cleanServerId } : {}),
-    ...(apiKey ? { api_key: apiKey } : {})
-  };
+  const runOnce = async (targetGame, targetServerId) => {
+    const apiKey = String(process.env.TOPIX_API_KEY || "").trim();
+    const payload = {
+      game: targetGame,
+      userid: cleanUserId,
+      ...(targetServerId ? { serverid: targetServerId } : {}),
+      ...(apiKey ? { api_key: apiKey } : {})
+    };
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-  try {
-    const res = await fetch(TOPIX_CHECKID_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Origin: TOPIX_ORIGIN
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal
-    });
-
-    const rawText = await res.text().catch(() => "");
-    let data = {};
     try {
-      data = rawText ? JSON.parse(rawText) : {};
-    } catch {
-      data = {};
-    }
+      const res = await fetch(TOPIX_CHECKID_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          Origin: TOPIX_ORIGIN
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
 
-    const codeStr = String(data?.code ?? "").trim();
-    const message = String(data?.message || data?.error || "").trim();
-    const nicknameRaw =
-      data?.username ||
-      data?.nickname ||
-      data?.data?.username ||
-      data?.data?.nickname ||
-      data?.player_name ||
-      "";
-    const nickname = typeof nicknameRaw === "string" && nicknameRaw.trim() ? nicknameRaw.trim().slice(0, 64) : null;
-    const regionRaw = data?.region || data?.server || data?.data?.region || null;
-    const region = typeof regionRaw === "string" && regionRaw.trim() ? regionRaw.trim() : null;
-
-    if (res.ok && (codeStr === "200" || Boolean(nickname))) {
-      if (nickname) {
-        return { ok: true, nickname, region, game: cleanGame };
+      const rawText = await res.text().catch(() => "");
+      let data = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
       }
-      return { ok: false, fallback: true, nickname: null, region, error: message || "No nickname returned." };
-    }
 
-    if (
-      res.status === 404 ||
-      codeStr === "404" ||
-      /not\s+found|invalid\s+(?:user|player|account|zone|server)\s*id/i.test(message)
-    ) {
+      const codeStr = String(data?.code ?? "").trim();
+      const message = String(data?.message || data?.error || "").trim();
+      const nicknameRaw =
+        data?.username ||
+        data?.nickname ||
+        data?.data?.username ||
+        data?.data?.nickname ||
+        data?.player_name ||
+        "";
+      const nickname =
+        typeof nicknameRaw === "string" && nicknameRaw.trim()
+          ? nicknameRaw.trim().slice(0, 64)
+          : null;
+      const regionRaw = data?.region || data?.server || data?.data?.region || null;
+      const region =
+        typeof regionRaw === "string" && regionRaw.trim() ? regionRaw.trim() : null;
+
+      if (res.ok && (codeStr === "200" || Boolean(nickname))) {
+        if (nickname) {
+          return { ok: true, nickname, region, game: targetGame };
+        }
+        return { ok: false, fallback: true, nickname: null, region, error: message || "No nickname returned." };
+      }
+
+      if (
+        res.status === 404 ||
+        codeStr === "404" ||
+        /not\s+found|invalid\s+(?:user|player|account|zone|server)\s*id/i.test(message)
+      ) {
+        return {
+          ok: false,
+          notFound: true,
+          authoritative: TOPIX_AUTHORITATIVE_GAMES.has(targetGame),
+          nickname: null,
+          region: null,
+          error: message || "Player not found. Double-check your in-game ID and try again."
+        };
+      }
+
       return {
         ok: false,
-        notFound: true,
+        fallback: true,
         nickname: null,
         region: null,
-        error: message || "Player not found. Double-check your in-game ID and try again."
+        error: message || `Topix checkid returned HTTP ${res.status}`
       };
+    } catch (err) {
+      const isAbort = err?.name === "AbortError";
+      return {
+        ok: false,
+        fallback: true,
+        nickname: null,
+        region: null,
+        error: isAbort ? "Topix checkid timed out" : err?.message || "Topix checkid network error"
+      };
+    } finally {
+      clearTimeout(timer);
     }
+  };
 
-    return {
-      ok: false,
-      fallback: true,
-      nickname: null,
-      region: null,
-      error: message || `Topix checkid returned HTTP ${res.status}`
-    };
-  } catch (err) {
-    const isAbort = err?.name === "AbortError";
-    return {
-      ok: false,
-      fallback: true,
-      nickname: null,
-      region: null,
-      error: isAbort ? "Topix checkid timed out" : err?.message || "Topix checkid network error"
-    };
-  } finally {
-    clearTimeout(timer);
+  const first = await runOnce(cleanGame, cleanServerId);
+  if (first.ok) return first;
+
+  // Secondary slug fallback for Free Fire (freefire_me -> freefire) and Blood Strike (bloodstrikeme -> bloodstrike)
+  if (first.notFound && cleanGame === "freefire_me") {
+    const second = await runOnce("freefire", cleanServerId);
+    if (second.ok) return second;
+  } else if (first.notFound && cleanGame === "bloodstrikeme") {
+    const second = await runOnce("bloodstrike", cleanServerId);
+    if (second.ok) return second;
   }
+
+  return first;
 }

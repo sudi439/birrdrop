@@ -6,7 +6,11 @@
 
 import { checkTopixPlayerId, resolveTopixGameCode } from "./topix-checkid.js";
 
-const GENSHIN_SERVERS = new Set(["Europe", "America", "Asia", "TW, HK, MO"]);
+const GENSHIN_SERVERS = new Set([
+  "Europe", "America", "Asia", "TW, HK, MO",
+  "europe", "america", "asia", "tw_hk_mo",
+  "os_euro", "os_usa", "os_asia", "os_cht"
+]);
 
 function extractExternalNickname(payload) {
   if (!payload || typeof payload !== "object") return null;
@@ -357,14 +361,46 @@ export async function lookupAccount(product, inputOrAccountId) {
         }
       };
     }
-    if (topixRes.notFound) {
+    if (topixRes.notFound && topixRes.authoritative && gameType !== "blood_strike") {
       return {
         ok: false,
         status: 404,
         error: topixRes.error || "Player not found. Double-check your in-game ID and try again."
       };
     }
-    // On timeout / transient error, fall through cleanly to secondary lookups or format-only fallback
+    // On timeout, transient error, non-authoritative Topix slug, or Blood Strike (which has its own
+    // BLOOD_STRIKE_LOOKUP_URL secondary lookup below), fall through cleanly!
+  }
+
+  // For Blood Strike (including Bulk Epin Blood Strike), try dedicated BLOOD_STRIKE_LOOKUP_URL before format fallback
+  if (isBulkEpinProduct && gameType === "blood_strike") {
+    const cleanBsId = userId.replace(/[\s-]+/g, "");
+    const bsRes = await lookupBloodStrikePlayer(cleanBsId, { region });
+    if (!bsRes.ok && bsRes.notFound) {
+      return {
+        ok: false,
+        status: 404,
+        error: bsRes.error || "Blood Strike player not found. Double-check your User ID."
+      };
+    }
+    if (bsRes.verified && bsRes.username) {
+      return {
+        ok: true,
+        status: 200,
+        account: {
+          accountId: cleanBsId,
+          userId: cleanBsId,
+          zoneId: null,
+          server: null,
+          nickname: bsRes.username,
+          region: bsRes.region || region || "Global",
+          provider: product.name,
+          source: "bloodstrike_external",
+          verified: true,
+          formatOnly: false
+        }
+      };
+    }
   }
 
   if (isBulkEpinProduct) {

@@ -430,7 +430,7 @@ export async function getOffers(kind = "topups", id = "") {
   const offers = rawOffers.map((o) => {
     const months = Number(o.months || 0);
     const offerId = String(
-      o.offer_id ?? o.id ?? (months > 0 ? `${months}m` : "")
+      o.offer_id ?? o.card_id ?? o.key_id ?? o.id ?? (months > 0 ? `${months}m` : "")
     ).trim();
     const defaultName =
       months > 0 ? `Telegram Premium (${months} Months)` : offerId;
@@ -537,8 +537,17 @@ export function buildBulkEpinOrderParams(
       ...parsedFields,
       ...(extraFields && typeof extraFields === "object" ? extraFields : {})
     };
-  } else if (kind === "giftcards" || kind === "gamekeys") {
-    base.product_id = productKey;
+  } else if (kind === "giftcards") {
+    base.category_id = productKey;
+    if (offerId) base.card_id = offerId;
+    if (hasExplicit) {
+      base.fields = {
+        ...cleanExplicit,
+        ...(extraFields && typeof extraFields === "object" ? extraFields : {})
+      };
+    }
+  } else if (kind === "gamekeys") {
+    base.game_id = productKey;
     if (offerId) base.offer_id = offerId;
     if (hasExplicit) {
       base.fields = {
