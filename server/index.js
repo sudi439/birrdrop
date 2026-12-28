@@ -1773,8 +1773,8 @@ app.get(
 
     if (needsBulkEpinSync) {
       const syncRes = await syncSingleBulkEpinOrder(existing.id, {
-        cooldownMs: 5000,
-        timeoutMs: 5500,
+        cooldownMs: 4000,
+        timeoutMs: 4500,
         source: "buyer_poll"
       }).catch(() => null);
       polled = Boolean(syncRes?.checked);
@@ -1811,6 +1811,32 @@ app.get(
     const auth = resolveRequestTelegramUser(req, null, req.params.telegramId);
     if (auth.error) return res.status(auth.status).json({ error: auth.error });
     const targetId = String(auth.user.id);
+
+    // Lightweight throttled direct sync for active Bulk Epin orders (4s per-order Redis lock,
+    // never re-fetches catalog) so Orders & Wallet tabs see Completed/Submitted/Refunded immediately.
+    const preDb = await loadDb({ bypassCache: true });
+    const activeBulkEpinOrders = (preDb.orders || [])
+      .filter(
+        (o) =>
+          o &&
+          String(o.telegramId) === targetId &&
+          o.status === "Processing" &&
+          Boolean(o.bulkepin?.orderId || o.bulkepinOrderId)
+      )
+      .slice(0, 3);
+
+    if (activeBulkEpinOrders.length > 0) {
+      await Promise.all(
+        activeBulkEpinOrders.map((o) =>
+          syncSingleBulkEpinOrder(o.id, {
+            cooldownMs: 4000,
+            timeoutMs: 4500,
+            source: "buyer_orders_tab"
+          }).catch(() => null)
+        )
+      );
+    }
+
     // Enqueue pending FazerCards & CheapTools order polling asynchronously via QStash
     // (deduplicated per 15s window per user; falls back to direct poll in local dev/tests).
     await enqueueJob(
@@ -1826,11 +1852,6 @@ app.get(
         retries: 3,
         fallbackFn: () =>
           Promise.all([
-            syncPendingBulkEpinOrders({
-              telegramId: targetId,
-              maxOrders: 3,
-              minIntervalMs: 10_000
-            }).catch(() => {}),
             syncPendingFazerCardsOrders({
               telegramId: targetId,
               maxOrders: 3,
@@ -1844,7 +1865,7 @@ app.get(
           ])
       }
     ).catch(() => {});
-    const db = await loadDb({ bypassCache: true });
+    const db = activeBulkEpinOrders.length > 0 ? await loadDb({ bypassCache: true }) : preDb;
     res.json({ orders: getUserOrders(db, targetId) });
   })
 );
@@ -5203,6 +5224,7 @@ app.post(
       const tgRes = await sendTelegramMessageDirect({
         chatId: payload.chatId,
         text: payload.text,
+        replyMarkup: payload.replyMarkup || null,
         disableWebPagePreview: payload.disableWebPagePreview !== false
       });
       if (!tgRes.ok && tgRes.retryable) {

@@ -186,23 +186,31 @@ export default function App() {
       (o) =>
         o &&
         o.status === "Processing" &&
-        Boolean(o.fazercards?.orderId || o.cheaptoolsOrderId || o.cheaptools?.orderId)
+        Boolean(
+          o.bulkepin?.orderId ||
+            o.bulkepinOrderId ||
+            o.fazercards?.orderId ||
+            o.cheaptoolsOrderId ||
+            o.cheaptools?.orderId
+        )
     )
     .slice(0, 3)
     .map((o) => String(o.id))
     .join(",");
 
-  // Lightweight 6-second buyer-side live status fallback for Processing FazerCards / CheapTools orders
-  // while on the Orders or Wallet tab. Stops automatically once no Processing orders remain.
+  // Fast adaptive live status polling for active Processing Bulk Epin / FazerCards / CheapTools orders.
+  // Polls every 2.5s for the first 2 minutes, then eases to 7s; pauses when hidden and refreshes
+  // immediately on visibilitychange or window focus; stops automatically when no active orders remain.
   useEffect(() => {
     if (!processingSupplierOrderIdsKey || !tgUser?.id) return undefined;
-    if (activeTab !== "orders" && activeTab !== "wallet") return undefined;
 
     const orderIds = processingSupplierOrderIdsKey.split(",").filter(Boolean);
     if (!orderIds.length) return undefined;
 
     let cancelled = false;
     let timerId = null;
+    const startedAt = Date.now();
+    const getNextDelayMs = () => (Date.now() - startedAt < 120_000 ? 2500 : 7000);
 
     const pollProcessingOrders = async () => {
       if (cancelled) return;
@@ -214,8 +222,12 @@ export default function App() {
           if (!cancelled) {
             const freshById = new Map();
             let latestBalance = null;
+            let anyTerminated = false;
             for (const res of results) {
-              if (res?.order?.id) freshById.set(String(res.order.id), res.order);
+              if (res?.order?.id) {
+                freshById.set(String(res.order.id), res.order);
+                if (res.order.status !== "Processing") anyTerminated = true;
+              }
               if (typeof res?.walletBalance === "number") latestBalance = res.walletBalance;
             }
             if (freshById.size > 0) {
@@ -227,31 +239,37 @@ export default function App() {
             if (latestBalance !== null) {
               setWalletBalance(latestBalance);
             }
+            if (anyTerminated) {
+              // Refresh wallet activity & account state silently in the background
+              syncAccount({ manual: false }).catch(() => {});
+            }
           }
         } catch {
           // Keep polling quietly on transient errors
         }
       }
       if (!cancelled) {
-        timerId = window.setTimeout(pollProcessingOrders, 6000);
+        timerId = window.setTimeout(pollProcessingOrders, getNextDelayMs());
       }
     };
 
-    const handleVisible = () => {
+    const handleResume = () => {
       if (document.visibilityState === "visible" && !cancelled) {
         if (timerId) window.clearTimeout(timerId);
         pollProcessingOrders();
       }
     };
 
-    timerId = window.setTimeout(pollProcessingOrders, 6000);
-    document.addEventListener("visibilitychange", handleVisible);
+    timerId = window.setTimeout(pollProcessingOrders, getNextDelayMs());
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", handleResume);
     return () => {
       cancelled = true;
       if (timerId) window.clearTimeout(timerId);
-      document.removeEventListener("visibilitychange", handleVisible);
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", handleResume);
     };
-  }, [processingSupplierOrderIdsKey, tgUser?.id, activeTab]);
+  }, [processingSupplierOrderIdsKey, tgUser?.id]);
 
   // Dedicated 12-second batch status sync for active Gemini 3M reseller orders.
   useEffect(() => {

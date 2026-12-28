@@ -67,7 +67,9 @@ function getQStashClient() {
 export async function sendTelegramMessageDirect({
   chatId,
   text,
-  disableWebPagePreview = true
+  disableWebPagePreview = true,
+  replyMarkup = null,
+  timeoutMs = 5000
 } = {}) {
   if (globalThis.__BIRRDROP_SKIP_TG_NOTIFY__) {
     return { ok: true, skipped: true };
@@ -80,16 +82,20 @@ export async function sendTelegramMessageDirect({
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
+  const timer = setTimeout(() => controller.abort(), Math.max(1500, Number(timeoutMs) || 5000));
   try {
+    const body = {
+      chat_id: cleanChatId,
+      text: cleanText,
+      disable_web_page_preview: Boolean(disableWebPagePreview)
+    };
+    if (replyMarkup && typeof replyMarkup === "object") {
+      body.reply_markup = replyMarkup;
+    }
     const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: cleanChatId,
-        text: cleanText,
-        disable_web_page_preview: Boolean(disableWebPagePreview)
-      }),
+      body: JSON.stringify(body),
       signal: controller.signal
     });
     if (res.ok) {

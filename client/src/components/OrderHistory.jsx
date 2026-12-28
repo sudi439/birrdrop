@@ -93,6 +93,17 @@ const STATUS_META = {
   Refunded: { label: "Refunded", tone: "bad" }
 };
 
+function getOrderStatusMeta(order) {
+  if (!order) return { label: "Processing", tone: "wait" };
+  if (
+    order.status === "Processing" &&
+    String(order.bulkepin?.status || "").toLowerCase() === "submitted"
+  ) {
+    return { label: "Submitted", tone: "info" };
+  }
+  return STATUS_META[order.status] || { label: order.status, tone: "wait" };
+}
+
 const GEMINI_STATUS_LABELS = {
   submitting: { label: "Submitting", tone: "wait" },
   submission_outcome_unknown: { label: "Confirming…", tone: "wait" },
@@ -504,7 +515,7 @@ export default function OrderHistory({
   // YeneShop-Style Structured Order Details View
   // =========================================================================
   if (activeOrder) {
-    const meta = STATUS_META[activeOrder.status] || { label: activeOrder.status, tone: "wait" };
+    const meta = getOrderStatusMeta(activeOrder);
     const tracker = getYeneSteps(activeOrder);
     const caption = getTrackingCaption(activeOrder);
     const digitalCode = getOrderDigitalCode(activeOrder);
@@ -1330,7 +1341,7 @@ export default function OrderHistory({
       ) : (
         <ul className="od-list" aria-label="Order history">
           {visibleOrders.map((order) => {
-            const meta = STATUS_META[order.status] || { label: order.status, tone: "wait" };
+            const meta = getOrderStatusMeta(order);
             const matchedProduct = productById.get(order.productId) || null;
             const hasDigitalItem =
               Boolean(getOrderDigitalCode(order) || parseDeliveredCredentials(order)) &&
