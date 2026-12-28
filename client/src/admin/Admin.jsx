@@ -3271,6 +3271,7 @@ export default function Admin() {
             fazercardsEnvLocked={automationSettings.fazercardsEnvLocked}
             savingFazerCardsToggle={savingAutomationKey === "fazercardsEnabled"}
             onToggleFazerCards={() => handleToggleAutomation("fazercardsEnabled")}
+            onEditLinkedProduct={(product) => setEditingProduct(product)}
             onProductsChanged={load}
             onFlash={flash}
             onUnauthorized={signOut}

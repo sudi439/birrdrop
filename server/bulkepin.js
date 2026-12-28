@@ -1194,7 +1194,8 @@ export async function handleBulkEpinWebhook(req, res) {
  * Treats HTTP 503 as transient (never wipes stock on 503).
  */
 export async function syncImportedBulkEpinStockAndPrices({
-  recalculatePrices = true
+  recalculatePrices = true,
+  productId = ""
 } = {}) {
   if (!isBulkEpinConfigured()) {
     return {
@@ -1206,12 +1207,14 @@ export async function syncImportedBulkEpinStockAndPrices({
     };
   }
 
+  const targetProductId = String(productId || "").trim();
   const preDb = await loadDb({ bypassCache: true });
   const pricingCfg = resolveBulkEpinPricingConfig(preDb);
   const targetsMap = new Map();
 
   for (const prod of preDb.products || []) {
     if (!prod) continue;
+    if (targetProductId && String(prod.id) !== targetProductId) continue;
     const prodKey = String(prod.bulkepinProductKey || prod.bulkepinCategoryId || "").trim();
     const prodKind = normalizeBulkEpinKind(prod.bulkepinKind || "topups");
     if (prodKey) {
@@ -1259,6 +1262,7 @@ export async function syncImportedBulkEpinStockAndPrices({
 
     for (const prod of db.products || []) {
       if (!prod) continue;
+      if (targetProductId && String(prod.id) !== targetProductId) continue;
       const prodKey = String(prod.bulkepinProductKey || prod.bulkepinCategoryId || "").trim();
       const prodKind = normalizeBulkEpinKind(prod.bulkepinKind || "topups");
       const prodMapKey = prodKey ? `${prodKind}::${prodKey}` : "";
@@ -1547,8 +1551,17 @@ export function registerBulkEpinRoutes(app, { wrap, requireAdmin }) {
     "/api/bulkepin/balance",
     requireAdmin,
     wrap(async (req, res) => {
-      const out = await getBalance({ forceRefresh: req.query?.refresh === "1" });
-      return res.status(out.ok ? 200 : out.status || 503).json(out);
+      const [out, db] = await Promise.all([
+        getBalance({ forceRefresh: req.query?.refresh === "1" }),
+        loadDb()
+      ]);
+      const pricing = resolveBulkEpinPricingConfig(db);
+      const totalSpentUsd = Number(out?.raw?.total_spent ?? out?.raw?.totalSpent ?? 0);
+      return res.status(out.ok ? 200 : out.status || 503).json({
+        ...out,
+        totalSpentUsd: Number.isFinite(totalSpentUsd) ? totalSpentUsd : 0,
+        pricing
+      });
     })
   );
 
@@ -1587,7 +1600,8 @@ export function registerBulkEpinRoutes(app, { wrap, requireAdmin }) {
     requireAdmin,
     wrap(async (req, res) => {
       const recalculatePrices = req.body?.recalculatePrices !== false;
-      const out = await syncImportedBulkEpinStockAndPrices({ recalculatePrices });
+      const productId = String(req.body?.productId || "").trim();
+      const out = await syncImportedBulkEpinStockAndPrices({ recalculatePrices, productId });
       return res.status(out.status || 200).json(out);
     })
   );
@@ -1598,6 +1612,186 @@ export function registerBulkEpinRoutes(app, { wrap, requireAdmin }) {
     wrap(async (req, res) => {
       const out = await importBulkEpinProduct(req.body || {});
       return res.status(out.status || 200).json(out);
+    })
+  );
+
+  app.post(
+    "/api/bulkepin/config",
+    requireAdmin,
+    wrap(async (req, res) => {
+      const rateRaw = Number(req.body?.exchangeRateEtb ?? req.body?.rate ?? 200);
+      const exchangeRateEtb =
+        Number.isFinite(rateRaw) && rateRaw > 0 && rateRaw <= 10000 ? rateRaw : 200;
+      const markupMode = req.body?.markupMode === "flat" ? "flat" : "percent";
+      const markupRaw = Number(req.body?.markupValue ?? req.body?.profitMarginPct ?? 25);
+      const markupValue = Number.isFinite(markupRaw) && markupRaw >= 0 ? markupRaw : 25;
+      const repriceAll = Boolean(req.body?.repriceAll);
+      const nowIso = new Date().toISOString();
+
+      let repricedPackages = 0;
+      await mutateDb((db) => {
+        db.bulkepinConfig = {
+          exchangeRateEtb,
+          markupMode,
+          markupValue,
+          profitMarginPct: markupMode === "percent" ? markupValue : undefined,
+          updatedAt: nowIso
+        };
+        if (repriceAll) {
+          const cfg = { rate: exchangeRateEtb, markupMode, markupValue };
+          for (const prod of db.products || []) {
+            if (!prod) continue;
+            const isBulkEpinProd =
+              String(prod.supplier || "").toLowerCase() === "bulkepin" ||
+              prod.fulfillmentType === "auto_bulkepin" ||
+              Boolean(String(prod.bulkepinProductKey || prod.bulkepinCategoryId || "").trim());
+            if (!isBulkEpinProd) continue;
+            for (const pkg of prod.packages || []) {
+              const usd = Number(pkg?.wholesaleUsd ?? pkg?.baseCostUsd ?? 0);
+              if (Number.isFinite(usd) && usd > 0) {
+                pkg.priceEtb = computeBulkEpinEtbPrice(usd, cfg);
+                repricedPackages += 1;
+              }
+            }
+          }
+        }
+      });
+
+      if (repriceAll) {
+        invalidateCatalogCaches().catch(() => {});
+      }
+
+      return res.status(200).json({
+        ok: true,
+        config: { exchangeRateEtb, markupMode, markupValue, updatedAt: nowIso },
+        repricedPackages
+      });
+    })
+  );
+
+  app.get(
+    "/api/bulkepin/orders",
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const db = await loadDb();
+      const usersById = new Map();
+      for (const u of db.users || []) {
+        if (u?.telegramId) usersById.set(String(u.telegramId), u);
+      }
+
+      const rawOrders = (db.orders || [])
+        .filter((o) => {
+          if (!o) return false;
+          return (
+            String(o.supplier || "").toLowerCase() === "bulkepin" ||
+            o.fulfillmentType === "auto_bulkepin" ||
+            Boolean(o.bulkepinOrderId)
+          );
+        })
+        .sort((a, b) => {
+          const ta = Date.parse(a.bulkepinDispatchedAt || a.createdAt || 0) || 0;
+          const tb = Date.parse(b.bulkepinDispatchedAt || b.createdAt || 0) || 0;
+          return tb - ta;
+        });
+
+      const counts = { completed: 0, processing: 0, pending: 0, failed: 0, refunded: 0 };
+      let salesVolumeEtb = 0;
+      let consumedUsd = 0;
+
+      const orders = rawOrders.map((o) => {
+        const user = usersById.get(String(o.telegramId || ""));
+        const cls = classifyBulkEpinStatus(o.bulkepinStatus || o.status);
+        let normalizedStatus = "processing";
+        if (cls === "completed" || o.status === "Delivered") normalizedStatus = "completed";
+        else if (o.status === "Refunded" || cls === "refunded") normalizedStatus = "refunded";
+        else if (cls === "failed" || o.status === "Rejected" || o.status === "Failed") {
+          normalizedStatus = "failed";
+        } else if (o.status === "Pending" && !o.bulkepinOrderId) {
+          normalizedStatus = "pending";
+        }
+
+        counts[normalizedStatus] = (counts[normalizedStatus] || 0) + 1;
+        const priceEtb = Number(o.priceEtb || 0);
+        const costUsdNum = Number(o.bulkepinTotalUsd ?? o.supplierCostUsd ?? NaN);
+        const costUsd = Number.isFinite(costUsdNum) ? costUsdNum : null;
+
+        if (normalizedStatus === "completed") {
+          salesVolumeEtb += priceEtb;
+          if (costUsd !== null) consumedUsd += costUsd;
+        }
+
+        const fieldsObj =
+          o.fields && typeof o.fields === "object" && !Array.isArray(o.fields) ? o.fields : null;
+        const recipientParts = fieldsObj
+          ? Object.entries(fieldsObj)
+              .filter(([, v]) => String(v ?? "").trim() !== "")
+              .map(([k, v]) => `${k}: ${String(v).trim()}`)
+          : [];
+        const recipient =
+          recipientParts.length > 0
+            ? recipientParts.join(" · ")
+            : String(o.playerId || o.targetAccount || o.email || "").trim();
+
+        const deliveredCode = String(
+          o.deliveredCode ||
+            o.voucherCode ||
+            (Array.isArray(o.bulkepinCodes) ? o.bulkepinCodes.join(", ") : "") ||
+            ""
+        ).trim();
+
+        return {
+          id: o.id,
+          bulkepinOrderId: o.bulkepinOrderId || null,
+          productName: o.productName || "Product",
+          packageLabel: o.packageLabel || "",
+          bulkepinKind: o.bulkepinKind || "",
+          bulkepinProductKey: o.bulkepinProductKey || "",
+          bulkepinOfferId: o.bulkepinOfferId || "",
+          recipient,
+          buyerName: user?.name || user?.firstName || o.customerName || "Customer",
+          buyerUsername: user?.username || "",
+          telegramId: o.telegramId || "",
+          costUsd,
+          priceEtb,
+          bulkepinStatus: normalizedStatus,
+          birrDropStatus: o.status || "Pending",
+          deliveredCode,
+          error: String(o.bulkepinError || o.supplierError || "").trim(),
+          dispatchedAt: o.bulkepinDispatchedAt || o.createdAt || null
+        };
+      });
+
+      return res.status(200).json({
+        ok: true,
+        orders,
+        analytics: {
+          salesVolumeEtb,
+          consumedUsd: Math.round(consumedUsd * 10000) / 10000,
+          counts
+        }
+      });
+    })
+  );
+
+  app.post(
+    "/api/bulkepin/orders/sync-all",
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const out = await syncPendingBulkEpinOrders({ maxOrders: 30 });
+      return res.status(200).json({ ok: true, ...out });
+    })
+  );
+
+  app.post(
+    "/api/bulkepin/sync-order",
+    requireAdmin,
+    wrap(async (req, res) => {
+      const orderId = String(req.body?.orderId || "").trim();
+      if (!orderId) {
+        return res.status(400).json({ ok: false, error: "orderId is required." });
+      }
+      const out = await syncSingleBulkEpinOrder(orderId);
+      return res.status(out?.ok === false ? out.status || 400 : 200).json(out);
     })
   );
 }

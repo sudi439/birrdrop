@@ -1,8 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, Layers, RefreshCw, Search, ShieldAlert, Zap } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  Edit3,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  Save,
+  Search
+} from "lucide-react";
 import { adminApi } from "./adminApi.js";
 
-const BULK_EPIN_KINDS = [
+const BULKEPIN_KINDS = [
   { id: "topups", label: "Top-Ups" },
   { id: "giftcards", label: "Gift Cards" },
   { id: "gamekeys", label: "Game Keys" },
@@ -10,19 +23,65 @@ const BULK_EPIN_KINDS = [
   { id: "telegram-premium", label: "Telegram Premium" }
 ];
 
-const DEFAULT_CATEGORIES = [
-  "Game Currencies",
-  "Game Passes",
-  "Subscriptions",
-  "Games & Passes"
-];
+const KIND_LABELS = {
+  topups: "Top-Up",
+  giftcards: "Gift Card",
+  gamekeys: "Game Key",
+  "telegram-stars": "TG Stars",
+  "telegram-premium": "TG Premium"
+};
 
-function roundNiceEtbPreview(rawEtb) {
-  const clean = Math.round(Number(rawEtb || 0) * 1e6) / 1e6;
-  if (!Number.isFinite(clean) || clean <= 0) return 0;
+const ORDER_STATUS_META = {
+  completed: { label: "Delivered", tone: "good" },
+  processing: { label: "Processing", tone: "info" },
+  pending: { label: "Pending", tone: "wait" },
+  refunded: { label: "Refunded", tone: "bad" },
+  failed: { label: "Failed", tone: "bad" }
+};
+
+function roundToNiceEtb(amount) {
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  const clean = Math.round(n * 1e6) / 1e6;
   if (clean < 500) return Math.ceil(clean / 10) * 10;
   if (clean < 3000) return Math.ceil(clean / 50) * 50;
   return Math.ceil(clean / 100) * 100;
+}
+
+function computePreviewEtb(usdPrice, rate, markupMode, markupValue) {
+  const usd = Number(usdPrice);
+  const r = Number(rate) > 0 ? Number(rate) : 200;
+  const m =
+    markupValue === "" || markupValue === null || markupValue === undefined
+      ? 0
+      : Number.isFinite(Number(markupValue)) && Number(markupValue) >= 0
+      ? Number(markupValue)
+      : 0;
+  if (!Number.isFinite(usd) || usd <= 0) return 0;
+  const raw = markupMode === "flat" ? usd * r + m : usd * r * (1 + m / 100);
+  return roundToNiceEtb(raw);
+}
+
+function formatShortWhen(iso) {
+  if (!iso) return "–";
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  } catch {
+    return String(iso);
+  }
+}
+
+function getProductKey(item) {
+  return String(item?.id ?? item?.slug ?? item?.key ?? item?.category_id ?? "").trim();
+}
+
+function getProductTitle(item) {
+  return String(item?.name || item?.title || getProductKey(item) || "Product").trim();
 }
 
 export default function BulkEpinPanel({
@@ -32,76 +91,191 @@ export default function BulkEpinPanel({
   fazercardsEnvLocked = false,
   savingFazerCardsToggle = false,
   onToggleFazerCards,
+  onEditLinkedProduct,
   onProductsChanged,
   onFlash,
   onUnauthorized
 }) {
-  const [statusLoading, setStatusLoading] = useState(true);
-  const [pingOk, setPingOk] = useState(false);
-  const [balanceInfo, setBalanceInfo] = useState({ configured: false, balanceUsd: null, error: null });
-  const [syncing, setSyncing] = useState(false);
+  // Sub-tabs: catalog | imported | orders
+  const [subTab, setSubTab] = useState("catalog");
 
+  // Account & API health
+  const [pingState, setPingState] = useState({ loading: true, ok: false, error: "" });
+  const [balanceState, setBalanceState] = useState({
+    loading: true,
+    ok: false,
+    configured: false,
+    balanceUsd: null,
+    totalSpentUsd: 0,
+    currency: "USD",
+    error: ""
+  });
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+
+  // Pricing controls
+  const [exchangeRateEtb, setExchangeRateEtb] = useState("200");
+  const [markupMode, setMarkupMode] = useState("percent");
+  const [markupValue, setMarkupValue] = useState("25");
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
+
+  // Catalog & Importer
   const [kind, setKind] = useState("topups");
   const [search, setSearch] = useState("");
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogItems, setCatalogItems] = useState([]);
   const [catalogError, setCatalogError] = useState("");
 
-  const [selectedItem, setSelectedItem] = useState(null);
+  // Expanded offer drawer
+  const [expandedKey, setExpandedKey] = useState("");
+  const [expandedProduct, setExpandedProduct] = useState(null);
   const [offersLoading, setOffersLoading] = useState(false);
-  const [offers, setOffers] = useState([]);
-  const [requiredFields, setRequiredFields] = useState([]);
+  const [offersData, setOffersData] = useState(null);
   const [offersError, setOffersError] = useState("");
-
-  const [selectedOfferIds, setSelectedOfferIds] = useState(new Set());
-  const [importCategory, setImportCategory] = useState("Game Currencies");
-  const [exchangeRateEtb, setExchangeRateEtb] = useState(200);
-  const [profitMarginPct, setProfitMarginPct] = useState(25);
-  const [existingProductId, setExistingProductId] = useState("");
+  const [selectedOfferIds, setSelectedOfferIds] = useState(() => new Set());
+  const [importCategoryId, setImportCategoryId] = useState("game-topups");
+  const [mapTargetProductId, setMapTargetProductId] = useState("");
   const [importing, setImporting] = useState(false);
 
-  const availableCategories = useMemo(() => {
-    const names = (categoriesList || []).map((c) => c?.name).filter(Boolean);
-    return Array.from(new Set([...names, ...DEFAULT_CATEGORIES]));
-  }, [categoriesList]);
+  // Syncing & Imported items controls
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [resyncingProdId, setResyncingProdId] = useState("");
+  const [togglingVisId, setTogglingVisId] = useState("");
+  const [importedQuery, setImportedQuery] = useState("");
 
-  const linkedProductsCount = useMemo(
-    () =>
-      (products || []).filter(
-        (p) =>
-          p &&
-          (p.supplier === "bulkepin" ||
-            p.fulfillmentType === "auto_bulkepin" ||
-            Boolean(p.bulkepinProductKey))
-      ).length,
-    [products]
-  );
+  // Sent orders log
+  const [sentOrders, setSentOrders] = useState([]);
+  const [salesAnalytics, setSalesAnalytics] = useState(null);
+  const [loadingOrders, setLoadingOrders] = useState(false);
+  const [syncingAllOrders, setSyncingAllOrders] = useState(false);
+  const [syncingOrderId, setSyncingOrderId] = useState("");
+  const [sentQuery, setSentQuery] = useState("");
+  const [sentFilter, setSentFilter] = useState("all");
+  const [copiedCredId, setCopiedCredId] = useState("");
 
-  const loadStatus = useCallback(
-    async (refreshBalance = false) => {
-      setStatusLoading(true);
+  const webhookUrl = useMemo(() => {
+    if (typeof window === "undefined") return "/api/webhooks/bulkepin";
+    return `${window.location.origin}/api/webhooks/bulkepin`;
+  }, []);
+
+  const numericRate = Number(exchangeRateEtb) > 0 ? Number(exchangeRateEtb) : 200;
+  const numericMarkup =
+    Number(markupValue) >= 0 && Number.isFinite(Number(markupValue)) ? Number(markupValue) : 0;
+
+  const importedBulkEpinProducts = useMemo(() => {
+    return (products || []).filter(
+      (p) =>
+        p &&
+        (String(p.supplier || "").toLowerCase() === "bulkepin" ||
+          p.fulfillmentType === "auto_bulkepin" ||
+          Boolean(String(p.bulkepinProductKey || p.bulkepinCategoryId || "").trim()))
+    );
+  }, [products]);
+
+  const linkedByKey = useMemo(() => {
+    const map = new Map();
+    for (const p of importedBulkEpinProducts) {
+      const k = String(p.bulkepinProductKey || p.bulkepinCategoryId || "").trim().toLowerCase();
+      if (k) map.set(k, p);
+    }
+    return map;
+  }, [importedBulkEpinProducts]);
+
+  const importedStats = useMemo(() => {
+    let inStock = 0;
+    let outOfStock = 0;
+    let visible = 0;
+    let hidden = 0;
+    let latestSync = null;
+    for (const p of importedBulkEpinProducts) {
+      const isOos = (p.stock ?? 0) <= 0 || p.supplierInStock === false;
+      if (isOos) outOfStock++;
+      else inStock++;
+      if (p.visible === false || p.isHidden === true) hidden++;
+      else visible++;
+      const ts = p.bulkepinLastSyncedAt || p.supplierLastSyncedAt || p.updatedAt;
+      if (ts && (!latestSync || Date.parse(ts) > Date.parse(latestSync))) {
+        latestSync = ts;
+      }
+    }
+    return {
+      total: importedBulkEpinProducts.length,
+      inStock,
+      outOfStock,
+      visible,
+      hidden,
+      latestSync
+    };
+  }, [importedBulkEpinProducts]);
+
+  const loadHealthAndBalance = useCallback(
+    async ({ forceRefresh = false, silent = true } = {}) => {
+      setPingState((prev) => ({ ...prev, loading: true }));
+      setBalanceState((prev) => ({ ...prev, loading: true }));
       try {
-        const [pingRes, balRes] = await Promise.all([
-          adminApi.bulkepinPing().catch((err) => ({ ok: false, error: err.message, status: err.status })),
-          adminApi
-            .bulkepinBalance(refreshBalance)
-            .catch((err) => ({ ok: false, configured: false, balanceUsd: null, error: err.message, status: err.status }))
+        const [pingRes, balRes] = await Promise.allSettled([
+          adminApi.bulkepinPing(),
+          adminApi.bulkepinBalance(forceRefresh)
         ]);
-        if (pingRes?.status === 401 || balRes?.status === 401) {
-          onUnauthorized?.();
-          return;
+
+        if (pingRes.status === "fulfilled") {
+          setPingState({
+            loading: false,
+            ok: Boolean(pingRes.value?.ok),
+            error: pingRes.value?.ok ? "" : pingRes.value?.error || "Ping failed"
+          });
+        } else {
+          if (pingRes.reason?.status === 401) {
+            onUnauthorized?.();
+            return;
+          }
+          setPingState({
+            loading: false,
+            ok: false,
+            error: pingRes.reason?.message || "Ping failed"
+          });
         }
-        setPingOk(Boolean(pingRes?.ok));
-        setBalanceInfo({
-          configured: Boolean(balRes?.configured || balRes?.ok),
-          balanceUsd: typeof balRes?.balanceUsd === "number" ? balRes.balanceUsd : null,
-          error: balRes?.ok ? null : balRes?.error || null
-        });
-      } finally {
-        setStatusLoading(false);
+
+        if (balRes.status === "fulfilled") {
+          const v = balRes.value || {};
+          const rawSpent = Number(v.totalSpentUsd ?? v.raw?.total_spent ?? 0);
+          setBalanceState({
+            loading: false,
+            ok: Boolean(v.ok),
+            configured: Boolean(v.configured ?? v.ok),
+            balanceUsd: v.balanceUsd ?? null,
+            totalSpentUsd: Number.isFinite(rawSpent) ? rawSpent : 0,
+            currency: v.currency || "USD",
+            error: v.ok ? "" : v.error || ""
+          });
+          if (v.pricing) {
+            setExchangeRateEtb(String(v.pricing.rate ?? v.pricing.exchangeRateEtb ?? 200));
+            setMarkupMode(v.pricing.markupMode === "flat" ? "flat" : "percent");
+            setMarkupValue(String(v.pricing.markupValue ?? 25));
+          }
+          setLastSyncedAt(new Date().toISOString());
+          if (!silent && v.ok) {
+            onFlash?.(`Bulk Epin balance: $${Number(v.balanceUsd || 0).toFixed(2)} ${v.currency || "USD"}`);
+          }
+        } else {
+          if (balRes.reason?.status === 401) {
+            onUnauthorized?.();
+            return;
+          }
+          setBalanceState((prev) => ({
+            ...prev,
+            loading: false,
+            ok: false,
+            configured: balRes.reason?.status !== 503,
+            error: balRes.reason?.message || "Balance unavailable"
+          }));
+          if (!silent) onFlash?.(balRes.reason?.message || "Could not refresh balance.", true);
+        }
+      } catch (err) {
+        if (err.status === 401) onUnauthorized?.();
       }
     },
-    [onUnauthorized]
+    [onFlash, onUnauthorized]
   );
 
   const loadCatalog = useCallback(
@@ -109,17 +283,28 @@ export default function BulkEpinPanel({
       setCatalogLoading(true);
       setCatalogError("");
       try {
-        const res = await adminApi.bulkepinCatalog({ kind: targetKind, search: targetSearch });
-        setCatalogItems(Array.isArray(res?.items) ? res.items : []);
-        if (res?.pricing?.rate) setExchangeRateEtb(Number(res.pricing.rate));
-        if (res?.pricing?.markupValue !== undefined) setProfitMarginPct(Number(res.pricing.markupValue));
+        const res = await adminApi.bulkepinCatalog({
+          kind: targetKind,
+          search: targetSearch
+        });
+        if (!res?.ok) {
+          setCatalogItems([]);
+          setCatalogError(res?.error || "Failed to load Bulk Epin catalog.");
+        } else {
+          setCatalogItems(Array.isArray(res.products) ? res.products : []);
+          if (res.pricing) {
+            setExchangeRateEtb(String(res.pricing.rate ?? 200));
+            setMarkupMode(res.pricing.markupMode === "flat" ? "flat" : "percent");
+            setMarkupValue(String(res.pricing.markupValue ?? 25));
+          }
+        }
       } catch (err) {
         if (err.status === 401) {
           onUnauthorized?.();
           return;
         }
         setCatalogItems([]);
-        setCatalogError(err.message || "Could not load Bulk Epin products.");
+        setCatalogError(err.message || "Failed to load Bulk Epin catalog.");
       } finally {
         setCatalogLoading(false);
       }
@@ -127,518 +312,1353 @@ export default function BulkEpinPanel({
     [kind, search, onUnauthorized]
   );
 
-  useEffect(() => {
-    loadStatus(false);
-  }, [loadStatus]);
+  const loadSentOrders = useCallback(
+    async ({ silent = true } = {}) => {
+      setLoadingOrders(true);
+      try {
+        const res = await adminApi.bulkepinOrders();
+        setSentOrders(Array.isArray(res?.orders) ? res.orders : []);
+        setSalesAnalytics(res?.analytics || null);
+      } catch (err) {
+        if (err.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        if (!silent) onFlash?.(err.message || "Could not load Bulk Epin orders.", true);
+      } finally {
+        setLoadingOrders(false);
+      }
+    },
+    [onFlash, onUnauthorized]
+  );
 
   useEffect(() => {
-    setSelectedItem(null);
-    setOffers([]);
-    setRequiredFields([]);
-    setSelectedOfferIds(new Set());
-    setImportCategory(kind === "topups" ? "Game Currencies" : "Subscriptions");
-    loadCatalog(kind, "");
-  }, [kind]);
+    loadHealthAndBalance({ forceRefresh: false, silent: true });
+    loadSentOrders({ silent: true });
+  }, [loadHealthAndBalance, loadSentOrders]);
 
-  const handleSelectProduct = async (item) => {
-    const id = String(item?.id ?? item?.category_id ?? item?.product_id ?? item?.slug ?? "").trim();
-    const name = String(item?.name ?? item?.title ?? id).trim();
-    if (!id) return;
-    setSelectedItem({ id, name, raw: item });
+  useEffect(() => {
+    setExpandedKey("");
+    setExpandedProduct(null);
+    setOffersData(null);
+    setOffersError("");
+    loadCatalog(kind, search);
+  }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleRefreshAll = async () => {
+    await Promise.all([
+      loadHealthAndBalance({ forceRefresh: true, silent: true }),
+      loadCatalog(kind, search),
+      loadSentOrders({ silent: true })
+    ]);
+    onFlash?.("Bulk Epin refreshed.");
+  };
+
+  const handleSyncPricesAndStock = async () => {
+    setSyncingAll(true);
+    try {
+      const res = await adminApi.bulkepinSync({ recalculatePrices: true });
+      if (!res?.ok) {
+        onFlash?.(res?.error || "Bulk Epin sync failed.", true);
+        return;
+      }
+      setLastSyncedAt(new Date().toISOString());
+      const warnNote =
+        Array.isArray(res.warnings) && res.warnings.length > 0
+          ? ` (${res.warnings.length} warning${res.warnings.length === 1 ? "" : "s"})`
+          : "";
+      onFlash?.(
+        `Synced ${res.syncedProducts || 0} Bulk Epin product(s), ${res.updatedPackages || 0} package(s)${warnNote}.`
+      );
+      await Promise.all([
+        onProductsChanged?.(),
+        loadHealthAndBalance({ forceRefresh: true, silent: true })
+      ]);
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Bulk Epin sync failed.", true);
+    } finally {
+      setSyncingAll(false);
+    }
+  };
+
+  const handleSaveConfig = async (repriceAll = false) => {
+    setSavingConfig(true);
+    try {
+      const res = await adminApi.bulkepinSaveConfig({
+        exchangeRateEtb: numericRate,
+        markupMode,
+        markupValue: numericMarkup,
+        repriceAll
+      });
+      if (repriceAll) {
+        onFlash?.(
+          `Saved Bulk Epin pricing and repriced ${res.repricedPackages || 0} package(s).`
+        );
+        await onProductsChanged?.();
+      } else {
+        onFlash?.("Saved Bulk Epin pricing settings.");
+      }
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Could not save pricing settings.", true);
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleCopyWebhook = async () => {
+    try {
+      await navigator.clipboard.writeText(webhookUrl);
+      setCopiedWebhook(true);
+      setTimeout(() => setCopiedWebhook(false), 1800);
+    } catch {
+      onFlash?.("Could not copy webhook URL.", true);
+    }
+  };
+
+  const handleCopyCred = async (orderId, text) => {
+    try {
+      await navigator.clipboard.writeText(String(text || ""));
+      setCopiedCredId(orderId);
+      setTimeout(() => setCopiedCredId(""), 1800);
+    } catch {
+      onFlash?.("Could not copy code.", true);
+    }
+  };
+
+  const handleInspectOffers = async (item) => {
+    const key = getProductKey(item);
+    if (!key) return;
+    if (expandedKey === key) {
+      setExpandedKey("");
+      setExpandedProduct(null);
+      setOffersData(null);
+      setOffersError("");
+      return;
+    }
+
+    setExpandedKey(key);
+    setExpandedProduct(item);
     setOffersLoading(true);
     setOffersError("");
-    setExistingProductId("");
+    setOffersData(null);
+
+    const existing = linkedByKey.get(key.toLowerCase());
+    setMapTargetProductId(existing ? existing.id : "");
+    if (existing?.category) {
+      setImportCategoryId(existing.category);
+    } else if (kind === "giftcards") {
+      setImportCategoryId("gift-cards");
+    } else if (kind === "telegram-stars" || kind === "telegram-premium") {
+      setImportCategoryId("subscriptions");
+    } else {
+      setImportCategoryId("game-topups");
+    }
+
     try {
-      const res = await adminApi.bulkepinCatalog({ kind, id });
-      const list = Array.isArray(res?.offers) ? res.offers : [];
-      setOffers(list);
-      setRequiredFields(Array.isArray(res?.fields) ? res.fields : []);
-      setSelectedOfferIds(new Set(list.filter((o) => o.inStock !== false).map((o) => o.offer_id)));
-      if (res?.pricing?.rate) setExchangeRateEtb(Number(res.pricing.rate));
-      if (res?.pricing?.markupValue !== undefined) setProfitMarginPct(Number(res.pricing.markupValue));
+      const res = await adminApi.bulkepinCatalog({ kind, id: key });
+      if (!res?.ok) {
+        setOffersError(res?.error || "Could not load offers.");
+        setSelectedOfferIds(new Set());
+      } else {
+        setOffersData(res);
+        setSelectedOfferIds(
+          new Set((res.offers || []).map((o) => String(o.offer_id)).filter(Boolean))
+        );
+      }
     } catch (err) {
       if (err.status === 401) {
         onUnauthorized?.();
         return;
       }
-      setOffers([]);
-      setRequiredFields([]);
-      setOffersError(err.message || "Could not load Bulk Epin offers.");
+      setOffersError(err.message || "Could not load offers.");
     } finally {
       setOffersLoading(false);
     }
   };
 
-  const handleSyncNow = async () => {
-    setSyncing(true);
-    try {
-      const res = await adminApi.bulkepinSync({ recalculatePrices: true });
-      const msg = `Bulk Epin synced: ${res.syncedProducts || 0} product(s), ${res.updatedPackages || 0} package(s) updated.`;
-      onFlash?.(res.warnings?.length ? `${msg} (${res.warnings.length} warning)` : msg);
-      await Promise.all([loadStatus(true), onProductsChanged?.()]);
-    } catch (err) {
-      if (err.status === 401) onUnauthorized?.();
-      else onFlash?.(err.message || "Bulk Epin sync failed.", true);
-    } finally {
-      setSyncing(false);
-    }
-  };
-
-  const toggleOffer = (offerId) => {
+  const toggleOfferSelection = (offerId) => {
+    const id = String(offerId);
     setSelectedOfferIds((prev) => {
       const next = new Set(prev);
-      if (next.has(offerId)) next.delete(offerId);
-      else next.add(offerId);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   };
 
-  const handleImport = async () => {
-    if (!selectedItem || selectedOfferIds.size === 0) return;
+  const handleImportSelected = async () => {
+    if (!expandedProduct || !offersData?.offers?.length) return;
+    const chosenIds = Array.from(selectedOfferIds);
+    if (chosenIds.length === 0) {
+      onFlash?.("Select at least one offer to import.", true);
+      return;
+    }
     setImporting(true);
     try {
       const res = await adminApi.bulkepinImport({
         kind,
-        productKey: selectedItem.id,
-        name: selectedItem.name,
-        category: importCategory,
-        offerIds: Array.from(selectedOfferIds),
-        requiredFields,
-        exchangeRateEtb: Number(exchangeRateEtb) || 200,
-        profitMarginPct: Number(profitMarginPct) || 25,
-        ...(existingProductId ? { existingProductId } : {})
+        productKey: getProductKey(expandedProduct),
+        name: getProductTitle(expandedProduct),
+        category: importCategoryId,
+        targetProductId: mapTargetProductId || undefined,
+        offerIds: chosenIds,
+        exchangeRateEtb: numericRate,
+        markupMode,
+        markupValue: numericMarkup,
+        profitMarginPct: markupMode === "percent" ? numericMarkup : undefined
       });
+      if (!res?.ok) {
+        onFlash?.(res?.error || "Import failed.", true);
+        return;
+      }
       onFlash?.(
-        res.action === "mapped"
-          ? `Mapped Bulk Epin offers onto "${res.product?.name}"!`
-          : `Imported "${res.product?.name}" (${selectedOfferIds.size} offers) into BirrDrop!`
+        res.action === "updated"
+          ? `Updated "${res.product?.name}" with ${chosenIds.length} Bulk Epin offer(s).`
+          : `Imported "${res.product?.name}" with ${chosenIds.length} Bulk Epin offer(s).`
       );
       await onProductsChanged?.();
     } catch (err) {
       if (err.status === 401) onUnauthorized?.();
-      else onFlash?.(err.message || "Could not import Bulk Epin product.", true);
+      else onFlash?.(err.message || "Import failed.", true);
     } finally {
       setImporting(false);
     }
   };
 
-  const previewEtb = (usd) => {
-    const u = Number(usd || 0);
-    const rate = Number(exchangeRateEtb) > 0 ? Number(exchangeRateEtb) : 200;
-    const margin = Number(profitMarginPct) >= 0 ? Number(profitMarginPct) : 25;
-    return roundNiceEtbPreview(u * rate * (1 + margin / 100));
+  const handleResyncSingleProduct = async (product) => {
+    setResyncingProdId(product.id);
+    try {
+      const res = await adminApi.bulkepinSync({
+        recalculatePrices: true,
+        productId: product.id
+      });
+      if (!res?.ok) {
+        onFlash?.(res?.error || `Could not re-sync "${product.name}".`, true);
+        return;
+      }
+      setLastSyncedAt(new Date().toISOString());
+      onFlash?.(
+        `Re-synced "${product.name}" (${res.updatedPackages || 0} package(s) updated).`
+      );
+      await onProductsChanged?.();
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Re-sync failed.", true);
+    } finally {
+      setResyncingProdId("");
+    }
   };
 
-  const panelCardStyle = {
-    background: "#16171D",
-    border: "1px solid #2A2A32",
-    borderRadius: 12,
-    padding: 16
+  const handleToggleProductVisible = async (product) => {
+    const currentlyHidden = product.visible === false || product.isHidden === true;
+    setTogglingVisId(product.id);
+    try {
+      await adminApi.updateProduct(product.id, {
+        visible: currentlyHidden,
+        isHidden: !currentlyHidden
+      });
+      onFlash?.(
+        currentlyHidden
+          ? `Shown "${product.name}" on storefront.`
+          : `Hidden "${product.name}" from storefront.`
+      );
+      await onProductsChanged?.();
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Could not update visibility.", true);
+    } finally {
+      setTogglingVisId("");
+    }
   };
+
+  const handleSyncAllOrders = async () => {
+    setSyncingAllOrders(true);
+    try {
+      const res = await adminApi.bulkepinSyncAllOrders();
+      onFlash?.(
+        `Synced Bulk Epin orders: ${res.checked || 0} checked, ${res.updated || 0} updated.`
+      );
+      await Promise.all([
+        loadSentOrders({ silent: true }),
+        loadHealthAndBalance({ forceRefresh: true, silent: true })
+      ]);
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Order sync failed.", true);
+    } finally {
+      setSyncingAllOrders(false);
+    }
+  };
+
+  const handleSyncSingleOrder = async (ord) => {
+    setSyncingOrderId(ord.id);
+    try {
+      const res = await adminApi.bulkepinSyncOrder(ord.id);
+      onFlash?.(
+        res?.updated
+          ? `Order ${ord.id} updated.`
+          : `Order ${ord.id} checked (no status change).`
+      );
+      await loadSentOrders({ silent: true });
+    } catch (err) {
+      if (err.status === 401) onUnauthorized?.();
+      else onFlash?.(err.message || "Could not sync order status.", true);
+    } finally {
+      setSyncingOrderId("");
+    }
+  };
+
+  const filteredImported = useMemo(() => {
+    const q = importedQuery.trim().toLowerCase();
+    if (!q) return importedBulkEpinProducts;
+    return importedBulkEpinProducts.filter(
+      (p) =>
+        String(p.name || "").toLowerCase().includes(q) ||
+        String(p.id || "").toLowerCase().includes(q) ||
+        String(p.bulkepinProductKey || "").toLowerCase().includes(q) ||
+        String(p.bulkepinKind || "").toLowerCase().includes(q)
+    );
+  }, [importedBulkEpinProducts, importedQuery]);
+
+  const filteredSentOrders = useMemo(() => {
+    const q = sentQuery.trim().toLowerCase();
+    return sentOrders.filter((o) => {
+      if (sentFilter !== "all" && o.bulkepinStatus !== sentFilter) return false;
+      if (!q) return true;
+      return (
+        String(o.id || "").toLowerCase().includes(q) ||
+        String(o.bulkepinOrderId || "").toLowerCase().includes(q) ||
+        String(o.productName || "").toLowerCase().includes(q) ||
+        String(o.packageLabel || "").toLowerCase().includes(q) ||
+        String(o.recipient || "").toLowerCase().includes(q) ||
+        String(o.buyerName || "").toLowerCase().includes(q) ||
+        String(o.buyerUsername || "").toLowerCase().includes(q) ||
+        String(o.deliveredCode || "").toLowerCase().includes(q)
+      );
+    });
+  }, [sentOrders, sentQuery, sentFilter]);
+
+  const isConnected = pingState.ok || balanceState.ok;
+  const anyBusy = catalogLoading || syncingAll || importing || balanceState.loading;
+  const effectiveLastSync = lastSyncedAt || importedStats.latestSync;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }} data-testid="bulkepin-panel">
-      {/* Supplier Controls Header: Balance, Status, Sync Now, FazerCards Shutdown Switch */}
-      <div
-        style={{
-          ...panelCardStyle,
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 14
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-          <div>
-            <div style={{ fontSize: 12, color: "#9498A8", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-              Bulk Epin Supplier
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 4 }}>
-              <strong style={{ fontSize: 20, color: "#FFFFFF" }}>
-                {balanceInfo.balanceUsd !== null
-                  ? `$${balanceInfo.balanceUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`
-                  : statusLoading
+    <section className="sup-panel" data-testid="admin-bulkepin-panel">
+      {/* Compact Header & Controls Strip */}
+      <div className="sup-header">
+        <div className="sup-header-meta">
+          <div className="sup-status-line">
+            {isConnected ? (
+              <span className="sup-tag good" data-testid="bulkepin-conn-status">
+                Live
+              </span>
+            ) : (
+              <span className="sup-tag warn" data-testid="bulkepin-conn-status">
+                {pingState.loading || balanceState.loading
                   ? "Checking…"
-                  : "Not connected"}
-              </strong>
-              <span
-                style={{
-                  fontSize: 11,
-                  fontWeight: 700,
-                  padding: "3px 8px",
-                  borderRadius: 999,
-                  background: pingOk ? "rgba(34, 197, 94, 0.14)" : "rgba(240, 82, 50, 0.14)",
-                  color: pingOk ? "#4ADE80" : "#FF6B4A",
-                  border: `1px solid ${pingOk ? "rgba(34, 197, 94, 0.35)" : "rgba(240, 82, 50, 0.35)"}`
-                }}
-              >
-                {pingOk ? "CONNECTED" : statusLoading ? "PINGING" : "OFFLINE"}
+                  : balanceState.configured === false
+                  ? "Key Required"
+                  : "Offline"}
               </span>
-              <span style={{ fontSize: 12, color: "#9498A8" }}>
-                {linkedProductsCount} mapped product{linkedProductsCount === 1 ? "" : "s"}
-              </span>
-            </div>
-            {balanceInfo.error && (
-              <div style={{ fontSize: 12, color: "#FF6B4A", marginTop: 4 }}>{balanceInfo.error}</div>
             )}
+            <span className="sup-meta-item">
+              Last Sync <code className="mono">{formatShortWhen(effectiveLastSync)}</code>
+            </span>
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          {/* FazerCards ON / OFF Shutdown Switch right in Supplier Controls Header */}
+        <div className="sup-header-actions">
           <button
             type="button"
-            role="switch"
-            aria-checked={fazercardsEnabled}
-            disabled={savingFazerCardsToggle || fazercardsEnvLocked}
-            onClick={() => onToggleFazerCards?.()}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "8px 12px",
-              borderRadius: 8,
-              background: fazercardsEnabled ? "rgba(34, 197, 94, 0.1)" : "#121216",
-              border: `1px solid ${fazercardsEnabled ? "rgba(34, 197, 94, 0.4)" : "#2A2A32"}`,
-              color: "#FFFFFF",
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: fazercardsEnvLocked ? "not-allowed" : "pointer"
-            }}
-            data-testid="bulkepin-header-fazercards-toggle"
+            className="btn-small adm-btn-primary"
+            disabled={anyBusy || importedStats.total === 0}
+            onClick={handleSyncPricesAndStock}
+            data-testid="bulkepin-sync-btn"
           >
-            <ShieldAlert size={14} color={fazercardsEnabled ? "#4ADE80" : "#F05232"} />
-            <span>FazerCards:</span>
-            <strong style={{ color: fazercardsEnabled ? "#4ADE80" : "#F05232" }}>
-              {fazercardsEnvLocked ? "OFF (ENV)" : fazercardsEnabled ? "ON" : "OFF (SHUTDOWN)"}
-            </strong>
+            <RefreshCw size={12} className={syncingAll ? "spin" : ""} aria-hidden="true" />
+            <span>{syncingAll ? "Syncing…" : "Sync Prices & Stock"}</span>
           </button>
 
           <button
             type="button"
-            className="adm-btn"
-            onClick={() => loadStatus(true)}
-            disabled={statusLoading}
+            className="btn-small"
+            disabled={anyBusy}
+            onClick={handleRefreshAll}
+            data-testid="bulkepin-refresh-btn"
           >
-            <RefreshCw size={14} />
-            <span>Refresh Balance</span>
+            <RefreshCw size={12} className={catalogLoading ? "spin" : ""} aria-hidden="true" />
+            <span>Refresh</span>
           </button>
 
-          <button
-            type="button"
-            className="adm-btn primary"
-            onClick={handleSyncNow}
-            disabled={syncing}
-            style={{ background: "#F05232", borderColor: "#F05232", color: "#FFFFFF" }}
-            data-testid="bulkepin-sync-now-btn"
-          >
-            <Zap size={14} />
-            <span>{syncing ? "Syncing…" : "Sync Bulk Epin Now"}</span>
-          </button>
+          {onToggleFazerCards && (
+            <button
+              type="button"
+              className={`adm-ks-btn compact ${fazercardsEnabled ? "live" : "hidden-on"}`}
+              disabled={savingFazerCardsToggle || fazercardsEnvLocked}
+              onClick={onToggleFazerCards}
+              data-testid="bulkepin-fazercards-toggle"
+              title={
+                fazercardsEnvLocked
+                  ? "Locked OFF by FAZERCARDS_ENABLED=false"
+                  : "Toggle FazerCards supplier on or off"
+              }
+            >
+              <span
+                className={`adm-ks-dot ${fazercardsEnabled ? "on" : "off"}`}
+                aria-hidden="true"
+              />
+              <span>
+                {fazercardsEnvLocked
+                  ? "FazerCards OFF (ENV)"
+                  : fazercardsEnabled
+                  ? "FazerCards ON"
+                  : "FazerCards OFF"}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Catalog Browser & Importer */}
-      <div style={panelCardStyle}>
+      {!balanceState.loading && !isConnected && (balanceState.error || pingState.error) && (
+        <div className="sup-notice warn" role="alert">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>
+            <strong>Connection notice:</strong> {balanceState.error || pingState.error}
+          </span>
+        </div>
+      )}
+
+      {/* Flat 6-Column Horizontal Stat Strip */}
+      <div className="sup-stat-strip" aria-label="Bulk Epin metrics">
+        <div className="sup-stat-cell" data-testid="bulkepin-balance-kpi">
+          <div className="sup-stat-head">
+            <span className="sup-stat-label">USD Balance</span>
+            <button
+              type="button"
+              className="sup-stat-refresh"
+              title="Refresh Bulk Epin USD balance"
+              aria-label="Refresh Bulk Epin USD balance"
+              disabled={balanceState.loading}
+              onClick={() => loadHealthAndBalance({ forceRefresh: true, silent: false })}
+            >
+              <RefreshCw size={11} className={balanceState.loading ? "spin" : ""} />
+            </button>
+          </div>
+          <b className="sup-stat-val">
+            {balanceState.ok && balanceState.balanceUsd !== null
+              ? `$${Number(balanceState.balanceUsd).toLocaleString("en-US", {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 4
+                })} ${balanceState.currency}`
+              : "–"}
+          </b>
+        </div>
+
+        <div className="sup-stat-cell" data-testid="be-kpi-spent">
+          <span className="sup-stat-label">Total Spent</span>
+          <b className="sup-stat-val">
+            {balanceState.ok
+              ? `$${Number(balanceState.totalSpentUsd || 0).toLocaleString("en-US", {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 4
+                })} USD`
+              : "–"}
+          </b>
+        </div>
+
         <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 10,
-            marginBottom: 14
+          className="sup-stat-cell clickable"
+          data-testid="be-kpi-imported"
+          onClick={() => setSubTab("imported")}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") setSubTab("imported");
           }}
         >
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            {BULK_EPIN_KINDS.map((k) => {
-              const active = kind === k.id;
-              return (
-                <button
-                  key={k.id}
-                  type="button"
-                  onClick={() => setKind(k.id)}
-                  style={{
-                    padding: "7px 12px",
-                    borderRadius: 8,
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: "pointer",
-                    background: active ? "#F05232" : "#121216",
-                    color: active ? "#FFFFFF" : "#C4C7D4",
-                    border: `1px solid ${active ? "#F05232" : "#2A2A32"}`
-                  }}
-                >
-                  {k.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              loadCatalog(kind, search);
-            }}
-            style={{ display: "flex", gap: 8, alignItems: "center" }}
-          >
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={`Search ${kind}…`}
-              style={{
-                background: "#121216",
-                border: "1px solid #2A2A32",
-                borderRadius: 8,
-                padding: "7px 12px",
-                color: "#FFFFFF",
-                fontSize: 13,
-                minWidth: 210
-              }}
-            />
-            <button type="submit" className="adm-btn" disabled={catalogLoading}>
-              <Search size={14} />
-              <span>{catalogLoading ? "Loading…" : "Search"}</span>
-            </button>
-          </form>
+          <span className="sup-stat-label">Imported Items</span>
+          <b className="sup-stat-val">{importedStats.total}</b>
+          <span className="sup-stat-sub">
+            {importedStats.visible} visible · {importedStats.hidden} hidden
+          </span>
         </div>
 
-        {catalogError && (
-          <div style={{ padding: 10, borderRadius: 8, background: "rgba(240,82,50,0.12)", color: "#FF8A70", fontSize: 13, marginBottom: 12 }}>
-            {catalogError}
-          </div>
-        )}
+        <div className="sup-stat-cell" data-testid="be-kpi-stock">
+          <span className="sup-stat-label">In Stock / OOS</span>
+          <b className="sup-stat-val">
+            {importedStats.inStock} / {importedStats.outOfStock}
+          </b>
+        </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(240px, 1fr) minmax(340px, 1.6fr)", gap: 16 }}>
-          {/* Left: Product List */}
-          <div
-            style={{
-              background: "#121216",
-              border: "1px solid #2A2A32",
-              borderRadius: 10,
-              maxHeight: 480,
-              overflowY: "auto"
-            }}
-          >
-            {catalogLoading ? (
-              <div style={{ padding: 16, fontSize: 13, color: "#9498A8" }}>Loading Bulk Epin {kind}…</div>
-            ) : catalogItems.length === 0 ? (
-              <div style={{ padding: 16, fontSize: 13, color: "#9498A8" }}>
-                No items found. Check BULK_EPIN_API_KEY or try another search.
-              </div>
-            ) : (
-              catalogItems.map((item, idx) => {
-                const itemId = String(item?.id ?? item?.category_id ?? item?.product_id ?? item?.slug ?? idx);
-                const itemName = String(item?.name ?? item?.title ?? itemId);
-                const isSelected = selectedItem?.id === itemId;
-                return (
-                  <button
-                    key={itemId}
-                    type="button"
-                    onClick={() => handleSelectProduct(item)}
-                    style={{
-                      width: "100%",
-                      textAlign: "left",
-                      padding: "10px 12px",
-                      background: isSelected ? "rgba(240, 82, 50, 0.14)" : "transparent",
-                      border: "none",
-                      borderBottom: "1px solid #23242C",
-                      color: "#FFFFFF",
-                      cursor: "pointer",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 8
-                    }}
-                  >
-                    <span>
-                      <div style={{ fontSize: 13, fontWeight: 600 }}>{itemName}</div>
-                      <div style={{ fontSize: 11, color: "#8E93A4", marginTop: 2 }}>{itemId}</div>
-                    </span>
-                    <Layers size={14} color={isSelected ? "#F05232" : "#6B7082"} />
-                  </button>
-                );
-              })
-            )}
-          </div>
+        <div className="sup-stat-cell" data-testid="be-kpi-sales">
+          <span className="sup-stat-label">Sales (ETB)</span>
+          <b className="sup-stat-val">
+            {Number(salesAnalytics?.salesVolumeEtb || 0).toLocaleString("en-US")} ETB
+          </b>
+        </div>
 
-          {/* Right: Live Offers & One-Click Importer */}
-          <div
-            style={{
-              background: "#121216",
-              border: "1px solid #2A2A32",
-              borderRadius: 10,
-              padding: 14,
-              display: "flex",
-              flexDirection: "column",
-              gap: 12
-            }}
-          >
-            {!selectedItem ? (
-              <div style={{ fontSize: 13, color: "#9498A8", padding: 12 }}>
-                Select a Bulk Epin product on the left to inspect live offers, USD → ETB preview prices, and required checkout fields.
-              </div>
-            ) : (
-              <>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                  <div>
-                    <strong style={{ fontSize: 15, color: "#FFFFFF" }}>{selectedItem.name}</strong>
-                    <div style={{ fontSize: 11, color: "#8E93A4" }}>
-                      {kind} · Key: <code>{selectedItem.id}</code>
-                    </div>
-                  </div>
-                  {requiredFields.length > 0 && (
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      {requiredFields.map((rf) => (
-                        <span
-                          key={rf.key}
-                          style={{
-                            fontSize: 11,
-                            padding: "2px 8px",
-                            borderRadius: 6,
-                            background: "#1C1E26",
-                            border: "1px solid #2A2A32",
-                            color: "#D0D4E4"
-                          }}
-                        >
-                          field: <b>{rf.key}</b>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Import Controls */}
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
-                  <label style={{ fontSize: 11, color: "#9498A8", display: "flex", flexDirection: "column", gap: 4 }}>
-                    Category
-                    <select
-                      value={importCategory}
-                      onChange={(e) => setImportCategory(e.target.value)}
-                      style={{ background: "#16171D", border: "1px solid #2A2A32", borderRadius: 6, padding: "6px 8px", color: "#FFF", fontSize: 12 }}
-                    >
-                      {availableCategories.map((c) => (
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label style={{ fontSize: 11, color: "#9498A8", display: "flex", flexDirection: "column", gap: 4 }}>
-                    USD → ETB Rate
-                    <input
-                      type="number"
-                      min="1"
-                      value={exchangeRateEtb}
-                      onChange={(e) => setExchangeRateEtb(e.target.value)}
-                      style={{ background: "#16171D", border: "1px solid #2A2A32", borderRadius: 6, padding: "6px 8px", color: "#FFF", fontSize: 12 }}
-                    />
-                  </label>
-                  <label style={{ fontSize: 11, color: "#9498A8", display: "flex", flexDirection: "column", gap: 4 }}>
-                    Margin %
-                    <input
-                      type="number"
-                      min="0"
-                      value={profitMarginPct}
-                      onChange={(e) => setProfitMarginPct(e.target.value)}
-                      style={{ background: "#16171D", border: "1px solid #2A2A32", borderRadius: 6, padding: "6px 8px", color: "#FFF", fontSize: 12 }}
-                    />
-                  </label>
-                  <label style={{ fontSize: 11, color: "#9498A8", display: "flex", flexDirection: "column", gap: 4 }}>
-                    Map to Existing (Optional)
-                    <select
-                      value={existingProductId}
-                      onChange={(e) => setExistingProductId(e.target.value)}
-                      style={{ background: "#16171D", border: "1px solid #2A2A32", borderRadius: 6, padding: "6px 8px", color: "#FFF", fontSize: 12 }}
-                    >
-                      <option value="">Create / Update New Product</option>
-                      {(products || []).map((p) => (
-                        <option key={p.id} value={p.id}>{p.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-
-                {offersError && (
-                  <div style={{ fontSize: 12, color: "#FF8A70" }}>{offersError}</div>
-                )}
-
-                {/* Offers List */}
-                <div style={{ maxHeight: 260, overflowY: "auto", border: "1px solid #23242C", borderRadius: 8 }}>
-                  {offersLoading ? (
-                    <div style={{ padding: 12, fontSize: 12, color: "#9498A8" }}>Fetching live offers…</div>
-                  ) : offers.length === 0 ? (
-                    <div style={{ padding: 12, fontSize: 12, color: "#9498A8" }}>No live offers returned.</div>
-                  ) : (
-                    offers.map((o) => {
-                      const checked = selectedOfferIds.has(o.offer_id);
-                      return (
-                        <label
-                          key={o.offer_id}
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 10,
-                            padding: "8px 10px",
-                            borderBottom: "1px solid #23242C",
-                            cursor: "pointer",
-                            fontSize: 12
-                          }}
-                        >
-                          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleOffer(o.offer_id)}
-                            />
-                            <span>
-                              <strong style={{ color: "#FFFFFF" }}>{o.name}</strong>
-                              <span style={{ color: "#8E93A4", marginLeft: 6 }}>({o.offer_id})</span>
-                            </span>
-                          </span>
-                          <span style={{ display: "flex", alignItems: "center", gap: 10, whiteSpace: "nowrap" }}>
-                            <span style={{ color: "#9498A8" }}>${Number(o.price_usd || 0).toFixed(2)}</span>
-                            <strong style={{ color: "#F05232" }}>
-                              {previewEtb(o.price_usd).toLocaleString("en-US")} ETB
-                            </strong>
-                            <span style={{ fontSize: 11, color: o.inStock !== false ? "#4ADE80" : "#FF6B4A" }}>
-                              {o.inStock !== false ? "In Stock" : "OOS"}
-                            </span>
-                          </span>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-                  <span style={{ fontSize: 12, color: "#9498A8" }}>
-                    {selectedOfferIds.size} of {offers.length} offer(s) selected
-                  </span>
-                  <button
-                    type="button"
-                    className="adm-btn primary"
-                    disabled={importing || selectedOfferIds.size === 0}
-                    onClick={handleImport}
-                    style={{ background: "#F05232", borderColor: "#F05232", color: "#FFFFFF" }}
-                    data-testid="bulkepin-import-btn"
-                  >
-                    <Check size={14} />
-                    <span>
-                      {importing
-                        ? "Importing…"
-                        : existingProductId
-                        ? "Map to Selected Product"
-                        : "Import / Map to BirrDrop"}
-                    </span>
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
+        <div
+          className="sup-stat-cell clickable"
+          data-testid="be-kpi-orders"
+          onClick={() => {
+            setSubTab("orders");
+            loadSentOrders({ silent: true });
+          }}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              setSubTab("orders");
+              loadSentOrders({ silent: true });
+            }
+          }}
+        >
+          <span className="sup-stat-label">Sent Orders</span>
+          <b className="sup-stat-val">{sentOrders.length}</b>
         </div>
       </div>
-    </div>
+
+      {/* Sub-Tabs */}
+      <div className="sup-subtabs" role="tablist" aria-label="Bulk Epin workspace views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "catalog"}
+          className={`sup-subtab ${subTab === "catalog" ? "on" : ""}`}
+          onClick={() => setSubTab("catalog")}
+          data-testid="be-subtab-catalog"
+        >
+          <span>Catalog &amp; Importer</span>
+          <span className="sup-count mono">{catalogItems.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "imported"}
+          className={`sup-subtab ${subTab === "imported" ? "on" : ""}`}
+          onClick={() => setSubTab("imported")}
+          data-testid="be-subtab-imported"
+        >
+          <span>Imported Items</span>
+          <span className="sup-count mono">{importedStats.total}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "orders"}
+          className={`sup-subtab ${subTab === "orders" ? "on" : ""}`}
+          onClick={() => {
+            setSubTab("orders");
+            loadSentOrders({ silent: true });
+          }}
+          data-testid="be-subtab-orders"
+        >
+          <span>Sent Orders Log</span>
+          <span className="sup-count mono">{sentOrders.length}</span>
+        </button>
+      </div>
+
+      {/* SUB-TAB 1: CATALOG & IMPORTER */}
+      {subTab === "catalog" && (
+        <>
+          {/* Compact Pricing & Webhook Strip */}
+          <div className="sup-config-bar" data-testid="bulkepin-markup-bar">
+            <div className="sup-config-group">
+              <label className="sup-inline-field">
+                <span>Rate (ETB/USD)</span>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  className="sup-num-input"
+                  value={exchangeRateEtb}
+                  onChange={(e) => setExchangeRateEtb(e.target.value)}
+                />
+              </label>
+              <div className="sup-inline-field">
+                <span>Markup</span>
+                <div className="sup-seg" role="group" aria-label="Bulk Epin markup type">
+                  <button
+                    type="button"
+                    className={markupMode === "percent" ? "on" : ""}
+                    onClick={() => {
+                      setMarkupMode("percent");
+                      if (Number(markupValue) > 300) setMarkupValue("25");
+                    }}
+                  >
+                    %
+                  </button>
+                  <button
+                    type="button"
+                    className={markupMode === "flat" ? "on" : ""}
+                    onClick={() => {
+                      setMarkupMode("flat");
+                      if (Number(markupValue) <= 50) setMarkupValue("200");
+                    }}
+                  >
+                    ETB
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  step={markupMode === "flat" ? "10" : "1"}
+                  className="sup-num-input sm"
+                  value={markupValue}
+                  onChange={(e) => setMarkupValue(e.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className="btn-small"
+                disabled={savingConfig}
+                onClick={() => handleSaveConfig(false)}
+              >
+                <Save size={12} aria-hidden="true" />
+                <span>{savingConfig ? "Saving…" : "Save"}</span>
+              </button>
+              <button
+                type="button"
+                className="btn-small"
+                disabled={savingConfig}
+                onClick={() => handleSaveConfig(true)}
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                <span>Save &amp; Reprice All</span>
+              </button>
+            </div>
+
+            <div className="sup-webhook-inline">
+              <span className="sup-stat-label">Webhook</span>
+              <code className="sup-webhook-code">{webhookUrl}</code>
+              <button type="button" className="btn-small" onClick={handleCopyWebhook}>
+                {copiedWebhook ? <Check size={12} /> : <Copy size={12} />}
+                <span>{copiedWebhook ? "Copied" : "Copy"}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="adm-card sup-card">
+            <div className="sup-toolbar">
+              <div className="sup-search">
+                <Search size={13} aria-hidden="true" />
+                <input
+                  type="search"
+                  placeholder="Search games, gift cards, keys, or Telegram…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") loadCatalog(kind, search);
+                  }}
+                />
+              </div>
+
+              <select
+                className="sup-select"
+                value={kind}
+                onChange={(e) => setKind(e.target.value)}
+                aria-label="Bulk Epin product kind"
+                data-testid="be-kind-select"
+              >
+                {BULKEPIN_KINDS.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.label}
+                  </option>
+                ))}
+              </select>
+
+              <div className="sup-toolbar-actions">
+                <button
+                  type="button"
+                  className="btn-small"
+                  disabled={catalogLoading}
+                  onClick={() => loadCatalog(kind, search)}
+                >
+                  <Search size={12} aria-hidden="true" />
+                  <span>Search</span>
+                </button>
+              </div>
+            </div>
+
+            {catalogError ? (
+              <p className="adm-empty">{catalogError}</p>
+            ) : catalogLoading && catalogItems.length === 0 ? (
+              <p className="adm-empty">Loading Bulk Epin catalog…</p>
+            ) : catalogItems.length === 0 ? (
+              <p className="adm-empty">No Bulk Epin products found.</p>
+            ) : (
+              <div className="adm-table-wrap sup-table-scroll" data-testid="bulkepin-catalog-table">
+                <table className="adm-table sup-table">
+                  <thead>
+                    <tr>
+                      <th>Key</th>
+                      <th>Product</th>
+                      <th>Kind</th>
+                      <th>Status</th>
+                      <th className="num">From ETB</th>
+                      <th className="r">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {catalogItems.map((item) => {
+                      const key = getProductKey(item);
+                      const title = getProductTitle(item);
+                      const linked = linkedByKey.get(key.toLowerCase());
+                      const isExpanded = expandedKey === key;
+                      const minPriceEtb = linked?.packages?.length
+                        ? Math.min(
+                            ...linked.packages
+                              .map((p) => Number(p.priceEtb || 0))
+                              .filter((n) => n > 0)
+                          )
+                        : null;
+
+                      return (
+                        <Fragment key={`${kind}:${key}`}>
+                          <tr className={isExpanded ? "sup-row-selected" : ""}>
+                            <td>
+                              <code className="sup-mono-id sup-slug-trunc" title={key}>
+                                {key}
+                              </code>
+                            </td>
+                            <td>
+                              <div className="sup-cell-stack">
+                                <span className="sup-primary-text">{title}</span>
+                                <span className="sup-sub-text">
+                                  {linked
+                                    ? `${linked.packages?.length || 0} tiers mapped`
+                                    : item.region || item.category || KIND_LABELS[kind] || kind}
+                                </span>
+                              </div>
+                            </td>
+                            <td>
+                              <span className="sup-tag muted">{KIND_LABELS[kind] || kind}</span>
+                            </td>
+                            <td>
+                              <div className="sup-tags">
+                                <span className={`sup-tag ${linked ? "good" : "muted"}`}>
+                                  {linked ? "Imported" : "Not Imported"}
+                                </span>
+                                {linked && (
+                                  <span
+                                    className={`sup-tag ${
+                                      linked.visible === false || linked.isHidden === true
+                                        ? "muted"
+                                        : "good"
+                                    }`}
+                                  >
+                                    {linked.visible === false || linked.isHidden === true
+                                      ? "Hidden"
+                                      : "Visible"}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="num mono">
+                              {minPriceEtb ? `${minPriceEtb.toLocaleString("en-US")} ETB` : "–"}
+                            </td>
+                            <td className="r">
+                              <div className="sup-row-actions">
+                                <button
+                                  type="button"
+                                  className="btn-small"
+                                  onClick={() => handleInspectOffers(item)}
+                                  data-testid={`be-offers-${key}`}
+                                >
+                                  {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                                  <span>{isExpanded ? "Hide" : "Offers"}</span>
+                                </button>
+                                {linked && (
+                                  <button
+                                    type="button"
+                                    className="btn-small"
+                                    onClick={() => onEditLinkedProduct?.(linked)}
+                                  >
+                                    <Edit3 size={12} aria-hidden="true" />
+                                    <span>Edit</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+
+                          {/* Expandable Live Offers Drawer */}
+                          {isExpanded && (
+                            <tr className="sup-detail-row">
+                              <td colSpan={6}>
+                                <div className="sup-offers-drawer" data-testid="bulkepin-offers-drawer">
+                                  {offersLoading ? (
+                                    <p className="adm-empty">Loading live offers…</p>
+                                  ) : offersError ? (
+                                    <div className="sup-detail-err">{offersError}</div>
+                                  ) : !offersData?.offers?.length ? (
+                                    <p className="adm-empty">No active offers returned.</p>
+                                  ) : (
+                                    <>
+                                      <div className="sup-offers-bar">
+                                        <select
+                                          className="sup-select sup-offers-target"
+                                          value={mapTargetProductId}
+                                          onChange={(e) => setMapTargetProductId(e.target.value)}
+                                          aria-label="Target BirrDrop product"
+                                        >
+                                          <option value="">Create new BirrDrop product</option>
+                                          {products.map((p) => (
+                                            <option key={p.id} value={p.id}>
+                                              Update existing: {p.name}
+                                            </option>
+                                          ))}
+                                        </select>
+
+                                        {!mapTargetProductId && (
+                                          <select
+                                            className="sup-select"
+                                            value={importCategoryId}
+                                            onChange={(e) => setImportCategoryId(e.target.value)}
+                                            aria-label="Storefront category"
+                                          >
+                                            {(categoriesList.length > 0
+                                              ? categoriesList
+                                              : [
+                                                  { id: "game-topups", name: "Game Top-Ups" },
+                                                  { id: "gift-cards", name: "Gift Cards" },
+                                                  { id: "subscriptions", name: "Subscriptions" }
+                                                ]
+                                            ).map((c) => (
+                                              <option key={c.id} value={c.id}>
+                                                {c.name}
+                                              </option>
+                                            ))}
+                                          </select>
+                                        )}
+
+                                        {Array.isArray(offersData.fields) &&
+                                          offersData.fields.length > 0 && (
+                                            <div className="sup-tags">
+                                              {offersData.fields.map((f) => (
+                                                <span
+                                                  key={f.key}
+                                                  className="sup-tag muted mono"
+                                                  title={`${f.label} (${f.type})`}
+                                                >
+                                                  {f.key}
+                                                  {f.required ? "*" : ""}
+                                                </span>
+                                              ))}
+                                            </div>
+                                          )}
+
+                                        <button
+                                          type="button"
+                                          className="btn-small adm-btn-primary"
+                                          disabled={importing || selectedOfferIds.size === 0}
+                                          onClick={handleImportSelected}
+                                          data-testid="bulkepin-import-btn"
+                                        >
+                                          <Download size={12} aria-hidden="true" />
+                                          <span>
+                                            {importing
+                                              ? "Importing…"
+                                              : mapTargetProductId
+                                              ? `Update (${selectedOfferIds.size})`
+                                              : `Import (${selectedOfferIds.size})`}
+                                          </span>
+                                        </button>
+                                      </div>
+
+                                      <div className="adm-table-wrap">
+                                        <table className="adm-table sup-table sup-subtable">
+                                          <thead>
+                                            <tr>
+                                              <th style={{ width: 32 }}>
+                                                <input
+                                                  type="checkbox"
+                                                  aria-label="Select all offers"
+                                                  checked={
+                                                    offersData.offers.length > 0 &&
+                                                    selectedOfferIds.size === offersData.offers.length
+                                                  }
+                                                  onChange={(e) => {
+                                                    if (e.target.checked) {
+                                                      setSelectedOfferIds(
+                                                        new Set(
+                                                          offersData.offers.map((o) =>
+                                                            String(o.offer_id)
+                                                          )
+                                                        )
+                                                      );
+                                                    } else {
+                                                      setSelectedOfferIds(new Set());
+                                                    }
+                                                  }}
+                                                />
+                                              </th>
+                                              <th>Offer</th>
+                                              <th>Offer ID</th>
+                                              <th className="num">Cost USD</th>
+                                              <th className="num">Retail ETB</th>
+                                              <th className="num">Profit</th>
+                                            </tr>
+                                          </thead>
+                                          <tbody>
+                                            {offersData.offers.map((o) => {
+                                              const oid = String(o.offer_id);
+                                              const retailEtb = computePreviewEtb(
+                                                o.price_usd,
+                                                numericRate,
+                                                markupMode,
+                                                numericMarkup
+                                              );
+                                              const costEtb = Math.round(
+                                                Number(o.price_usd || 0) * numericRate
+                                              );
+                                              const profitEtb = retailEtb - costEtb;
+                                              return (
+                                                <tr key={oid}>
+                                                  <td>
+                                                    <input
+                                                      type="checkbox"
+                                                      checked={selectedOfferIds.has(oid)}
+                                                      onChange={() => toggleOfferSelection(oid)}
+                                                    />
+                                                  </td>
+                                                  <td className="sup-primary-text">
+                                                    {o.name || oid}
+                                                  </td>
+                                                  <td>
+                                                    <code className="sup-mono-id">{oid}</code>
+                                                  </td>
+                                                  <td className="num mono">
+                                                    ${Number(o.price_usd || 0).toFixed(4)}
+                                                  </td>
+                                                  <td className="num mono strong">
+                                                    {retailEtb.toLocaleString("en-US")} ETB
+                                                  </td>
+                                                  <td className="num">
+                                                    <span
+                                                      className={`sup-tag ${
+                                                        profitEtb >= 0 ? "good" : "bad"
+                                                      } mono`}
+                                                    >
+                                                      {profitEtb >= 0 ? "+" : ""}
+                                                      {profitEtb.toLocaleString("en-US")} ETB
+                                                    </span>
+                                                  </td>
+                                                </tr>
+                                              );
+                                            })}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* SUB-TAB 2: IMPORTED ITEMS */}
+      {subTab === "imported" && (
+        <div className="adm-card sup-card" data-testid="bulkepin-imported-panel">
+          <div className="sup-toolbar">
+            <div className="sup-search">
+              <Search size={13} aria-hidden="true" />
+              <input
+                type="search"
+                placeholder="Filter imported Bulk Epin products…"
+                value={importedQuery}
+                onChange={(e) => setImportedQuery(e.target.value)}
+              />
+            </div>
+            <div className="sup-toolbar-actions">
+              <button
+                type="button"
+                className="btn-small adm-btn-primary"
+                disabled={syncingAll || importedStats.total === 0}
+                onClick={handleSyncPricesAndStock}
+              >
+                <RefreshCw size={12} className={syncingAll ? "spin" : ""} aria-hidden="true" />
+                <span>{syncingAll ? "Syncing…" : "Re-sync All"}</span>
+              </button>
+            </div>
+          </div>
+
+          {filteredImported.length === 0 ? (
+            <p className="adm-empty">
+              {importedBulkEpinProducts.length === 0
+                ? "No BirrDrop products mapped to Bulk Epin yet."
+                : "No imported items match your filter."}
+            </p>
+          ) : (
+            <div className="adm-table-wrap" data-testid="bulkepin-imported-table">
+              <table className="adm-table sup-table">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th>Kind / Key</th>
+                    <th className="num">Cost USD</th>
+                    <th className="num">Price ETB</th>
+                    <th>Stock</th>
+                    <th>Visibility</th>
+                    <th>Last Sync</th>
+                    <th className="r">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredImported.map((prod) => {
+                    const pkgs = Array.isArray(prod.packages) ? prod.packages : [];
+                    const usdPrices = pkgs
+                      .map((pk) => Number(pk.wholesaleUsd ?? pk.baseCostUsd ?? 0))
+                      .filter((n) => n > 0);
+                    const etbPrices = pkgs
+                      .map((pk) => Number(pk.priceEtb || 0))
+                      .filter((n) => n > 0);
+                    const minUsd = usdPrices.length ? Math.min(...usdPrices) : null;
+                    const maxUsd = usdPrices.length ? Math.max(...usdPrices) : null;
+                    const minEtb = etbPrices.length ? Math.min(...etbPrices) : null;
+                    const maxEtb = etbPrices.length ? Math.max(...etbPrices) : null;
+                    const isOos = (prod.stock ?? 0) <= 0 || prod.supplierInStock === false;
+                    const isHidden = prod.visible === false || prod.isHidden === true;
+                    const pKind = prod.bulkepinKind || "topups";
+                    const pKey = prod.bulkepinProductKey || prod.bulkepinCategoryId || "–";
+
+                    return (
+                      <tr key={prod.id}>
+                        <td>
+                          <div className="sup-cell-stack">
+                            <span className="sup-primary-text">{prod.name}</span>
+                            <span className="sup-sub-text">
+                              {pkgs.length} package{pkgs.length === 1 ? "" : "s"}
+                              {Array.isArray(prod.requiredFields) && prod.requiredFields.length > 0
+                                ? ` · ${prod.requiredFields.map((f) => f.key).join(", ")}`
+                                : ""}
+                            </span>
+                          </div>
+                        </td>
+                        <td>
+                          <div className="sup-cell-stack">
+                            <span className="sup-tag muted">{KIND_LABELS[pKind] || pKind}</span>
+                            <code className="sup-sub-mono">{pKey}</code>
+                          </div>
+                        </td>
+                        <td className="num mono">
+                          {minUsd !== null
+                            ? minUsd === maxUsd
+                              ? `$${minUsd.toFixed(4)}`
+                              : `$${minUsd.toFixed(2)}–$${maxUsd.toFixed(2)}`
+                            : "–"}
+                        </td>
+                        <td className="num mono">
+                          {minEtb !== null
+                            ? minEtb === maxEtb
+                              ? `${minEtb.toLocaleString("en-US")} ETB`
+                              : `${minEtb.toLocaleString("en-US")}–${maxEtb.toLocaleString("en-US")} ETB`
+                            : "–"}
+                        </td>
+                        <td>
+                          <span className={`sup-tag ${isOos ? "bad" : "good"} mono`}>
+                            {isOos ? "Out of Stock" : `In Stock · ${prod.stock ?? pkgs.length}`}
+                          </span>
+                        </td>
+                        <td>
+                          <span className={`sup-tag ${isHidden ? "muted" : "good"}`}>
+                            {isHidden ? "Hidden" : "Visible"}
+                          </span>
+                        </td>
+                        <td className="sup-when mono">
+                          {formatShortWhen(prod.bulkepinLastSyncedAt || prod.supplierLastSyncedAt)}
+                        </td>
+                        <td className="r">
+                          <div className="sup-row-actions">
+                            <button
+                              type="button"
+                              className="btn-small"
+                              disabled={togglingVisId === prod.id}
+                              onClick={() => handleToggleProductVisible(prod)}
+                              data-testid={`be-toggle-vis-${prod.id}`}
+                            >
+                              {isHidden ? (
+                                <Eye size={12} aria-hidden="true" />
+                              ) : (
+                                <EyeOff size={12} aria-hidden="true" />
+                              )}
+                              <span>{isHidden ? "Show" : "Hide"}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-small"
+                              disabled={resyncingProdId === prod.id || syncingAll}
+                              onClick={() => handleResyncSingleProduct(prod)}
+                              data-testid={`be-resync-${prod.id}`}
+                            >
+                              <RefreshCw
+                                size={12}
+                                className={resyncingProdId === prod.id ? "spin" : ""}
+                                aria-hidden="true"
+                              />
+                              <span>{resyncingProdId === prod.id ? "Syncing…" : "Re-sync"}</span>
+                            </button>
+                            {onEditLinkedProduct && (
+                              <button
+                                type="button"
+                                className="btn-small"
+                                onClick={() => onEditLinkedProduct(prod)}
+                              >
+                                <Edit3 size={12} aria-hidden="true" />
+                                <span>Edit</span>
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SUB-TAB 3: SENT ORDERS LOG */}
+      {subTab === "orders" && (
+        <div className="adm-card sup-card" data-testid="bulkepin-sent-orders-panel">
+          <div className="sup-stat-strip inside">
+            <div className="sup-stat-cell">
+              <span className="sup-stat-label">Sales Volume</span>
+              <b className="sup-stat-val">
+                {Number(salesAnalytics?.salesVolumeEtb || 0).toLocaleString("en-US")} ETB
+              </b>
+            </div>
+            <div className="sup-stat-cell">
+              <span className="sup-stat-label">Wholesale USD</span>
+              <b className="sup-stat-val">
+                ${Number(salesAnalytics?.consumedUsd || 0).toFixed(4)}
+              </b>
+            </div>
+            <div className="sup-stat-cell">
+              <span className="sup-stat-label">Delivered</span>
+              <b className="sup-stat-val">{salesAnalytics?.counts?.completed || 0}</b>
+            </div>
+            <div className="sup-stat-cell">
+              <span className="sup-stat-label">Processing</span>
+              <b className="sup-stat-val">
+                {(salesAnalytics?.counts?.processing || 0) + (salesAnalytics?.counts?.pending || 0)}
+              </b>
+            </div>
+            <div className="sup-stat-cell">
+              <span className="sup-stat-label">Failed / Refunded</span>
+              <b className="sup-stat-val">
+                {(salesAnalytics?.counts?.failed || 0) + (salesAnalytics?.counts?.refunded || 0)}
+              </b>
+            </div>
+          </div>
+
+          <div className="sup-toolbar">
+            <div className="sup-search">
+              <Search size={13} aria-hidden="true" />
+              <input
+                type="search"
+                placeholder="Search BirrDrop ID, Bulk Epin ID, recipient, item, or code…"
+                value={sentQuery}
+                onChange={(e) => setSentQuery(e.target.value)}
+              />
+            </div>
+
+            <select
+              className="sup-select"
+              value={sentFilter}
+              onChange={(e) => setSentFilter(e.target.value)}
+              aria-label="Bulk Epin order status filter"
+            >
+              <option value="all">All statuses ({sentOrders.length})</option>
+              <option value="completed">
+                Delivered ({sentOrders.filter((o) => o.bulkepinStatus === "completed").length})
+              </option>
+              <option value="processing">
+                Processing ({sentOrders.filter((o) => o.bulkepinStatus === "processing").length})
+              </option>
+              <option value="pending">
+                Pending ({sentOrders.filter((o) => o.bulkepinStatus === "pending").length})
+              </option>
+              <option value="refunded">
+                Refunded ({sentOrders.filter((o) => o.bulkepinStatus === "refunded").length})
+              </option>
+              <option value="failed">
+                Failed ({sentOrders.filter((o) => o.bulkepinStatus === "failed").length})
+              </option>
+            </select>
+
+            <div className="sup-toolbar-actions">
+              <button
+                type="button"
+                className="btn-small adm-btn-primary"
+                disabled={syncingAllOrders || loadingOrders || sentOrders.length === 0}
+                onClick={handleSyncAllOrders}
+                data-testid="be-sync-all-orders-btn"
+              >
+                <RefreshCw size={12} className={syncingAllOrders ? "spin" : ""} aria-hidden="true" />
+                <span>{syncingAllOrders ? "Syncing…" : "Sync All Statuses"}</span>
+              </button>
+              <button
+                type="button"
+                className="btn-small"
+                disabled={loadingOrders || syncingAllOrders}
+                onClick={() => loadSentOrders({ silent: false })}
+              >
+                <RefreshCw size={12} className={loadingOrders ? "spin" : ""} aria-hidden="true" />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          {loadingOrders && sentOrders.length === 0 ? (
+            <p className="adm-empty">Loading Bulk Epin orders…</p>
+          ) : filteredSentOrders.length === 0 ? (
+            <p className="adm-empty">
+              {sentOrders.length === 0
+                ? "No orders have been dispatched to Bulk Epin yet."
+                : "No Bulk Epin orders match your filter."}
+            </p>
+          ) : (
+            <div className="adm-table-wrap" data-testid="bulkepin-sent-orders-table">
+              <table className="adm-table sup-table">
+                <thead>
+                  <tr>
+                    <th>Order / Bulk Epin ID</th>
+                    <th>Item / Offer</th>
+                    <th>Recipient</th>
+                    <th className="num">Cost USD</th>
+                    <th className="num">Paid ETB</th>
+                    <th>Status</th>
+                    <th>When</th>
+                    <th className="r">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredSentOrders.map((ord) => {
+                    const meta = ORDER_STATUS_META[ord.bulkepinStatus] || {
+                      label: ord.birrDropStatus || "Processing",
+                      tone: "info"
+                    };
+                    const hasDetail = Boolean(ord.deliveredCode || ord.error);
+                    return (
+                      <Fragment key={ord.id}>
+                        <tr>
+                          <td>
+                            <div className="sup-cell-stack">
+                              <code className="sup-mono-id">{ord.id}</code>
+                              <span className="sup-sub-mono">
+                                {ord.bulkepinOrderId
+                                  ? `BE · ${ord.bulkepinOrderId}`
+                                  : "Pending dispatch"}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <div className="sup-cell-stack">
+                              <span className="sup-primary-text">{ord.productName}</span>
+                              <span className="sup-sub-text">
+                                {ord.packageLabel}
+                                {ord.bulkepinOfferId ? ` · ${ord.bulkepinOfferId}` : ""}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <div className="sup-cell-stack">
+                              <span className="sup-sub-mono">{ord.recipient || "–"}</span>
+                              <span className="sup-sub-text">
+                                {ord.buyerName}
+                                {ord.buyerUsername ? ` (@${ord.buyerUsername})` : ""}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="num mono">
+                            {ord.costUsd !== null ? `$${Number(ord.costUsd).toFixed(4)}` : "–"}
+                          </td>
+                          <td className="num mono">
+                            {Number(ord.priceEtb || 0).toLocaleString("en-US")} ETB
+                          </td>
+                          <td>
+                            <span className={`sup-tag ${meta.tone}`}>{meta.label}</span>
+                          </td>
+                          <td className="sup-when mono">{formatShortWhen(ord.dispatchedAt)}</td>
+                          <td className="r">
+                            <div className="sup-row-actions">
+                              {ord.deliveredCode && (
+                                <button
+                                  type="button"
+                                  className="btn-small"
+                                  onClick={() => handleCopyCred(ord.id, ord.deliveredCode)}
+                                >
+                                  {copiedCredId === ord.id ? (
+                                    <Check size={12} />
+                                  ) : (
+                                    <Copy size={12} />
+                                  )}
+                                  <span>{copiedCredId === ord.id ? "Copied" : "Code"}</span>
+                                </button>
+                              )}
+                              {ord.bulkepinOrderId && (
+                                <button
+                                  type="button"
+                                  className="btn-small"
+                                  disabled={syncingOrderId === ord.id || syncingAllOrders}
+                                  onClick={() => handleSyncSingleOrder(ord)}
+                                  data-testid={`be-sync-order-${ord.id}`}
+                                >
+                                  <RefreshCw
+                                    size={12}
+                                    className={syncingOrderId === ord.id ? "spin" : ""}
+                                  />
+                                  <span>
+                                    {syncingOrderId === ord.id ? "Syncing…" : "Sync Status"}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                        {hasDetail && (
+                          <tr className="sup-detail-row">
+                            <td colSpan={8}>
+                              <div className="sup-detail-stack">
+                                {ord.deliveredCode && (
+                                  <div className="sup-detail-line">
+                                    <span className="sup-detail-k">Delivered</span>
+                                    <code className="sup-cred-code">{ord.deliveredCode}</code>
+                                  </div>
+                                )}
+                                {ord.error && (
+                                  <div className="sup-detail-err">
+                                    Bulk Epin error: {ord.error}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

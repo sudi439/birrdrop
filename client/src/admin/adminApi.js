@@ -191,5 +191,12 @@ export const adminApi = {
   bulkepinSync: (payload = {}) =>
     callRoot("/bulkepin/sync", { method: "POST", body: JSON.stringify(payload || {}) }),
   bulkepinImport: (payload = {}) =>
-    callRoot("/bulkepin/import", { method: "POST", body: JSON.stringify(payload || {}) })
+    callRoot("/bulkepin/import", { method: "POST", body: JSON.stringify(payload || {}) }),
+  bulkepinSaveConfig: (payload = {}) =>
+    callRoot("/bulkepin/config", { method: "POST", body: JSON.stringify(payload || {}) }),
+  bulkepinOrders: () => callRoot("/bulkepin/orders"),
+  bulkepinSyncAllOrders: () =>
+    callRoot("/bulkepin/orders/sync-all", { method: "POST", body: "{}" }),
+  bulkepinSyncOrder: (orderId) =>
+    callRoot("/bulkepin/sync-order", { method: "POST", body: JSON.stringify({ orderId }) })
 };
