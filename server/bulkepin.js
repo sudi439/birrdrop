@@ -2,10 +2,12 @@ import crypto from "crypto";
 import { metric } from "@vercel/functions";
 import {
   claimRedisDedupKey,
+  invalidateCatalogCaches,
   loadDb,
   mutateDb,
   withRedisLock as defaultWithRedisLock
 } from "./db.js";
+import { calculateNiceEtbPrice } from "./pricing.js";
 import { enqueueJob, sendTelegramMessageDirect } from "./queue.js";
 import { restoreProductStockOnRefund } from "./stock.js";
 
@@ -167,6 +169,100 @@ export async function listProducts(kind = "topups", search = "") {
   return { ok: true, status: res.status, items, raw: res.data };
 }
 
+export function normalizeBulkEpinRequiredFields(rawFields) {
+  if (!Array.isArray(rawFields)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const f of rawFields) {
+    if (!f) continue;
+    if (typeof f === "string") {
+      const key = f.trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const label = key
+        .replace(/[_-]+/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+      out.push({
+        key,
+        label,
+        type: "text",
+        required: true,
+        placeholder: `Enter ${label}`,
+        options: null
+      });
+      continue;
+    }
+    if (typeof f === "object") {
+      const key = String(f.key || f.name || f.id || "").trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const fallbackLabel = key
+        .replace(/[_-]+/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+      const label = String(f.label || f.title || fallbackLabel).trim();
+      const type = String(f.type || "text").trim().toLowerCase();
+      const options = Array.isArray(f.options)
+        ? f.options
+            .map((opt) =>
+              typeof opt === "string"
+                ? { value: opt, label: opt }
+                : opt && typeof opt === "object"
+                ? {
+                    value: String(opt.value ?? opt.id ?? opt.label ?? "").trim(),
+                    label: String(opt.label ?? opt.name ?? opt.value ?? "").trim()
+                  }
+                : null
+            )
+            .filter((o) => o && o.value)
+        : null;
+      out.push({
+        key,
+        label,
+        type: options && options.length > 0 ? "select" : type || "text",
+        required: f.required !== false,
+        placeholder: String(f.placeholder || f.hint || `Enter ${label}`).trim(),
+        ...(options && options.length > 0 ? { options } : {})
+      });
+    }
+  }
+  return out;
+}
+
+export function resolveBulkEpinPricingConfig(db = null, overrides = {}) {
+  const base = db?.bulkepinConfig || db?.fazercardsConfig || db?.cheaptoolsConfig || {};
+  const fallback = db?.fazercardsConfig || db?.cheaptoolsConfig || {};
+  const rateRaw = Number(
+    overrides.exchangeRateEtb ??
+      overrides.rate ??
+      base.exchangeRateEtb ??
+      base.rate ??
+      fallback.exchangeRateEtb ??
+      200
+  );
+  const rate = Number.isFinite(rateRaw) && rateRaw > 0 && rateRaw <= 10000 ? rateRaw : 200;
+  const markupMode =
+    overrides.markupMode === "flat" || base.markupMode === "flat" ? "flat" : "percent";
+  const markupRaw = Number(
+    overrides.profitMarginPct ??
+      overrides.markupValue ??
+      base.profitMarginPct ??
+      base.markupValue ??
+      fallback.profitMarginPct ??
+      fallback.markupValue ??
+      25
+  );
+  const markupValue = Number.isFinite(markupRaw) && markupRaw >= 0 ? markupRaw : 25;
+  return { rate, markupMode, markupValue };
+}
+
+export function computeBulkEpinEtbPrice(priceUsd, config = {}) {
+  return calculateNiceEtbPrice(priceUsd, {
+    rate: config.rate ?? config.exchangeRateEtb ?? 200,
+    markupMode: config.markupMode || "percent",
+    markupValue: config.markupValue ?? config.profitMarginPct ?? 25
+  });
+}
+
 export async function getOffers(kind = "topups", id = "") {
   const params = new URLSearchParams();
   if (kind) params.set("kind", String(kind).trim());
@@ -181,6 +277,7 @@ export async function getOffers(kind = "topups", id = "") {
     return {
       ok: false,
       status: res.status,
+      transient: Boolean(res.transient || res.status === 503),
       offers: [],
       fields: [],
       error: res.data?.error || res.data?.message || `HTTP ${res.status}`
@@ -193,23 +290,34 @@ export async function getOffers(kind = "topups", id = "") {
     : Array.isArray(res.data?.data)
     ? res.data.data
     : [];
-  const fields = Array.isArray(res.data?.fields) ? res.data.fields : [];
+  const rawRootFields = Array.isArray(res.data?.ui?.fields)
+    ? res.data.ui.fields
+    : Array.isArray(res.data?.fields)
+    ? res.data.fields
+    : [];
+  const fields = normalizeBulkEpinRequiredFields(rawRootFields);
   const offers = rawOffers.map((o) => {
     const offerId = String(o.offer_id ?? o.id ?? "").trim();
     const priceUsd = Number(o.price_usd ?? o.price ?? 0);
     const hasStock = o.stock !== undefined && o.stock !== null;
     const stock = hasStock ? Math.max(0, Math.floor(Number(o.stock))) : null;
+    const offerRawFields = Array.isArray(o.ui?.fields)
+      ? o.ui.fields
+      : Array.isArray(o.fields)
+      ? o.fields
+      : null;
+    const offerFields = offerRawFields ? normalizeBulkEpinRequiredFields(offerRawFields) : fields;
     return {
       offer_id: offerId,
       name: String(o.name ?? o.title ?? offerId).trim(),
       price_usd: Number.isFinite(priceUsd) ? priceUsd : 0,
       stock,
       inStock: o.available === false ? false : hasStock ? stock > 0 : true,
-      fields: Array.isArray(o.fields) ? o.fields : fields,
+      fields: offerFields,
       raw: o
     };
   });
-  return { ok: true, status: res.status, offers, fields, raw: res.data };
+  return { ok: true, status: res.status, transient: false, offers, fields, raw: res.data };
 }
 
 function normalizeBulkEpinKind(rawKind) {
@@ -251,15 +359,26 @@ function parseAccountFields(targetAccount, fieldKey = "player_id", extraFieldKey
  * Build a clean Bulk Epin /quote or /orders request body.
  * Cleanly supports `topups` (`category_id`, `offer_id`, `fields`) and extends cleanly
  * for `giftcards`, `gamekeys`, `telegram-stars`, and `telegram-premium`.
+ * Explicit `fields` object (`{ [key]: value }`) always takes precedence over parsed `targetAccount`.
  */
 export function buildBulkEpinOrderParams(
   mapping,
-  { targetAccount = "", quantity = 1, birrDropOrderId = null, extraFields = null } = {}
+  { targetAccount = "", fields: explicitFields = null, quantity = 1, birrDropOrderId = null, extraFields = null } = {}
 ) {
   const kind = normalizeBulkEpinKind(mapping?.kind);
   const productKey = String(mapping?.productKey || "").trim();
   const offerId = String(mapping?.offerId || "").trim();
   const qty = Math.max(1, Math.floor(Number(quantity) || 1));
+
+  const cleanExplicit = {};
+  if (explicitFields && typeof explicitFields === "object" && !Array.isArray(explicitFields)) {
+    for (const [k, v] of Object.entries(explicitFields)) {
+      const ck = String(k || "").trim();
+      const cv = String(v ?? "").trim();
+      if (ck && cv) cleanExplicit[ck] = cv;
+    }
+  }
+  const hasExplicit = Object.keys(cleanExplicit).length > 0;
 
   const base = {
     kind,
@@ -267,33 +386,62 @@ export function buildBulkEpinOrderParams(
   };
 
   if (kind === "topups") {
-    const parsedFields = parseAccountFields(
-      targetAccount,
-      mapping?.fieldKey || "player_id",
-      mapping?.extraFieldKey || null
-    );
-    const fields = {
+    const parsedFields = hasExplicit
+      ? cleanExplicit
+      : parseAccountFields(
+          targetAccount,
+          mapping?.fieldKey || "player_id",
+          mapping?.extraFieldKey || null
+        );
+    base.category_id = productKey;
+    base.offer_id = offerId;
+    base.fields = {
       ...parsedFields,
       ...(extraFields && typeof extraFields === "object" ? extraFields : {})
     };
-    base.category_id = productKey;
-    base.offer_id = offerId;
-    base.fields = fields;
   } else if (kind === "giftcards" || kind === "gamekeys") {
     base.product_id = productKey;
     if (offerId) base.offer_id = offerId;
+    if (hasExplicit) {
+      base.fields = {
+        ...cleanExplicit,
+        ...(extraFields && typeof extraFields === "object" ? extraFields : {})
+      };
+    }
   } else if (kind === "telegram-stars" || kind === "telegram-premium") {
-    const cleanUsername = String(targetAccount || "").trim().replace(/^@+/, "");
+    const cleanUsername = String(
+      cleanExplicit.telegram_username || cleanExplicit.username || targetAccount || ""
+    )
+      .trim()
+      .replace(/^@+/, "");
     if (productKey) base.product_id = productKey;
     if (offerId) base.offer_id = offerId;
-    base.fields = {
-      username: cleanUsername,
-      ...(extraFields && typeof extraFields === "object" ? extraFields : {})
-    };
+    const defaultFieldKey =
+      mapping?.requiredFields?.[0]?.key || mapping?.fieldKey || "telegram_username";
+    base.fields = hasExplicit
+      ? {
+          ...cleanExplicit,
+          ...(cleanExplicit.telegram_username
+            ? { telegram_username: cleanExplicit.telegram_username.replace(/^@+/, "") }
+            : {}),
+          ...(cleanExplicit.username
+            ? { username: cleanExplicit.username.replace(/^@+/, "") }
+            : {}),
+          ...(extraFields && typeof extraFields === "object" ? extraFields : {})
+        }
+      : {
+          [defaultFieldKey]: cleanUsername,
+          ...(extraFields && typeof extraFields === "object" ? extraFields : {})
+        };
   } else {
     if (productKey) base.product_id = productKey;
     if (offerId) base.offer_id = offerId;
-    if (targetAccount) {
+    if (hasExplicit) {
+      base.fields = {
+        ...cleanExplicit,
+        ...(extraFields && typeof extraFields === "object" ? extraFields : {})
+      };
+    } else if (targetAccount) {
       base.fields = parseAccountFields(targetAccount, mapping?.fieldKey || "player_id", mapping?.extraFieldKey || null);
     }
   }
@@ -541,6 +689,14 @@ export function resolveBulkEpinMapping(product, pkg) {
   const enabled = isPrimaryBulkEpin && hasMapping;
   const failoverReady = !enabled && hasMapping;
 
+  const requiredFields = normalizeBulkEpinRequiredFields(
+    Array.isArray(pkg?.requiredFields) && pkg.requiredFields.length > 0
+      ? pkg.requiredFields
+      : Array.isArray(product?.requiredFields)
+      ? product.requiredFields
+      : []
+  );
+
   return {
     enabled,
     failoverReady,
@@ -548,7 +704,8 @@ export function resolveBulkEpinMapping(product, pkg) {
     productKey,
     offerId,
     fieldKey,
-    extraFieldKey
+    extraFieldKey,
+    requiredFields
   };
 }
 
@@ -687,10 +844,11 @@ export async function executeBulkEpinFulfillmentForOrder(
   birrDropOrderId,
   mapping,
   targetAccount,
-  { autoBuyMode = false, telegramId = null } = {}
+  { autoBuyMode = false, telegramId = null, fields = null } = {}
 ) {
   const payload = buildBulkEpinOrderParams(mapping, {
     targetAccount,
+    fields,
     quantity: 1,
     birrDropOrderId
   });
@@ -1031,6 +1189,346 @@ export async function handleBulkEpinWebhook(req, res) {
 }
 
 /**
+ * Sync live Bulk Epin USD prices, availability/stock, and requiredFields for all
+ * active Bulk Epin-linked products in the BirrDrop catalog.
+ * Treats HTTP 503 as transient (never wipes stock on 503).
+ */
+export async function syncImportedBulkEpinStockAndPrices({
+  recalculatePrices = true
+} = {}) {
+  if (!isBulkEpinConfigured()) {
+    return {
+      ok: false,
+      status: 503,
+      syncedProducts: 0,
+      updatedPackages: 0,
+      warnings: ["BULK_EPIN_API_KEY is not configured."]
+    };
+  }
+
+  const preDb = await loadDb({ bypassCache: true });
+  const pricingCfg = resolveBulkEpinPricingConfig(preDb);
+  const targetsMap = new Map();
+
+  for (const prod of preDb.products || []) {
+    if (!prod) continue;
+    const prodKey = String(prod.bulkepinProductKey || prod.bulkepinCategoryId || "").trim();
+    const prodKind = normalizeBulkEpinKind(prod.bulkepinKind || "topups");
+    if (prodKey) {
+      targetsMap.set(`${prodKind}::${prodKey}`, { kind: prodKind, id: prodKey });
+    }
+    for (const pkg of prod.packages || []) {
+      const pkKey = String(pkg?.bulkepinProductKey || pkg?.bulkepinCategoryId || "").trim();
+      const pkKind = normalizeBulkEpinKind(pkg?.bulkepinKind || prodKind);
+      if (pkKey) {
+        targetsMap.set(`${pkKind}::${pkKey}`, { kind: pkKind, id: pkKey });
+      }
+    }
+  }
+
+  if (targetsMap.size === 0) {
+    return { ok: true, status: 200, syncedProducts: 0, updatedPackages: 0, warnings: [] };
+  }
+
+  const offersByTarget = new Map();
+  const warnings = [];
+
+  await Promise.all(
+    Array.from(targetsMap.entries()).map(async ([mapKey, target]) => {
+      const res = await getOffers(target.kind, target.id);
+      if (!res.ok) {
+        if (res.transient || res.status === 503) {
+          warnings.push(`Bulk Epin ${target.kind}/${target.id}: transient HTTP ${res.status} (stock preserved)`);
+        } else {
+          warnings.push(`Bulk Epin ${target.kind}/${target.id}: ${res.error || `HTTP ${res.status}`}`);
+        }
+        return;
+      }
+      offersByTarget.set(mapKey, res);
+    })
+  );
+
+  if (offersByTarget.size === 0) {
+    return { ok: true, status: 200, syncedProducts: 0, updatedPackages: 0, warnings };
+  }
+
+  const nowIso = new Date().toISOString();
+  const mutated = await mutateDb((db) => {
+    let syncedProducts = 0;
+    let updatedPackages = 0;
+
+    for (const prod of db.products || []) {
+      if (!prod) continue;
+      const prodKey = String(prod.bulkepinProductKey || prod.bulkepinCategoryId || "").trim();
+      const prodKind = normalizeBulkEpinKind(prod.bulkepinKind || "topups");
+      const prodMapKey = prodKey ? `${prodKind}::${prodKey}` : "";
+      const prodOffersRes = prodMapKey ? offersByTarget.get(prodMapKey) : null;
+
+      let touchedProd = false;
+      let anyInStock = false;
+      let totalStock = 0;
+
+      if (prodOffersRes && Array.isArray(prodOffersRes.fields) && prodOffersRes.fields.length > 0) {
+        prod.requiredFields = prodOffersRes.fields;
+        if (prodOffersRes.fields[0]?.key) {
+          prod.bulkepinFieldKey = prodOffersRes.fields[0].key;
+        }
+        if (prodOffersRes.fields[1]?.key) {
+          prod.bulkepinExtraFieldKey = prodOffersRes.fields[1].key;
+        }
+        prod.requiresId = true;
+        touchedProd = true;
+      }
+
+      for (const pkg of prod.packages || []) {
+        if (!pkg) continue;
+        const pkKey = String(pkg.bulkepinProductKey || pkg.bulkepinCategoryId || prodKey).trim();
+        const pkKind = normalizeBulkEpinKind(pkg.bulkepinKind || prodKind);
+        const pkOfferId = String(pkg.bulkepinOfferId || "").trim();
+        if (!pkKey || !pkOfferId) {
+          if (pkg.inStock !== false && (pkg.stock === undefined || pkg.stock > 0)) {
+            anyInStock = true;
+            totalStock += typeof pkg.stock === "number" ? pkg.stock : 50;
+          }
+          continue;
+        }
+
+        const res = offersByTarget.get(`${pkKind}::${pkKey}`);
+        if (!res) {
+          // Transient error or 503 -> preserve existing stock & prices untouched
+          if (pkg.inStock !== false && (pkg.stock === undefined || pkg.stock > 0)) {
+            anyInStock = true;
+            totalStock += typeof pkg.stock === "number" ? pkg.stock : 50;
+          }
+          continue;
+        }
+
+        touchedProd = true;
+        const matched = (res.offers || []).find(
+          (o) => String(o.offer_id || "").trim().toLowerCase() === pkOfferId.toLowerCase()
+        );
+
+        if (!matched) {
+          pkg.inStock = false;
+          pkg.stock = 0;
+          updatedPackages++;
+          continue;
+        }
+
+        const nextInStock = matched.inStock !== false;
+        const nextStock = nextInStock ? (typeof matched.stock === "number" ? matched.stock : 99) : 0;
+        pkg.inStock = nextInStock;
+        pkg.stock = nextStock;
+        if (Array.isArray(matched.fields) && matched.fields.length > 0) {
+          pkg.requiredFields = matched.fields;
+        } else if (Array.isArray(res.fields) && res.fields.length > 0) {
+          pkg.requiredFields = res.fields;
+        }
+
+        if (matched.price_usd > 0) {
+          pkg.baseCostUsd = matched.price_usd;
+          pkg.wholesaleUsd = matched.price_usd;
+          if (recalculatePrices && prod.manualPriceLock !== true && pkg.manualPriceLock !== true) {
+            const nextEtb = computeBulkEpinEtbPrice(matched.price_usd, pricingCfg);
+            if (nextEtb > 0) pkg.priceEtb = nextEtb;
+          }
+        }
+
+        if (nextInStock) {
+          anyInStock = true;
+          totalStock += nextStock;
+        }
+        updatedPackages++;
+      }
+
+      if (touchedProd) {
+        prod.supplierInStock = anyInStock;
+        prod.inStock = anyInStock;
+        prod.stock = anyInStock ? Math.max(1, totalStock) : 0;
+        prod.availableStock = prod.stock;
+        prod.lastSyncedAt = nowIso;
+        syncedProducts++;
+      }
+    }
+
+    return { save: syncedProducts > 0 || updatedPackages > 0, syncedProducts, updatedPackages };
+  });
+
+  if (mutated.syncedProducts > 0 || mutated.updatedPackages > 0) {
+    invalidateCatalogCaches().catch(() => {});
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    syncedProducts: mutated.syncedProducts,
+    updatedPackages: mutated.updatedPackages,
+    warnings,
+    pricing: pricingCfg
+  };
+}
+
+/**
+ * One-click Admin importer / mapper for Bulk Epin products & offers.
+ * Supports creating a new BirrDrop product OR mapping Bulk Epin offers onto an existing product.
+ */
+export async function importBulkEpinProduct(body = {}) {
+  const kind = normalizeBulkEpinKind(body.kind || "topups");
+  const productKey = String(body.productKey || body.id || "").trim();
+  const displayName = String(body.name || productKey).trim();
+  const category = String(body.category || (kind === "topups" ? "Game Currencies" : "Subscriptions")).trim();
+  const existingProductId = String(body.existingProductId || "").trim();
+  const selectedOfferIds = Array.isArray(body.offerIds)
+    ? new Set(body.offerIds.map((x) => String(x || "").trim()).filter(Boolean))
+    : null;
+
+  if (!productKey) {
+    return { ok: false, status: 400, error: "productKey (Bulk Epin product/category ID) is required." };
+  }
+
+  const offersRes = await getOffers(kind, productKey);
+  if (!offersRes.ok) {
+    return {
+      ok: false,
+      status: offersRes.status || 502,
+      error: offersRes.error || "Could not fetch live Bulk Epin offers."
+    };
+  }
+
+  const chosenOffers = (offersRes.offers || []).filter(
+    (o) => o.offer_id && (!selectedOfferIds || selectedOfferIds.size === 0 || selectedOfferIds.has(o.offer_id))
+  );
+  if (chosenOffers.length === 0) {
+    return { ok: false, status: 400, error: "No matching Bulk Epin offers selected to import." };
+  }
+
+  const nowIso = new Date().toISOString();
+  const result = await mutateDb((db) => {
+    const pricingCfg = resolveBulkEpinPricingConfig(db, {
+      exchangeRateEtb: body.exchangeRateEtb,
+      profitMarginPct: body.profitMarginPct
+    });
+
+    const rootFields = normalizeBulkEpinRequiredFields(
+      Array.isArray(body.requiredFields) && body.requiredFields.length > 0
+        ? body.requiredFields
+        : offersRes.fields
+    );
+    const deliveryType =
+      kind === "topups"
+        ? "UID Top-Up"
+        : kind === "telegram-stars" || kind === "telegram-premium"
+        ? "Direct Delivery"
+        : "Instant Code";
+    const needsId = rootFields.length > 0 || kind === "topups" || kind.startsWith("telegram-");
+
+    const builtPackages = chosenOffers.map((o, idx) => {
+      const pkgFields =
+        Array.isArray(o.fields) && o.fields.length > 0 ? o.fields : rootFields;
+      const priceEtb = computeBulkEpinEtbPrice(o.price_usd, pricingCfg);
+      const safeId = `be-${productKey}-${o.offer_id}`
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-")
+        .slice(0, 64);
+      const inStock = o.inStock !== false;
+      const stock = inStock ? (typeof o.stock === "number" ? o.stock : 99) : 0;
+      return {
+        id: safeId || `be-pkg-${idx + 1}`,
+        label: o.name || o.offer_id,
+        priceEtb: priceEtb > 0 ? priceEtb : 100,
+        baseCostUsd: o.price_usd,
+        wholesaleUsd: o.price_usd,
+        stock,
+        inStock,
+        active: true,
+        supplier: "bulkepin",
+        bulkepinKind: kind,
+        bulkepinProductKey: productKey,
+        bulkepinOfferId: o.offer_id,
+        bulkepinFieldKey: pkgFields[0]?.key || "player_id",
+        ...(pkgFields[1]?.key ? { bulkepinExtraFieldKey: pkgFields[1].key } : {}),
+        ...(pkgFields.length > 0 ? { requiredFields: pkgFields } : {})
+      };
+    });
+
+    if (existingProductId) {
+      const existing = (db.products || []).find((p) => String(p.id) === existingProductId);
+      if (!existing) {
+        return { save: false, status: 404, error: `Product "${existingProductId}" not found.` };
+      }
+      existing.supplier = "bulkepin";
+      existing.fulfillmentType = "auto_bulkepin";
+      existing.bulkepinKind = kind;
+      existing.bulkepinProductKey = productKey;
+      existing.bulkepinFieldKey = rootFields[0]?.key || existing.bulkepinFieldKey || "player_id";
+      if (rootFields[1]?.key) existing.bulkepinExtraFieldKey = rootFields[1].key;
+      if (rootFields.length > 0) existing.requiredFields = rootFields;
+      existing.requiresId = needsId;
+      existing.deliveryType = deliveryType;
+      existing.packages = builtPackages;
+      const totalStock = builtPackages.reduce((s, p) => s + (p.inStock ? p.stock : 0), 0);
+      existing.stock = totalStock;
+      existing.availableStock = totalStock;
+      existing.inStock = totalStock > 0;
+      existing.supplierInStock = totalStock > 0;
+      existing.visible = true;
+      existing.updatedAt = nowIso;
+      return { save: true, status: 200, action: "mapped", product: existing };
+    }
+
+    const baseSlug = `be-${kind}-${productKey}`
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/(^-|-$)/g, "")
+      .slice(0, 56);
+    const already = (db.products || []).find((p) => p.id === baseSlug);
+    const totalStock = builtPackages.reduce((s, p) => s + (p.inStock ? p.stock : 0), 0);
+
+    const nextProduct = {
+      id: already ? already.id : baseSlug || `be-${Date.now()}`,
+      name: displayName,
+      category,
+      supplier: "bulkepin",
+      fulfillmentType: "auto_bulkepin",
+      deliveryType,
+      requiresId: needsId,
+      inputType: needsId ? "uid" : "none",
+      inputLabel: rootFields[0]?.label || (kind.startsWith("telegram-") ? "Telegram Username" : "Player ID"),
+      inputPlaceholder: rootFields[0]?.placeholder || "Enter account ID",
+      bulkepinKind: kind,
+      bulkepinProductKey: productKey,
+      bulkepinFieldKey: rootFields[0]?.key || "player_id",
+      ...(rootFields[1]?.key ? { bulkepinExtraFieldKey: rootFields[1].key } : {}),
+      requiredFields: rootFields,
+      packages: builtPackages,
+      stock: totalStock,
+      availableStock: totalStock,
+      inStock: totalStock > 0,
+      supplierInStock: totalStock > 0,
+      visible: true,
+      description: String(body.description || `${displayName} — Automated instant delivery via BirrDrop.`),
+      createdAt: already?.createdAt || nowIso,
+      updatedAt: nowIso
+    };
+
+    if (already) {
+      Object.assign(already, nextProduct);
+      return { save: true, status: 200, action: "updated", product: already };
+    }
+
+    db.products.unshift(nextProduct);
+    return { save: true, status: 201, action: "created", product: nextProduct };
+  });
+
+  if (result.error) {
+    return { ok: false, status: result.status || 400, error: result.error };
+  }
+  invalidateCatalogCaches().catch(() => {});
+  return { ok: true, status: result.status || 200, action: result.action, product: result.product };
+}
+
+/**
  * Register Bulk Epin admin & webhook routes on Express app.
  */
 export function registerBulkEpinRoutes(app, { wrap, requireAdmin }) {
@@ -1061,12 +1559,45 @@ export function registerBulkEpinRoutes(app, { wrap, requireAdmin }) {
       const kind = String(req.query?.kind || "topups").trim();
       const id = String(req.query?.id || "").trim();
       const search = String(req.query?.q || req.query?.search || "").trim();
+      const db = await loadDb();
+      const pricing = resolveBulkEpinPricingConfig(db);
+
       if (id) {
         const offersRes = await getOffers(kind, id);
-        return res.status(offersRes.ok ? 200 : offersRes.status || 502).json(offersRes);
+        if (!offersRes.ok) {
+          return res.status(offersRes.status || 502).json({ ...offersRes, pricing });
+        }
+        const enrichedOffers = (offersRes.offers || []).map((o) => ({
+          ...o,
+          priceEtb: computeBulkEpinEtbPrice(o.price_usd, pricing)
+        }));
+        return res.status(200).json({
+          ...offersRes,
+          offers: enrichedOffers,
+          pricing
+        });
       }
       const listRes = await listProducts(kind, search);
-      return res.status(listRes.ok ? 200 : listRes.status || 502).json(listRes);
+      return res.status(listRes.ok ? 200 : listRes.status || 502).json({ ...listRes, pricing });
+    })
+  );
+
+  app.post(
+    "/api/bulkepin/sync",
+    requireAdmin,
+    wrap(async (req, res) => {
+      const recalculatePrices = req.body?.recalculatePrices !== false;
+      const out = await syncImportedBulkEpinStockAndPrices({ recalculatePrices });
+      return res.status(out.status || 200).json(out);
+    })
+  );
+
+  app.post(
+    "/api/bulkepin/import",
+    requireAdmin,
+    wrap(async (req, res) => {
+      const out = await importBulkEpinProduct(req.body || {});
+      return res.status(out.status || 200).json(out);
     })
   );
 }

@@ -42,6 +42,7 @@ import AdminAgentDrawer from "./AdminAgentDrawer.jsx";
 import GeminiCdkPanel from "./GeminiCdkPanel.jsx";
 import CheapToolsCatalogPanel from "./CheapToolsCatalogPanel.jsx";
 import FazerCardsPanel from "./FazerCardsPanel.jsx";
+import BulkEpinPanel from "./BulkEpinPanel.jsx";
 import Art from "../components/Art.jsx";
 import BrandWordmark from "../components/BrandWordmark.jsx";
 import { brandFor } from "../utils/brand.js";
@@ -379,6 +380,7 @@ const NAV_GROUPS = [
       { key: "products", label: "Products", icon: Package },
       { key: "storefront", label: "Storefront & Categories", icon: Boxes },
       { key: "cheaptools", label: "CheapTools Catalog", icon: Boxes },
+      { key: "bulkepin", label: "Bulk Epin", icon: CreditCard },
       { key: "fazercards", label: "FazerCards", icon: CreditCard },
       { key: "gemini", label: "Gemini CDKs", icon: KeyRound }
     ]
@@ -397,6 +399,7 @@ const PAGE_TITLES = {
   products: "Products",
   storefront: "Storefront & Categories",
   cheaptools: "CheapTools Catalog",
+  bulkepin: "Bulk Epin",
   fazercards: "FazerCards",
   gemini: "Gemini CDKs",
   settings: "Store Settings"
@@ -3255,6 +3258,20 @@ export default function Admin() {
             onImportProduct={(draft) => setEditingProduct(draft)}
             onEditLinkedProduct={(prod) => setEditingProduct(prod)}
             onBulkImported={load}
+            onFlash={flash}
+            onUnauthorized={signOut}
+          />
+        )}
+
+        {tab === "bulkepin" && (
+          <BulkEpinPanel
+            products={products}
+            categoriesList={categoriesList}
+            fazercardsEnabled={automationSettings.fazercardsEnabled}
+            fazercardsEnvLocked={automationSettings.fazercardsEnvLocked}
+            savingFazerCardsToggle={savingAutomationKey === "fazercardsEnabled"}
+            onToggleFazerCards={() => handleToggleAutomation("fazercardsEnabled")}
+            onProductsChanged={load}
             onFlash={flash}
             onUnauthorized={signOut}
           />

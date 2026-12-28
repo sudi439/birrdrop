@@ -52,19 +52,27 @@ function parsePositiveEtb(val) {
  */
 export function getSupplierPricingConfig(product, db = null) {
   if (!product || !db) return null;
+  const isBulkEpin =
+    product.supplier === "bulkepin" ||
+    product.fulfillmentType === "auto_bulkepin" ||
+    Boolean(String(product.bulkepinProductKey || product.bulkepinCategoryId || "").trim());
   const isCheapTools =
-    product.fulfillmentType === "auto_cheaptools" || Number(product.cheaptoolsVariantId) > 0;
+    !isBulkEpin &&
+    (product.fulfillmentType === "auto_cheaptools" || Number(product.cheaptoolsVariantId) > 0);
   const isFazerCards =
+    !isBulkEpin &&
     !isCheapTools &&
     (product.fulfillmentType === "auto_fazercards" ||
       Boolean(String(product.fazercardsCategoryId || "").trim()));
 
-  if (!isCheapTools && !isFazerCards) return null;
+  if (!isBulkEpin && !isCheapTools && !isFazerCards) return null;
 
-  const raw = isCheapTools
+  const raw = isBulkEpin
+    ? db.bulkepinConfig || db.fazercardsConfig || db.cheaptoolsConfig || {}
+    : isCheapTools
     ? db.cheaptoolsConfig || db.fazercardsConfig || {}
     : db.fazercardsConfig || db.cheaptoolsConfig || {};
-  const fallback = isCheapTools ? db.fazercardsConfig || {} : db.cheaptoolsConfig || {};
+  const fallback = isCheapTools ? db.fazercardsConfig || {} : db.cheaptoolsConfig || db.fazercardsConfig || {};
 
   const rateNum = Number(raw.exchangeRateEtb ?? raw.rate ?? fallback.exchangeRateEtb ?? 200);
   const rate = Number.isFinite(rateNum) && rateNum > 0 && rateNum <= 10000 ? rateNum : 200;

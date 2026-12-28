@@ -243,6 +243,7 @@ export default function ProductDetailPage({
   const [targetAccount, setTargetAccount] = useState("");
   const [zoneId, setZoneId] = useState("");
   const [server, setServer] = useState("Europe");
+  const [dynamicFields, setDynamicFields] = useState({});
   const [localError, setLocalError] = useState("");
   const [bannerFailed, setBannerFailed] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
@@ -283,16 +284,49 @@ export default function ProductDetailPage({
 
   const groupIdentityKey = group?.groupKey || baseProduct?.id || "";
 
+  const bulkEpinFields = useMemo(() => {
+    const isBulkEpinItem = Boolean(
+      activeProduct?.supplier === "bulkepin" ||
+        activeProduct?.fulfillmentType === "auto_bulkepin" ||
+        selectedPkg?.supplier === "bulkepin" ||
+        selectedPkg?.bulkepinOfferId
+    );
+    if (!isBulkEpinItem) return [];
+    const raw =
+      Array.isArray(selectedPkg?.requiredFields) && selectedPkg.requiredFields.length > 0
+        ? selectedPkg.requiredFields
+        : Array.isArray(activeProduct?.requiredFields)
+        ? activeProduct.requiredFields
+        : [];
+    return raw.filter((f) => f && typeof f === "object" && String(f.key || "").trim());
+  }, [activeProduct, selectedPkg]);
+
+  const hasBulkEpinDynamicFields = bulkEpinFields.length > 0;
+
   useEffect(() => {
     setSelectedOptKey(pickInitialOptionKey(orderedOptions, initialPackageId, product?.id));
     setTargetAccount("");
     setZoneId("");
     setServer("Europe");
+    setDynamicFields({});
     setBannerFailed(false);
     setImgFailed(false);
     setLocalError("");
     window.scrollTo({ top: 0 });
   }, [groupIdentityKey, initialPackageId]);
+
+  useEffect(() => {
+    if (!hasBulkEpinDynamicFields) return;
+    setDynamicFields((prev) => {
+      const next = { ...prev };
+      for (const rf of bulkEpinFields) {
+        if (rf.type === "select" && Array.isArray(rf.options) && rf.options.length > 0 && !next[rf.key]) {
+          next[rf.key] = rf.options[0].value;
+        }
+      }
+      return next;
+    });
+  }, [hasBulkEpinDynamicFields, bulkEpinFields]);
 
   // When switching between member SKUs inside a grouped card, clear stale verification
   useEffect(() => {
@@ -321,11 +355,30 @@ export default function ProductDetailPage({
   const outOfStock = !selectedOption || selectedOption.outOfStock;
   const needsId =
     !isSdkRedeemProduct &&
-    Boolean(activeProduct?.requiresId ?? activeProduct?.inputType !== "none");
-  const requiresLiveLookup = needsId && uidConfig.supportsLiveLookup !== false;
+    (hasBulkEpinDynamicFields ||
+      Boolean(activeProduct?.requiresId ?? activeProduct?.inputType !== "none"));
+  const requiresLiveLookup =
+    !hasBulkEpinDynamicFields && needsId && uidConfig.supportsLiveLookup !== false;
+  const dynamicFieldsCheck = useMemo(() => {
+    if (!hasBulkEpinDynamicFields) return { ok: true, values: {} };
+    const values = {};
+    for (const rf of bulkEpinFields) {
+      const val = String(dynamicFields[rf.key] ?? "").trim();
+      if (rf.required !== false && !val) {
+        return { ok: false, error: `${rf.label || rf.key} is required.`, values };
+      }
+      if (val) values[rf.key] = val;
+    }
+    return { ok: true, values };
+  }, [hasBulkEpinDynamicFields, bulkEpinFields, dynamicFields]);
   const localIdCheck = useMemo(
-    () => (needsId ? validateUidInputs(uidConfig, targetAccount, zoneId, server) : { ok: true }),
-    [needsId, uidConfig, targetAccount, zoneId, server]
+    () =>
+      hasBulkEpinDynamicFields
+        ? dynamicFieldsCheck
+        : needsId
+        ? validateUidInputs(uidConfig, targetAccount, zoneId, server)
+        : { ok: true },
+    [hasBulkEpinDynamicFields, dynamicFieldsCheck, needsId, uidConfig, targetAccount, zoneId, server]
   );
   const priceEtb = selectedOption?.priceEtb || selectedPkg?.priceEtb || 0;
   const insufficient = selectedPkg ? walletBalance < priceEtb : false;
@@ -333,6 +386,7 @@ export default function ProductDetailPage({
   const isVerified =
     isSdkRedeemProduct ||
     !needsId ||
+    (hasBulkEpinDynamicFields && dynamicFieldsCheck.ok) ||
     (!requiresLiveLookup && localIdCheck.ok) ||
     Boolean(verifiedAccount && verifiedAccount.compositeKey === currentCompositeKey);
   const isDark = theme === "dark";
@@ -455,22 +509,47 @@ export default function ProductDetailPage({
     if (!selectedPkg || !activeProduct || outOfStock) return;
 
     if (needsId) {
-      const check = validateUidInputs(uidConfig, targetAccount, zoneId, server);
-      if (!check.ok) {
-        setLocalError(check.error);
-        focusPlayerIdField();
-        return;
-      }
-      if (requiresLiveLookup && !isVerified) {
-        focusPlayerIdField();
-        const verified = await runLookup(targetAccount, zoneId, server);
-        if (!verified) return;
-        return;
+      if (hasBulkEpinDynamicFields) {
+        if (!dynamicFieldsCheck.ok) {
+          setLocalError(dynamicFieldsCheck.error || "Please complete all required fields.");
+          focusPlayerIdField();
+          return;
+        }
+      } else {
+        const check = validateUidInputs(uidConfig, targetAccount, zoneId, server);
+        if (!check.ok) {
+          setLocalError(check.error);
+          focusPlayerIdField();
+          return;
+        }
+        if (requiresLiveLookup && !isVerified) {
+          focusPlayerIdField();
+          const verified = await runLookup(targetAccount, zoneId, server);
+          if (!verified) return;
+          return;
+        }
       }
     }
 
     if (insufficient) {
       onOpenWallet();
+      return;
+    }
+
+    if (hasBulkEpinDynamicFields) {
+      const cleanFieldsObj = dynamicFieldsCheck.values || {};
+      const summaryTarget = Object.values(cleanFieldsObj).join(" · ");
+      try {
+        await onBuy({
+          productId: activeProduct.id,
+          packageId: selectedPkg.id,
+          targetAccount: summaryTarget,
+          fields: cleanFieldsObj,
+          verifiedNickname: ""
+        });
+      } catch (err) {
+        setLocalError(err.message);
+      }
       return;
     }
 
@@ -496,7 +575,10 @@ export default function ProductDetailPage({
     }
   };
 
-  const shortInputLabel = uidConfig.shortLabel || "Player ID";
+  const shortInputLabel =
+    (hasBulkEpinDynamicFields && bulkEpinFields[0]?.label) ||
+    uidConfig.shortLabel ||
+    "Player ID";
 
   const stickyBtnLabel = outOfStock
     ? "Out of Stock"
@@ -795,6 +877,63 @@ export default function ProductDetailPage({
             <div className="pdp-code-note" data-testid="pdp-code-note">
               <Info size={14} strokeWidth={2.2} aria-hidden="true" />
               <span>Delivered to your Orders tab after quick admin approval (usually 5–15 mins).</span>
+            </div>
+          ) : hasBulkEpinDynamicFields ? (
+            <div
+              ref={idFieldRef}
+              className={`field pdp-id-field ${idPulse ? "pdp-id-focus" : ""}`}
+              data-testid="pdp-bulkepin-fields"
+              style={{ display: "flex", flexDirection: "column", gap: 10 }}
+            >
+              {bulkEpinFields.map((rf, idx) => {
+                const inputId = `pdp-be-field-${rf.key}`;
+                const val = dynamicFields[rf.key] ?? "";
+                return (
+                  <div key={rf.key} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <label className="label" htmlFor={inputId}>
+                      {rf.label || rf.key}
+                      {rf.required !== false ? " *" : ""}
+                    </label>
+                    {rf.type === "select" && Array.isArray(rf.options) && rf.options.length > 0 ? (
+                      <select
+                        id={inputId}
+                        className="input uid-select"
+                        disabled={outOfStock}
+                        required={rf.required !== false}
+                        value={val}
+                        onChange={(e) => {
+                          setDynamicFields((prev) => ({ ...prev, [rf.key]: e.target.value }));
+                          setLocalError("");
+                        }}
+                        data-testid={`pdp-field-${rf.key}`}
+                      >
+                        {rf.options.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        ref={idx === 0 ? idInputRef : undefined}
+                        id={inputId}
+                        type={rf.type === "email" ? "email" : "text"}
+                        inputMode={rf.type === "number" || rf.type === "numeric" ? "numeric" : "text"}
+                        className="input"
+                        disabled={outOfStock}
+                        required={rf.required !== false}
+                        placeholder={rf.placeholder || `Enter ${rf.label || rf.key}`}
+                        value={val}
+                        onChange={(e) => {
+                          setDynamicFields((prev) => ({ ...prev, [rf.key]: e.target.value }));
+                          setLocalError("");
+                        }}
+                        data-testid={`pdp-field-${rf.key}`}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <div

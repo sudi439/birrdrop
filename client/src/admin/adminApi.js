@@ -177,5 +177,19 @@ export const adminApi = {
   fazercardsFulfillOrder: (payload) =>
     callRoot("/orders/fulfill", { method: "POST", body: JSON.stringify(payload || {}) }),
   retryFulfillment: (payload) =>
-    callRoot("/orders/fulfill", { method: "POST", body: JSON.stringify(payload || {}) })
+    callRoot("/orders/fulfill", { method: "POST", body: JSON.stringify(payload || {}) }),
+  bulkepinPing: () => callRoot("/bulkepin/ping"),
+  bulkepinBalance: (refresh = false) =>
+    callRoot(`/bulkepin/balance${refresh ? "?refresh=1" : ""}`),
+  bulkepinCatalog: ({ kind = "topups", id = "", search = "" } = {}) => {
+    const params = new URLSearchParams();
+    if (kind) params.set("kind", kind);
+    if (id) params.set("id", id);
+    if (search) params.set("search", search);
+    return callRoot(`/bulkepin/catalog?${params.toString()}`);
+  },
+  bulkepinSync: (payload = {}) =>
+    callRoot("/bulkepin/sync", { method: "POST", body: JSON.stringify(payload || {}) }),
+  bulkepinImport: (payload = {}) =>
+    callRoot("/bulkepin/import", { method: "POST", body: JSON.stringify(payload || {}) })
 };

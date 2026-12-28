@@ -81,6 +81,7 @@ import {
   quoteOrder as quoteBulkEpinOrder,
   registerBulkEpinRoutes,
   resolveBulkEpinMapping,
+  syncImportedBulkEpinStockAndPrices,
   syncPendingBulkEpinOrders,
   syncSingleBulkEpinOrder
 } from "./bulkepin.js";
@@ -1163,8 +1164,23 @@ app.post(
       userId: bodyUserId = "",
       zoneId: bodyZoneId = "",
       server: bodyServer = "",
+      fields: rawBodyFields = null,
       verifiedNickname = ""
     } = req.body || {};
+
+    if (rawBodyFields !== null && rawBodyFields !== undefined && (typeof rawBodyFields !== "object" || Array.isArray(rawBodyFields))) {
+      metric("orders.created", 1, { outcome: "rejected" });
+      return res.status(400).json({ error: "fields must be a key-value object." });
+    }
+    const cleanOrderFields = {};
+    if (rawBodyFields && typeof rawBodyFields === "object") {
+      for (const [k, v] of Object.entries(rawBodyFields)) {
+        const ck = String(k || "").trim();
+        const cv = String(v ?? "").trim();
+        if (ck && cv) cleanOrderFields[ck] = cv;
+      }
+    }
+    const hasCleanOrderFields = Object.keys(cleanOrderFields).length > 0;
 
     const cleanUid = String(bodyUserId || "").trim();
     const cleanZone = String(bodyZoneId || "").replace(/[()\s]/g, "").trim();
@@ -1175,7 +1191,8 @@ app.post(
         ? `${cleanUid} (${cleanZone})`
         : cleanUid && cleanServer
         ? `${cleanUid} (${cleanServer})`
-        : cleanUid);
+        : cleanUid) ||
+      (hasCleanOrderFields ? Object.values(cleanOrderFields).join(" · ") : "");
 
     if (quantity !== undefined) {
       const qNum = Number(quantity);
@@ -1209,10 +1226,28 @@ app.post(
         const tryBulkEpinQuote = async (mapping) => {
           const quotePayload = buildBulkEpinOrderParams(mapping, {
             targetAccount,
+            fields: hasCleanOrderFields ? cleanOrderFields : null,
             quantity: 1
           });
           return quoteBulkEpinOrder(quotePayload);
         };
+
+        // Validate dynamic requiredFields for Bulk Epin products BEFORE quoting or deducting wallet
+        if (preBeMap.enabled && Array.isArray(preBeMap.requiredFields) && preBeMap.requiredFields.length > 0) {
+          const effectiveFields = buildBulkEpinOrderParams(preBeMap, {
+            targetAccount,
+            fields: hasCleanOrderFields ? cleanOrderFields : null,
+            quantity: 1
+          }).fields || {};
+          for (const rf of preBeMap.requiredFields) {
+            if (rf.required !== false && !String(effectiveFields[rf.key] || "").trim()) {
+              metric("orders.created", 1, { outcome: "rejected" });
+              return res.status(400).json({
+                error: `${rf.label || rf.key} is required.`
+              });
+            }
+          }
+        }
 
         if (preBeMap.enabled) {
           const qRes = await tryBulkEpinQuote(preBeMap);
@@ -1443,6 +1478,7 @@ app.post(
             autoBuyDispatch = {
               vendor: "bulkepin",
               bulkepinMap,
+              fields: hasCleanOrderFields ? cleanOrderFields : null,
               targetAccount: trimmedTarget
             };
           } else if (isAutoFazerCards) {
@@ -1536,6 +1572,7 @@ app.post(
                   productKey: bulkepinMap.productKey,
                   offerId: bulkepinMap.offerId,
                   fieldKey: bulkepinMap.fieldKey,
+                  ...(hasCleanOrderFields ? { fields: cleanOrderFields } : {}),
                   orderId: null,
                   status: autoBuyEnabled ? "processing" : "pending_approval",
                   codes: null,
@@ -1634,7 +1671,11 @@ app.post(
         result.body.order.id,
         result.autoBuyDispatch.bulkepinMap,
         result.autoBuyDispatch.targetAccount,
-        { autoBuyMode: true, telegramId: resolvedTelegramId }
+        {
+          autoBuyMode: true,
+          telegramId: resolvedTelegramId,
+          fields: result.autoBuyDispatch.fields || null
+        }
       );
       if (fulfilledBe.order) {
         result.body.order = sanitizeOrderForCustomer(fulfilledBe.order, result.productSnapshot);
@@ -4394,35 +4435,51 @@ export async function ensureFreshSupplierStock({
   const fcProducts = allProducts.filter(
     (p) => p && (p.fulfillmentType === "auto_fazercards" || Boolean(p.fazercardsCategoryId))
   );
+  const beProducts = allProducts.filter(
+    (p) =>
+      p &&
+      (p.supplier === "bulkepin" ||
+        p.fulfillmentType === "auto_bulkepin" ||
+        Boolean(String(p.bulkepinProductKey || p.bulkepinCategoryId || "").trim()) ||
+        (Array.isArray(p.packages) && p.packages.some((k) => Boolean(k?.bulkepinOfferId))))
+  );
 
-  const [ctStoredTs, fcStoredTs] = await Promise.all([
+  const [ctStoredTs, fcStoredTs, beStoredTs] = await Promise.all([
     getSupplierLastSyncedAt("cheaptools"),
-    getSupplierLastSyncedAt("fazercards")
+    getSupplierLastSyncedAt("fazercards"),
+    getSupplierLastSyncedAt("bulkepin")
   ]);
   const ctLastTs = ctStoredTs || savedSync?.suppliers?.cheaptools?.lastSyncedAt || null;
   const fcLastTs = fcStoredTs || savedSync?.suppliers?.fazercards?.lastSyncedAt || null;
+  const beLastTs = beStoredTs || savedSync?.suppliers?.bulkepin?.lastSyncedAt || null;
   const ctAttemptTs = savedSync?.suppliers?.cheaptools?.attemptedAt || null;
   const fcAttemptTs = savedSync?.suppliers?.fazercards?.attemptedAt || null;
+  const beAttemptTs = savedSync?.suppliers?.bulkepin?.attemptedAt || null;
 
   const ctFresh =
     !force && (isTimestampFresh(ctLastTs, ttlMs, nowMs) || isTimestampFresh(ctAttemptTs, ttlMs, nowMs));
   const fcFresh =
     !force && (isTimestampFresh(fcLastTs, ttlMs, nowMs) || isTimestampFresh(fcAttemptTs, ttlMs, nowMs));
+  const beFresh =
+    !force && (isTimestampFresh(beLastTs, ttlMs, nowMs) || isTimestampFresh(beAttemptTs, ttlMs, nowMs));
 
   const ctHasKey = Boolean(getCheapToolsApiKey());
   const fcEnabled = isFazerCardsEnabledInDb(preDb);
   const fcHasKey = fcEnabled && Boolean(getFazerCardsApiKey());
+  const beHasKey = isBulkEpinConfigured();
   const metaFresh = !force && isTimestampFresh(savedSync.lastSyncedAt, ttlMs, nowMs);
 
   const ctNeedsRun =
     ctProducts.length > 0 && !ctFresh && (ctHasKey || (!skipUnconfigured && !metaFresh));
   const fcNeedsRun =
     fcEnabled && fcProducts.length > 0 && !fcFresh && (fcHasKey || (!skipUnconfigured && !metaFresh));
+  const beNeedsRun =
+    beProducts.length > 0 && !beFresh && (beHasKey || (!skipUnconfigured && !metaFresh));
 
   // Fast path: all configured suppliers are fresh (< 2 min old) — skip external API calls completely
-  if (!ctNeedsRun && !fcNeedsRun) {
+  if (!ctNeedsRun && !fcNeedsRun && !beNeedsRun) {
     const latestIso =
-      [ctLastTs, fcLastTs, savedSync.lastSyncedAt]
+      [ctLastTs, fcLastTs, beLastTs, savedSync.lastSyncedAt]
         .filter(Boolean)
         .sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null;
     const ttlRemainingSeconds = latestIso
@@ -4905,9 +4962,64 @@ export async function ensureFreshSupplierStock({
     suppliers.fazercards = { status: "skipped", matched: 0, updated: 0, lastSyncedAt: fcLastTs };
   }
 
+  // 3. Bulk Epin USD -> ETB price, stock, and requiredFields sync (lock:sync:bulkepin NX EX 30)
+  if (beNeedsRun) {
+    if (!beHasKey) {
+      const msg = "BULK_EPIN_API_KEY is not configured — showing last known stock.";
+      suppliers.bulkepin = { status: "error", error: msg, lastSyncedAt: beLastTs };
+      warnings.push({ supplier: "bulkepin", label: "Bulk Epin", message: msg });
+    } else {
+      const lockRes = await withRedisLock("lock:sync:bulkepin", 30, async () => {
+        const latestInsideLock = await getSupplierLastSyncedAt("bulkepin");
+        if (!force && isTimestampFresh(latestInsideLock, ttlMs)) {
+          return { skippedFresh: true, lastSyncedAt: latestInsideLock };
+        }
+        const beRes = await syncImportedBulkEpinStockAndPrices({ recalculatePrices: true });
+        const syncedAt = new Date().toISOString();
+        await setSupplierLastSyncedAt("bulkepin", syncedAt);
+        return {
+          ok: Boolean(beRes.ok),
+          matched: beRes.syncedProducts || 0,
+          updated: beRes.updatedPackages || 0,
+          warnings: Array.isArray(beRes.warnings) ? beRes.warnings : [],
+          lastSyncedAt: syncedAt
+        };
+      }).catch((err) => ({ locked: true, value: { error: err?.message || "Could not reach Bulk Epin API." } }));
+
+      if (!lockRes.locked) {
+        suppliers.bulkepin = { ...(suppliers.bulkepin || {}), status: "locked", lastSyncedAt: beLastTs };
+      } else if (lockRes.value?.skippedFresh) {
+        suppliers.bulkepin = { ...(suppliers.bulkepin || {}), status: "ok", lastSyncedAt: lockRes.value.lastSyncedAt };
+      } else if (lockRes.value?.error) {
+        suppliers.bulkepin = {
+          status: "error",
+          error: lockRes.value.error,
+          lastSyncedAt: beLastTs,
+          attemptedAt: new Date().toISOString()
+        };
+        warnings.push({ supplier: "bulkepin", label: "Bulk Epin", message: lockRes.value.error });
+      } else if (lockRes.value?.ok) {
+        didMutate = true;
+        totalMatched += lockRes.value.matched;
+        totalUpdated += lockRes.value.updated;
+        suppliers.bulkepin = {
+          status: "ok",
+          matched: lockRes.value.matched,
+          updated: lockRes.value.updated,
+          lastSyncedAt: lockRes.value.lastSyncedAt
+        };
+        for (const w of lockRes.value.warnings || []) {
+          warnings.push({ supplier: "bulkepin", label: "Bulk Epin", message: w });
+        }
+      }
+    }
+  } else if (beProducts.length === 0) {
+    suppliers.bulkepin = { status: "skipped", matched: 0, updated: 0, lastSyncedAt: beLastTs };
+  }
+
   const lastSyncedAt = didMutate
     ? new Date().toISOString()
-    : savedSync.lastSyncedAt || ctLastTs || fcLastTs || new Date().toISOString();
+    : savedSync.lastSyncedAt || ctLastTs || fcLastTs || beLastTs || new Date().toISOString();
 
   // Persist stockSync metadata cleanly in Upstash Redis and flush in-memory cache immediately
   const finalSnap = await mutateDb((db) => {

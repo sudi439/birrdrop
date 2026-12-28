@@ -433,6 +433,7 @@ export default function App() {
     userId,
     zoneId,
     server,
+    fields,
     verifiedNickname
   }) => {
     setSubmittingOrder(true);
@@ -470,6 +471,7 @@ export default function App() {
         ...(userId ? { userId } : {}),
         ...(zoneId ? { zoneId } : {}),
         ...(server ? { server } : {}),
+        ...(fields && typeof fields === "object" && !Array.isArray(fields) ? { fields } : {}),
         verifiedNickname
       });
       syncSeqRef.current++;
