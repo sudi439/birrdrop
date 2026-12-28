@@ -4,6 +4,8 @@
 // honest format-only fallback for games whose supplier does not expose live lookup
 // (e.g. Genshin Impact, Blood Strike) — never fabricating fake nicknames.
 
+import { checkTopixPlayerId, resolveTopixGameCode } from "./topix-checkid.js";
+
 const GENSHIN_SERVERS = new Set(["Europe", "America", "Asia", "TW, HK, MO"]);
 
 function extractExternalNickname(payload) {
@@ -320,6 +322,71 @@ export async function lookupAccount(product, inputOrAccountId) {
   }
 
   const canonicalAccountId = buildCanonicalAccountId(gameType, userId, zoneId, server, extraFieldKey);
+
+  // 0. Topix live player-ID nickname verification (primary for Bulk Epin top-ups & mapped games)
+  const isBulkEpinProduct = Boolean(
+    String(product.supplier || "").toLowerCase() === "bulkepin" ||
+      product.fulfillmentType === "auto_bulkepin" ||
+      String(product.bulkepinProductKey || product.bulkepinCategoryId || "").trim()
+  );
+  const topixGame = resolveTopixGameCode(product);
+  if (topixGame && (isBulkEpinProduct || process.env.FAZERCARDS_ENABLED === "false" || gameType !== "generic")) {
+    const cleanUidForTopix = userId.replace(/[\s-]+/g, "");
+    const topixServer = zoneId || server || "";
+    const topixRes = await checkTopixPlayerId({
+      game: topixGame,
+      userid: cleanUidForTopix,
+      serverid: topixServer,
+      timeoutMs: 5000
+    });
+    if (topixRes.ok && topixRes.nickname) {
+      return {
+        ok: true,
+        status: 200,
+        account: {
+          accountId: canonicalAccountId,
+          userId: cleanUidForTopix,
+          zoneId: zoneId || null,
+          server: server || null,
+          nickname: topixRes.nickname,
+          region: topixRes.region || server || region || "Global",
+          provider: product.name,
+          source: "topix",
+          verified: true,
+          formatOnly: false
+        }
+      };
+    }
+    if (topixRes.notFound) {
+      return {
+        ok: false,
+        status: 404,
+        error: topixRes.error || "Player not found. Double-check your in-game ID and try again."
+      };
+    }
+    // On timeout / transient error, fall through cleanly to secondary lookups or format-only fallback
+  }
+
+  if (isBulkEpinProduct) {
+    // Non-blocking fallback for unmapped Bulk Epin games or Topix timeout
+    return {
+      ok: true,
+      status: 200,
+      account: {
+        accountId: canonicalAccountId,
+        userId,
+        zoneId: zoneId || null,
+        server: server || null,
+        nickname: null,
+        region: server || region || "Global",
+        provider: product.name,
+        source: "format",
+        verified: false,
+        formatOnly: true,
+        note: "ID format valid — double-check before buying"
+      }
+    };
+  }
 
   // 1. Optional custom ACCOUNT_LOOKUP_URL integration
   const externalUrl = (process.env.ACCOUNT_LOOKUP_URL || "").trim();

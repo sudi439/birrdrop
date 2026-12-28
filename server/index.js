@@ -1113,7 +1113,7 @@ app.post(
 app.post(
   "/api/lookup-account",
   wrap(async (req, res) => {
-    const { productId, accountId, userId, zoneId, server, region } = req.body || {};
+    const { productId, accountId, userId, zoneId, server, region, fields } = req.body || {};
     if (!productId) {
       return res.status(400).json({ error: "productId is required." });
     }
@@ -1122,16 +1122,34 @@ app.post(
     if (!product) {
       return res.status(404).json({ error: "Product not found." });
     }
-    const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
+    const hasRequiredFields =
+      Array.isArray(product.requiredFields) && product.requiredFields.length > 0;
+    const needsId = Boolean(
+      hasRequiredFields || (product.requiresId ?? product.inputType !== "none")
+    );
     if (!needsId) {
       return res.status(400).json({ error: "This product does not require an account ID." });
     }
 
+    const fieldsObj =
+      fields && typeof fields === "object" && !Array.isArray(fields) ? fields : null;
+    const derivedUserId =
+      userId ||
+      fieldsObj?.player_id ||
+      fieldsObj?.user_id ||
+      fieldsObj?.uid ||
+      fieldsObj?.account_id ||
+      fieldsObj?.character_id ||
+      "";
+    const derivedZoneId =
+      zoneId || fieldsObj?.zone_id || fieldsObj?.server_id || "";
+    const derivedServer = server || fieldsObj?.server || "";
+
     const result = await lookupAccount(product, {
-      accountId,
-      userId,
-      zoneId,
-      server,
+      accountId: accountId || derivedUserId,
+      userId: derivedUserId,
+      zoneId: derivedZoneId,
+      server: derivedServer,
       region
     });
     if (!result.ok) {
@@ -1140,7 +1158,13 @@ app.post(
         ...(result.code ? { code: result.code } : {})
       });
     }
-    return res.json({ verified: true, account: result.account });
+    return res.json({
+      ok: true,
+      verified: Boolean(result.account?.nickname && !result.account?.formatOnly),
+      nickname: result.account?.nickname || null,
+      region: result.account?.region || null,
+      account: result.account
+    });
   })
 );
 

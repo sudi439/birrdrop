@@ -302,6 +302,115 @@ export default function ProductDetailPage({
   }, [activeProduct, selectedPkg]);
 
   const hasBulkEpinDynamicFields = bulkEpinFields.length > 0;
+  const isBulkEpinTopupLookup = useMemo(() => {
+    if (!hasBulkEpinDynamicFields) return false;
+    const beKind = String(activeProduct?.bulkepinKind || "").toLowerCase();
+    if (beKind && beKind !== "topups") return false;
+    return bulkEpinFields.some((f) =>
+      /^(?:player_id|user_id|uid|account_id|character_id|game_id|id)$/i.test(String(f.key || ""))
+    );
+  }, [hasBulkEpinDynamicFields, activeProduct?.bulkepinKind, bulkEpinFields]);
+
+  const bulkEpinLookupKeys = useMemo(() => {
+    if (!isBulkEpinTopupLookup) return null;
+    const primary =
+      bulkEpinFields.find((f) =>
+        /^(?:player_id|user_id|uid|account_id|character_id|game_id|id)$/i.test(String(f.key || ""))
+      ) || bulkEpinFields[0];
+    const zone = bulkEpinFields.find((f) => /^(?:zone_id|server_id)$/i.test(String(f.key || "")));
+    const srv = bulkEpinFields.find((f) => /^server$/i.test(String(f.key || "")));
+    return {
+      primaryKey: primary?.key || "",
+      zoneKey: zone?.key || "",
+      zoneRequired: Boolean(zone && zone.required !== false),
+      serverKey: srv?.key || "",
+      serverRequired: Boolean(srv && srv.required !== false)
+    };
+  }, [isBulkEpinTopupLookup, bulkEpinFields]);
+
+  const runBulkEpinLookup = useCallback(
+    async (fieldsSnapshot = dynamicFields) => {
+      if (!activeProduct?.id || !bulkEpinLookupKeys?.primaryKey) return null;
+      const uid = String(fieldsSnapshot[bulkEpinLookupKeys.primaryKey] || "").trim();
+      const zId = bulkEpinLookupKeys.zoneKey
+        ? String(fieldsSnapshot[bulkEpinLookupKeys.zoneKey] || "").trim()
+        : "";
+      const srv = bulkEpinLookupKeys.serverKey
+        ? String(fieldsSnapshot[bulkEpinLookupKeys.serverKey] || "").trim()
+        : "";
+
+      if (uid.length < 5) return null;
+      if (bulkEpinLookupKeys.zoneRequired && !zId) return null;
+      if (bulkEpinLookupKeys.serverRequired && !srv) return null;
+
+      const compositeKey = `${activeProduct.id}::be::${uid}::${zId}::${srv}`;
+      const seq = ++lookupSeqRef.current;
+      setVerifying(true);
+      setVerifyError("");
+      setVerifiedAccount(null);
+
+      try {
+        const res = await lookupAccount(activeProduct.id, {
+          accountId: zId ? `${uid} (${zId})` : uid,
+          userId: uid,
+          zoneId: zId || undefined,
+          server: srv || undefined,
+          fields: fieldsSnapshot
+        });
+        if (seq !== lookupSeqRef.current) return null;
+        const acct = res?.account || {};
+        const nick = res?.nickname || acct.nickname || null;
+        const reg = res?.region || acct.region || null;
+        const nextAccount = {
+          ...acct,
+          accountId: acct.accountId || uid,
+          nickname: nick,
+          region: reg,
+          formatOnly: !nick || Boolean(acct.formatOnly),
+          compositeKey
+        };
+        setVerifiedAccount(nextAccount);
+        return nextAccount;
+      } catch (err) {
+        if (seq !== lookupSeqRef.current) return null;
+        if (err?.status === 404 || /not\s+found|invalid/i.test(String(err?.message || ""))) {
+          setVerifyError(err.message || "Player not found. Double-check your ID.");
+        } else {
+          // Non-blocking fallback on timeout / transient lookup error
+          setVerifyError("");
+        }
+        setVerifiedAccount(null);
+        return null;
+      } finally {
+        if (seq === lookupSeqRef.current) setVerifying(false);
+      }
+    },
+    [activeProduct?.id, bulkEpinLookupKeys, dynamicFields]
+  );
+
+  useEffect(() => {
+    if (!isBulkEpinTopupLookup || !bulkEpinLookupKeys?.primaryKey || outOfStock) return;
+    const uid = String(dynamicFields[bulkEpinLookupKeys.primaryKey] || "").trim();
+    const zId = bulkEpinLookupKeys.zoneKey
+      ? String(dynamicFields[bulkEpinLookupKeys.zoneKey] || "").trim()
+      : "";
+    const srv = bulkEpinLookupKeys.serverKey
+      ? String(dynamicFields[bulkEpinLookupKeys.serverKey] || "").trim()
+      : "";
+
+    if (
+      uid.length < 5 ||
+      (bulkEpinLookupKeys.zoneRequired && !zId) ||
+      (bulkEpinLookupKeys.serverRequired && !srv)
+    ) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      runBulkEpinLookup(dynamicFields);
+    }, 550);
+    return () => clearTimeout(timer);
+  }, [isBulkEpinTopupLookup, bulkEpinLookupKeys, dynamicFields, outOfStock, runBulkEpinLookup]);
 
   useEffect(() => {
     setSelectedOptKey(pickInitialOptionKey(orderedOptions, initialPackageId, product?.id));
@@ -545,7 +654,10 @@ export default function ProductDetailPage({
           packageId: selectedPkg.id,
           targetAccount: summaryTarget,
           fields: cleanFieldsObj,
-          verifiedNickname: ""
+          verifiedNickname:
+            verifiedAccount && !verifiedAccount.formatOnly
+              ? verifiedAccount.nickname || ""
+              : ""
         });
       } catch (err) {
         setLocalError(err.message);
@@ -888,6 +1000,8 @@ export default function ProductDetailPage({
               {bulkEpinFields.map((rf, idx) => {
                 const inputId = `pdp-be-field-${rf.key}`;
                 const val = dynamicFields[rf.key] ?? "";
+                const isPrimaryLookupInput =
+                  isBulkEpinTopupLookup && bulkEpinLookupKeys?.primaryKey === rf.key;
                 return (
                   <div key={rf.key} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     <label className="label" htmlFor={inputId}>
@@ -903,7 +1017,7 @@ export default function ProductDetailPage({
                         value={val}
                         onChange={(e) => {
                           setDynamicFields((prev) => ({ ...prev, [rf.key]: e.target.value }));
-                          setLocalError("");
+                          invalidateVerification();
                         }}
                         data-testid={`pdp-field-${rf.key}`}
                       >
@@ -913,6 +1027,34 @@ export default function ProductDetailPage({
                           </option>
                         ))}
                       </select>
+                    ) : isPrimaryLookupInput ? (
+                      <div className="id-row">
+                        <input
+                          ref={idx === 0 ? idInputRef : undefined}
+                          id={inputId}
+                          type={rf.type === "email" ? "email" : "text"}
+                          inputMode={rf.type === "number" || rf.type === "numeric" ? "numeric" : "text"}
+                          className="input"
+                          disabled={outOfStock}
+                          required={rf.required !== false}
+                          placeholder={rf.placeholder || `Enter ${rf.label || rf.key}`}
+                          value={val}
+                          onChange={(e) => {
+                            setDynamicFields((prev) => ({ ...prev, [rf.key]: e.target.value }));
+                            invalidateVerification();
+                          }}
+                          data-testid={`pdp-field-${rf.key}`}
+                        />
+                        <button
+                          type="button"
+                          className="btn-small pdp-verify-btn"
+                          disabled={outOfStock || verifying || String(val).trim().length < 5}
+                          onClick={() => runBulkEpinLookup(dynamicFields)}
+                          data-testid="pdp-be-verify-btn"
+                        >
+                          {verifying ? "Checking…" : "Verify"}
+                        </button>
+                      </div>
                     ) : (
                       <input
                         ref={idx === 0 ? idInputRef : undefined}
@@ -926,7 +1068,7 @@ export default function ProductDetailPage({
                         value={val}
                         onChange={(e) => {
                           setDynamicFields((prev) => ({ ...prev, [rf.key]: e.target.value }));
-                          setLocalError("");
+                          invalidateVerification();
                         }}
                         data-testid={`pdp-field-${rf.key}`}
                       />
@@ -934,6 +1076,36 @@ export default function ProductDetailPage({
                   </div>
                 );
               })}
+
+              {isBulkEpinTopupLookup && verifying && (
+                <div className="verify-status loading" role="status">
+                  <Loader2 size={14} className="spin" />
+                  <span>Verifying player ID…</span>
+                </div>
+              )}
+
+              {isBulkEpinTopupLookup && !verifying && verifiedAccount && !verifiedAccount.formatOnly && verifiedAccount.nickname && (
+                <div className="verify-box" role="status" data-testid="verified-account">
+                  <span className="verify-check" aria-hidden="true">
+                    <Check size={13} />
+                  </span>
+                  <div className="verify-info">
+                    <strong className="verify-nick">
+                      Verified: {verifiedAccount.nickname}
+                    </strong>
+                    <span className="verify-sub">
+                      {verifiedAccount.accountId}
+                      {verifiedAccount.region ? ` · ${verifiedAccount.region}` : ""}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {isBulkEpinTopupLookup && !verifying && verifyError && (
+                <p className="note warn verify-err" data-testid="pdp-verify-error">
+                  {verifyError}
+                </p>
+              )}
             </div>
           ) : (
             <div
