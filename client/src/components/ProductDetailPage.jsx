@@ -188,7 +188,8 @@ export default function ProductDetailPage({
     );
     const pOos =
       pStock <= 0 || baseProduct?.inStock === false || baseProduct?.supplierInStock === false;
-    return [...(baseProduct?.packages || [])]
+    const basePackages = Array.isArray(baseProduct?.packages) ? baseProduct.packages : [];
+    return [...basePackages]
       .filter((k) => k && k.active !== false)
       .map((pkg) => {
         const oos = isPackageOutOfStock(pkg, pOos, pStock);
@@ -266,7 +267,19 @@ export default function ProductDetailPage({
   const selectedOption =
     orderedOptions.find((o) => o.optionKey === selectedOptKey) || orderedOptions[0] || null;
   const activeProduct = selectedOption?.sourceProduct || baseProduct;
-  const selectedPkg = selectedOption?.sourcePkg || activeProduct?.packages?.[0] || null;
+  const activePackages = Array.isArray(activeProduct?.packages) ? activeProduct.packages : [];
+  const selectedPkg = selectedOption?.sourcePkg || activePackages[0] || null;
+
+  const allOptionsOutOfStock = orderedOptions.every((o) => o.outOfStock);
+  const totalAvailableStock = group
+    ? Number(group.totalStock || 0)
+    : Math.max(
+        0,
+        Math.floor(Number(activeProduct?.availableStock ?? activeProduct?.stock ?? 0) || 0)
+      );
+  const showHeroStockBadge =
+    allOptionsOutOfStock || (totalAvailableStock > 0 && totalAvailableStock <= 10);
+  const outOfStock = !selectedOption || Boolean(selectedOption.outOfStock);
 
   const isSdkRedeemProduct = Boolean(
     activeProduct?.productType === "gemini-3m" ||
@@ -331,12 +344,16 @@ export default function ProductDetailPage({
   const runBulkEpinLookup = useCallback(
     async (fieldsSnapshot = dynamicFields) => {
       if (!activeProduct?.id || !bulkEpinLookupKeys?.primaryKey) return null;
-      const uid = String(fieldsSnapshot[bulkEpinLookupKeys.primaryKey] || "").trim();
+      const safeFields =
+        fieldsSnapshot && typeof fieldsSnapshot === "object" && !Array.isArray(fieldsSnapshot)
+          ? fieldsSnapshot
+          : {};
+      const uid = String(safeFields[bulkEpinLookupKeys.primaryKey] ?? "").trim();
       const zId = bulkEpinLookupKeys.zoneKey
-        ? String(fieldsSnapshot[bulkEpinLookupKeys.zoneKey] || "").trim()
+        ? String(safeFields[bulkEpinLookupKeys.zoneKey] ?? "").trim()
         : "";
       const srv = bulkEpinLookupKeys.serverKey
-        ? String(fieldsSnapshot[bulkEpinLookupKeys.serverKey] || "").trim()
+        ? String(safeFields[bulkEpinLookupKeys.serverKey] ?? "").trim()
         : "";
 
       if (uid.length < 5) return null;
@@ -451,17 +468,6 @@ export default function ProductDetailPage({
     }
   }, [activeProduct?.id]);
 
-  const allOptionsOutOfStock = orderedOptions.every((o) => o.outOfStock);
-  const totalAvailableStock = group
-    ? group.totalStock
-    : Math.max(
-      0,
-      Math.floor(Number(activeProduct?.availableStock ?? activeProduct?.stock ?? 0) || 0)
-    );
-  const showHeroStockBadge =
-    allOptionsOutOfStock || (totalAvailableStock > 0 && totalAvailableStock <= 10);
-
-  const outOfStock = !selectedOption || selectedOption.outOfStock;
   const needsId =
     !isSdkRedeemProduct &&
     (hasBulkEpinDynamicFields ||

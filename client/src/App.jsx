@@ -4,6 +4,7 @@ import Hero from "./components/Hero.jsx";
 import CategoryGrid from "./components/CategoryGrid.jsx";
 import PackageShelf, { ShelfSkeleton } from "./components/PackageShelf.jsx";
 import ProductDetailPage from "./components/ProductDetailPage.jsx";
+import ProductErrorBoundary from "./components/ProductErrorBoundary.jsx";
 import BottomNav from "./components/BottomNav.jsx";
 import DesktopFooter from "./components/DesktopFooter.jsx";
 import SupportFab from "./components/SupportFab.jsx";
@@ -967,22 +968,27 @@ export default function App() {
       )}
 
       {pdpOpen ? (
-        <ProductDetailPage
-          product={activeProduct}
-          group={activeGroup}
-          initialPackageId={selectedPackageId}
-          walletBalance={walletBalance}
-          submitting={submittingOrder}
-          theme={theme}
-          onToggleTheme={handleToggleTheme}
-          activeOrdersCount={activeOrdersCount}
-          pendingDepositsCount={pendingDepositsCount}
-          hideBackButton={hasNativeBackButton}
+        <ProductErrorBoundary
+          resetKey={`${activeProduct?.id || ""}:${activeGroup?.groupKey || ""}:${selectedPackageId || ""}`}
           onBack={closeProduct}
-          onBuy={handleBuyPackage}
-          onOpenWallet={() => goToTab("wallet")}
-          onOpenOrders={() => goToTab("orders")}
-        />
+        >
+          <ProductDetailPage
+            product={activeProduct}
+            group={activeGroup}
+            initialPackageId={selectedPackageId}
+            walletBalance={walletBalance}
+            submitting={submittingOrder}
+            theme={theme}
+            onToggleTheme={handleToggleTheme}
+            activeOrdersCount={activeOrdersCount}
+            pendingDepositsCount={pendingDepositsCount}
+            hideBackButton={hasNativeBackButton}
+            onBack={closeProduct}
+            onBuy={handleBuyPackage}
+            onOpenWallet={() => goToTab("wallet")}
+            onOpenOrders={() => goToTab("orders")}
+          />
+        </ProductErrorBoundary>
       ) : (
         <main className="main">
           {activeTab === "store" ? (
