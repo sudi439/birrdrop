@@ -1,6 +1,13 @@
 import crypto from "crypto";
 import { metric } from "@vercel/functions";
-import { getAutomationSettingsFromDb, loadDb, mutateDb, withRedisLock as defaultWithRedisLock } from "./db.js";
+import {
+  getAutomationSettingsFromDb,
+  isFazerCardsEnabledInDb,
+  loadCatalogOnly,
+  loadDb,
+  mutateDb,
+  withRedisLock as defaultWithRedisLock
+} from "./db.js";
 import { enqueueJob, sendTelegramMessageDirect } from "./queue.js";
 import { sanitizeOrder } from "./gemini.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
@@ -23,6 +30,22 @@ export const getFazerCardsBaseUrl = () =>
   String(process.env.FAZERCARDS_API_BASE || DEFAULT_FAZERCARDS_BASE).replace(/\/+$/, "");
 
 export const getFazerCardsApiKey = () => String(process.env.FAZERCARDS_API_KEY || "").trim();
+
+export async function assertFazerCardsEnabled() {
+  if (String(process.env.FAZERCARDS_ENABLED || "").trim().toLowerCase() === "false") {
+    const err = new Error("FazerCards is disabled by kill switch (FAZERCARDS_ENABLED=false).");
+    err.code = "FAZERCARDS_DISABLED";
+    err.status = 503;
+    throw err;
+  }
+  const catalog = await loadCatalogOnly({ bypassCache: true });
+  if (!isFazerCardsEnabledInDb(catalog)) {
+    const err = new Error("FazerCards is disabled by admin kill switch.");
+    err.code = "FAZERCARDS_DISABLED";
+    err.status = 503;
+    throw err;
+  }
+}
 
 export function computeEtbPrice(usdPrice, config = {}) {
   const usd = Number(usdPrice);
@@ -950,6 +973,7 @@ export async function placeFazerCardsOrder({
   extraFields = {},
   quantity = 1
 }) {
+  await assertFazerCardsEnabled();
   const startedAt = performance.now();
   const normalizedKind = kind === "gift_card" ? "gift_card" : "topup";
   const cleanCategory = String(categoryId || "").trim();
@@ -1338,6 +1362,7 @@ export async function executeFazerCardsFulfillmentForOrder(
   targetAccount,
   { autoBuyMode = false, telegramId = null } = {}
 ) {
+  await assertFazerCardsEnabled();
   const apiRes = await placeFazerCardsOrder({
     birrDropOrderId,
     kind: mapping.kind,

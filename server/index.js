@@ -1239,7 +1239,7 @@ app.post(
     // Real-time pre-checkout supplier availability / quote check BEFORE touching wallet or creating an order
     let resolvedSupplierRoute = null;
     try {
-      const preCatalog = await loadCatalogOnly();
+      const preCatalog = await loadCatalogOnly({ bypassCache: true });
       const preProduct = (preCatalog.products || []).find((p) => p.id === productId);
       const prePkg = preProduct?.packages?.find((item) => item.id === packageId);
       if (preProduct && prePkg) {
@@ -1258,11 +1258,12 @@ app.post(
 
         // Validate dynamic requiredFields for Bulk Epin products BEFORE quoting or deducting wallet
         if (preBeMap.enabled && Array.isArray(preBeMap.requiredFields) && preBeMap.requiredFields.length > 0) {
-          const effectiveFields = buildBulkEpinOrderParams(preBeMap, {
+          const builtPre = buildBulkEpinOrderParams(preBeMap, {
             targetAccount,
             fields: hasCleanOrderFields ? cleanOrderFields : null,
             quantity: 1
-          }).fields || {};
+          });
+          const effectiveFields = builtPre.params?.fields || builtPre.fields || {};
           for (const rf of preBeMap.requiredFields) {
             if (rf.required !== false && !String(effectiveFields[rf.key] || "").trim()) {
               metric("orders.created", 1, { outcome: "rejected" });
@@ -1306,9 +1307,9 @@ app.post(
             } else {
               metric("orders.created", 1, { outcome: "fazercards_disabled" });
               metric("orders.duration_ms", performance.now() - startedAt);
-              return res.status(409).json({
-                code: "SKU_UNAVAILABLE",
-                error: "Currently unavailable — please try again later."
+              return res.status(503).json({
+                code: "FAZERCARDS_DISABLED",
+                error: "This supplier is temporarily unavailable. Please try again later."
               });
             }
           } else {

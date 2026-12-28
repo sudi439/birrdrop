@@ -102,16 +102,13 @@ export function resolveTopixGameCode(product) {
   return null;
 }
 
-// Games whose Topix /checkid slug is confirmed active and authoritative for 404s.
-// For other games, Topix returns 404 even when the slug is unsupported, so callers
-// should treat 404 as a non-blocking fallback instead of rejecting valid buyer UIDs.
+// Games whose Topix /checkid slug is live-confirmed active and authoritative for 404s.
+// Other games (including Free Fire MENA, MLBB, Blood Strike, Delta Force, Arena Breakout)
+// will still show verified nicknames on HTTP 200, but fall back gracefully on 404 so we
+// never falsely reject a valid buyer UID.
 export const TOPIX_AUTHORITATIVE_GAMES = new Set([
   "pubgm",
-  "genshin",
-  "mlbb",
-  "freefire_me",
-  "freefire",
-  "robux_viaid"
+  "genshin"
 ]);
 
 const GENSHIN_SERVER_MAP = {

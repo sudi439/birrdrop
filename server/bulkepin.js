@@ -520,7 +520,9 @@ export function buildBulkEpinOrderParams(
 
   const base = {
     kind,
-    quantity: qty
+    product_key: productKey || kind,
+    quantity: qty,
+    params: {}
   };
 
   if (kind === "topups") {
@@ -531,66 +533,93 @@ export function buildBulkEpinOrderParams(
           mapping?.fieldKey || "player_id",
           mapping?.extraFieldKey || null
         );
-    base.category_id = productKey;
-    base.offer_id = offerId;
-    base.fields = {
-      ...parsedFields,
-      ...(extraFields && typeof extraFields === "object" ? extraFields : {})
+    base.params = {
+      category_id: productKey,
+      offer_id: offerId,
+      fields: {
+        ...parsedFields,
+        ...(extraFields && typeof extraFields === "object" ? extraFields : {})
+      }
     };
   } else if (kind === "giftcards") {
-    base.category_id = productKey;
-    if (offerId) base.card_id = offerId;
-    if (hasExplicit) {
-      base.fields = {
-        ...cleanExplicit,
-        ...(extraFields && typeof extraFields === "object" ? extraFields : {})
-      };
-    }
+    base.params = {
+      category_id: productKey,
+      ...(offerId ? { card_id: offerId } : {}),
+      ...(hasExplicit
+        ? {
+            fields: {
+              ...cleanExplicit,
+              ...(extraFields && typeof extraFields === "object" ? extraFields : {})
+            }
+          }
+        : {})
+    };
   } else if (kind === "gamekeys") {
-    base.game_id = productKey;
-    if (offerId) base.offer_id = offerId;
-    if (hasExplicit) {
-      base.fields = {
-        ...cleanExplicit,
-        ...(extraFields && typeof extraFields === "object" ? extraFields : {})
-      };
-    }
+    base.params = {
+      game_id: productKey,
+      ...(offerId ? { offer_id: offerId } : {}),
+      ...(hasExplicit
+        ? {
+            fields: {
+              ...cleanExplicit,
+              ...(extraFields && typeof extraFields === "object" ? extraFields : {})
+            }
+          }
+        : {})
+    };
   } else if (kind === "telegram-stars" || kind === "telegram-premium") {
     const cleanUsername = String(
       cleanExplicit.telegram_username || cleanExplicit.username || targetAccount || ""
     )
       .trim()
       .replace(/^@+/, "");
-    if (productKey) base.product_id = productKey;
-    if (offerId) base.offer_id = offerId;
-    const defaultFieldKey =
-      mapping?.requiredFields?.[0]?.key || mapping?.fieldKey || "telegram_username";
-    base.fields = hasExplicit
-      ? {
-          ...cleanExplicit,
-          ...(cleanExplicit.telegram_username
-            ? { telegram_username: cleanExplicit.telegram_username.replace(/^@+/, "") }
-            : {}),
-          ...(cleanExplicit.username
-            ? { username: cleanExplicit.username.replace(/^@+/, "") }
-            : {}),
-          ...(extraFields && typeof extraFields === "object" ? extraFields : {})
-        }
-      : {
-          [defaultFieldKey]: cleanUsername,
-          ...(extraFields && typeof extraFields === "object" ? extraFields : {})
-        };
-  } else {
-    if (productKey) base.product_id = productKey;
-    if (offerId) base.offer_id = offerId;
-    if (hasExplicit) {
-      base.fields = {
-        ...cleanExplicit,
-        ...(extraFields && typeof extraFields === "object" ? extraFields : {})
+    const extraObj = extraFields && typeof extraFields === "object" ? extraFields : {};
+    if (kind === "telegram-stars") {
+      const starQty = Number(offerId) > 0 ? Number(offerId) : qty;
+      base.params = {
+        telegram_username: cleanUsername,
+        quantity: starQty,
+        ...extraObj
       };
-    } else if (targetAccount) {
-      base.fields = parseAccountFields(targetAccount, mapping?.fieldKey || "player_id", mapping?.extraFieldKey || null);
+    } else {
+      const monthsMatch = String(offerId || "").match(/(\d+)/);
+      const months = monthsMatch ? Number(monthsMatch[1]) : 3;
+      base.params = {
+        telegram_username: cleanUsername,
+        months,
+        ...extraObj
+      };
     }
+  } else if (kind === "steam-topup") {
+    const amtMatch = String(offerId || "").match(/(\d+(?:\.\d+)?)/);
+    const amount = amtMatch ? Number(amtMatch[1]) : 5;
+    base.params = {
+      steamLogin: String(cleanExplicit.steamLogin || targetAccount || "").trim(),
+      currency: "USD",
+      amount,
+      ...(extraFields && typeof extraFields === "object" ? extraFields : {})
+    };
+  } else {
+    base.params = {
+      ...(productKey ? { category_id: productKey } : {}),
+      ...(offerId ? { offer_id: offerId } : {}),
+      ...(hasExplicit
+        ? {
+            fields: {
+              ...cleanExplicit,
+              ...(extraFields && typeof extraFields === "object" ? extraFields : {})
+            }
+          }
+        : targetAccount
+        ? {
+            fields: parseAccountFields(
+              targetAccount,
+              mapping?.fieldKey || "player_id",
+              mapping?.extraFieldKey || null
+            )
+          }
+        : {})
+    };
   }
 
   if (birrDropOrderId) {
@@ -620,19 +649,27 @@ export async function quoteOrder(payload) {
       error: res.data?.error || res.data?.message || `Bulk Epin quote failed (HTTP ${res.status})`
     };
   }
+  const qObj =
+    res.data?.quote && typeof res.data.quote === "object"
+      ? res.data.quote
+      : res.data?.data && typeof res.data.data === "object"
+      ? res.data.data
+      : res.data || {};
   const canPay =
-    res.data?.can_pay !== undefined
+    qObj.can_pay !== undefined
+      ? Boolean(qObj.can_pay)
+      : res.data?.can_pay !== undefined
       ? Boolean(res.data.can_pay)
-      : res.data?.data?.can_pay !== undefined
-      ? Boolean(res.data.data.can_pay)
       : true;
-  const rawTotal = res.data?.total_usd ?? res.data?.data?.total_usd ?? res.data?.price_usd;
+  const rawTotal = qObj.total_usd ?? qObj.price_usd ?? res.data?.total_usd ?? res.data?.price_usd;
   const totalUsd = Number.isFinite(Number(rawTotal)) ? Number(rawTotal) : null;
   const available =
-    res.data?.available !== undefined
+    qObj.available !== undefined
+      ? Boolean(qObj.available)
+      : qObj.in_stock !== undefined
+      ? Boolean(qObj.in_stock)
+      : res.data?.available !== undefined
       ? Boolean(res.data.available)
-      : res.data?.in_stock !== undefined
-      ? Boolean(res.data.in_stock)
       : true;
 
   return {
@@ -934,6 +971,7 @@ export function applyBulkEpinOutcome(
     if (autoBuyMode) order.autoFulfilled = true;
     if (interpreted.deliveredCode) {
       order.voucherCode = interpreted.deliveredCode;
+      order.deliveredCode = interpreted.deliveredCode;
     }
     order.note = "Delivered automatically by BirrDrop.";
     return { refunded: false, newlyDelivered, walletBalance: null };

@@ -313,7 +313,19 @@ function isRawSupplierJson(value) {
 
 function getOrderDigitalCode(order) {
   if (!order || order.status !== "Delivered") return "";
-  const candidates = [order.sdkCode, order.voucherCode, order.cheaptools?.deliveredCode];
+  const bulkepinCodesStr = Array.isArray(order.bulkepin?.codes)
+    ? order.bulkepin.codes
+        .map((c) => (typeof c === "string" ? c : c?.code || c?.pin || ""))
+        .filter(Boolean)
+        .join("\n")
+    : "";
+  const candidates = [
+    order.sdkCode,
+    order.voucherCode,
+    order.deliveredCode,
+    bulkepinCodesStr,
+    order.cheaptools?.deliveredCode
+  ];
   for (const raw of candidates) {
     if (typeof raw !== "string") continue;
     const clean = raw.trim();

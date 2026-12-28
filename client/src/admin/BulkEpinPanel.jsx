@@ -41,13 +41,13 @@ const KIND_LABELS = {
 
 const LOCKED_REGION_CODES = [
   "BD", "PK", "ID", "PH", "TH", "TW", "LATAM", "EU", "CIS",
-  "BR", "TR", "VN", "KR", "JP", "CN", "IN", "MY", "SG"
+  "BR", "TR", "VN", "KR", "JP", "CN", "IN", "MY", "SG", "KH"
 ];
 
 const LOCKED_REGION_WORDS = [
   "bangladesh", "pakistan", "indonesia", "philippines", "thailand",
   "taiwan", "latin america", "europe", "brazil", "turkey", "vietnam",
-  "korea", "japan", "china", "india", "malaysia", "singapore", "russia"
+  "korea", "japan", "china", "india", "malaysia", "singapore", "russia", "cambodia"
 ];
 
 const LOCKED_CODE_RE = new RegExp(
@@ -55,7 +55,7 @@ const LOCKED_CODE_RE = new RegExp(
   "i"
 );
 const LOCKED_WORD_RE = new RegExp(`\\b(?:${LOCKED_REGION_WORDS.join("|")})\\b`, "i");
-const GLOBAL_OR_MENA_RE = /(?:^|[\s(\/\-_\[])(?:global|ww|worldwide|mena|middle\s*east|auto|international)(?:$|[\s)\/\-_\]])/i;
+const GLOBAL_OR_MENA_RE = /(?:^|[\s(\/\-_\[])(?:global|ww|worldwide|mena|middle\s*east|international)(?:$|[\s)\/\-_\]])/i;
 const US_REGION_RE = /(?:^|[\s(\/\-_\[])(?:us|usa|united\s*states)(?:$|[\s)\/\-_\]])/i;
 
 function evaluateEthiopiaCompatibility(item, kind) {
@@ -77,7 +77,7 @@ function evaluateEthiopiaCompatibility(item, kind) {
     new RegExp(`_(?:${LOCKED_REGION_CODES.join("|").toLowerCase()})$`, "i").test(id);
 
   if (kind === "topups") {
-    if (isLocked && !isGlobalOrMena) {
+    if (isLocked) {
       return { allowed: false, badge: region || "Region Locked", usOnly: false };
     }
     return {
