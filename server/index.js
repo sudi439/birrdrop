@@ -1105,7 +1105,7 @@ app.get(
       if (cached && Array.isArray(cached.categories) && Number(cached.totalItems || 0) > 0) {
         res.removeHeader("Pragma");
         res.removeHeader("Expires");
-        res.setHeader("Cache-Control", "public, max-age=0, s-maxage=30, stale-while-revalidate=60");
+        res.setHeader("Cache-Control", "public, max-age=0, s-maxage=5, stale-while-revalidate=10");
         res.setHeader("X-BirrDrop-Cache", "HIT");
         return res.json(cached);
       }
@@ -1124,7 +1124,7 @@ app.get(
     if (payload.totalItems > 0) {
       res.removeHeader("Pragma");
       res.removeHeader("Expires");
-      res.setHeader("Cache-Control", "public, max-age=0, s-maxage=30, stale-while-revalidate=60");
+      res.setHeader("Cache-Control", "public, max-age=0, s-maxage=5, stale-while-revalidate=10");
       await setRedisJsonCache(CATEGORIES_CACHE_KEY, payload, 900);
       res.setHeader("X-BirrDrop-Cache", "MISS");
     } else {
@@ -1172,7 +1172,7 @@ app.get(
       if (cached && Array.isArray(cached.products) && cached.products.length > 0) {
         res.removeHeader("Pragma");
         res.removeHeader("Expires");
-        res.setHeader("Cache-Control", "public, max-age=0, s-maxage=30, stale-while-revalidate=60");
+        res.setHeader("Cache-Control", "public, max-age=0, s-maxage=5, stale-while-revalidate=10");
         res.setHeader("X-BirrDrop-Cache", "HIT");
         return res.json(cached);
       }
@@ -1254,7 +1254,7 @@ app.get(
     if (isCacheablePublicRead && productCacheKey && payload.products.length > 0) {
       res.removeHeader("Pragma");
       res.removeHeader("Expires");
-      res.setHeader("Cache-Control", "public, max-age=0, s-maxage=30, stale-while-revalidate=60");
+      res.setHeader("Cache-Control", "public, max-age=0, s-maxage=5, stale-while-revalidate=10");
       await setRedisJsonCache(productCacheKey, payload, 600);
       res.setHeader("X-BirrDrop-Cache", "MISS");
     } else {
@@ -3665,16 +3665,51 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
       if (typeof rawPkg.inStock === "boolean") {
         pkgObj.inStock = rawPkg.inStock;
       }
-      const pkgFcCat = String(rawPkg.fazercardsCategoryId || "").trim();
-      const pkgFcCard = String(rawPkg.fazercardsCardId || rawPkg.fazercardsOfferId || "").trim();
-      const pkgFcKind = rawPkg.fazercardsKind === "gift_card" ? "gift_card" : rawPkg.fazercardsKind === "topup" ? "topup" : null;
-      const pkgFcFieldKey = String(rawPkg.fazercardsFieldKey || "").trim();
-      const pkgUsd = Number(rawPkg.wholesaleUsd);
+      const pkgFcCat = String(rawPkg.fazercardsCategoryId || prevPkg?.fazercardsCategoryId || "").trim();
+      const pkgFcCard = String(rawPkg.fazercardsCardId || rawPkg.fazercardsOfferId || prevPkg?.fazercardsCardId || "").trim();
+      const pkgFcKind =
+        rawPkg.fazercardsKind === "gift_card"
+          ? "gift_card"
+          : rawPkg.fazercardsKind === "topup"
+          ? "topup"
+          : prevPkg?.fazercardsKind || null;
+      const pkgFcFieldKey = String(rawPkg.fazercardsFieldKey || prevPkg?.fazercardsFieldKey || "").trim();
+      const pkgUsd = Number(rawPkg.wholesaleUsd ?? prevPkg?.wholesaleUsd);
+      const pkgBaseCostUsd = Number(rawPkg.baseCostUsd ?? prevPkg?.baseCostUsd);
       if (pkgFcCat) pkgObj.fazercardsCategoryId = pkgFcCat;
       if (pkgFcCard) pkgObj.fazercardsCardId = pkgFcCard;
       if (pkgFcKind) pkgObj.fazercardsKind = pkgFcKind;
       if (pkgFcFieldKey) pkgObj.fazercardsFieldKey = pkgFcFieldKey;
       if (Number.isFinite(pkgUsd) && pkgUsd > 0) pkgObj.wholesaleUsd = pkgUsd;
+      if (Number.isFinite(pkgBaseCostUsd) && pkgBaseCostUsd > 0) pkgObj.baseCostUsd = pkgBaseCostUsd;
+
+      // Preserve Bulk E-Pin & supplier fulfillment metadata from existing package
+      const pkgSupplier = String(rawPkg.supplier || prevPkg?.supplier || "").trim();
+      const pkgBeKind = String(rawPkg.bulkepinKind || prevPkg?.bulkepinKind || "").trim();
+      const pkgBeProductKey = String(rawPkg.bulkepinProductKey || prevPkg?.bulkepinProductKey || "").trim();
+      const pkgBeOfferId = String(rawPkg.bulkepinOfferId || prevPkg?.bulkepinOfferId || "").trim();
+      const pkgBeFieldKey = String(rawPkg.bulkepinFieldKey || prevPkg?.bulkepinFieldKey || "").trim();
+      const pkgBeExtraFieldKey = String(rawPkg.bulkepinExtraFieldKey || prevPkg?.bulkepinExtraFieldKey || "").trim();
+      const pkgRequiredFields = Array.isArray(rawPkg.requiredFields)
+        ? rawPkg.requiredFields
+        : Array.isArray(prevPkg?.requiredFields)
+        ? prevPkg.requiredFields
+        : null;
+      if (pkgSupplier) pkgObj.supplier = pkgSupplier;
+      if (pkgBeKind) pkgObj.bulkepinKind = pkgBeKind;
+      if (pkgBeProductKey) pkgObj.bulkepinProductKey = pkgBeProductKey;
+      if (pkgBeOfferId) pkgObj.bulkepinOfferId = pkgBeOfferId;
+      if (pkgBeFieldKey) pkgObj.bulkepinFieldKey = pkgBeFieldKey;
+      if (pkgBeExtraFieldKey) pkgObj.bulkepinExtraFieldKey = pkgBeExtraFieldKey;
+      if (pkgRequiredFields && pkgRequiredFields.length > 0) pkgObj.requiredFields = pkgRequiredFields;
+
+      // Preserve manualPriceLock or enable it whenever an admin explicitly changes this package's priceEtb
+      const priceChanged = prevPkg ? Number(prevPkg.priceEtb) !== priceEtb : false;
+      if (typeof rawPkg.manualPriceLock === "boolean") {
+        pkgObj.manualPriceLock = rawPkg.manualPriceLock;
+      } else if (priceChanged || prevPkg?.manualPriceLock === true) {
+        pkgObj.manualPriceLock = true;
+      }
       packages.push(pkgObj);
     }
   } else if (body.priceEtb !== undefined) {
@@ -3685,10 +3720,12 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
     const existingFirst = existing?.packages?.[0];
     packages = [
       {
+        ...(existingFirst || {}),
         id: existingFirst?.id || `${slug}-default`,
         label: String(body.packageLabel || existingFirst?.label || name).trim(),
         priceEtb,
-        tag: String(body.packageTag || existingFirst?.tag || "Standard").trim()
+        tag: String(body.packageTag || existingFirst?.tag || "Standard").trim(),
+        manualPriceLock: true
       }
     ];
   } else if (existing?.packages?.length) {
@@ -4674,13 +4711,29 @@ app.put(
         return { save: false, status: 400, error: parsed.error };
       }
 
-      const updated = { ...existing, ...parsed.data, id: existing.id };
+      const updated = { ...existing, ...parsed.data, id: existing.id, updatedAt: new Date().toISOString() };
       if (
         typeof req.body?.description === "string" &&
         req.body.description.trim() &&
         req.body.description.trim() !== String(existing.description || "").trim()
       ) {
         updated.manualDescriptionLock = true;
+      }
+      if (Array.isArray(updated.packages) && updated.packages.length > 0) {
+        const activePrices = updated.packages
+          .filter((pkg) => pkg && pkg.active !== false && Number(pkg.priceEtb) > 0)
+          .map((pkg) => Number(pkg.priceEtb));
+        const fallbackPrices = updated.packages
+          .filter((pkg) => pkg && Number(pkg.priceEtb) > 0)
+          .map((pkg) => Number(pkg.priceEtb));
+        const minPrice = activePrices.length
+          ? Math.min(...activePrices)
+          : fallbackPrices.length
+          ? Math.min(...fallbackPrices)
+          : null;
+        if (minPrice !== null) {
+          updated.priceEtb = minPrice;
+        }
       }
       const bodyHasExplicitPkgStocks =
         Array.isArray(req.body?.packages) &&

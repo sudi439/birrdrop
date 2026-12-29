@@ -646,7 +646,7 @@ export default function App() {
   useAutoSync(
     ({ silent }) => loadCatalog({ silent }),
     300_000,
-    { enabled: true, runOnMount: true, minFocusGapMs: 60_000 }
+    { enabled: true, runOnMount: true, minFocusGapMs: 5_000 }
   );
 
   const handleSubmitDeposit = async ({ amount, method, referenceId, cbeAccountSuffix, receiptImage }) => {
