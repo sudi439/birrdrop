@@ -77,13 +77,26 @@ export default function App() {
     }
     return "store";
   });
-  const [authProviders, setAuthProviders] = useState({
-    googleEnabled: Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID),
-    googleClientId: String(import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim() || null,
-    telegramOidcEnabled: false
+  const [authProviders, setAuthProviders] = useState(() => {
+    try {
+      const raw = window.sessionStorage?.getItem("birrdrop_auth_providers_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+    return {
+      googleEnabled: Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID),
+      googleClientId: String(import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim() || null,
+      telegramOidcEnabled: true
+    };
   });
+  const [accountMounted, setAccountMounted] = useState(() => activeTab === "account");
   const [signInModalOpen, setSignInModalOpen] = useState(false);
   const [hasAuthenticatedSession, setHasAuthenticatedSession] = useState(false);
+  const [authHydrated, setAuthHydrated] = useState(() => Boolean(telegram.isTelegram || telegram.isMockUser));
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
   const [pendingLinkToken, setPendingLinkToken] = useState("");
@@ -159,7 +172,22 @@ export default function App() {
     fetchAuthProviders()
       .then((res) => {
         if (res && typeof res === "object") {
-          setAuthProviders((prev) => ({ ...prev, ...res }));
+          setAuthProviders((prev) => {
+            const next = { ...prev, ...res };
+            try {
+              window.sessionStorage?.setItem("birrdrop_auth_providers_v1", JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+            if (
+              prev.googleEnabled === next.googleEnabled &&
+              prev.googleClientId === next.googleClientId &&
+              prev.telegramOidcEnabled === next.telegramOidcEnabled
+            ) {
+              return prev;
+            }
+            return next;
+          });
         }
       })
       .catch(() => {});
@@ -250,14 +278,21 @@ export default function App() {
         if (seq !== syncSeqRef.current) return;
         if (meRes?.authenticated && meRes.user) {
           hydrateUserFromAuthResponse(meRes);
+          try {
+            window.sessionStorage?.setItem("birrdrop_had_session_v1", "1");
+          } catch {}
         } else if (!telegram.isMockUser) {
-          setHasAuthenticatedSession(false);
-          setTgUser(null);
-          setWalletBalance(0);
-          setOrders([]);
-          setDeposits([]);
+          setHasAuthenticatedSession((prev) => (prev ? false : prev));
+          setTgUser((prev) => (prev === null ? prev : null));
+          setWalletBalance((prev) => (prev === 0 ? prev : 0));
+          setOrders((prev) => (prev.length ? [] : prev));
+          setDeposits((prev) => (prev.length ? [] : prev));
+          try {
+            window.sessionStorage?.removeItem("birrdrop_had_session_v1");
+          } catch {}
         }
       } finally {
+        setAuthHydrated(true);
         if (manual) setRefreshingAccount(false);
       }
     },
@@ -1111,6 +1146,7 @@ export default function App() {
     setSelectedProduct(null);
     setSelectedPackageId(null);
     if (tab !== "orders") setSelectedOrderId(null);
+    if (tab === "account") setAccountMounted(true);
     setActiveTab(tab);
     window.scrollTo({ top: 0 });
     if (tab === "orders" || tab === "wallet") {
@@ -1329,23 +1365,7 @@ export default function App() {
               onSignIn={() => setSignInModalOpen(true)}
               onSubmitDeposit={handleSubmitDeposit}
             />
-          ) : activeTab === "account" ? (
-            <AccountTab
-              user={tgUser}
-              walletBalance={walletBalance}
-              orders={orders}
-              isMockUser={telegram.isMockUser}
-              isSignedIn={isDesktopSignedIn}
-              providers={authProviders}
-              authBusy={authBusy}
-              authError={authError}
-              linkToken={pendingLinkToken}
-              onGoogleCredential={handleGoogleCredential}
-              onStartGoogleLink={handleStartGoogleLink}
-              onCompleteGoogleLink={handleCompleteGoogleLink}
-              onLogout={handleLogout}
-            />
-          ) : (
+          ) : activeTab === "orders" ? (
             <>
               <div className="page-head orders-page-head">
                 <h1>Orders</h1>
@@ -1373,6 +1393,28 @@ export default function App() {
                 onBrowseStore={() => goToTab("store")}
               />
             </>
+          ) : null}
+
+          {/* Keep AccountTab mounted once visited so switching tabs never destroys/re-fetches the Google GIS iframe */}
+          {accountMounted && (
+            <div hidden={activeTab !== "account"}>
+              <AccountTab
+                user={tgUser}
+                walletBalance={walletBalance}
+                orders={orders}
+                isMockUser={telegram.isMockUser}
+                isSignedIn={isDesktopSignedIn}
+                authHydrated={authHydrated}
+                providers={authProviders}
+                authBusy={authBusy}
+                authError={authError}
+                linkToken={pendingLinkToken}
+                onGoogleCredential={handleGoogleCredential}
+                onStartGoogleLink={handleStartGoogleLink}
+                onCompleteGoogleLink={handleCompleteGoogleLink}
+                onLogout={handleLogout}
+              />
+            </div>
           )}
         </main>
       )}

@@ -76,8 +76,10 @@ export function GoogleSignInButton({
       const measured = Math.floor(
         wrapRef.current.getBoundingClientRect().width ||
           wrapRef.current.clientWidth ||
-          280
+          0
       );
+      // Skip when hidden (e.g., user switched to another tab) so GIS iframe stays mounted untouched
+      if (measured < 50) return;
       // Google GIS renderButton supports width up to 400px (min ~200px)
       const clampedWidth = Math.min(400, Math.max(200, measured));
       const gisTheme = getActiveGisTheme();
@@ -104,6 +106,19 @@ export function GoogleSignInButton({
         logo_alignment: "left",
         width: clampedWidth
       });
+
+      // Wait for the cross-origin GIS iframe to actually load before hiding the
+      // underlying dark placeholder so there is never an empty gap or white flash.
+      const iframe = btnHostRef.current.querySelector("iframe");
+      if (iframe) {
+        const markLoaded = () => {
+          if (!cancelled) setGisReady(true);
+        };
+        iframe.addEventListener("load", markLoaded, { once: true });
+        window.setTimeout(markLoaded, 1600);
+      } else {
+        setGisReady(true);
+      }
     };
 
     const scheduleResizeRender = () => {
@@ -129,7 +144,6 @@ export function GoogleSignInButton({
       try {
         ensureGisInitialized(gsi, effectiveClientId);
         renderGisButton(true);
-        setGisReady(true);
 
         if (typeof ResizeObserver === "function" && wrapRef.current) {
           resizeObserver = new ResizeObserver(() => {
@@ -234,7 +248,7 @@ export function AuthButtons({
         <span>or</span>
       </div>
 
-      {providers?.telegramOidcEnabled ? (
+      {providers?.telegramOidcEnabled !== false ? (
         <a
           href={telegramHref}
           className={`auth-provider-btn auth-tg-btn ${busy ? "disabled" : ""}`}

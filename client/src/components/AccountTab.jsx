@@ -78,6 +78,7 @@ export default function AccountTab({
   orders = [],
   isMockUser = false,
   isSignedIn = false,
+  authHydrated = true,
   providers = {},
   authBusy = false,
   authError = "",
@@ -93,6 +94,14 @@ export default function AccountTab({
   const toggle = (key) => setOpen((cur) => (cur === key ? null : key));
 
   const signedInAccount = Boolean(isSignedIn && user);
+  const hadSessionHint = (() => {
+    try {
+      return window.sessionStorage?.getItem("birrdrop_had_session_v1") === "1";
+    } catch {
+      return false;
+    }
+  })();
+  const awaitingKnownSession = !authHydrated && hadSessionHint && !signedInAccount;
 
   const name =
     user?.name ||
@@ -160,7 +169,14 @@ export default function AccountTab({
 
       <div className="me-grid">
         <div className="me-col-left">
-          {!signedInAccount ? (
+          {awaitingKnownSession ? (
+            <section className="me-signin-card" aria-label="Loading account" aria-busy="true">
+              <div className="me-signin-head">
+                <h2>Loading your account…</h2>
+                <p>Restoring your BirrDrop session.</p>
+              </div>
+            </section>
+          ) : !signedInAccount ? (
             <section className="me-signin-card" aria-label="Sign in" data-testid="account-signin-card">
               <div className="me-signin-head">
                 <h2>Sign in to your account</h2>
