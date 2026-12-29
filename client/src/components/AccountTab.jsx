@@ -14,22 +14,7 @@ import {
 } from "lucide-react";
 import { formatEtb, isTelegramMiniApp } from "../utils/telegram.js";
 import { AuthButtons, GoogleSignInButton, buildGoogleStartHref } from "./AuthButtons.jsx";
-
-// Set VITE_SUPPORT_USERNAME in client/.env (or Vercel env vars) to your support handle.
-const SUPPORT_USERNAME = String(import.meta.env.VITE_SUPPORT_USERNAME || "Sudywork").replace(/^@/, "");
-
-function openSupport() {
-  const url = `https://t.me/${SUPPORT_USERNAME}`;
-  const tg = window.Telegram?.WebApp;
-  // The Telegram SDK object exists in normal browsers too (and would navigate the
-  // page away), so only use it when we are really inside Telegram.
-  if (isTelegramMiniApp() && typeof tg?.openTelegramLink === "function") {
-    tg.openTelegramLink(url);
-  } else {
-    const w = window.open(url, "_blank", "noopener,noreferrer");
-    if (!w) window.location.assign(url);
-  }
-}
+import { openSupportChat, SUPPORT_USERNAME } from "./SupportFab.jsx";
 
 function Avatar({ user, name }) {
   const [broken, setBroken] = useState(false);
@@ -339,7 +324,12 @@ export default function AccountTab({
             </Accordion>
 
             <div className="me-item">
-              <button type="button" className="me-row" onClick={openSupport} data-testid="account-support-row">
+              <button
+                type="button"
+                className="me-row"
+                onClick={() => openSupportChat()}
+                data-testid="account-support-row"
+              >
                 <span className="me-row-icon">
                   <Send size={17} strokeWidth={1.9} aria-hidden="true" />
                 </span>

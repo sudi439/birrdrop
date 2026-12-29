@@ -27,7 +27,7 @@ import { formatOrderDisplayName } from "../utils/cardFormat.js";
 import { parseDeliveredCredentials } from "../utils/credentials.js";
 import { DEFAULT_GEMINI_CDK_REDEEM_URL, detectAutoRedeemUrl } from "../utils/productDetails.js";
 import { copyText, formatEtb, isTelegramMiniApp } from "../utils/telegram.js";
-import { openSupportChat } from "./SupportFab.jsx";
+import { openSupportChat, SUPPORT_TELEGRAM_URL } from "./SupportFab.jsx";
 import { AuthButtons } from "./AuthButtons.jsx";
 
 function isGeminiCdkOrder(order, matchedProduct = null) {
@@ -560,7 +560,7 @@ export default function OrderHistory({
     const supportText = encodeURIComponent(
       `Hi BirrDrop Support, I need help with order ${activeOrder.id} (${activeOrder.productName}).`
     );
-    const supportHref = `https://t.me/Sudywork?text=${supportText}`;
+    const supportHref = `${SUPPORT_TELEGRAM_URL}?text=${supportText}`;
     const copiedCode = copiedKey === `code:${activeOrder.id}`;
     const copiedId = copiedKey === `id:${activeOrder.id}`;
     const displayProductName =

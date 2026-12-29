@@ -2,7 +2,11 @@ import { claimRedisDedupKey } from "./db.js";
 
 const DEFAULT_TIMEOUT_MS = 8000;
 const DEDUP_TTL_SEC = 86_400; // 24 hours
-const SUPPORT_URL = "https://t.me/Sudywork";
+export const SUPPORT_USERNAME =
+  String(process.env.SUPPORT_TELEGRAM_USERNAME || process.env.SUPPORT_USERNAME || "Fourth233")
+    .trim()
+    .replace(/^@/, "") || "Fourth233";
+export const SUPPORT_URL = `https://t.me/${SUPPORT_USERNAME}`;
 
 export function escapeHtml(value) {
   return String(value ?? "")
