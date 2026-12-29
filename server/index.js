@@ -26,6 +26,7 @@ import {
   loadCatalogOnly,
   loadDb,
   loadReceiptProofRecord,
+  loadStateOnly,
   mutateDb,
   normalizeStorefrontFilter,
   saveReceiptProofRecord,
@@ -1100,7 +1101,7 @@ app.get(
     const forceRefresh = req.query?.refresh === "1";
     res.removeHeader("Pragma");
     res.removeHeader("Expires");
-    res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");
+    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
 
     if (!forceRefresh) {
       const cached = await getRedisJsonCache(CATEGORIES_CACHE_KEY);
@@ -1140,12 +1141,12 @@ app.get(
       (!cleanLegacyCat || cleanLegacyCat === "All");
 
     // Enqueue TTL-gated supplier stock sync asynchronously via Upstash QStash
-    // (deduplicated per 2-min window; local dev falls back to non-blocking direct call).
+    // (deduplicated per 15-min window; local dev falls back to non-blocking direct call).
     enqueueJob(
       "sync-suppliers",
       { ttlMs: SUPPLIER_SYNC_TTL_MS },
       {
-        deduplicationId: buildTimeBucketDedupId("sync-suppliers", 120, "global"),
+        deduplicationId: buildTimeBucketDedupId("sync-suppliers", 900, "global"),
         retries: 3,
         fallbackFn: () =>
           ensureFreshSupplierStock({ ttlMs: SUPPLIER_SYNC_TTL_MS, skipUnconfigured: true })
@@ -1161,7 +1162,7 @@ app.get(
     if (isCacheablePublicRead && productCacheKey) {
       res.removeHeader("Pragma");
       res.removeHeader("Expires");
-      res.setHeader("Cache-Control", "public, s-maxage=60, stale-while-revalidate=300");
+      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
 
       const cached = await getRedisJsonCache(productCacheKey);
       if (cached && Array.isArray(cached.products)) {
@@ -1246,7 +1247,7 @@ app.get(
     };
 
     if (isCacheablePublicRead && productCacheKey) {
-      await setRedisJsonCache(productCacheKey, payload, 120);
+      await setRedisJsonCache(productCacheKey, payload, 600);
       res.setHeader("X-BirrDrop-Cache", "MISS");
     }
 
@@ -1918,7 +1919,7 @@ app.get(
     const orderId = String(req.params.orderId || "").trim();
     if (!orderId) return res.status(400).json({ error: "Order ID is required." });
 
-    const initialDb = await loadDb({ bypassCache: true });
+    const initialDb = await loadStateOnly({ bypassCache: true });
     const existing = (initialDb.orders || []).find(
       (o) => String(o.id) === orderId && String(o.telegramId) === targetId
     );
@@ -1956,7 +1957,7 @@ app.get(
       polled = Boolean(syncRes?.checked);
     }
 
-    const freshDb = await loadDb({ bypassCache: true });
+    const freshDb = polled ? await loadStateOnly({ bypassCache: true }) : initialDb;
     const freshOrder = (freshDb.orders || []).find(
       (o) => String(o.id) === orderId && String(o.telegramId) === targetId
     );
@@ -1978,16 +1979,16 @@ app.get(
 
     // Lightweight throttled direct sync for active Bulk Epin orders (4s per-order Redis lock,
     // never re-fetches catalog) so Orders & Wallet tabs see Completed/Submitted/Refunded immediately.
-    const preDb = await loadDb({ bypassCache: true });
-    const activeBulkEpinOrders = (preDb.orders || [])
-      .filter(
-        (o) =>
-          o &&
-          String(o.telegramId) === targetId &&
-          o.status === "Processing" &&
-          Boolean(o.bulkepin?.orderId || o.bulkepinOrderId)
-      )
+    const preDb = await loadStateOnly({ bypassCache: true });
+    const userProcessingOrders = (preDb.orders || []).filter(
+      (o) => o && String(o.telegramId) === targetId && o.status === "Processing"
+    );
+    const activeBulkEpinOrders = userProcessingOrders
+      .filter((o) => Boolean(o.bulkepin?.orderId || o.bulkepinOrderId))
       .slice(0, 3);
+    const hasLegacySupplierPending = userProcessingOrders.some((o) =>
+      Boolean(o.fazercards?.orderId || o.cheaptoolsOrderId || o.cheaptools?.orderId)
+    );
 
     if (activeBulkEpinOrders.length > 0) {
       await Promise.all(
@@ -2001,35 +2002,36 @@ app.get(
       );
     }
 
-    // Enqueue pending FazerCards & CheapTools order polling asynchronously via QStash
-    // (deduplicated per 15s window per user; falls back to direct poll in local dev/tests).
-    await enqueueJob(
-      "sync-pending-orders",
-      {
-        telegramId: targetId,
-        maxOrders: 3,
-        minIntervalMs: 10_000,
-        source: "buyer_orders_tab"
-      },
-      {
-        deduplicationId: buildTimeBucketDedupId("sync-pending-orders", 15, targetId),
-        retries: 3,
-        fallbackFn: () =>
-          Promise.all([
-            syncPendingFazerCardsOrders({
-              telegramId: targetId,
-              maxOrders: 3,
-              minIntervalMs: 10_000
-            }).catch(() => {}),
-            syncPendingCheapToolsOrders({
-              telegramId: targetId,
-              maxOrders: 3,
-              minIntervalMs: 15_000
-            }).catch(() => {})
-          ])
-      }
-    ).catch(() => {});
-    const db = activeBulkEpinOrders.length > 0 ? await loadDb({ bypassCache: true }) : preDb;
+    // Only enqueue pending FazerCards & CheapTools order polling if this user actually has one open
+    if (hasLegacySupplierPending) {
+      await enqueueJob(
+        "sync-pending-orders",
+        {
+          telegramId: targetId,
+          maxOrders: 3,
+          minIntervalMs: 15_000,
+          source: "buyer_orders_tab"
+        },
+        {
+          deduplicationId: buildTimeBucketDedupId("sync-pending-orders", 30, targetId),
+          retries: 3,
+          fallbackFn: () =>
+            Promise.all([
+              syncPendingFazerCardsOrders({
+                telegramId: targetId,
+                maxOrders: 3,
+                minIntervalMs: 15_000
+              }).catch(() => {}),
+              syncPendingCheapToolsOrders({
+                telegramId: targetId,
+                maxOrders: 3,
+                minIntervalMs: 15_000
+              }).catch(() => {})
+            ])
+        }
+      ).catch(() => {});
+    }
+    const db = activeBulkEpinOrders.length > 0 ? await loadStateOnly({ bypassCache: true }) : preDb;
     res.json({ orders: getUserOrders(db, targetId) });
   })
 );
@@ -2591,8 +2593,10 @@ app.post(
 app.get(
   "/api/settings/payment-accounts",
   wrap(async (_req, res) => {
-    setNoStoreHeaders(res);
-    const catalog = await loadCatalogOnly({ bypassCache: true });
+    const catalog = await loadCatalogOnly();
+    res.removeHeader("Pragma");
+    res.removeHeader("Expires");
+    res.setHeader("Cache-Control", "public, max-age=300, s-maxage=600, stale-while-revalidate=600");
     res.json({ paymentAccounts: getPaymentAccountsFromDb(catalog) });
   })
 );
@@ -2613,7 +2617,7 @@ app.get(
       });
     }
     const targetId = String(auth.user.id);
-    const db = await loadDb({ bypassCache: true });
+    const db = await loadStateOnly({ bypassCache: true });
     res.json({ deposits: getUserDeposits(db, targetId) });
   })
 );
@@ -3357,41 +3361,54 @@ app.get(
   "/api/admin/snapshot",
   requireAdmin,
   wrap(async (_req, res) => {
-    // Enqueue pending FazerCards & CheapTools order reconciliation asynchronously via QStash
-    // (deduplicated per 20s window; falls back to direct poll in local dev/tests).
-    await enqueueJob(
-      "sync-pending-orders",
-      {
-        maxOrders: 5,
-        minIntervalMs: 20_000,
-        timeoutMs: 4500,
-        source: "admin_auto_poll"
-      },
-      {
-        deduplicationId: buildTimeBucketDedupId("sync-pending-orders", 20, "admin"),
-        retries: 3,
-        fallbackFn: () =>
-          Promise.all([
-            syncPendingBulkEpinOrders({
-              maxOrders: 5,
-              minIntervalMs: 20_000,
-              timeoutMs: 4500,
-              source: "admin_auto_poll"
-            }).catch(() => {}),
-            syncPendingFazerCardsOrders({
-              maxOrders: 5,
-              minIntervalMs: 20_000,
-              timeoutMs: 4500,
-              source: "admin_auto_poll"
-            }).catch(() => {}),
-            syncPendingCheapToolsOrders({
-              maxOrders: 5,
-              minIntervalMs: 20_000
-            }).catch(() => {})
-          ])
-      }
-    ).catch(() => {});
     const db = await loadDb({ bypassCache: true });
+    const hasOpenSupplierOrders = (db.orders || []).some(
+      (o) =>
+        o &&
+        o.status === "Processing" &&
+        Boolean(
+          o.bulkepin?.orderId ||
+            o.bulkepinOrderId ||
+            o.fazercards?.orderId ||
+            o.cheaptoolsOrderId ||
+            o.cheaptools?.orderId
+        )
+    );
+    // Only enqueue pending supplier order reconciliation when there are actually Processing orders
+    if (hasOpenSupplierOrders) {
+      enqueueJob(
+        "sync-pending-orders",
+        {
+          maxOrders: 5,
+          minIntervalMs: 30_000,
+          timeoutMs: 4500,
+          source: "admin_auto_poll"
+        },
+        {
+          deduplicationId: buildTimeBucketDedupId("sync-pending-orders", 30, "admin"),
+          retries: 3,
+          fallbackFn: () =>
+            Promise.all([
+              syncPendingBulkEpinOrders({
+                maxOrders: 5,
+                minIntervalMs: 30_000,
+                timeoutMs: 4500,
+                source: "admin_auto_poll"
+              }).catch(() => {}),
+              syncPendingFazerCardsOrders({
+                maxOrders: 5,
+                minIntervalMs: 30_000,
+                timeoutMs: 4500,
+                source: "admin_auto_poll"
+              }).catch(() => {}),
+              syncPendingCheapToolsOrders({
+                maxOrders: 5,
+                minIntervalMs: 30_000
+              }).catch(() => {})
+            ])
+        }
+      ).catch(() => {});
+    }
     db.productViews = await getAllProductViews(db.productViews);
     const fazercardsEnabled = isFazerCardsEnabledInDb(db);
     const bulkepinBalance = isBulkEpinConfigured()
@@ -3409,8 +3426,12 @@ app.get(
 app.get(
   "/api/admin/summary",
   requireAdmin,
-  wrap(async (_req, res) => {
-    const db = await loadDb({ bypassCache: true });
+  wrap(async (req, res) => {
+    const forceFresh = req.query?.fresh === "1";
+    const db = await loadDb({ bypassCache: forceFresh });
+    res.removeHeader("Pragma");
+    res.removeHeader("Expires");
+    res.setHeader("Cache-Control", "private, max-age=10");
     res.json({ ...buildSummary(db), storageStatus: getStorageStatus() });
   })
 );
@@ -4746,7 +4767,7 @@ app.patch(
   })
 );
 
-const SUPPLIER_SYNC_TTL_MS = 120_000; // 2-minute TTL guard per supplier
+const SUPPLIER_SYNC_TTL_MS = 900_000; // 15-minute TTL guard per supplier (checkout always runs live quotes)
 
 function isTimestampFresh(iso, ttlMs, nowMs = Date.now()) {
   if (!iso) return false;
@@ -5555,29 +5576,41 @@ app.get(
       return res.status(auth.status).json({ ok: false, error: auth.error });
     }
 
+    const stateSnap = await loadStateOnly({ bypassCache: true });
+    const openProcessing = (stateSnap.orders || []).filter((o) => o && o.status === "Processing");
+    const hasBe = openProcessing.some((o) => Boolean(o.bulkepin?.orderId || o.bulkepinOrderId));
+    const hasFc = openProcessing.some((o) => Boolean(o.fazercards?.orderId));
+    const hasCt = openProcessing.some((o) => Boolean(o.cheaptoolsOrderId || o.cheaptools?.orderId));
+
     const [result, bulkepinOrders, fazercardsOrders, cheaptoolsOrders] = await Promise.all([
       ensureFreshSupplierStock({
-        force: true,
+        force: false,
         ttlMs: SUPPLIER_SYNC_TTL_MS,
         skipUnconfigured: true,
         includeProducts: false
       }),
-      syncPendingBulkEpinOrders({
-        maxOrders: 10,
-        minIntervalMs: 15_000,
-        timeoutMs: 5000,
-        source: "cron_poll"
-      }).catch(() => ({ checked: 0, delivered: 0, failed: 0 })),
-      syncPendingFazerCardsOrders({
-        maxOrders: 10,
-        minIntervalMs: 15_000,
-        timeoutMs: 5000,
-        source: "cron_poll"
-      }).catch(() => ({ checked: 0, delivered: 0, failed: 0 })),
-      syncPendingCheapToolsOrders({
-        maxOrders: 10,
-        minIntervalMs: 15_000
-      }).catch(() => ({ checked: 0, delivered: 0 }))
+      hasBe
+        ? syncPendingBulkEpinOrders({
+            maxOrders: 10,
+            minIntervalMs: 15_000,
+            timeoutMs: 5000,
+            source: "cron_poll"
+          }).catch(() => ({ checked: 0, delivered: 0, failed: 0 }))
+        : Promise.resolve({ checked: 0, delivered: 0, failed: 0, skipped: true }),
+      hasFc
+        ? syncPendingFazerCardsOrders({
+            maxOrders: 10,
+            minIntervalMs: 15_000,
+            timeoutMs: 5000,
+            source: "cron_poll"
+          }).catch(() => ({ checked: 0, delivered: 0, failed: 0 }))
+        : Promise.resolve({ checked: 0, delivered: 0, failed: 0, skipped: true }),
+      hasCt
+        ? syncPendingCheapToolsOrders({
+            maxOrders: 10,
+            minIntervalMs: 15_000
+          }).catch(() => ({ checked: 0, delivered: 0 }))
+        : Promise.resolve({ checked: 0, delivered: 0, skipped: true })
     ]);
     metric("cron.sync_suppliers", 1, {
       outcome: result.warnings.length > 0 ? "partial" : "success"
@@ -5680,7 +5713,7 @@ app.get(
   "/api/admin/deposits",
   requireAdmin,
   wrap(async (req, res) => {
-    const db = await loadDb({ bypassCache: true });
+    const db = await loadStateOnly({ bypassCache: true });
     let deposits = buildAdminDeposits(db);
     if (req.query.status) {
       deposits =
@@ -5696,7 +5729,7 @@ app.get(
   "/api/admin/deposits/:id/proof",
   requireAdmin,
   wrap(async (req, res) => {
-    const db = await loadDb({ bypassCache: true });
+    const db = await loadStateOnly({ bypassCache: true });
     const deposit = db.deposits.find((d) => d.id === req.params.id);
     if (!deposit || !deposit.receiptProof) {
       return res.status(404).json({ error: "No receipt screenshot attached to this deposit." });
@@ -5903,7 +5936,7 @@ app.get(
   "/api/admin/orders",
   requireAdmin,
   wrap(async (req, res) => {
-    const db = await loadDb({ bypassCache: true });
+    const db = await loadStateOnly({ bypassCache: true });
     let orders = buildAdminOrders(db);
     if (req.query.status) orders = orders.filter((o) => o.status === req.query.status);
     res.json({ orders });
@@ -6616,7 +6649,7 @@ app.get(
   "/api/admin/users",
   requireAdmin,
   wrap(async (_req, res) => {
-    const db = await loadDb({ bypassCache: true });
+    const db = await loadStateOnly({ bypassCache: true });
     res.json({ users: buildAdminUsers(db) });
   })
 );
@@ -6839,6 +6872,7 @@ registerBulkEpinRoutes(app, {
 registerWebAuthRoutes(app, {
   wrap,
   loadDb,
+  loadStateOnly,
   mutateDb,
   issueBuyerSessionToken,
   resolveRequestTelegramUser,

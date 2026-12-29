@@ -446,6 +446,7 @@ export function registerWebAuthRoutes(
   {
     wrap,
     loadDb,
+    loadStateOnly = null,
     mutateDb,
     issueBuyerSessionToken,
     resolveRequestTelegramUser,
@@ -453,6 +454,7 @@ export function registerWebAuthRoutes(
     getUserDeposits
   }
 ) {
+  const readState = typeof loadStateOnly === "function" ? loadStateOnly : loadDb;
   // Safe public provider availability for browser Sign-In UI
   app.get(
     "/api/auth/providers",
@@ -476,7 +478,7 @@ export function registerWebAuthRoutes(
       if (auth.error || !auth.user) {
         return res.json({ authenticated: false, user: null, orders: [], deposits: [] });
       }
-      const db = await loadDb({ bypassCache: true });
+      const db = await readState({ bypassCache: true });
       const userKey = String(auth.user.id);
       const user = (db.users || []).find((u) => u && String(u.telegramId) === userKey) || null;
       if (!user) {

@@ -24,7 +24,7 @@ export function formatAutoSyncAgo(dateOrIso, nowMs = Date.now()) {
 export function useAutoSync(
   fetchFn,
   intervalMs = 60_000,
-  { enabled = true, runOnMount = true, minFocusGapMs = 5_000 } = {}
+  { enabled = true, runOnMount = true, minFocusGapMs = 30_000, syncOnFocus = true } = {}
 ) {
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -80,14 +80,18 @@ export function useAutoSync(
       execute({ reason: "mount", silent: false });
     }
 
-    const safeInterval = Math.max(10_000, Number(intervalMs) || 60_000);
-    const timer = window.setInterval(() => {
-      if (!document.hidden && document.visibilityState === "visible") {
-        execute({ reason: "interval", silent: true });
-      }
-    }, safeInterval);
+    const numericInterval = Number(intervalMs);
+    const shouldPoll = Number.isFinite(numericInterval) && numericInterval > 0;
+    const timer = shouldPoll
+      ? window.setInterval(() => {
+          if (!document.hidden && document.visibilityState === "visible") {
+            execute({ reason: "interval", silent: true });
+          }
+        }, Math.max(10_000, numericInterval))
+      : null;
 
     const onVisibility = () => {
+      if (!syncOnFocus) return;
       if (!document.hidden && document.visibilityState === "visible") {
         if (Date.now() - lastStartedMsRef.current >= minFocusGapMs) {
           execute({ reason: "focus", silent: true });
@@ -96,20 +100,27 @@ export function useAutoSync(
     };
 
     const onOnline = () => {
+      if (!syncOnFocus) return;
       if (!document.hidden && document.visibilityState === "visible") {
-        execute({ reason: "online", silent: true });
+        if (Date.now() - lastStartedMsRef.current >= minFocusGapMs) {
+          execute({ reason: "online", silent: true });
+        }
       }
     };
 
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("online", onOnline);
+    if (syncOnFocus) {
+      document.addEventListener("visibilitychange", onVisibility);
+      window.addEventListener("online", onOnline);
+    }
 
     return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("online", onOnline);
+      if (timer) window.clearInterval(timer);
+      if (syncOnFocus) {
+        document.removeEventListener("visibilitychange", onVisibility);
+        window.removeEventListener("online", onOnline);
+      }
     };
-  }, [enabled, intervalMs, runOnMount, minFocusGapMs, execute]);
+  }, [enabled, intervalMs, runOnMount, minFocusGapMs, syncOnFocus, execute]);
 
   return {
     isSyncing,

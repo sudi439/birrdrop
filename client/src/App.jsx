@@ -442,7 +442,7 @@ export default function App() {
     let cancelled = false;
     let timerId = null;
     const startedAt = Date.now();
-    const getNextDelayMs = () => (Date.now() - startedAt < 120_000 ? 2500 : 7000);
+    const getNextDelayMs = () => (Date.now() - startedAt < 120_000 ? 5000 : 15000);
 
     const pollProcessingOrders = async () => {
       if (cancelled) return;
@@ -628,19 +628,25 @@ export default function App() {
     }
   }, []);
 
-  // Auto-sync account (wallet, orders, deposits) while tab is visible + on focus / online
-  const accountSyncIntervalMs = hasActiveOrders || hasPendingDeposits ? 15_000 : 60_000;
+  // Auto-sync account (wallet, orders, deposits) ONLY when signed in (or during initial hydration);
+  // pauses completely when tab is hidden and uses gentle intervals to conserve Upstash Redis bandwidth.
+  const hasLivePending = hasActiveOrders || hasPendingDeposits;
+  const accountSyncIntervalMs = hasLivePending ? 20_000 : 180_000;
   useAutoSync(
     ({ silent }) => syncAccount({ manual: !silent }),
     accountSyncIntervalMs,
-    { enabled: true, runOnMount: true }
+    {
+      enabled: Boolean(isTelegramMiniApp() || (hasAuthenticatedSession && tgUser && tgUser.id) || !authHydrated),
+      runOnMount: true,
+      minFocusGapMs: hasLivePending ? 5_000 : 30_000
+    }
   );
 
-  // Auto-sync storefront catalog (backed by server 120s Redis TTL supplier sync) every 60s while visible + on focus / online
+  // Auto-sync storefront catalog (backed by Edge CDN + 10m Redis cache) every 5m while visible
   useAutoSync(
     ({ silent }) => loadCatalog({ silent }),
-    60_000,
-    { enabled: true, runOnMount: true }
+    300_000,
+    { enabled: true, runOnMount: true, minFocusGapMs: 60_000 }
   );
 
   const handleSubmitDeposit = async ({ amount, method, referenceId, cbeAccountSuffix, receiptImage }) => {

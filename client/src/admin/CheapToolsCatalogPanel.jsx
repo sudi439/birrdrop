@@ -240,7 +240,7 @@ export default function CheapToolsCatalogPanel({
     lastSyncedAt: ctLastSyncedAt,
     syncNow: ctSyncNow,
     error: ctSyncError
-  } = useAutoSync(({ silent }) => loadCatalog({ silent }), 90_000);
+  } = useAutoSync(({ silent }) => loadCatalog({ silent }), 0, { syncOnFocus: false });
 
   const linkedByVariantId = useMemo(() => {
     const map = new Map();

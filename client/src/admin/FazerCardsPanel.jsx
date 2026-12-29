@@ -265,8 +265,9 @@ export default function FazerCardsPanel({
     lastSyncedAt: fcLastSyncedAt,
     syncNow: fcSyncNow,
     error: fcSyncError
-  } = useAutoSync(({ reason, silent }) => loadCatalog({ refresh: reason === "manual", silent }), 90_000, {
-    enabled: !syncingStock && !importingBusy && !importingPopular && !removingBusy && !unimportingHidden
+  } = useAutoSync(({ reason, silent }) => loadCatalog({ refresh: reason === "manual", silent }), 0, {
+    enabled: !syncingStock && !importingBusy && !importingPopular && !removingBusy && !unimportingHidden,
+    syncOnFocus: false
   });
 
   const hiddenCounts = useMemo(() => {

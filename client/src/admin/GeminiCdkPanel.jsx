@@ -79,7 +79,7 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
     lastSyncedAt: gemLastSyncedAt,
     syncNow: gemSyncNow,
     error: gemSyncError
-  } = useAutoSync(({ silent }) => loadStatus(true, { silent }), 90_000);
+  } = useAutoSync(({ silent }) => loadStatus(true, { silent }), 0, { syncOnFocus: false });
 
   const handleSyncOrders = async () => {
     setSyncingOrders(true);

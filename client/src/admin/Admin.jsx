@@ -789,14 +789,12 @@ function AdminWorkspace() {
     return () => window.removeEventListener("keydown", onShortcut);
   }, [authed]);
 
-  // Smart tab-aware auto-sync intervals:
-  // - Operations (Dashboard, Deposits, Orders, Buyers): 30s while visible
-  // - Catalog (Products, Storefront & Categories, Settings): 60s while visible
-  // - Supplier API panels: 90s background snapshot (panels run their own 90s auto-sync)
+  // Low-bandwidth tab-aware sync strategy (protects Upstash Redis free-tier bandwidth):
+  // - Live Operations (Dashboard, Deposits, Orders): gentle 3-min background poll while visible
+  // - Buyers (`users`), Catalog, Storefront, Settings & Supplier tabs: manual refresh only (0 = no interval)
   const adminSyncIntervalMs = useMemo(() => {
-    if (["dashboard", "deposits", "orders", "users"].includes(tab)) return 30_000;
-    if (["products", "storefront", "settings"].includes(tab)) return 60_000;
-    return 90_000;
+    if (["dashboard", "deposits", "orders"].includes(tab)) return 180_000;
+    return 0;
   }, [tab]);
 
   const {
@@ -807,7 +805,11 @@ function AdminWorkspace() {
   } = useAutoSync(
     ({ silent }) => load({ silent }),
     adminSyncIntervalMs,
-    { enabled: authed }
+    {
+      enabled: authed,
+      minFocusGapMs: 60_000,
+      syncOnFocus: ["dashboard", "deposits", "orders"].includes(tab)
+    }
   );
 
   useEffect(() => {
