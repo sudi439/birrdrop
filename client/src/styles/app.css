@@ -2792,6 +2792,7 @@ ul {
 .me-row-text strong {
   font-size: 14.5px;
   font-weight: 700;
+  color: var(--ink);
 }
 
 .me-row-text small {
@@ -7129,10 +7130,16 @@ ul {
   flex-direction: column;
   gap: 6px;
   width: 100%;
+  overflow: visible;
 }
 
 .auth-google-gis-host {
   width: 100%;
+  min-height: 44px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow: visible;
 }
 
 .auth-provider-btn {
@@ -7409,7 +7416,12 @@ ul {
   justify-content: center;
 }
 
-.me-row-link {
+.me-row-link,
+.me-row-link:link,
+.me-row-link:visited,
+.me-row-link:hover,
+.me-row-link:active {
+  color: var(--ink);
   text-decoration: none;
 }
 
@@ -8709,7 +8721,8 @@ ul {
   }
 
   .desk-footer-col ul button,
-  .desk-footer-col ul a.desk-footer-link {
+  .desk-footer-col ul a.desk-footer-link,
+  .desk-footer-col ul a.desk-footer-link:visited {
     border: 0;
     background: none;
     padding: 0;
@@ -8732,7 +8745,8 @@ ul {
     gap: 8px;
   }
 
-  .desk-footer-legal-links a {
+  .desk-footer-legal-links a,
+  .desk-footer-legal-links a:visited {
     color: var(--muted);
     text-decoration: none;
   }

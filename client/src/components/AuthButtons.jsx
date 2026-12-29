@@ -51,6 +51,8 @@ export function GoogleSignInButton({
         });
         if (btnHostRef.current) {
           btnHostRef.current.innerHTML = "";
+          const availableWidth = btnHostRef.current.clientWidth || btnHostRef.current.offsetWidth || 280;
+          const clampedWidth = Math.floor(Math.min(360, Math.max(200, availableWidth)));
           gsi.renderButton(btnHostRef.current, {
             type: "standard",
             theme: "filled_black",
@@ -58,7 +60,7 @@ export function GoogleSignInButton({
             text: "continue_with",
             shape: "rectangular",
             logo_alignment: "left",
-            width: Math.min(320, Math.max(220, btnHostRef.current.offsetWidth || 280))
+            width: clampedWidth
           });
         }
         setGisReady(true);
@@ -96,7 +98,6 @@ export function GoogleSignInButton({
         ref={btnHostRef}
         className="auth-google-gis-host"
         aria-label={label}
-        style={{ minHeight: 42 }}
       />
       {!gisReady && !gisError && (
         <button type="button" className="auth-provider-btn auth-google-fallback" disabled>
