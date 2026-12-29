@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.vercel.birrdrop.twa",
+      "sha256_cert_fingerprints": [
+        "F4:D7:09:04:61:E5:74:85:74:1E:90:92:FE:AB:E0:E6:54:B0:AD:4E:E3:25:1D:D2:5E:00:F9:5B:F7:D2:5C:7B"
+      ]
+    }
+  }
+]

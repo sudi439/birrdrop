@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="appName" translatable="false">BirrDrop</string>
+    <string name="launcherName" translatable="false">BirrDrop</string>
+    <string name="hostName" translatable="false">birrdrop.vercel.app</string>
+    <string name="launchUrl" translatable="false">https://birrdrop.vercel.app/</string>
+    <string name="providerAuthority" translatable="false">app.vercel.birrdrop.twa.fileprovider</string>
+    <string name="assetStatements" translatable="false">[{"relation": ["delegate_permission/common.handle_all_urls"], "target": {"namespace": "web", "site": "https://birrdrop.vercel.app"}}]</string>
+    <string name="fallbackType" translatable="false">customtabs</string>
+    <string name="orientation" translatable="false">default</string>
+</resources>

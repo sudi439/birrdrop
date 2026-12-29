@@ -29,15 +29,23 @@ raw-videos/
 style-reference/
 export/
 studio/
+promo-video/node_modules/
+promo-video/out/
 
 .vercel
 .env*
 
-# Android / Capacitor build artifacts
+# Android / Capacitor / TWA build artifacts & signing keys (NEVER commit)
 android/app/build/
 android/.gradle/
 android/build/
 android/local.properties
 android/app/src/main/assets/public/
+android-twa/app/build/
+android-twa/.gradle/
+android-twa/build/
+android-twa/local.properties
+*.keystore
+*.jks
 *.apk
 *.aab

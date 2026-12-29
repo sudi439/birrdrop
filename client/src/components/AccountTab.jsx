@@ -23,10 +23,11 @@ function openSupport() {
   const tg = window.Telegram?.WebApp;
   // The Telegram SDK object exists in normal browsers too (and would navigate the
   // page away), so only use it when we are really inside Telegram.
-  if (tg?.initData && typeof tg.openTelegramLink === "function") {
+  if (isTelegramMiniApp() && typeof tg?.openTelegramLink === "function") {
     tg.openTelegramLink(url);
   } else {
-    window.open(url, "_blank", "noopener,noreferrer");
+    const w = window.open(url, "_blank", "noopener,noreferrer");
+    if (!w) window.location.assign(url);
   }
 }
 

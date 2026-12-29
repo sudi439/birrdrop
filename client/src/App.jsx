@@ -210,10 +210,12 @@ export default function App() {
       const linkTok = params.get("link_token");
       if (errCode) {
         setAuthError(AUTH_ERROR_MESSAGES[errCode] || "Sign-in could not be completed. Please try again.");
+        setAccountMounted(true);
         setActiveTab("account");
       }
       if (linkTok) {
         setPendingLinkToken(linkTok);
+        setAccountMounted(true);
         setActiveTab("account");
       }
       if (errCode || linkTok) {
@@ -340,7 +342,8 @@ export default function App() {
       if (isTelegramMiniApp() && typeof tg?.openLink === "function") {
         tg.openLink(res.url);
       } else {
-        window.open(res.url, "_blank", "noopener,noreferrer");
+        const w = window.open(res.url, "_blank", "noopener,noreferrer");
+        if (!w) window.location.assign(res.url);
       }
     } catch (err) {
       setAuthError(err?.message || "Could not start Google account linking.");
@@ -704,6 +707,11 @@ export default function App() {
     fields,
     verifiedNickname
   }) => {
+    if (!tgUser?.id) {
+      setSignInModalOpen(true);
+      showToast("Please sign in to place an order.", true);
+      return;
+    }
     setSubmittingOrder(true);
     try {
       // Pre-checkout live stock re-check (bypasses Edge/Redis cache; never lets buyers order OOS items)
@@ -796,6 +804,11 @@ export default function App() {
   };
 
   const handleBuyGeminiOrder = async (payload) => {
+    if (!tgUser?.id) {
+      setSignInModalOpen(true);
+      showToast("Please sign in to place an order.", true);
+      return;
+    }
     setSubmittingOrder(true);
     try {
       const res = await submitGeminiOrder({

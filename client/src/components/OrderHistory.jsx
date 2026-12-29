@@ -26,7 +26,7 @@ import { brandFor } from "../utils/brand.js";
 import { formatOrderDisplayName } from "../utils/cardFormat.js";
 import { parseDeliveredCredentials } from "../utils/credentials.js";
 import { DEFAULT_GEMINI_CDK_REDEEM_URL, detectAutoRedeemUrl } from "../utils/productDetails.js";
-import { copyText, formatEtb } from "../utils/telegram.js";
+import { copyText, formatEtb, isTelegramMiniApp } from "../utils/telegram.js";
 import { openSupportChat } from "./SupportFab.jsx";
 import { AuthButtons } from "./AuthButtons.jsx";
 
@@ -72,11 +72,16 @@ function extractRedeemDomain(url) {
 
 function openRedeemWebsite(url) {
   if (!url || !/^https:\/\//i.test(url)) return;
-  if (typeof window !== "undefined" && typeof window.Telegram?.WebApp?.openLink === "function") {
+  if (
+    typeof window !== "undefined" &&
+    isTelegramMiniApp() &&
+    typeof window.Telegram?.WebApp?.openLink === "function"
+  ) {
     window.Telegram.WebApp.openLink(url);
     return;
   }
-  window.open(url, "_blank", "noopener,noreferrer");
+  const w = window.open(url, "_blank", "noopener,noreferrer");
+  if (!w) window.location.assign(url);
 }
 
 const isOpenStatus = (status) =>

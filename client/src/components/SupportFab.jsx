@@ -20,7 +20,8 @@ export function openSupportChat(orderId = null) {
     tg.openTelegramLink(url);
     return;
   }
-  window.open(url, "_blank", "noopener,noreferrer");
+  const w = window.open(url, "_blank", "noopener,noreferrer");
+  if (!w) window.location.assign(url);
 }
 
 export default function SupportFab({ orderId = null }) {
