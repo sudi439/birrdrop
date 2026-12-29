@@ -4,6 +4,11 @@ import { isTelegramMiniApp } from "../utils/telegram.js";
 
 const ENV_GOOGLE_CLIENT_ID = String(import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim();
 
+function readDocumentTheme() {
+  if (typeof document === "undefined") return "dark";
+  return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+}
+
 export function GoogleSignInButton({
   clientId = ENV_GOOGLE_CLIENT_ID,
   label = "Continue with Google",
@@ -11,18 +16,67 @@ export function GoogleSignInButton({
   disabled = false
 }) {
   const btnHostRef = useRef(null);
+  const lastRenderedWidthRef = useRef(0);
+  const lastRenderedThemeRef = useRef("");
   const [gisReady, setGisReady] = useState(false);
   const [gisError, setGisError] = useState("");
+  const [theme, setTheme] = useState(readDocumentTheme);
   const effectiveClientId = String(clientId || ENV_GOOGLE_CLIENT_ID || "").trim();
 
   // Never load or invoke Google Identity Services inside Telegram's embedded WebView (403 disallowed_useragent)
   const inMiniApp = isTelegramMiniApp();
+
+  // Keep Google button theme synced with BirrDrop light/dark theme toggle
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver !== "function") return undefined;
+    const obs = new MutationObserver(() => {
+      setTheme(readDocumentTheme());
+    });
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"]
+    });
+    return () => obs.disconnect();
+  }, []);
 
   useEffect(() => {
     if (inMiniApp || !effectiveClientId || disabled) return undefined;
 
     let cancelled = false;
     let attempts = 0;
+    let ro = null;
+    let initDone = false;
+
+    const renderGisButton = (force = false) => {
+      const gsi = window.google?.accounts?.id;
+      const host = btnHostRef.current;
+      if (cancelled || !gsi || !host) return;
+      const measured = host.getBoundingClientRect().width || host.clientWidth || host.offsetWidth || 320;
+      const clampedWidth = Math.floor(Math.min(400, Math.max(200, measured)));
+      const gisTheme = theme === "light" ? "outline" : "filled_black";
+
+      if (
+        !force &&
+        lastRenderedWidthRef.current === clampedWidth &&
+        lastRenderedThemeRef.current === gisTheme &&
+        host.childElementCount > 0
+      ) {
+        return;
+      }
+
+      lastRenderedWidthRef.current = clampedWidth;
+      lastRenderedThemeRef.current = gisTheme;
+      host.innerHTML = "";
+      gsi.renderButton(host, {
+        type: "standard",
+        theme: gisTheme,
+        size: "large",
+        text: "continue_with",
+        shape: "rectangular",
+        logo_alignment: "left",
+        width: clampedWidth
+      });
+    };
 
     const initGis = () => {
       if (cancelled) return;
@@ -37,33 +91,31 @@ export function GoogleSignInButton({
         return;
       }
       try {
-        gsi.initialize({
-          client_id: effectiveClientId,
-          use_fedcm_for_prompt: true,
-          callback: (response) => {
-            if (response?.credential) {
-              setGisError("");
-              onCredential?.(response.credential);
-            } else {
-              setGisError("Google Sign-In did not return a credential.");
+        if (!initDone) {
+          gsi.initialize({
+            client_id: effectiveClientId,
+            use_fedcm_for_prompt: true,
+            callback: (response) => {
+              if (response?.credential) {
+                setGisError("");
+                onCredential?.(response.credential);
+              } else {
+                setGisError("Google Sign-In did not return a credential.");
+              }
             }
-          }
-        });
-        if (btnHostRef.current) {
-          btnHostRef.current.innerHTML = "";
-          const availableWidth = btnHostRef.current.clientWidth || btnHostRef.current.offsetWidth || 280;
-          const clampedWidth = Math.floor(Math.min(360, Math.max(200, availableWidth)));
-          gsi.renderButton(btnHostRef.current, {
-            type: "standard",
-            theme: "filled_black",
-            size: "large",
-            text: "continue_with",
-            shape: "rectangular",
-            logo_alignment: "left",
-            width: clampedWidth
           });
+          initDone = true;
         }
+
+        renderGisButton(true);
         setGisReady(true);
+
+        if (btnHostRef.current && typeof ResizeObserver === "function" && !ro) {
+          ro = new ResizeObserver(() => {
+            renderGisButton(false);
+          });
+          ro.observe(btnHostRef.current);
+        }
       } catch (err) {
         setGisError(err?.message || "Could not initialize Google Sign-In.");
       }
@@ -72,8 +124,9 @@ export function GoogleSignInButton({
     initGis();
     return () => {
       cancelled = true;
+      if (ro) ro.disconnect();
     };
-  }, [inMiniApp, effectiveClientId, disabled, onCredential]);
+  }, [inMiniApp, effectiveClientId, disabled, onCredential, theme]);
 
   if (inMiniApp) return null;
 
@@ -135,6 +188,12 @@ export function AuthButtons({
         onCredential={onGoogleCredential}
         disabled={busy}
       />
+
+      <div className="auth-or-divider" aria-hidden="true">
+        <span />
+        <em>or</em>
+        <span />
+      </div>
 
       {providers?.telegramOidcEnabled ? (
         <a

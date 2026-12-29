@@ -1,8 +1,10 @@
 import { useState } from "react";
 import {
   AlertCircle,
+  ArrowUpRight,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   CircleHelp,
   ExternalLink,
   Link2,
@@ -44,7 +46,7 @@ function Avatar({ user, name }) {
 
 function Accordion({ id, open, onToggle, Icon, title, sub, children }) {
   return (
-    <div className={`me-item ${open ? "open" : ""}`}>
+    <div className={`me-help-item ${open ? "open" : ""}`}>
       <button
         type="button"
         className="me-row"
@@ -53,19 +55,23 @@ function Accordion({ id, open, onToggle, Icon, title, sub, children }) {
         onClick={onToggle}
       >
         <span className="me-row-icon">
-          <Icon size={18} aria-hidden="true" />
+          <Icon size={17} strokeWidth={1.9} aria-hidden="true" />
         </span>
         <span className="me-row-text">
           <strong>{title}</strong>
           <small>{sub}</small>
         </span>
-        <ChevronDown size={18} className="me-chevron" aria-hidden="true" />
+        <ChevronDown size={17} strokeWidth={1.9} className="me-chevron" aria-hidden="true" />
       </button>
-      {open && (
-        <div id={`${id}-panel`} className="me-panel">
-          {children}
+      <div
+        id={`${id}-panel`}
+        className={`me-panel-wrap ${open ? "open" : ""}`}
+        aria-hidden={!open}
+      >
+        <div className="me-panel-inner">
+          <div className="me-panel">{children}</div>
         </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -89,6 +95,8 @@ export default function AccountTab({
   const [showBrowserGoogleLink, setShowBrowserGoogleLink] = useState(false);
   const inMiniApp = isTelegramMiniApp();
   const toggle = (key) => setOpen((cur) => (cur === key ? null : key));
+
+  const signedInView = Boolean(isSignedIn && user);
 
   const name =
     user?.name ||
@@ -120,8 +128,11 @@ export default function AccountTab({
     <div className="me-page">
       <div className="page-head">
         <h1>Account</h1>
-        <p className="me-sub--mobile">Your Telegram profile, quick help and support.</p>
-        <p className="me-sub--desktop">Manage your profile, linked logins, and support.</p>
+        <p className="me-sub">
+          {signedInView
+            ? "Manage your wallet account, linked logins, and support."
+            : "Sign in, manage linked accounts, and get support."}
+        </p>
       </div>
 
       {authError && (
@@ -140,27 +151,37 @@ export default function AccountTab({
           <p>
             Sign in with Google below to attach it to your existing BirrDrop Telegram wallet and orders.
           </p>
-          <GoogleSignInButton
-            clientId={providers?.googleClientId}
-            label="Link Google account"
-            onCredential={(cred) => onCompleteGoogleLink?.(cred, linkToken)}
-            disabled={authBusy}
-          />
+          <div className="auth-btns-stack">
+            <GoogleSignInButton
+              clientId={providers?.googleClientId}
+              label="Link Google account"
+              onCredential={(cred) => onCompleteGoogleLink?.(cred, linkToken)}
+              disabled={authBusy}
+            />
+          </div>
         </section>
       )}
 
       <div className="me-grid">
         <div className="me-col-left">
-          {!isSignedIn || !user ? (
+          {!signedInView ? (
             <section className="me-signin-card" aria-label="Sign in" data-testid="account-signin-card">
-              <h2>Sign in to your account</h2>
-              <p>Access your ETB wallet, live order tracking, and redeem codes across devices.</p>
+              <div className="me-signin-head">
+                <h2>Sign in to your account</h2>
+                <p>Access your ETB wallet, live order tracking, and redeem codes across devices.</p>
+                <p className="me-signin-highlights">
+                  One ETB wallet · Live order tracking · Instant codes
+                </p>
+              </div>
               <AuthButtons
                 providers={providers}
                 nextPath="/?tab=account"
                 onGoogleCredential={onGoogleCredential}
                 busy={authBusy}
               />
+              <p className="me-signin-foot">
+                Link Telegram and Google later to share one wallet and order history.
+              </p>
             </section>
           ) : (
             <>
@@ -294,7 +315,7 @@ export default function AccountTab({
             <h2>Help &amp; support</h2>
           </div>
 
-          <div className="me-list">
+          <div className="me-help-card" data-testid="account-help-card">
             <Accordion
               id="how"
               open={open === "how"}
@@ -320,15 +341,16 @@ export default function AccountTab({
               </ol>
             </Accordion>
 
-            <div className="me-item">
+            <div className="me-help-item">
               <button type="button" className="me-row" onClick={openSupport}>
                 <span className="me-row-icon">
-                  <Send size={18} aria-hidden="true" />
+                  <Send size={17} strokeWidth={1.9} aria-hidden="true" />
                 </span>
                 <span className="me-row-text">
                   <strong>Contact support on Telegram</strong>
                   <small>@{SUPPORT_USERNAME}</small>
                 </span>
+                <ArrowUpRight size={17} strokeWidth={1.9} className="me-row-trailing" aria-hidden="true" />
               </button>
             </div>
 
@@ -356,15 +378,16 @@ export default function AccountTab({
               </div>
             </Accordion>
 
-            <div className="me-item">
+            <div className="me-help-item">
               <a href="/privacy" className="me-row me-row-link" data-testid="account-privacy-row">
                 <span className="me-row-icon">
-                  <ShieldCheck size={18} aria-hidden="true" />
+                  <ShieldCheck size={17} strokeWidth={1.9} aria-hidden="true" />
                 </span>
                 <span className="me-row-text">
                   <strong>Privacy Policy</strong>
                   <small>How we handle your account and order data</small>
                 </span>
+                <ChevronRight size={17} strokeWidth={1.9} className="me-row-trailing" aria-hidden="true" />
               </a>
             </div>
           </div>
