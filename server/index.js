@@ -3110,6 +3110,7 @@ app.post(
       }
       return {
         save: totalRemoved > 0,
+        allowShrink: totalRemoved > 0,
         unimportedFazerCards,
         unimportedCheapTools,
         totalRemoved,
@@ -3305,6 +3306,7 @@ app.post(
 
           return {
             save: true,
+            allowShrink: true,
             resetAt,
             receiptKeys,
             summary: {
@@ -5689,7 +5691,7 @@ const removeAllProductsHandler = wrap(async (req, res) => {
     if (!db.migrations || typeof db.migrations !== "object") db.migrations = {};
     db.migrations.geminiSeededV1 = true;
     db.migrations.cheaptoolsSeededV1 = true;
-    return { save: before > 0, removedCount: before, remainingCount: 0 };
+    return { save: before > 0, allowShrink: before > 0, removedCount: before, remainingCount: 0 };
   });
   metric("products.removed_all", 1, { outcome: result.removedCount > 0 ? "success" : "noop" });
   metric("products.remove_all_duration_ms", performance.now() - startedAt);
@@ -5709,7 +5711,7 @@ app.delete(
         return { save: false, status: 404, error: "Product not found." };
       }
       const [removed] = db.products.splice(idx, 1);
-      return { save: true, deletedId: removed.id };
+      return { save: true, allowShrink: true, deletedId: removed.id };
     });
 
     if (result.error) {
@@ -6517,6 +6519,7 @@ app.post(
       db.products = kept;
       return {
         save: removed.length > 0,
+        allowShrink: removed.length > 0,
         removedCount: removed.length,
         remainingCount: kept.length,
         removed

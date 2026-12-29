@@ -2498,7 +2498,7 @@ export function registerCheapToolsRoutes(
         const before = db.products.length;
         db.products = db.products.filter((p) => !idSet.has(Number(p.cheaptoolsVariantId)));
         const removedCount = before - db.products.length;
-        return { save: removedCount > 0, removedCount, remainingCount: db.products.length };
+        return { save: removedCount > 0, allowShrink: removedCount > 0, removedCount, remainingCount: db.products.length };
       });
       return res.json({ ok: true, ...result });
     })
@@ -2517,7 +2517,7 @@ export function registerCheapToolsRoutes(
         const removedCount = before - db.products.length;
         if (!db.migrations || typeof db.migrations !== "object") db.migrations = {};
         db.migrations.cheaptoolsSeededV1 = true;
-        return { save: removedCount > 0, removedCount, remainingCount: db.products.length };
+        return { save: removedCount > 0, allowShrink: removedCount > 0, removedCount, remainingCount: db.products.length };
       });
       metric("cheaptools.removed_all", 1, { outcome: result.removedCount > 0 ? "success" : "noop" });
       metric("cheaptools.remove_all_duration_ms", performance.now() - startedAt);

@@ -3336,6 +3336,7 @@ export function registerFazerCardsRoutes(
         }
         return {
           save: renamedCount > 0 || prunedCount > 0,
+          allowShrink: prunedCount > 0,
           renamedCount,
           prunedCount,
           totalProductsNow: db.products.length
@@ -3369,7 +3370,7 @@ export function registerFazerCardsRoutes(
         const before = db.products.length;
         db.products = db.products.filter((p) => !idSet.has(String(p.fazercardsCategoryId || "")));
         const removedCount = before - db.products.length;
-        return { save: removedCount > 0, removedCount, remainingCount: db.products.length };
+        return { save: removedCount > 0, allowShrink: removedCount > 0, removedCount, remainingCount: db.products.length };
       });
       return res.json({ ok: true, ...result });
     })
@@ -3386,7 +3387,7 @@ export function registerFazerCardsRoutes(
           (p) => !(p && (p.fulfillmentType === "auto_fazercards" || Boolean(p.fazercardsCategoryId)))
         );
         const removedCount = before - db.products.length;
-        return { save: removedCount > 0, removedCount, remainingCount: db.products.length };
+        return { save: removedCount > 0, allowShrink: removedCount > 0, removedCount, remainingCount: db.products.length };
       });
       metric("fazercards.removed_all", 1, { outcome: result.removedCount > 0 ? "success" : "noop" });
       metric("fazercards.remove_all_duration_ms", performance.now() - startedAt);
