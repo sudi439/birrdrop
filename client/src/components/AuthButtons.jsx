@@ -4,9 +4,34 @@ import { isTelegramMiniApp } from "../utils/telegram.js";
 
 const ENV_GOOGLE_CLIENT_ID = String(import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim();
 
+// Module-level GIS initialization guard: initialize() runs at most once per client ID
+// and dispatches through a mutable latest-callback ref so prop identity changes never
+// tear down or re-initialize the Google iframe.
+let initializedGisClientId = "";
+let activeCredentialHandler = null;
+let activeErrorHandler = null;
+
 function getActiveGisTheme() {
   if (typeof document === "undefined") return "filled_black";
   return document.documentElement.dataset.theme === "light" ? "outline" : "filled_black";
+}
+
+function ensureGisInitialized(gsi, clientId) {
+  if (initializedGisClientId === clientId) return;
+  gsi.initialize({
+    client_id: clientId,
+    auto_select: false,
+    use_fedcm_for_prompt: true,
+    callback: (response) => {
+      if (response?.credential) {
+        activeErrorHandler?.("");
+        activeCredentialHandler?.(response.credential);
+      } else {
+        activeErrorHandler?.("Google Sign-In did not return a credential.");
+      }
+    }
+  });
+  initializedGisClientId = clientId;
 }
 
 export function GoogleSignInButton({
@@ -15,43 +40,53 @@ export function GoogleSignInButton({
   onCredential,
   disabled = false
 }) {
+  const wrapRef = useRef(null);
   const btnHostRef = useRef(null);
+  const onCredentialRef = useRef(onCredential);
   const lastRenderedWidthRef = useRef(0);
   const lastRenderedThemeRef = useRef("");
+  const resizeTimerRef = useRef(null);
   const [gisReady, setGisReady] = useState(false);
   const [gisError, setGisError] = useState("");
   const effectiveClientId = String(clientId || ENV_GOOGLE_CLIENT_ID || "").trim();
+
+  // Keep latest callback in ref without re-running GIS mount effect
+  onCredentialRef.current = onCredential;
 
   // Never load or invoke Google Identity Services inside Telegram's embedded WebView (403 disallowed_useragent)
   const inMiniApp = isTelegramMiniApp();
 
   useEffect(() => {
-    if (inMiniApp || !effectiveClientId || disabled) return undefined;
+    if (inMiniApp || !effectiveClientId) return undefined;
+
+    activeCredentialHandler = (cred) => onCredentialRef.current?.(cred);
+    activeErrorHandler = (msg) => setGisError(msg);
 
     let cancelled = false;
     let attempts = 0;
+    let pollTimer = null;
     let resizeObserver = null;
     let themeObserver = null;
-    let initialized = false;
 
     const renderGisButton = (force = false) => {
-      if (cancelled || !btnHostRef.current) return;
+      if (cancelled || !btnHostRef.current || !wrapRef.current) return;
       const gsi = window.google?.accounts?.id;
       if (!gsi) return;
 
       const measured = Math.floor(
-        btnHostRef.current.getBoundingClientRect().width ||
-          btnHostRef.current.clientWidth ||
+        wrapRef.current.getBoundingClientRect().width ||
+          wrapRef.current.clientWidth ||
           280
       );
       // Google GIS renderButton supports width up to 400px (min ~200px)
       const clampedWidth = Math.min(400, Math.max(200, measured));
       const gisTheme = getActiveGisTheme();
+      const widthDelta = Math.abs(clampedWidth - lastRenderedWidthRef.current);
 
       if (
         !force &&
-        lastRenderedWidthRef.current === clampedWidth &&
-        lastRenderedThemeRef.current === gisTheme
+        lastRenderedThemeRef.current === gisTheme &&
+        widthDelta <= 4
       ) {
         return;
       }
@@ -71,43 +106,36 @@ export function GoogleSignInButton({
       });
     };
 
+    const scheduleResizeRender = () => {
+      if (resizeTimerRef.current) window.clearTimeout(resizeTimerRef.current);
+      resizeTimerRef.current = window.setTimeout(() => {
+        resizeTimerRef.current = null;
+        renderGisButton(false);
+      }, 150);
+    };
+
     const initGis = () => {
       if (cancelled) return;
       const gsi = window.google?.accounts?.id;
       if (!gsi) {
         if (attempts < 25) {
           attempts++;
-          window.setTimeout(initGis, 200);
+          pollTimer = window.setTimeout(initGis, 200);
         } else {
           setGisError("Google Sign-In script blocked by browser or privacy settings.");
         }
         return;
       }
       try {
-        if (!initialized) {
-          gsi.initialize({
-            client_id: effectiveClientId,
-            use_fedcm_for_prompt: true,
-            callback: (response) => {
-              if (response?.credential) {
-                setGisError("");
-                onCredential?.(response.credential);
-              } else {
-                setGisError("Google Sign-In did not return a credential.");
-              }
-            }
-          });
-          initialized = true;
-        }
-
+        ensureGisInitialized(gsi, effectiveClientId);
         renderGisButton(true);
         setGisReady(true);
 
-        if (typeof ResizeObserver === "function" && btnHostRef.current) {
+        if (typeof ResizeObserver === "function" && wrapRef.current) {
           resizeObserver = new ResizeObserver(() => {
-            renderGisButton(false);
+            scheduleResizeRender();
           });
-          resizeObserver.observe(btnHostRef.current);
+          resizeObserver.observe(wrapRef.current);
         }
 
         if (typeof MutationObserver === "function" && typeof document !== "undefined") {
@@ -127,10 +155,12 @@ export function GoogleSignInButton({
     initGis();
     return () => {
       cancelled = true;
+      if (pollTimer) window.clearTimeout(pollTimer);
+      if (resizeTimerRef.current) window.clearTimeout(resizeTimerRef.current);
       resizeObserver?.disconnect();
       themeObserver?.disconnect();
     };
-  }, [inMiniApp, effectiveClientId, disabled, onCredential]);
+  }, [inMiniApp, effectiveClientId]);
 
   if (inMiniApp) return null;
 
@@ -150,19 +180,24 @@ export function GoogleSignInButton({
   }
 
   return (
-    <div className="auth-google-wrap" data-testid="auth-google-wrap">
-      <div
-        ref={btnHostRef}
-        className="auth-google-gis-host"
-        style={!gisReady ? { minHeight: 0 } : undefined}
-        aria-label={label}
-      />
-      {!gisReady && !gisError && (
-        <button type="button" className="auth-provider-btn auth-google-fallback" disabled>
-          <span className="auth-g-mark" aria-hidden="true">G</span>
-          <span>Loading Google Sign-In…</span>
-        </button>
-      )}
+    <div
+      ref={wrapRef}
+      className={`auth-google-wrap ${disabled ? "is-disabled" : ""}`}
+      data-testid="auth-google-wrap"
+    >
+      <div className="auth-google-slot">
+        <div
+          ref={btnHostRef}
+          className="auth-google-gis-host"
+          aria-label={label}
+        />
+        {!gisReady && !gisError && (
+          <div className="auth-google-placeholder" aria-hidden="true">
+            <span className="auth-g-mark">G</span>
+            <span>Loading Google Sign-In…</span>
+          </div>
+        )}
+      </div>
       {gisError && (
         <p className="auth-inline-error" role="alert">
           <AlertCircle size={13} aria-hidden="true" />
@@ -218,7 +253,7 @@ export function AuthButtons({
           data-testid="auth-telegram-disabled"
         >
           <Send size={15} strokeWidth={2.2} aria-hidden="true" />
-          <span>Continue with Telegram (Not configured)</span>
+          <span>Continue with Telegram</span>
         </button>
       )}
 
