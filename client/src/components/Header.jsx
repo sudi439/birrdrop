@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { ArrowLeft, CircleUser, Headset, LogIn, Moon, Plus, ReceiptText, Search, Store, Sun, Wallet, X } from "lucide-react";
-import { formatEtb, isTelegramMiniApp } from "../utils/telegram.js";
+import { formatEtb } from "../utils/telegram.js";
 import BrandWordmark from "./BrandWordmark.jsx";
 import { openSupportChat } from "./SupportFab.jsx";
 
@@ -146,7 +146,7 @@ export default function Header({
             </nav>
           )}
 
-          {USE_COMPACT_HEADER_WALLET && (isSignedIn || isTelegramMiniApp()) && (
+          {USE_COMPACT_HEADER_WALLET && (
             <div
               role="button"
               tabIndex={0}

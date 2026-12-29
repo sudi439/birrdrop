@@ -1391,7 +1391,7 @@ export default function App() {
         <DesktopFooter onSelectCategory={handleSelectCategory} onChangeTab={goToTab} />
       )}
 
-      {!pdpOpen && activeTab !== "account" && (
+      {!pdpOpen && (
         <SupportFab orderId={activeTab === "orders" ? selectedOrderId : null} />
       )}
 

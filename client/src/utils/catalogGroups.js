@@ -812,27 +812,20 @@ export function buildPopularGroupedShelf(groups = [], limit = 8) {
 }
 
 /**
- * Build one row per category (only non-empty categories), OOS items sorted last
- * inside every category, and all-OOS categories pushed to the bottom of the overview.
+ * Build one horizontal row per category (only non-empty categories), OOS sorted last.
  */
 export function buildCategoryRows(groups = []) {
-  const activeRows = [];
-  const allOosRows = [];
+  const rows = [];
   for (const cat of STOREFRONT_CATEGORIES) {
     const items = sortGroupsOutOfStockLast(groups.filter((g) => g.categoryId === cat.id));
     if (items.length > 0) {
-      const row = {
+      rows.push({
         id: cat.id,
         title: cat.label,
         shortLabel: cat.shortLabel,
         items
-      };
-      if (items.every((item) => item?.allOutOfStock)) {
-        allOosRows.push(row);
-      } else {
-        activeRows.push(row);
-      }
+      });
     }
   }
-  return [...activeRows, ...allOosRows];
+  return rows;
 }

@@ -38,6 +38,11 @@ const GroupedProductCard = memo(function GroupedProductCard({ group, priority, o
             <span className="oos-stamp" data-testid="card-oos-pill">
               Out of stock
             </span>
+          ) : showLowStock ? (
+            <span className="pkg-stock-pill low" data-testid="card-stock-pill">
+              <i className="pkg-stock-dot" aria-hidden="true" />
+              {stockText}
+            </span>
           ) : null}
         </Art>
         <span className="pkg-body">
@@ -53,25 +58,22 @@ const GroupedProductCard = memo(function GroupedProductCard({ group, priority, o
               </span>
             ) : null}
           </span>
-          {(subtitle || showLowStock) && (
-            <span className="pkg-meta-line">
-              {subtitle && <span className="pkg-product">{subtitle}</span>}
-              {showLowStock && (
-                <span className="pkg-low-stock-inline" data-testid="card-stock-pill">
-                  {stockText}
-                </span>
-              )}
-            </span>
-          )}
+          {subtitle && <span className="pkg-product">{subtitle}</span>}
           <span className="pkg-foot">
             <span className="pkg-price">
               <span className="pkg-from">From</span>{" "}
               <b>{group.fromPriceEtb.toLocaleString("en-US")}</b> ETB
             </span>
             <span className="buy-arrow" aria-hidden="true">
-              <ArrowRight size={14} strokeWidth={2.4} />
+              <ArrowRight size={14} strokeWidth={2.5} />
             </span>
           </span>
+          {!outOfStock && (
+            <span className="pkg-hover-cta" aria-hidden="true">
+              <span>{group.optionCount > 1 ? "View options" : "Buy now"}</span>
+              <ArrowRight size={13} strokeWidth={2.5} />
+            </span>
+          )}
         </span>
       </button>
     </li>
@@ -100,6 +102,11 @@ const SinglePackageCard = memo(function SinglePackageCard({ product, pkg, priori
             <span className="oos-stamp" data-testid="card-oos-pill">
               Out of stock
             </span>
+          ) : stockState.showLowStock ? (
+            <span className="pkg-stock-pill low" data-testid="card-stock-pill">
+              <i className="pkg-stock-dot" aria-hidden="true" />
+              {stockState.badgeText}
+            </span>
           ) : null}
         </Art>
         <span className="pkg-body">
@@ -115,24 +122,21 @@ const SinglePackageCard = memo(function SinglePackageCard({ product, pkg, priori
               </span>
             ) : null}
           </span>
-          {(display.subtitle || stockState.showLowStock) && (
-            <span className="pkg-meta-line">
-              {display.subtitle && <span className="pkg-product">{display.subtitle}</span>}
-              {stockState.showLowStock && (
-                <span className="pkg-low-stock-inline" data-testid="card-stock-pill">
-                  {stockState.badgeText}
-                </span>
-              )}
-            </span>
-          )}
+          {display.subtitle && <span className="pkg-product">{display.subtitle}</span>}
           <span className="pkg-foot">
             <span className="pkg-price">
               <b>{pkg.priceEtb.toLocaleString("en-US")}</b> ETB
             </span>
             <span className="buy-arrow" aria-hidden="true">
-              <ArrowRight size={14} strokeWidth={2.4} />
+              <ArrowRight size={14} strokeWidth={2.5} />
             </span>
           </span>
+          {!stockState.outOfStock && (
+            <span className="pkg-hover-cta" aria-hidden="true">
+              <span>Buy now</span>
+              <ArrowRight size={13} strokeWidth={2.5} />
+            </span>
+          )}
         </span>
       </button>
     </li>
@@ -232,10 +236,7 @@ const PackageShelf = memo(function PackageShelf({
         </div>
       )}
 
-      <ul
-        className={`${isGrid ? "shelf-grid" : "shelf-track"}${orderedItems.length <= 2 ? " shelf--compact" : ""}`}
-        data-item-count={orderedItems.length}
-      >
+      <ul className={isGrid ? "shelf-grid" : "shelf-track"}>
         {isGroupedList
           ? orderedItems.map((group, idx) => (
               <GroupedProductCard

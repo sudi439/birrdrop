@@ -158,6 +158,11 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
 
       <div className="desk-footer-bottom">
         <span>© {new Date().getFullYear()} BirrDrop. All rights reserved.</span>
+        <span className="desk-footer-legal-links">
+          <a href="/privacy">Privacy Policy</a>
+          <span>·</span>
+          <a href="/terms">Terms</a>
+        </span>
       </div>
     </footer>
   );
