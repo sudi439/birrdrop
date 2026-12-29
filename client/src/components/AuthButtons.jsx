@@ -41,6 +41,7 @@ export function GoogleSignInButton({
   disabled = false
 }) {
   const wrapRef = useRef(null);
+  const slotRef = useRef(null);
   const btnHostRef = useRef(null);
   const onCredentialRef = useRef(onCredential);
   const lastRenderedWidthRef = useRef(0);
@@ -69,13 +70,13 @@ export function GoogleSignInButton({
     let themeObserver = null;
 
     const renderGisButton = (force = false) => {
-      if (cancelled || !btnHostRef.current || !wrapRef.current) return;
+      if (cancelled || !btnHostRef.current || !slotRef.current) return;
       const gsi = window.google?.accounts?.id;
       if (!gsi) return;
 
       const measured = Math.floor(
-        wrapRef.current.getBoundingClientRect().width ||
-          wrapRef.current.clientWidth ||
+        slotRef.current.getBoundingClientRect().width ||
+          slotRef.current.clientWidth ||
           0
       );
       // Skip when hidden (e.g., user switched to another tab) so GIS iframe stays mounted untouched
@@ -107,12 +108,15 @@ export function GoogleSignInButton({
         width: clampedWidth
       });
 
-      // Match iframe color-scheme to active theme so Chromium/Brave never paints a
-      // white default canvas behind the dark Google button, and keep the underlying
-      // placeholder visible until the iframe fires load.
+      // Google's cross-origin GIS iframe document defaults to light color-scheme.
+      // Explicitly setting color-scheme: light + transparent background restores
+      // transparent compositing in Chromium/Android Chrome dark mode (no forced white box).
       const iframe = btnHostRef.current.querySelector("iframe");
       if (iframe) {
-        iframe.style.colorScheme = gisTheme === "filled_black" ? "dark" : "light";
+        iframe.style.colorScheme = "light";
+        iframe.style.background = "transparent";
+        iframe.style.border = "0";
+        iframe.style.display = "block";
         const markLoaded = () => {
           if (!cancelled) setGisReady(true);
         };
@@ -147,11 +151,11 @@ export function GoogleSignInButton({
         ensureGisInitialized(gsi, effectiveClientId);
         renderGisButton(true);
 
-        if (typeof ResizeObserver === "function" && wrapRef.current) {
+        if (typeof ResizeObserver === "function" && slotRef.current) {
           resizeObserver = new ResizeObserver(() => {
             scheduleResizeRender();
           });
-          resizeObserver.observe(wrapRef.current);
+          resizeObserver.observe(slotRef.current);
         }
 
         if (typeof MutationObserver === "function" && typeof document !== "undefined") {
@@ -201,7 +205,7 @@ export function GoogleSignInButton({
       className={`auth-google-wrap ${disabled ? "is-disabled" : ""}`}
       data-testid="auth-google-wrap"
     >
-      <div className="auth-google-slot">
+      <div ref={slotRef} className="auth-google-slot" data-testid="auth-google-slot">
         <div
           ref={btnHostRef}
           className="auth-google-gis-host"
