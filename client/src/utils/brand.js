@@ -233,9 +233,11 @@ export const HERO_SLIDES = [
     cta: "Shop Game Top-Ups",
     category: "game-topups",
     desktopKicker: "Game Top-Ups · ETB",
-    desktopTitle: "Gift cards & game top-ups in ETB",
-    desktopSub: "Pay with Telebirr. Instant top-ups & codes delivered straight to your Orders tab.",
-    desktopTrust: "Auto-delivered · Codes in Orders"
+    desktopTitle: "PUBG Mobile, Free Fire & MLBB in ETB",
+    desktopSub: "Pay with Telebirr. Instant top-ups with just a Player ID — delivered in seconds.",
+    desktopCta: "Shop Game Top-Ups",
+    desktopCategory: "game-topups",
+    desktopTrust: "Auto-delivered · Instant UID verify"
   },
   {
     id: "cards",
@@ -247,8 +249,10 @@ export const HERO_SLIDES = [
     cta: "Shop Gift Cards",
     category: "gift-cards",
     desktopKicker: "Gift Cards · ETB",
-    desktopTitle: "Steam, Roblox & PSN gift cards",
+    desktopTitle: "Steam, Roblox & Razer Gold gift cards",
     desktopSub: "Pay with Telebirr. Instant codes delivered straight to your Orders tab.",
+    desktopCta: "Shop Gift Cards",
+    desktopCategory: "gift-cards",
     desktopTrust: "Auto-delivered · Codes in Orders"
   },
   {
@@ -260,10 +264,12 @@ export const HERO_SLIDES = [
     title: "Gemini, ChatGPT, Claude & more",
     cta: "Shop AI Tools",
     category: "ai-tools",
-    desktopKicker: "AI Tools & Subscriptions",
-    desktopTitle: "Gemini, ChatGPT, Claude & more",
-    desktopSub: "Pay with Telebirr. Verified plans delivered straight to your Orders tab.",
-    desktopTrust: "Auto-delivered · Instant setup"
+    desktopKicker: "Streaming & Pro Subscriptions",
+    desktopTitle: "Prime Video, Gemini, Figma & Framer",
+    desktopSub: "Pay with Telebirr. Verified streaming, AI & design plans delivered to Orders.",
+    desktopCta: "Shop Streaming & Music",
+    desktopCategory: "streaming-music",
+    desktopTrust: "In stock now · Instant delivery"
   }
 ];
 

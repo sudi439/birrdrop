@@ -79,8 +79,12 @@ export default function Hero({ onPick }) {
               <h2>{slide.desktopTitle || slide.title}</h2>
               {slide.desktopSub && <p className="hero-sub--desktop">{slide.desktopSub}</p>}
               <div className="hero-cta-row--desktop">
-                <button type="button" className="hero-cta" onClick={() => onPick(slide.category)}>
-                  <span>{slide.cta}</span>
+                <button
+                  type="button"
+                  className="hero-cta"
+                  onClick={() => onPick(slide.desktopCategory || slide.category)}
+                >
+                  <span>{slide.desktopCta || slide.cta}</span>
                   <ArrowRight size={14} strokeWidth={2.5} aria-hidden="true" />
                 </button>
                 {slide.desktopTrust && (

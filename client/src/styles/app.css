@@ -7117,29 +7117,31 @@ ul {
     padding: 0;
     border-left: none;
     border-right: none;
+    overflow-x: clip;
   }
 
   .bottom-nav,
-  .topbar-mobile-search-btn {
+  .topbar-mobile-search-btn,
+  .topbar .hdr-back-btn {
     display: none !important;
   }
 
-  /* 1. Centered 1280px Desktop Header: Logo (left) · Search (center) · Nav + Support + Sign-in/Wallet + Theme (right) */
+  /* 1. Centered 1440px Desktop Header (full-bleed bar, 1440px inner alignment) */
   .topbar,
   .topbar.topbar--compact,
   .pdp-top {
     width: 100%;
     margin: 0;
-    padding: 10px 0;
+    padding: 9px 0;
   }
 
   .topbar-row {
     width: 100%;
-    max-width: 1280px;
+    max-width: 1440px;
     margin: 0 auto;
-    padding: 0 32px;
+    padding: 0 24px;
     display: grid;
-    grid-template-columns: auto minmax(260px, 460px) auto;
+    grid-template-columns: auto minmax(260px, 480px) auto;
     align-items: center;
     gap: 20px;
   }
@@ -7232,8 +7234,13 @@ ul {
 
   .topbar-nav-link.on {
     color: var(--ink);
+    background: #1a1c24;
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+
+  [data-theme="light"] .topbar-nav-link.on {
     background: var(--card);
-    border-color: var(--line-strong, rgba(255, 255, 255, 0.14));
+    border-color: var(--line-strong);
   }
 
   .topbar-nav-link.on svg {
@@ -7289,33 +7296,49 @@ ul {
 
   .main {
     width: 100%;
-    max-width: 1280px;
+    max-width: 1440px;
     margin: 0 auto;
-    padding: 14px 32px 32px;
+    padding: 10px 24px 28px;
   }
 
-  /* 2. Centered Matte Dark Desktop Hero Banner (compact 280px height for full Popular row above fold) */
+  /* 2. Centered Matte Carbon Desktop Hero Banner (248px height so full Popular row + prices sit above fold) */
   .hero {
     width: 100%;
-    margin-bottom: 10px;
+    margin-bottom: 6px;
   }
 
   .hero-slide {
+    position: relative;
     width: 100%;
-    height: 280px;
+    height: 248px;
     aspect-ratio: auto;
-    max-height: 280px;
+    max-height: 248px;
     border-radius: 12px;
     border: 1px solid rgba(255, 255, 255, 0.1);
     background: #14161c !important;
     overflow: hidden;
   }
 
+  .hero-slide::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1;
+    background: linear-gradient(
+      90deg,
+      #14161c 0%,
+      #14161c 46%,
+      rgba(20, 22, 28, 0.84) 64%,
+      rgba(20, 22, 28, 0.25) 100%
+    );
+  }
+
   .hero-slide img {
     object-fit: cover;
     object-position: right center;
-    -webkit-mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.92) 44%, rgba(0, 0, 0, 0) 82%);
-    mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.92) 44%, rgba(0, 0, 0, 0) 82%);
+    -webkit-mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.94) 38%, rgba(0, 0, 0, 0) 76%);
+    mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.94) 38%, rgba(0, 0, 0, 0) 76%);
   }
 
   .hero-copy--mobile {
@@ -7323,16 +7346,18 @@ ul {
   }
 
   .hero-copy--desktop {
+    position: relative;
+    z-index: 2;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    padding: 28px 36px;
+    padding: 20px 32px;
     max-width: 58%;
-    gap: 8px;
+    gap: 6px;
   }
 
   .hero-kicker--desktop {
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.12em;
     text-transform: uppercase;
@@ -7340,7 +7365,7 @@ ul {
   }
 
   .hero-copy--desktop h2 {
-    font-size: 30px;
+    font-size: 28px;
     line-height: 1.12;
     letter-spacing: -0.02em;
     margin: 0;
@@ -7348,22 +7373,22 @@ ul {
 
   .hero-sub--desktop {
     margin: 0;
-    font-size: 14px;
-    line-height: 1.45;
+    font-size: 13.5px;
+    line-height: 1.42;
     color: rgba(255, 255, 255, 0.72);
-    max-width: 480px;
+    max-width: 500px;
   }
 
   .hero-cta-row--desktop {
     display: flex;
     align-items: center;
     gap: 14px;
-    margin-top: 8px;
+    margin-top: 6px;
   }
 
   .hero-copy--desktop .hero-cta {
     margin-top: 0;
-    padding: 9px 18px;
+    padding: 8px 18px;
     font-size: 13.5px;
     border-radius: 8px;
     background: #f05232;
@@ -7378,17 +7403,30 @@ ul {
   }
 
   .hero-dots {
-    margin-top: 8px;
+    margin-top: 6px;
   }
 
-  /* 3. Anchored Single-Row Desktop Category Strip */
+  /* 3. Anchored Single-Row Desktop Category Strip with Edge-to-Edge 1px Divider */
   .cat-chips-bar {
-    position: static;
+    position: relative;
+    top: auto;
     width: 100%;
-    margin: 0 0 16px;
+    margin: 0 0 12px;
     padding: 0;
     background: transparent;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    border-bottom: none;
+  }
+
+  .cat-chips-bar::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 0;
+    width: 100vw;
+    height: 1px;
+    background: rgba(255, 255, 255, 0.1);
+    pointer-events: none;
   }
 
   .cat-chips-track {
@@ -7400,16 +7438,18 @@ ul {
   }
 
   .cat-chip {
+    position: relative;
+    z-index: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 5px;
+    gap: 4px;
     height: auto;
     min-height: 0;
     max-height: none;
-    padding: 8px 10px 10px;
-    margin-bottom: -1px;
+    padding: 6px 10px 8px;
+    margin-bottom: 0;
     background: transparent;
     border: none;
     border-bottom: 2px solid transparent;
@@ -7457,25 +7497,25 @@ ul {
     box-shadow: none;
   }
 
-  /* 4. Fluid Responsive Product Grid (4 cols @ 1024px, 5 cols @ 1280px) */
+  /* 4. 5-Column Desktop Product Grid (uniform tiles, muted OOS pill, crisp Adobe & logo framing) */
   .shelf {
-    margin-bottom: 24px;
+    margin-bottom: 20px;
   }
 
   .section-head {
-    margin-bottom: 10px;
+    margin-bottom: 8px;
   }
 
   .section-head-title {
-    font-size: 18px;
+    font-size: 17.5px;
   }
 
   .shelf-grid,
   .grid,
   .shelf-track {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 16px;
     margin: 0;
     padding: 2px 0 6px;
     overflow: visible;
@@ -7515,14 +7555,14 @@ ul {
 
   .pkg-art,
   .card-art {
-    aspect-ratio: 16 / 10;
+    aspect-ratio: 5 / 3;
     background: #1a1c24 !important;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow: none;
   }
 
-  /* Balance Popular row to exact full rows with zero orphan slots (4-col -> 8 items) */
-  .shelf[data-testid="shelf-popular"] .shelf-track > li:nth-child(n + 9) {
+  /* 5-col desktop -> 10 items (2 full rows of 5, zero orphan slots) */
+  .shelf[data-testid="shelf-popular"] .shelf-track > li:nth-child(n + 11) {
     display: none;
   }
 
@@ -7539,21 +7579,49 @@ ul {
     height: 100%;
     object-fit: contain;
     object-position: center;
-    padding: 16px;
+    padding: 12px;
+    transform: scale(1.12);
+  }
+
+  /* Crisp neutral slate contrast for Adobe mark on desktop (no muddy maroon tint) */
+  .pkg-art[data-brand-badge="ADOBE"] {
+    background: #1d2028 !important;
+  }
+
+  .pkg-art[data-brand-badge="ADOBE"] img {
+    filter: brightness(1.22) contrast(1.08);
+  }
+
+  /* Muted inset dark-slate OUT OF STOCK pill on desktop (reserves orange-red strictly for CTAs) */
+  .oos-stamp {
+    left: 10px;
+    bottom: 10px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: #1d202a;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    box-shadow: none;
   }
 
   .pkg-body {
-    padding: 10px 12px 11px;
-    gap: 3px;
+    padding: 9px 12px 10px;
+    gap: 2px;
   }
 
   .pkg-name {
     font-size: 13.5px;
     font-weight: 700;
+    line-height: 1.25;
   }
 
   .pkg-product {
     font-size: 12px;
+    line-height: 1.25;
+    margin-top: 0;
   }
 
   .pkg-price {
@@ -7766,13 +7834,13 @@ ul {
     margin: 0;
   }
 
-  /* Centered 1280px Desktop Trust Strip & 4-Column Footer */
+  /* Centered 1440px Desktop Trust Strip & 4-Column Footer */
   .desk-footer {
     display: block;
     width: 100%;
-    max-width: 1280px;
+    max-width: 1440px;
     margin: 28px auto 0;
-    padding: 28px 32px 0;
+    padding: 28px 24px 0;
     border-top: 1px solid var(--line);
   }
 
