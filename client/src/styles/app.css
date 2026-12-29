@@ -7108,7 +7108,9 @@ ul {
 .topbar-desktop-support,
 .wlt-howto-desktop,
 .wlt-signin-gate-desktop,
-.wlt-form-head-desktop {
+.wlt-form-head-desktop,
+.od-empty-state--desktop,
+.order-filter-count-desktop {
   display: none;
 }
 
@@ -7144,7 +7146,7 @@ ul {
     margin: 0 auto;
     padding: 0 24px;
     display: grid;
-    grid-template-columns: auto minmax(260px, 480px) auto;
+    grid-template-columns: auto minmax(320px, 580px) auto;
     align-items: center;
     gap: 20px;
   }
@@ -7923,22 +7925,89 @@ ul {
     color: rgba(255, 255, 255, 0.72);
   }
 
-  /* 2. Desktop Orders Page: full 1120px width aligned with footer */
+  /* 2. Desktop Orders Page: flush 1440px alignment, compact left-aligned tabs & crisp empty states */
   .orders-page-head,
   .orders-wrap,
   .od-detail-page {
-    max-width: 1120px;
+    max-width: none;
     width: 100%;
-    margin-left: auto;
-    margin-right: auto;
+    margin-left: 0;
+    margin-right: 0;
+  }
+
+  .orders-page-head {
+    margin-bottom: 12px;
   }
 
   .order-filters {
-    width: 100%;
+    display: inline-flex;
+    width: auto;
+    justify-content: flex-start;
+    gap: 8px;
+    margin-bottom: 14px;
   }
 
-  .od-empty-state {
-    padding: 48px 24px;
+  .order-filter-pill {
+    flex: 0 0 auto;
+    width: auto;
+    padding: 7px 14px;
+    border-radius: 8px;
+    background: #161820;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .order-filter-pill:hover {
+    color: var(--ink);
+    border-color: rgba(255, 255, 255, 0.2);
+  }
+
+  .order-filter-pill.on {
+    background: #f05232;
+    border-color: #f05232;
+    color: #ffffff;
+  }
+
+  .order-filter-count-desktop {
+    display: inline;
+    font-size: 12px;
+    opacity: 0.78;
+  }
+
+  .od-empty-state--mobile {
+    display: none !important;
+  }
+
+  .od-empty-state--desktop {
+    display: flex;
+    padding: 32px 24px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--card);
+    border-radius: 14px;
+  }
+
+  .od-empty-cta-desktop {
+    margin-top: 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 9px 18px;
+    border-radius: 8px;
+    border: 1px solid #f05232;
+    background: #f05232;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    transition: background-color 0.15s ease;
+  }
+
+  .od-empty-cta-desktop:hover {
+    background: var(--accent-hover);
   }
 
   /* 3. Desktop Account Page: 1120px 2-column grid (1fr left | 1.2fr right) */
@@ -7987,39 +8056,40 @@ ul {
     margin: 0;
   }
 
-  /* Centered 1440px Desktop Trust Strip & 4-Column Footer */
+  /* Centered 1440px Desktop Trust Strip & Balanced 4-Column Footer */
   .desk-footer {
     display: block;
     width: 100%;
     max-width: 1440px;
-    margin: 28px auto 0;
-    padding: 28px 24px 0;
+    margin: 16px auto 0;
+    padding: 20px 24px 0;
     border-top: 1px solid var(--line);
   }
 
   .desk-trust-bar {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 16px;
-    margin-bottom: 32px;
+    gap: 14px;
+    margin-bottom: 22px;
   }
 
   .desk-trust-item {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 14px 16px;
+    padding: 12px 14px;
     border-radius: 12px;
     background: var(--card);
-    border: 1px solid var(--line);
+    border: 1px solid rgba(255, 255, 255, 0.1);
   }
 
   .desk-trust-icon {
     width: 36px;
     height: 36px;
     border-radius: 9px;
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: #1a1c24;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #f05232;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -8043,10 +8113,17 @@ ul {
 
   .desk-footer-grid {
     display: grid;
-    grid-template-columns: 1.4fr 1fr 1fr 1.2fr;
-    gap: 32px;
-    padding-bottom: 28px;
+    grid-template-columns: 1.3fr 1.2fr 0.9fr 1.15fr;
+    gap: 28px;
+    padding-bottom: 20px;
     border-bottom: 1px solid var(--line);
+  }
+
+  .desk-footer-buy-list {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, max-content));
+    column-gap: 24px;
+    row-gap: 8px;
   }
 
   .desk-footer-brand p,
@@ -8120,7 +8197,7 @@ ul {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 18px 0 28px;
+    padding: 14px 0 20px;
     font-size: 12px;
     color: var(--muted);
   }

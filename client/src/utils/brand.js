@@ -234,7 +234,7 @@ export const HERO_SLIDES = [
     category: "game-topups",
     desktopKicker: "Game Top-Ups · ETB",
     desktopTitle: "PUBG Mobile, Free Fire & MLBB in ETB",
-    desktopSub: "Pay with Telebirr. Instant top-ups with just a Player ID — delivered in seconds.",
+    desktopSub: "Pay with Telebirr. Top up with just a Player ID — auto-delivered in minutes.",
     desktopCta: "Shop Game Top-Ups",
     desktopCategory: "game-topups",
     desktopTrust: "Auto-delivered · Instant UID verify"

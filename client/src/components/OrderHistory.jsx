@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   Check,
   ChevronRight,
@@ -14,6 +15,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  LogIn,
   Package,
   RefreshCw,
   ShieldCheck,
@@ -436,7 +438,10 @@ export default function OrderHistory({
   onCancelGeminiOrder = null,
   cancellingOrderId = null,
   onRefreshSupplierOrder = null,
-  refreshingSupplierOrderId = null
+  refreshingSupplierOrderId = null,
+  isSignedIn = true,
+  onSignIn = null,
+  onBrowseStore = null
 }) {
   const [internalOrderId, setInternalOrderId] = useState(null);
   const selectedOrderId =
@@ -1310,19 +1315,65 @@ export default function OrderHistory({
             onClick={() => setFilter(pill.key)}
             data-testid={`orders-filter-${pill.key}`}
           >
-            {pill.label}
+            <span>{pill.label}</span>
+            {isSignedIn && (
+              <span className="order-filter-count-desktop">({pill.count})</span>
+            )}
           </button>
         ))}
       </div>
 
       {!orders.length ? (
-        <div className="od-empty-state" data-testid="orders-empty-state">
-          <span className="od-empty-icon" aria-hidden="true">
-            <Package size={22} strokeWidth={1.8} />
-          </span>
-          <strong>No orders yet</strong>
-          <p>Your top-ups, game passes, and digital items will appear here.</p>
-        </div>
+        <>
+          <div className="od-empty-state od-empty-state--mobile" data-testid="orders-empty-state">
+            <span className="od-empty-icon" aria-hidden="true">
+              <Package size={22} strokeWidth={1.8} />
+            </span>
+            <strong>No orders yet</strong>
+            <p>Your top-ups, game passes, and digital items will appear here.</p>
+          </div>
+          {!isSignedIn ? (
+            <div
+              className="od-empty-state od-empty-state--desktop"
+              data-testid="desktop-orders-signin-gate"
+            >
+              <span className="od-empty-icon" aria-hidden="true">
+                <Lock size={20} strokeWidth={1.9} />
+              </span>
+              <strong>Sign in to view your orders</strong>
+              <p>Sign in to track live top-ups, redeem codes, and view receipts.</p>
+              <button
+                type="button"
+                className="od-empty-cta-desktop"
+                onClick={() => onSignIn?.()}
+                data-testid="desktop-orders-signin-btn"
+              >
+                <LogIn size={14} strokeWidth={2.2} aria-hidden="true" />
+                <span>Sign in</span>
+              </button>
+            </div>
+          ) : (
+            <div
+              className="od-empty-state od-empty-state--desktop"
+              data-testid="desktop-orders-empty-signedin"
+            >
+              <span className="od-empty-icon" aria-hidden="true">
+                <Package size={20} strokeWidth={1.9} />
+              </span>
+              <strong>No orders yet</strong>
+              <p>Your top-ups, game passes, and digital items will appear here.</p>
+              <button
+                type="button"
+                className="od-empty-cta-desktop"
+                onClick={() => onBrowseStore?.()}
+                data-testid="desktop-orders-browse-btn"
+              >
+                <span>Browse Store</span>
+                <ArrowRight size={14} strokeWidth={2.3} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </>
       ) : visibleOrders.length === 0 ? (
         <div className="od-empty-state" data-testid="orders-empty-filtered">
           <span className="od-empty-icon" aria-hidden="true">

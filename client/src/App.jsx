@@ -1171,6 +1171,9 @@ export default function App() {
                 cancellingOrderId={cancellingOrderId}
                 onRefreshSupplierOrder={handleRefreshCheapToolsOrder}
                 refreshingSupplierOrderId={refreshingSupplierOrderId}
+                isSignedIn={isDesktopSignedIn}
+                onSignIn={() => goToTab("account")}
+                onBrowseStore={() => goToTab("store")}
               />
             </>
           )}

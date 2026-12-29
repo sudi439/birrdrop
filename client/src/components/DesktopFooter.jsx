@@ -38,7 +38,7 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
             <Zap size={17} strokeWidth={2} />
           </span>
           <div>
-            <strong>Instant Delivery</strong>
+            <strong>Automated Delivery</strong>
             <span>Automated UID &amp; digital codes</span>
           </div>
         </div>
@@ -64,9 +64,9 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
           </p>
         </div>
 
-        <div className="desk-footer-col">
+        <div className="desk-footer-col desk-footer-buy">
           <h3>Buy</h3>
-          <ul>
+          <ul className="desk-footer-buy-list">
             <li>
               <button type="button" onClick={() => goCategory("game-topups")}>
                 Game Top-Ups
