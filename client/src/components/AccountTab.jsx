@@ -1,8 +1,10 @@
 import { useState } from "react";
 import {
   AlertCircle,
+  ArrowUpRight,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   CircleHelp,
   ExternalLink,
   Link2,
@@ -53,13 +55,13 @@ function Accordion({ id, open, onToggle, Icon, title, sub, children }) {
         onClick={onToggle}
       >
         <span className="me-row-icon">
-          <Icon size={18} aria-hidden="true" />
+          <Icon size={17} strokeWidth={1.9} aria-hidden="true" />
         </span>
         <span className="me-row-text">
           <strong>{title}</strong>
           <small>{sub}</small>
         </span>
-        <ChevronDown size={18} className="me-chevron" aria-hidden="true" />
+        <ChevronDown size={17} strokeWidth={1.9} className="me-chevron" aria-hidden="true" />
       </button>
       {open && (
         <div id={`${id}-panel`} className="me-panel">
@@ -90,6 +92,8 @@ export default function AccountTab({
   const inMiniApp = isTelegramMiniApp();
   const toggle = (key) => setOpen((cur) => (cur === key ? null : key));
 
+  const signedInAccount = Boolean(isSignedIn && user);
+
   const name =
     user?.name ||
     [user?.first_name || user?.firstName, user?.last_name || user?.lastName]
@@ -116,12 +120,17 @@ export default function AccountTab({
     ? `Google account${user?.email ? ` · ${user.email}` : ""}`
     : "";
 
+  const headerSubtitle = signedInAccount
+    ? "Manage your wallet account, linked logins, and support."
+    : "Sign in, manage linked accounts, and get support.";
+
   return (
-    <div className="me-page">
+    <div className="me-page" data-testid="account-page">
       <div className="page-head">
         <h1>Account</h1>
-        <p className="me-sub--mobile">Your Telegram profile, quick help and support.</p>
-        <p className="me-sub--desktop">Manage your profile, linked logins, and support.</p>
+        <p className="me-subtitle" data-testid="account-subtitle">
+          {headerSubtitle}
+        </p>
       </div>
 
       {authError && (
@@ -151,15 +160,19 @@ export default function AccountTab({
 
       <div className="me-grid">
         <div className="me-col-left">
-          {!isSignedIn || !user ? (
+          {!signedInAccount ? (
             <section className="me-signin-card" aria-label="Sign in" data-testid="account-signin-card">
-              <h2>Sign in to your account</h2>
-              <p>Access your ETB wallet, live order tracking, and redeem codes across devices.</p>
+              <div className="me-signin-head">
+                <h2>Sign in to your account</h2>
+                <p>Access your ETB wallet, live order tracking, and redeem codes across devices.</p>
+                <p className="me-signin-meta">One ETB wallet · Live order tracking · Instant codes</p>
+              </div>
               <AuthButtons
                 providers={providers}
                 nextPath="/?tab=account"
                 onGoogleCredential={onGoogleCredential}
                 busy={authBusy}
+                showLinkNote
               />
             </section>
           ) : (
@@ -290,11 +303,11 @@ export default function AccountTab({
         </div>
 
         <div className="me-col-right">
-          <div className="section-head">
+          <div className="section-head me-help-head">
             <h2>Help &amp; support</h2>
           </div>
 
-          <div className="me-list">
+          <div className="me-list" data-testid="account-help-card">
             <Accordion
               id="how"
               open={open === "how"}
@@ -321,14 +334,15 @@ export default function AccountTab({
             </Accordion>
 
             <div className="me-item">
-              <button type="button" className="me-row" onClick={openSupport}>
+              <button type="button" className="me-row" onClick={openSupport} data-testid="account-support-row">
                 <span className="me-row-icon">
-                  <Send size={18} aria-hidden="true" />
+                  <Send size={17} strokeWidth={1.9} aria-hidden="true" />
                 </span>
                 <span className="me-row-text">
                   <strong>Contact support on Telegram</strong>
                   <small>@{SUPPORT_USERNAME}</small>
                 </span>
+                <ArrowUpRight size={17} strokeWidth={1.9} className="me-row-trailing" aria-hidden="true" />
               </button>
             </div>
 
@@ -359,12 +373,13 @@ export default function AccountTab({
             <div className="me-item">
               <a href="/privacy" className="me-row me-row-link" data-testid="account-privacy-row">
                 <span className="me-row-icon">
-                  <ShieldCheck size={18} aria-hidden="true" />
+                  <ShieldCheck size={17} strokeWidth={1.9} aria-hidden="true" />
                 </span>
                 <span className="me-row-text">
                   <strong>Privacy Policy</strong>
                   <small>How we handle your account and order data</small>
                 </span>
+                <ChevronRight size={17} strokeWidth={1.9} className="me-row-trailing" aria-hidden="true" />
               </a>
             </div>
           </div>

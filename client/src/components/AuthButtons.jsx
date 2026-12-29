@@ -4,6 +4,11 @@ import { isTelegramMiniApp } from "../utils/telegram.js";
 
 const ENV_GOOGLE_CLIENT_ID = String(import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim();
 
+function getActiveGisTheme() {
+  if (typeof document === "undefined") return "filled_black";
+  return document.documentElement.dataset.theme === "light" ? "outline" : "filled_black";
+}
+
 export function GoogleSignInButton({
   clientId = ENV_GOOGLE_CLIENT_ID,
   label = "Continue with Google",
@@ -11,6 +16,8 @@ export function GoogleSignInButton({
   disabled = false
 }) {
   const btnHostRef = useRef(null);
+  const lastRenderedWidthRef = useRef(0);
+  const lastRenderedThemeRef = useRef("");
   const [gisReady, setGisReady] = useState(false);
   const [gisError, setGisError] = useState("");
   const effectiveClientId = String(clientId || ENV_GOOGLE_CLIENT_ID || "").trim();
@@ -23,6 +30,46 @@ export function GoogleSignInButton({
 
     let cancelled = false;
     let attempts = 0;
+    let resizeObserver = null;
+    let themeObserver = null;
+    let initialized = false;
+
+    const renderGisButton = (force = false) => {
+      if (cancelled || !btnHostRef.current) return;
+      const gsi = window.google?.accounts?.id;
+      if (!gsi) return;
+
+      const measured = Math.floor(
+        btnHostRef.current.getBoundingClientRect().width ||
+          btnHostRef.current.clientWidth ||
+          280
+      );
+      // Google GIS renderButton supports width up to 400px (min ~200px)
+      const clampedWidth = Math.min(400, Math.max(200, measured));
+      const gisTheme = getActiveGisTheme();
+
+      if (
+        !force &&
+        lastRenderedWidthRef.current === clampedWidth &&
+        lastRenderedThemeRef.current === gisTheme
+      ) {
+        return;
+      }
+
+      lastRenderedWidthRef.current = clampedWidth;
+      lastRenderedThemeRef.current = gisTheme;
+
+      btnHostRef.current.innerHTML = "";
+      gsi.renderButton(btnHostRef.current, {
+        type: "standard",
+        theme: gisTheme,
+        size: "large",
+        text: "continue_with",
+        shape: "rectangular",
+        logo_alignment: "left",
+        width: clampedWidth
+      });
+    };
 
     const initGis = () => {
       if (cancelled) return;
@@ -37,33 +84,41 @@ export function GoogleSignInButton({
         return;
       }
       try {
-        gsi.initialize({
-          client_id: effectiveClientId,
-          use_fedcm_for_prompt: true,
-          callback: (response) => {
-            if (response?.credential) {
-              setGisError("");
-              onCredential?.(response.credential);
-            } else {
-              setGisError("Google Sign-In did not return a credential.");
+        if (!initialized) {
+          gsi.initialize({
+            client_id: effectiveClientId,
+            use_fedcm_for_prompt: true,
+            callback: (response) => {
+              if (response?.credential) {
+                setGisError("");
+                onCredential?.(response.credential);
+              } else {
+                setGisError("Google Sign-In did not return a credential.");
+              }
             }
-          }
-        });
-        if (btnHostRef.current) {
-          btnHostRef.current.innerHTML = "";
-          const availableWidth = btnHostRef.current.clientWidth || btnHostRef.current.offsetWidth || 280;
-          const clampedWidth = Math.floor(Math.min(360, Math.max(200, availableWidth)));
-          gsi.renderButton(btnHostRef.current, {
-            type: "standard",
-            theme: "filled_black",
-            size: "large",
-            text: "continue_with",
-            shape: "rectangular",
-            logo_alignment: "left",
-            width: clampedWidth
+          });
+          initialized = true;
+        }
+
+        renderGisButton(true);
+        setGisReady(true);
+
+        if (typeof ResizeObserver === "function" && btnHostRef.current) {
+          resizeObserver = new ResizeObserver(() => {
+            renderGisButton(false);
+          });
+          resizeObserver.observe(btnHostRef.current);
+        }
+
+        if (typeof MutationObserver === "function" && typeof document !== "undefined") {
+          themeObserver = new MutationObserver(() => {
+            renderGisButton(false);
+          });
+          themeObserver.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ["data-theme"]
           });
         }
-        setGisReady(true);
       } catch (err) {
         setGisError(err?.message || "Could not initialize Google Sign-In.");
       }
@@ -72,6 +127,8 @@ export function GoogleSignInButton({
     initGis();
     return () => {
       cancelled = true;
+      resizeObserver?.disconnect();
+      themeObserver?.disconnect();
     };
   }, [inMiniApp, effectiveClientId, disabled, onCredential]);
 
@@ -97,6 +154,7 @@ export function GoogleSignInButton({
       <div
         ref={btnHostRef}
         className="auth-google-gis-host"
+        style={!gisReady ? { minHeight: 0 } : undefined}
         aria-label={label}
       />
       {!gisReady && !gisError && (
@@ -120,7 +178,8 @@ export function AuthButtons({
   nextPath = "/?tab=account",
   onGoogleCredential,
   busy = false,
-  error = ""
+  error = "",
+  showLinkNote = false
 }) {
   // Never show browser auth buttons inside Telegram Mini App WebView
   if (isTelegramMiniApp()) return null;
@@ -135,6 +194,10 @@ export function AuthButtons({
         onCredential={onGoogleCredential}
         disabled={busy}
       />
+
+      <div className="auth-divider" aria-hidden="true">
+        <span>or</span>
+      </div>
 
       {providers?.telegramOidcEnabled ? (
         <a
@@ -157,6 +220,12 @@ export function AuthButtons({
           <Send size={15} strokeWidth={2.2} aria-hidden="true" />
           <span>Continue with Telegram (Not configured)</span>
         </button>
+      )}
+
+      {showLinkNote && (
+        <p className="auth-link-note">
+          Link Telegram and Google later to share one wallet and order history.
+        </p>
       )}
 
       {error && (
@@ -214,6 +283,7 @@ export function SignInModal({
           onGoogleCredential={onGoogleCredential}
           busy={busy}
           error={error}
+          showLinkNote
         />
       </div>
     </div>
