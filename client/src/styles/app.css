@@ -144,6 +144,23 @@ ul {
   outline-offset: 2px;
 }
 
+/* Strip native browser search clear/decoration controls so only BirrDrop's custom × renders */
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration,
+input[type="search"]::-webkit-search-results-button,
+input[type="search"]::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+input[type="search"]::-ms-clear,
+input[type="search"]::-ms-reveal {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 .app-shell {
   width: 100%;
   max-width: 100%;
@@ -295,6 +312,23 @@ ul {
 .wallet-pill:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* Strip native browser search clear/decoration controls so only BirrDrop's custom × renders */
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration,
+input[type="search"]::-webkit-search-results-button,
+input[type="search"]::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+input[type="search"]::-ms-clear,
+input[type="search"]::-ms-reveal {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .wallet-pill-icon {
@@ -5087,6 +5121,23 @@ a.me-row-link:active {
   outline-offset: 2px;
 }
 
+/* Strip native browser search clear/decoration controls so only BirrDrop's custom × renders */
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration,
+input[type="search"]::-webkit-search-results-button,
+input[type="search"]::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+input[type="search"]::-ms-clear,
+input[type="search"]::-ms-reveal {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 .od-empty-state {
   margin-top: 6px;
   padding: 36px 20px;
@@ -7901,14 +7952,21 @@ a.me-row-link:active {
   .topbar-desktop-search-clear {
     width: 24px;
     height: 24px;
-    border-radius: 999px;
+    border-radius: 6px;
     border: 0;
-    background: rgba(255, 255, 255, 0.08);
-    color: var(--ink);
+    background: transparent;
+    color: var(--muted);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+
+  .topbar-desktop-search-clear:hover {
+    background: var(--card-active);
+    color: var(--ink);
   }
 
   .topbar-actions {

@@ -69,7 +69,6 @@ export default function WalletTab({
       >
         <div className="wlt-card-head">
           <h2>Top up wallet</h2>
-          <span>2-step verification</span>
         </div>
         <DepositForm submitting={submitting} onSubmitDeposit={onSubmitDeposit} />
       </section>
