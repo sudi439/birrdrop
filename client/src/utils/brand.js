@@ -177,20 +177,22 @@ export function brandFor(product = {}) {
 
   const known = BRAND[product?.id];
   if (known) {
-    const image = customImage || known.image;
-    const squareImage = customImage || toSquarePath(known.image);
+    const useVectorLogo = Boolean(known.isBrandLogo && known.image);
+    const image = useVectorLogo ? known.image : customImage || known.image;
+    const squareImage = useVectorLogo ? known.image : customImage || toSquarePath(known.image);
     const bannerImage = customBanner || (!customImage ? known.bannerImage || null : null);
-    const isBrandLogo = !customImage && Boolean(known.isBrandLogo);
+    const isBrandLogo = Boolean(known.isBrandLogo);
     return { ...known, image, squareImage, bannerImage, isBrandLogo };
   }
 
   const hay = `${product?.name || ""} ${product?.slug || ""} ${product?.id || ""}`;
   const matched = KEYWORD_BRANDS.find((b) => b.match.test(hay));
   if (matched) {
-    const image = customImage || matched.image || null;
-    const squareImage = customImage || matched.squareImage || toSquarePath(matched.image);
+    const useVectorLogo = Boolean(matched.isBrandLogo && matched.image);
+    const image = useVectorLogo ? matched.image : customImage || matched.image || null;
+    const squareImage = useVectorLogo ? matched.image : customImage || matched.squareImage || toSquarePath(matched.image);
     const bannerImage = customBanner || (!customImage ? matched.bannerImage || null : null);
-    const isBrandLogo = !customImage && Boolean(matched.isBrandLogo);
+    const isBrandLogo = Boolean(matched.isBrandLogo);
     return {
       mark: matched.mark,
       badge: matched.badge,

@@ -1198,13 +1198,29 @@ ul {
 .buy-arrow {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
   background: var(--accent);
   color: #ffffff;
   flex-shrink: 0;
   transition: transform 0.12s ease, background-color 0.14s ease;
+}
+
+.pkg-meta-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pkg-low-stock-inline {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pkg:hover:not(.out) .buy-arrow {
@@ -8237,6 +8253,11 @@ ul {
     scroll-snap-type: none;
   }
 
+  .shelf-grid.shelf--compact,
+  .shelf-track.shelf--compact {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 268px));
+  }
+
   .shelf-track > li,
   .shelf-grid > li,
   .grid > li {
@@ -8270,9 +8291,10 @@ ul {
 
   .pkg-art,
   .card-art {
-    aspect-ratio: 5 / 3;
-    background: #1a1c24 !important;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    aspect-ratio: 16 / 10;
+    max-height: 140px;
+    background: #181a22 !important;
+    border-bottom: 1px solid var(--line);
     box-shadow: none;
   }
 
@@ -8288,14 +8310,25 @@ ul {
     object-position: center;
   }
 
+  .pkg-art.art-logo,
+  .pkg-art[data-brand-badge="ROBLOX"] {
+    padding: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
   .pkg-art.art-logo img,
   .pkg-art[data-brand-badge="ROBLOX"] img {
-    width: 100%;
-    height: 100%;
+    height: 58px;
+    max-height: 76px;
+    max-width: 74%;
+    width: auto;
     object-fit: contain;
     object-position: center;
-    padding: 12px;
-    transform: scale(1.12);
+    padding: 0;
+    transform: none;
+    border-radius: 8px;
   }
 
   /* Crisp neutral slate contrast for Adobe mark on desktop (no muddy maroon tint) */
@@ -8307,24 +8340,37 @@ ul {
     filter: brightness(1.22) contrast(1.08);
   }
 
-  /* Muted inset dark-slate OUT OF STOCK pill on desktop (reserves orange-red strictly for CTAs) */
-  .oos-stamp {
-    left: 10px;
-    bottom: 10px;
-    padding: 3px 8px;
-    border-radius: 6px;
-    background: #1d202a;
-    border: 1px solid rgba(255, 255, 255, 0.16);
+  .duration-pill {
+    top: 8px;
+    left: 8px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: rgba(20, 22, 28, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     color: rgba(255, 255, 255, 0.78);
     font-size: 10.5px;
+    font-weight: 600;
+    box-shadow: none;
+  }
+
+  /* Muted inset dark-slate OUT OF STOCK pill on desktop (reserves orange-red strictly for CTAs) */
+  .oos-stamp {
+    left: 8px;
+    bottom: 8px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: rgba(20, 22, 28, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.04em;
     box-shadow: none;
   }
 
   .pkg-body {
-    padding: 9px 12px 10px;
-    gap: 2px;
+    padding: 9px 11px 10px;
+    gap: 3px;
   }
 
   .pkg-name {
@@ -8340,7 +8386,13 @@ ul {
   }
 
   .pkg-price {
-    font-size: 14px;
+    font-size: 13.5px;
+  }
+
+  .buy-arrow {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
   }
 
   .pkg-hover-cta {
@@ -8971,13 +9023,19 @@ ul {
   .topbar-row {
     padding: 0 24px;
     display: grid;
-    grid-template-columns: auto minmax(260px, 560px) auto;
+    grid-template-columns: max-content minmax(140px, 1fr) max-content;
     align-items: center;
-    gap: 20px;
+    gap: 14px;
+  }
+
+  .topbar-left {
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .topbar-desktop-search {
     display: flex;
+    max-width: 540px;
   }
 
   .topbar-actions {
@@ -9014,7 +9072,12 @@ ul {
   .grid,
   .shelf-track {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 16px;
+    gap: 14px;
+  }
+
+  .shelf-grid.shelf--compact,
+  .shelf-track.shelf--compact {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 268px));
   }
 
   .pdp-body {
@@ -9049,10 +9112,20 @@ ul {
 }
 
 @media (min-width: 1280px) {
+  .topbar-row {
+    grid-template-columns: max-content minmax(240px, 1fr) max-content;
+    gap: 20px;
+  }
+
   .shelf-grid,
   .grid,
   .shelf-track {
     grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .shelf-grid.shelf--compact,
+  .shelf-track.shelf--compact {
+    grid-template-columns: repeat(auto-fill, minmax(230px, 268px));
   }
 
   /* 5-col desktop -> 10 items (2 full rows of 5, zero orphan slots) */
