@@ -124,9 +124,14 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
               </button>
             </li>
             <li>
-              <button type="button" onClick={() => onChangeTab?.("account")}>
+              <a href="/terms" className="desk-footer-link">
                 Terms &amp; Refund Policy
-              </button>
+              </a>
+            </li>
+            <li>
+              <a href="/privacy" className="desk-footer-link" data-testid="footer-privacy-link">
+                Privacy Policy
+              </a>
             </li>
           </ul>
         </div>
@@ -153,7 +158,11 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
 
       <div className="desk-footer-bottom">
         <span>© {new Date().getFullYear()} BirrDrop. All rights reserved.</span>
-        <span>Digital Game &amp; Subscription Storefront</span>
+        <span className="desk-footer-legal-links">
+          <a href="/privacy">Privacy Policy</a>
+          <span>·</span>
+          <a href="/terms">Terms</a>
+        </span>
       </div>
     </footer>
   );

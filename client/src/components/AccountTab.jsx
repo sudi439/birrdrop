@@ -347,7 +347,26 @@ export default function AccountTab({
                 <li>If we can&rsquo;t complete a pending top-up or subscription, the full price is refunded to your wallet.</li>
                 <li>Wallet balance is for purchases in BirrDrop only.</li>
               </ul>
+              <div className="me-legal-links">
+                <a href="/privacy" data-testid="account-privacy-link">
+                  Privacy Policy
+                </a>
+                <span>·</span>
+                <a href="/terms">Full Terms &amp; Refund Policy</a>
+              </div>
             </Accordion>
+
+            <div className="me-item">
+              <a href="/privacy" className="me-row me-row-link" data-testid="account-privacy-row">
+                <span className="me-row-icon">
+                  <ShieldCheck size={18} aria-hidden="true" />
+                </span>
+                <span className="me-row-text">
+                  <strong>Privacy Policy</strong>
+                  <small>How we handle your account and order data</small>
+                </span>
+              </a>
+            </div>
           </div>
         </div>
       </div>
