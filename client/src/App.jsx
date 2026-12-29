@@ -958,12 +958,16 @@ export default function App() {
     });
   };
 
+  const isDesktopSignedIn = Boolean(
+    isTelegramMiniApp() || (telegram?.initData && tgUser?.id)
+  );
+
   return (
     <div className={`app-shell ${pdpOpen ? "pdp-open" : ""}`}>
       {!pdpOpen && (
         <Header
           walletBalance={walletBalance}
-          isSignedIn={Boolean(isTelegramMiniApp() || (telegram?.initData && tgUser?.id))}
+          isSignedIn={isDesktopSignedIn}
           onOpenWallet={() => goToTab("wallet")}
           onTopUp={openTopUpFlow}
           activeTab={activeTab}
@@ -1136,6 +1140,8 @@ export default function App() {
               deposits={deposits}
               orders={orders}
               submitting={submittingDeposit}
+              isSignedIn={isDesktopSignedIn}
+              onSignIn={() => goToTab("account")}
               onSubmitDeposit={handleSubmitDeposit}
             />
           ) : activeTab === "account" ? (

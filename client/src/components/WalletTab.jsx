@@ -1,3 +1,4 @@
+import { LogIn } from "lucide-react";
 import DepositForm from "./DepositForm.jsx";
 import { formatEtb } from "../utils/telegram.js";
 
@@ -29,7 +30,14 @@ function fmtShortDate(iso) {
   }
 }
 
-export default function WalletTab({ walletBalance, deposits = [], submitting, onSubmitDeposit }) {
+export default function WalletTab({
+  walletBalance,
+  deposits = [],
+  submitting,
+  isSignedIn = true,
+  onSignIn = null,
+  onSubmitDeposit
+}) {
   const pendingCount = deposits.filter(
     (d) => d.status === "pending" || d.status === "pending_review"
   ).length;
@@ -50,13 +58,64 @@ export default function WalletTab({ walletBalance, deposits = [], submitting, on
       </section>
 
       {/* 2–6. Deposit Form Card */}
-      <section className="wlt-card" id="wallet-topup-section" aria-label="Add funds">
+      <section
+        className={`wlt-card ${!isSignedIn ? "wlt-topup-desktop-gated" : ""}`}
+        id="wallet-topup-section"
+        aria-label="Add funds"
+      >
         <div className="wlt-card-head">
           <h2>Top up wallet</h2>
           <span>2-step verification</span>
         </div>
         <DepositForm submitting={submitting} onSubmitDeposit={onSubmitDeposit} />
       </section>
+
+      {/* Desktop-only How to deposit card (fills left column cleanly when signed in) */}
+      {isSignedIn && (
+        <section className="wlt-howto-desktop" aria-label="How to deposit">
+          <h3>How to deposit</h3>
+          <ol className="wlt-howto-steps">
+            <li>
+              <span className="wlt-howto-num">1</span>
+              <span>
+                Send your ETB amount via <strong>Telebirr</strong> using the receiver details above.
+              </span>
+            </li>
+            <li>
+              <span className="wlt-howto-num">2</span>
+              <span>
+                Paste your <strong>Transaction ID / receipt link</strong> or upload/paste a{" "}
+                <strong>receipt screenshot</strong>.
+              </span>
+            </li>
+            <li>
+              <span className="wlt-howto-num">3</span>
+              <span>Your wallet balance updates once the deposit is verified.</span>
+            </li>
+          </ol>
+        </section>
+      )}
+
+      {/* Desktop-only signed-out gate (hides Telebirr receiver details & form until signed in) */}
+      {!isSignedIn && (
+        <section
+          className="wlt-signin-gate-desktop"
+          aria-label="Sign in to top up your wallet"
+          data-testid="desktop-wallet-signin-gate"
+        >
+          <h2>Sign in to top up your wallet</h2>
+          <p>Sign in to view Telebirr deposit details and track your deposits.</p>
+          <button
+            type="button"
+            className="wlt-signin-cta-desktop"
+            onClick={() => onSignIn?.()}
+            data-testid="desktop-wallet-signin-btn"
+          >
+            <LogIn size={15} strokeWidth={2.2} aria-hidden="true" />
+            <span>Sign in</span>
+          </button>
+        </section>
+      )}
 
       {/* 7. Recent Deposits List */}
       <section className="wlt-section" aria-label="Recent deposits">

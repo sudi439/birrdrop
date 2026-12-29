@@ -350,6 +350,10 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
       </div>
 
       <form className="wlt-form" onSubmit={handleSubmit} noValidate>
+        <div className="wlt-form-head-desktop">
+          <h2>Top up wallet</h2>
+          <span>2-step verification</span>
+        </div>
         {/* 4. Amount Input */}
         <div className="wlt-field">
           <label className="wlt-label" htmlFor="deposit-amount">

@@ -7105,7 +7105,10 @@ ul {
 /* Desktop-only elements stay completely hidden below 1024px (mobile-freeze guarantee) */
 .hero-copy--desktop,
 .topbar-desktop-signin,
-.topbar-desktop-support {
+.topbar-desktop-support,
+.wlt-howto-desktop,
+.wlt-signin-gate-desktop,
+.wlt-form-head-desktop {
   display: none;
 }
 
@@ -7233,7 +7236,7 @@ ul {
   }
 
   .topbar-nav-link.on {
-    color: var(--ink);
+    color: #f05232;
     background: #1a1c24;
     border-color: rgba(255, 255, 255, 0.14);
   }
@@ -7715,24 +7718,31 @@ ul {
     max-width: 260px;
   }
 
-  /* 1. Desktop Wallet Page: 1120px 2-column grid (1fr left | 1.25fr right) */
+  /* 1. Desktop Wallet Page: flush 1440px alignment, balanced 2-column grid, zero left-column dead gap */
   .wlt-page {
-    max-width: 1120px;
+    max-width: none;
     width: 100%;
-    margin: 0 auto;
+    margin: 0;
     display: grid;
-    grid-template-columns: 1fr 1.25fr;
-    gap: 24px;
+    grid-template-columns: minmax(340px, 0.92fr) minmax(0, 1.28fr);
+    grid-template-rows: auto auto 1fr;
+    gap: 16px 24px;
     align-items: start;
   }
 
   .wlt-balance-card {
     grid-column: 1;
     grid-row: 1;
+    margin: 0;
+    border: 1px solid rgba(255, 255, 255, 0.1);
   }
 
   #wallet-topup-section {
     display: contents;
+  }
+
+  #wallet-topup-section.wlt-topup-desktop-gated {
+    display: none !important;
   }
 
   #wallet-topup-section > .wlt-card-head {
@@ -7752,22 +7762,165 @@ ul {
     padding: 20px;
     border-radius: 14px;
     background: var(--card);
-    border: 1px solid var(--line);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  .wlt-howto-desktop {
+    display: block;
+    grid-column: 1;
+    grid-row: 3;
+    padding: 18px 20px;
+    border-radius: 14px;
+    background: var(--card);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  .wlt-howto-desktop h3 {
+    margin: 0 0 12px;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .wlt-howto-steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .wlt-howto-steps li {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+
+  .wlt-howto-steps strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .wlt-howto-num {
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background: #1a1c24;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #f05232;
+    font-size: 11px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .wlt-signin-gate-desktop {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    padding: 24px 26px;
+    border-radius: 14px;
+    background: var(--card);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  .wlt-signin-gate-desktop h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .wlt-signin-gate-desktop p {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+
+  .wlt-signin-cta-desktop {
+    margin-top: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    border-radius: 9px;
+    border: 1px solid #f05232;
+    background: #f05232;
+    color: #ffffff;
+    font-size: 13.5px;
+    font-weight: 700;
+    transition: background-color 0.15s ease;
+  }
+
+  .wlt-signin-cta-desktop:hover {
+    background: var(--accent-hover);
   }
 
   .wlt-form {
     grid-column: 2;
-    grid-row: 1 / span 2;
+    grid-row: 1 / span 3;
+    align-self: start;
     padding: 22px 24px;
     border-radius: 14px;
     background: var(--card);
-    border: 1px solid var(--line);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  .wlt-form-head-desktop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 14px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .wlt-form-head-desktop h2 {
+    margin: 0;
+    font-size: 16.5px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .wlt-form-head-desktop span {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
   }
 
   .wlt-section {
     grid-column: 1 / -1;
-    grid-row: 3;
-    margin-top: 4px;
+    grid-row: 4;
+    margin-top: 8px;
+  }
+
+  .wlt-section-head {
+    justify-content: flex-start;
+    gap: 10px;
+  }
+
+  .wlt-section-head span {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: #1a1c24;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 12px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.72);
   }
 
   /* 2. Desktop Orders Page: full 1120px width aligned with footer */

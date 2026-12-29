@@ -1,6 +1,6 @@
-import { Clock, Headphones, Landmark, Send, Smartphone, Zap } from "lucide-react";
+import { Clock, Headphones, Send, ShieldCheck, Smartphone, Zap } from "lucide-react";
 import BrandWordmark from "./BrandWordmark.jsx";
-import { openSupportChat } from "./SupportFab.jsx";
+import { openSupportChat, SUPPORT_USERNAME } from "./SupportFab.jsx";
 
 export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
   const goCategory = (catId) => {
@@ -25,11 +25,11 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
 
         <div className="desk-trust-item">
           <span className="desk-trust-icon" aria-hidden="true">
-            <Landmark size={17} strokeWidth={2} />
+            <ShieldCheck size={17} strokeWidth={2} />
           </span>
           <div>
-            <strong>CBE</strong>
-            <span>Ethiopian Birr support</span>
+            <strong>UID Verification</strong>
+            <span>Check player name before paying</span>
           </div>
         </div>
 
@@ -48,8 +48,8 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
             <Headphones size={17} strokeWidth={2} />
           </span>
           <div>
-            <strong>24/7 Support</strong>
-            <span>Live help via Telegram</span>
+            <strong>Telegram Support</strong>
+            <span>Fast help via @{SUPPORT_USERNAME}</span>
           </div>
         </div>
       </div>
@@ -59,8 +59,8 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
         <div className="desk-footer-col desk-footer-brand">
           <BrandWordmark />
           <p>
-            Instant game top-ups, global gift cards, AI subscriptions, and streaming plans—priced in
-            Ethiopian Birr (ETB) with verified delivery.
+            Instant game top-ups, global gift cards, AI subscriptions, and streaming plans — priced
+            in Ethiopian Birr (ETB) with verified delivery.
           </p>
         </div>
 
@@ -90,6 +90,16 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
             <li>
               <button type="button" onClick={() => goCategory("design-video")}>
                 Design &amp; Video
+              </button>
+            </li>
+            <li>
+              <button type="button" onClick={() => goCategory("social")}>
+                Social
+              </button>
+            </li>
+            <li>
+              <button type="button" onClick={() => goCategory("vpn-software")}>
+                VPN &amp; Software
               </button>
             </li>
           </ul>
@@ -136,7 +146,7 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
           </button>
           <span className="desk-footer-meta">
             <Clock size={12} aria-hidden="true" />
-            <span>@BirrDropBot • Ethiopia (ETB)</span>
+            <span>@{SUPPORT_USERNAME} • @BirrDropBot • Ethiopia (ETB)</span>
           </span>
         </div>
       </div>
