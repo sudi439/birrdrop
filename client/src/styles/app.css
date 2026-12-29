@@ -145,14 +145,14 @@ ul {
 }
 
 .app-shell {
-  max-width: 480px;
+  width: 100%;
+  max-width: 100%;
   min-height: 100vh;
   min-height: 100dvh;
-  margin: 0 auto;
+  margin: 0;
   background: var(--paper);
-  border-left: 1px solid var(--line);
-  border-right: 1px solid var(--line);
   padding-bottom: calc(80px + env(safe-area-inset-bottom));
+  overflow-x: clip;
 }
 
 /* ---------- top bar ---------- */
@@ -1559,15 +1559,28 @@ ul {
 
 .sheet {
   width: 100%;
-  max-width: 480px;
   max-height: 92vh;
   max-height: 92dvh;
   overflow-y: auto;
   padding: 18px 16px calc(20px + env(safe-area-inset-bottom));
   background: var(--paper);
-  border-top: 2px solid var(--ink);
-  border-radius: 12px 12px 0 0;
+  border-top: 1px solid var(--line-strong);
+  border-radius: 14px 14px 0 0;
   animation: rise 0.2s ease-out;
+}
+
+@media (min-width: 640px) {
+  .scrim {
+    align-items: center;
+    padding: 20px;
+  }
+
+  .sheet {
+    max-width: 520px;
+    border: 1px solid var(--line-strong);
+    border-radius: 14px;
+    padding: 22px 24px 24px;
+  }
 }
 
 @keyframes rise {
@@ -2369,13 +2382,12 @@ ul {
 .bottom-nav {
   position: fixed;
   bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
   z-index: 30;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   width: 100%;
-  max-width: 480px;
   background: var(--nav-bg);
   border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
@@ -4021,7 +4033,6 @@ ul {
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  max-width: 480px;
   padding: 10px 16px 12px;
   background: var(--card);
   border-top: 1px solid var(--line-strong);
@@ -4441,7 +4452,8 @@ ul {
 
 .redeem-app {
   width: 100%;
-  max-width: 480px;
+  max-width: 720px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
 }
@@ -7129,17 +7141,63 @@ ul {
   display: none;
 }
 
-/* Structural wrappers are transparent on mobile (< 1024px) */
+/* Structural wrappers are transparent on narrow mobile (< 768px) except .me-page which owns bottom clearance */
 .wlt-transfer-group,
-.me-page,
 .me-grid,
 .me-col-left,
 .me-col-right {
   display: contents;
 }
 
-/* Keep mobile Popular carousel strictly at 8 items (identical to before) */
-@media (max-width: 1023px) {
+.me-page {
+  display: block;
+  width: 100%;
+  padding-bottom: 96px;
+}
+
+/* Narrow split-screen & large phones (640px–767px): fluid full width, 3-col product grid */
+@media (min-width: 640px) and (max-width: 767px) {
+  .topbar {
+    padding: 11px 24px 12px;
+  }
+
+  .main {
+    padding: 14px 24px 84px;
+  }
+
+  .shelf-grid,
+  .grid,
+  .shelf-track {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    overflow: visible;
+    scroll-snap-type: none;
+  }
+
+  .shelf-track > li,
+  .shelf-grid > li,
+  .grid > li {
+    flex: none;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    display: flex;
+  }
+
+  .shelf-track .pkg,
+  .shelf-grid .pkg,
+  .pkg,
+  .card {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    height: 100%;
+  }
+}
+
+/* Keep mobile Popular shelf strictly at 8 items below 768px */
+@media (max-width: 767px) {
   .shelf[data-testid="shelf-popular"] .shelf-track > li:nth-child(n + 9) {
     display: none;
   }
@@ -7546,20 +7604,20 @@ ul {
   text-decoration: underline;
 }
 
-/* Public Legal Pages (/privacy & /terms) */
+/* Public Legal Pages (/privacy & /terms) — neutral dark & light mode */
 .legal-shell {
   min-height: 100dvh;
   width: 100%;
   overflow-x: hidden;
-  background: var(--bg, #0e0f13);
-  color: var(--ink, #ffffff);
+  background: var(--sunken);
+  color: var(--ink);
   display: flex;
   flex-direction: column;
 }
 
 .legal-header {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  background: #121318;
+  border-bottom: 1px solid var(--line);
+  background: var(--header-bg);
 }
 
 .legal-header-inner {
@@ -7574,7 +7632,7 @@ ul {
 }
 
 .legal-brand-link {
-  color: var(--ink, #ffffff);
+  color: var(--ink);
   text-decoration: none;
   flex-shrink: 0;
 }
@@ -7590,7 +7648,7 @@ ul {
   display: none;
   font-size: 13px;
   font-weight: 600;
-  color: var(--muted, #9aa0ae);
+  color: var(--muted);
   text-decoration: none;
   white-space: nowrap;
 }
@@ -7602,7 +7660,7 @@ ul {
 }
 
 .legal-nav-link:hover {
-  color: #ffffff;
+  color: var(--ink);
 }
 
 .legal-back-btn {
@@ -7611,17 +7669,17 @@ ul {
   gap: 6px;
   padding: 7px 12px;
   border-radius: 8px;
-  background: #1a1c24;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #ffffff;
+  background: var(--header-btn-bg);
+  border: 1px solid var(--header-btn-border);
+  color: var(--ink);
   font-size: 13px;
   font-weight: 600;
   text-decoration: none;
 }
 
 .legal-back-btn:hover {
-  border-color: #f05232;
-  color: #f05232;
+  border-color: var(--line-strong);
+  background: var(--card);
 }
 
 .legal-main {
@@ -7633,18 +7691,19 @@ ul {
 }
 
 .legal-card {
-  max-width: 860px;
+  width: 100%;
+  max-width: 768px;
   margin: 0 auto;
   padding: 22px 20px;
   border-radius: 14px;
-  background: #14161c;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--card);
+  border: 1px solid var(--line-strong);
 }
 
 .legal-hero {
   padding-bottom: 18px;
   margin-bottom: 20px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--line);
 }
 
 .legal-badge {
@@ -7652,10 +7711,10 @@ ul {
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border-radius: 999px;
-  background: #1a1c24;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #f05232;
+  border-radius: 6px;
+  background: var(--sunken);
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
   font-size: 11.5px;
   font-weight: 700;
   text-transform: uppercase;
@@ -7667,13 +7726,13 @@ ul {
   margin: 0 0 8px;
   font-size: 24px;
   line-height: 1.2;
-  color: #ffffff;
+  color: var(--ink);
 }
 
 .legal-meta {
   margin: 0;
   font-size: 12.5px;
-  color: var(--muted, #9aa0ae);
+  color: var(--muted);
 }
 
 .legal-sections {
@@ -7686,7 +7745,7 @@ ul {
   margin: 0 0 8px;
   font-size: 15.5px;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--ink);
 }
 
 .legal-section p,
@@ -7694,7 +7753,7 @@ ul {
   margin: 0 0 8px;
   font-size: 13.5px;
   line-height: 1.6;
-  color: rgba(255, 255, 255, 0.78);
+  color: var(--text-body);
 }
 
 .legal-section ul {
@@ -7703,7 +7762,7 @@ ul {
 }
 
 .legal-section strong {
-  color: #ffffff;
+  color: var(--ink);
 }
 
 .legal-section a {
@@ -7719,16 +7778,16 @@ ul {
 .legal-section code {
   padding: 1px 5px;
   border-radius: 4px;
-  background: #1a1c24;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--sunken);
+  border: 1px solid var(--line);
   font-size: 12px;
-  color: #ffffff;
+  color: var(--ink);
 }
 
 .legal-footer-bar {
   margin-top: 24px;
   padding-top: 18px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--line);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -7757,15 +7816,15 @@ ul {
 .legal-home-link {
   font-size: 13px;
   font-weight: 600;
-  color: var(--muted, #9aa0ae);
+  color: var(--muted);
   text-decoration: none;
 }
 
 .legal-home-link:hover {
-  color: #ffffff;
+  color: var(--ink);
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 768px) {
   .app-shell {
     width: 100%;
     max-width: 100%;
@@ -7777,12 +7836,11 @@ ul {
   }
 
   .bottom-nav,
-  .topbar-mobile-search-btn,
   .topbar .hdr-back-btn {
     display: none !important;
   }
 
-  /* 1. Centered 1440px Desktop Header (full-bleed bar, 1440px inner alignment) */
+  /* 1. Responsive Top Navbar (768px–1023px compact search trigger; 1024px+ inline search bar) */
   .topbar,
   .topbar.topbar--compact,
   .pdp-top {
@@ -7795,16 +7853,16 @@ ul {
     width: 100%;
     max-width: 1440px;
     margin: 0 auto;
-    padding: 0 24px;
-    display: grid;
-    grid-template-columns: auto minmax(320px, 580px) auto;
+    padding: 0 20px;
+    display: flex;
     align-items: center;
-    gap: 20px;
+    justify-content: space-between;
+    gap: 10px;
   }
 
   .topbar-desktop-search {
     position: relative;
-    display: flex;
+    display: none;
     align-items: center;
     gap: 9px;
     width: 100%;
@@ -7846,7 +7904,7 @@ ul {
     height: 24px;
     border-radius: 999px;
     border: 0;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--sunken);
     color: var(--ink);
     display: inline-flex;
     align-items: center;
@@ -7855,29 +7913,30 @@ ul {
   }
 
   .topbar-actions {
-    gap: 10px;
+    gap: 6px;
     justify-content: flex-end;
+    flex-shrink: 0;
   }
 
   .topbar-desktop-nav {
     display: flex;
     align-items: center;
     gap: 2px;
-    margin-right: 6px;
+    margin-right: 2px;
   }
 
   .topbar-nav-link {
     position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     height: 36px;
-    padding: 0 11px;
+    padding: 0 9px;
     border-radius: 8px;
     border: 1px solid transparent;
     background: transparent;
     color: var(--muted);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
     white-space: nowrap;
     transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
@@ -7890,11 +7949,6 @@ ul {
 
   .topbar-nav-link.on {
     color: #f05232;
-    background: #1a1c24;
-    border-color: rgba(255, 255, 255, 0.14);
-  }
-
-  [data-theme="light"] .topbar-nav-link.on {
     background: var(--card);
     border-color: var(--line-strong);
   }
@@ -7911,14 +7965,14 @@ ul {
   .topbar-desktop-support {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     height: 36px;
-    padding: 0 12px;
+    padding: 0 10px;
     border-radius: 8px;
     border: 1px solid var(--header-btn-border);
     background: var(--header-btn-bg);
     color: var(--ink);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
     white-space: nowrap;
     transition: border-color 0.15s ease, background-color 0.15s ease;
@@ -7926,13 +7980,13 @@ ul {
 
   .topbar-desktop-signin:hover,
   .topbar-desktop-support:hover {
-    border-color: var(--line-strong, rgba(255, 255, 255, 0.22));
+    border-color: var(--line-strong);
     background: var(--card);
   }
 
   .topbar-desktop-signin {
     background: var(--card);
-    border-color: rgba(255, 255, 255, 0.14);
+    border-color: var(--line-strong);
   }
 
   .topbar-desktop-support svg {
@@ -7940,7 +7994,7 @@ ul {
   }
 
   .topbar-desktop-support:hover svg {
-    color: #f05232;
+    color: var(--ink);
   }
 
   .topbar-nav-dot {
@@ -7954,7 +8008,7 @@ ul {
     width: 100%;
     max-width: 1440px;
     margin: 0 auto;
-    padding: 10px 24px 28px;
+    padding: 12px 20px 28px;
   }
 
   /* 2. Centered Matte Carbon Desktop Hero Banner (248px height so full Popular row + prices sit above fold) */
@@ -8086,11 +8140,16 @@ ul {
   }
 
   .cat-chips-track {
-    justify-content: space-between;
+    justify-content: flex-start;
     flex-wrap: nowrap;
     gap: 4px;
     min-height: 0;
-    overflow: visible;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .cat-chips-track::-webkit-scrollbar {
+    display: none;
   }
 
   .cat-chip {
@@ -8153,7 +8212,7 @@ ul {
     box-shadow: none;
   }
 
-  /* 4. 5-Column Desktop Product Grid (uniform tiles, muted OOS pill, crisp Adobe & logo framing) */
+  /* 4. Responsive Product Grid (3 cols at 768px, 4 cols at 1024px, 5 cols at 1280px) */
   .shelf {
     margin-bottom: 20px;
   }
@@ -8170,8 +8229,8 @@ ul {
   .grid,
   .shelf-track {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
     margin: 0;
     padding: 2px 0 6px;
     overflow: visible;
@@ -8323,13 +8382,13 @@ ul {
 
   .pdp-body {
     display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(380px, 0.85fr);
-    gap: 32px;
+    grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.9fr);
+    gap: 24px;
     align-items: start;
     width: 100%;
     max-width: 1360px;
     margin: 0 auto;
-    padding: 24px clamp(24px, 3vw, 48px) 36px;
+    padding: 20px 20px 36px;
   }
 
   .pdp-hero {
@@ -8371,15 +8430,15 @@ ul {
     max-width: 260px;
   }
 
-  /* 1. Desktop Wallet Page: flush 1440px alignment, balanced 2-column grid, zero left-column dead gap */
+  /* 1. Tablet & Desktop Wallet Page: balanced 2-column grid, zero left-column dead gap */
   .wlt-page {
     max-width: none;
     width: 100%;
     margin: 0;
     display: grid;
-    grid-template-columns: minmax(340px, 0.92fr) minmax(0, 1.28fr);
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr);
     grid-template-rows: auto auto 1fr;
-    gap: 16px 24px;
+    gap: 16px 18px;
     align-items: start;
   }
 
@@ -8387,7 +8446,7 @@ ul {
     grid-column: 1;
     grid-row: 1;
     margin: 0;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--line-strong);
   }
 
   #wallet-topup-section {
@@ -8462,9 +8521,9 @@ ul {
     width: 20px;
     height: 20px;
     border-radius: 999px;
-    background: #1a1c24;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    color: #f05232;
+    background: var(--sunken);
+    border: 1px solid var(--line-strong);
+    color: var(--ink);
     font-size: 11px;
     font-weight: 700;
     display: inline-flex;
@@ -8484,7 +8543,7 @@ ul {
     padding: 24px 26px;
     border-radius: 14px;
     background: var(--card);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--line-strong);
   }
 
   .wlt-signin-gate-desktop h2 {
@@ -8569,11 +8628,11 @@ ul {
     justify-content: center;
     padding: 2px 9px;
     border-radius: 999px;
-    background: #1a1c24;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: var(--sunken);
+    border: 1px solid var(--line-strong);
     font-size: 12px;
     font-weight: 700;
-    color: rgba(255, 255, 255, 0.72);
+    color: var(--muted);
   }
 
   /* 2. Desktop Orders Page: flush 1440px alignment, compact left-aligned tabs & crisp empty states */
@@ -8603,8 +8662,8 @@ ul {
     width: auto;
     padding: 7px 14px;
     border-radius: 8px;
-    background: #161820;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--card);
+    border: 1px solid var(--line-strong);
     color: var(--muted);
     font-size: 13px;
     font-weight: 600;
@@ -8615,7 +8674,7 @@ ul {
 
   .order-filter-pill:hover {
     color: var(--ink);
-    border-color: rgba(255, 255, 255, 0.2);
+    border-color: var(--muted);
   }
 
   .order-filter-pill.on {
@@ -8637,7 +8696,7 @@ ul {
   .od-empty-state--desktop {
     display: flex;
     padding: 32px 24px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--line-strong);
     background: var(--card);
     border-radius: 14px;
   }
@@ -8679,8 +8738,8 @@ ul {
 
   .me-grid {
     display: grid;
-    grid-template-columns: minmax(360px, 0.94fr) minmax(0, 1.26fr);
-    gap: 24px;
+    grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.14fr);
+    gap: 18px;
     align-items: start;
   }
 
@@ -8716,20 +8775,20 @@ ul {
     margin: 0;
   }
 
-  /* Centered 1440px Desktop Trust Strip & Balanced 4-Column Footer */
+  /* Responsive Trust Strip & Footer (2-col at 768px, 4-col at 1024px+) */
   .desk-footer {
     display: block;
     width: 100%;
     max-width: 1440px;
     margin: 16px auto 0;
-    padding: 20px 24px 0;
+    padding: 20px 20px 0;
     border-top: 1px solid var(--line);
   }
 
   .desk-trust-bar {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
     margin-bottom: 22px;
   }
 
@@ -8740,16 +8799,16 @@ ul {
     padding: 12px 14px;
     border-radius: 12px;
     background: var(--card);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--line-strong);
   }
 
   .desk-trust-icon {
     width: 36px;
     height: 36px;
     border-radius: 9px;
-    background: #1a1c24;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    color: #f05232;
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    color: var(--muted);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -8773,8 +8832,8 @@ ul {
 
   .desk-footer-grid {
     display: grid;
-    grid-template-columns: 1.3fr 1.2fr 0.9fr 1.15fr;
-    gap: 28px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
     padding-bottom: 20px;
     border-bottom: 1px solid var(--line);
   }
@@ -8900,6 +8959,92 @@ ul {
 
   .support-fab {
     display: none !important;
+  }
+}
+
+/* Full Desktop (>= 1024px): expand inline search bar, 4-col product grid, 4-col footer */
+@media (min-width: 1024px) {
+  .topbar-mobile-search-btn {
+    display: none !important;
+  }
+
+  .topbar-row {
+    padding: 0 24px;
+    display: grid;
+    grid-template-columns: auto minmax(260px, 560px) auto;
+    align-items: center;
+    gap: 20px;
+  }
+
+  .topbar-desktop-search {
+    display: flex;
+  }
+
+  .topbar-actions {
+    gap: 10px;
+  }
+
+  .topbar-desktop-nav {
+    margin-right: 6px;
+  }
+
+  .topbar-nav-link {
+    gap: 6px;
+    padding: 0 11px;
+    font-size: 13px;
+  }
+
+  .topbar-desktop-signin,
+  .topbar-desktop-support {
+    gap: 6px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+
+  .main {
+    padding: 10px 24px 28px;
+  }
+
+  .cat-chips-track {
+    justify-content: space-between;
+    overflow: visible;
+  }
+
+  .shelf-grid,
+  .grid,
+  .shelf-track {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .pdp-body {
+    grid-template-columns: minmax(0, 1.15fr) minmax(380px, 0.85fr);
+    gap: 32px;
+    padding: 24px clamp(24px, 3vw, 48px) 36px;
+  }
+
+  .wlt-page {
+    grid-template-columns: minmax(340px, 0.92fr) minmax(0, 1.28fr);
+    gap: 16px 24px;
+  }
+
+  .me-grid {
+    grid-template-columns: minmax(360px, 0.94fr) minmax(0, 1.26fr);
+    gap: 24px;
+  }
+
+  .desk-footer {
+    padding: 20px 24px 0;
+  }
+
+  .desk-trust-bar {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .desk-footer-grid {
+    grid-template-columns: 1.3fr 1.2fr 0.9fr 1.15fr;
+    gap: 28px;
   }
 }
 
