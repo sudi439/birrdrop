@@ -665,12 +665,14 @@ export function registerWebAuthRoutes(
       }
 
       // Exchange authorization code + PKCE code_verifier for tokens
+      // Telegram OIDC requires client_id in the form body alongside HTTP Basic Auth.
       const basicAuth = Buffer.from(`${tgOidc.clientId}:${tgOidc.clientSecret}`, "utf8").toString(
         "base64"
       );
       const tokenBody = new URLSearchParams({
         grant_type: "authorization_code",
         code,
+        client_id: tgOidc.clientId,
         redirect_uri: stored.redirectUri,
         code_verifier: stored.codeVerifier
       });
@@ -688,9 +690,16 @@ export function registerWebAuthRoutes(
         });
         tokenJson = await tokenRes.json().catch(() => ({}));
         if (!tokenRes.ok || !tokenJson?.id_token) {
+          console.error("[auth/telegram/callback] token exchange failed:", {
+            status: tokenRes.status,
+            error: tokenJson?.error || null,
+            error_description: tokenJson?.error_description || null,
+            redirectUri: stored.redirectUri
+          });
           return res.redirect(302, "/?tab=account&auth_error=telegram_token_exchange_failed");
         }
-      } catch {
+      } catch (err) {
+        console.error("[auth/telegram/callback] token exchange network error:", err?.message || err);
         return res.redirect(302, "/?tab=account&auth_error=telegram_network_error");
       }
 
@@ -699,10 +708,12 @@ export function registerWebAuthRoutes(
       try {
         const { payload } = await jwtVerify(tokenJson.id_token, getTelegramJwks(), {
           issuer: TELEGRAM_OIDC_ISSUER,
-          audience: String(tgOidc.clientId)
+          audience: String(tgOidc.clientId),
+          clockTolerance: 30
         });
         claims = payload;
-      } catch {
+      } catch (err) {
+        console.error("[auth/telegram/callback] id_token verification failed:", err?.code || err?.message || err);
         return res.redirect(302, "/?tab=account&auth_error=telegram_id_token_invalid");
       }
 
@@ -723,38 +734,44 @@ export function registerWebAuthRoutes(
       const nowIso = new Date().toISOString();
 
       if (stored.intent === "link" && stored.linkingUserKey) {
-        const linkRes = await mutateDb((db) => {
-          const currentUser = (db.users || []).find(
-            (u) => u && String(u.telegramId) === String(stored.linkingUserKey)
-          );
-          if (!currentUser) {
-            return { save: false, errorCode: "account_not_found" };
-          }
-          const existingTgOwner = findUserByTelegramId(db, numericTgId);
-          if (existingTgOwner && String(existingTgOwner.telegramId) !== String(currentUser.telegramId)) {
-            // NEVER silently overwrite or merge balances/orders
-            return { save: false, errorCode: "telegram_already_linked" };
-          }
-
-          const oldKey = String(currentUser.telegramId);
-          currentUser.telegram_id = numericTgId;
-          currentUser.telegramId = numericTgId;
-          if (username) currentUser.username = username;
-          if (picture && !currentUser.avatar) currentUser.avatar = picture;
-          currentUser.updatedAt = nowIso;
-
-          // Migrate any orders/deposits owned by the Google-only key to the numeric Telegram ID
-          if (oldKey !== numericTgId) {
-            for (const ord of db.orders || []) {
-              if (ord && String(ord.telegramId) === oldKey) ord.telegramId = numericTgId;
+        let linkRes;
+        try {
+          linkRes = await mutateDb((db) => {
+            const currentUser = (db.users || []).find(
+              (u) => u && String(u.telegramId) === String(stored.linkingUserKey)
+            );
+            if (!currentUser) {
+              return { save: false, errorCode: "account_not_found" };
             }
-            for (const dep of db.deposits || []) {
-              if (dep && String(dep.telegramId) === oldKey) dep.telegramId = numericTgId;
+            const existingTgOwner = findUserByTelegramId(db, numericTgId);
+            if (existingTgOwner && String(existingTgOwner.telegramId) !== String(currentUser.telegramId)) {
+              // NEVER silently overwrite or merge balances/orders
+              return { save: false, errorCode: "telegram_already_linked" };
             }
-          }
 
-          return { save: true, user: currentUser };
-        });
+            const oldKey = String(currentUser.telegramId);
+            currentUser.telegram_id = numericTgId;
+            currentUser.telegramId = numericTgId;
+            if (username) currentUser.username = username;
+            if (picture && !currentUser.avatar) currentUser.avatar = picture;
+            currentUser.updatedAt = nowIso;
+
+            // Migrate any orders/deposits owned by the Google-only key to the numeric Telegram ID
+            if (oldKey !== numericTgId) {
+              for (const ord of db.orders || []) {
+                if (ord && String(ord.telegramId) === oldKey) ord.telegramId = numericTgId;
+              }
+              for (const dep of db.deposits || []) {
+                if (dep && String(dep.telegramId) === oldKey) dep.telegramId = numericTgId;
+              }
+            }
+
+            return { save: true, user: currentUser };
+          });
+        } catch (err) {
+          console.error("[auth/telegram/callback] link mutateDb failed:", err?.code || err?.message || err);
+          return res.redirect(302, "/?tab=account&auth_error=storage_busy");
+        }
 
         if (linkRes.errorCode) {
           return res.redirect(302, `/?tab=account&link_error=${encodeURIComponent(linkRes.errorCode)}`);
@@ -774,37 +791,43 @@ export function registerWebAuthRoutes(
       }
 
       // Standard Telegram browser login -> matches existing Mini App user row via claims.id
-      const loginRes = await mutateDb((db) => {
-        if (!Array.isArray(db.users)) db.users = [];
-        let user = findUserByTelegramId(db, numericTgId);
-        if (!user) {
-          user = {
-            telegramId: numericTgId,
-            telegram_id: numericTgId,
-            google_sub: null,
-            email: null,
-            name: displayName,
-            firstName: displayName,
-            lastName: "",
-            username,
-            avatar: picture,
-            walletBalance: 0,
-            createdAt: nowIso,
-            updatedAt: nowIso
-          };
-          db.users.push(user);
-        } else {
-          user.telegram_id = numericTgId;
-          if (displayName) {
-            user.firstName = user.firstName || displayName;
-            user.name = displayName;
+      let loginRes;
+      try {
+        loginRes = await mutateDb((db) => {
+          if (!Array.isArray(db.users)) db.users = [];
+          let user = findUserByTelegramId(db, numericTgId);
+          if (!user) {
+            user = {
+              telegramId: numericTgId,
+              telegram_id: numericTgId,
+              google_sub: null,
+              email: null,
+              name: displayName,
+              firstName: displayName,
+              lastName: "",
+              username,
+              avatar: picture,
+              walletBalance: 0,
+              createdAt: nowIso,
+              updatedAt: nowIso
+            };
+            db.users.push(user);
+          } else {
+            user.telegram_id = numericTgId;
+            if (displayName) {
+              user.firstName = user.firstName || displayName;
+              user.name = displayName;
+            }
+            if (username) user.username = username;
+            if (picture) user.avatar = picture;
+            user.updatedAt = nowIso;
           }
-          if (username) user.username = username;
-          if (picture) user.avatar = picture;
-          user.updatedAt = nowIso;
-        }
-        return { save: true, user };
-      });
+          return { save: true, user };
+        });
+      } catch (err) {
+        console.error("[auth/telegram/callback] login mutateDb failed:", err?.code || err?.message || err);
+        return res.redirect(302, "/?tab=account&auth_error=storage_busy");
+      }
 
       const sessionToken = issueBuyerSessionToken(
         {

@@ -933,18 +933,25 @@ export function mutateDb(mutator) {
       return runLocal();
     }
 
-    const deadline = Date.now() + 4500;
+    const deadline = Date.now() + 9000;
     let attempt = 0;
+    let unavailableRetries = 0;
     while (true) {
-      const lockRes = await withRedisLock("birrdrop:lock:db", 10, runLocal);
+      const lockRes = await withRedisLock("birrdrop:lock:db", 8, runLocal);
       if (lockRes.locked) {
         return lockRes.value;
       }
       if (lockRes.unavailable) {
-        const err = new Error("Storage temporarily busy, please retry.");
-        err.status = 503;
-        err.code = "STORAGE_BUSY";
-        throw err;
+        unavailableRetries++;
+        if (unavailableRetries >= 3 || Date.now() >= deadline) {
+          const err = new Error("Storage temporarily busy, please retry.");
+          err.status = 503;
+          err.code = "STORAGE_BUSY";
+          throw err;
+        }
+        const delayMs = 150 * unavailableRetries;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
       }
       if (Date.now() >= deadline) {
         const err = new Error("Storage temporarily busy, please retry.");
@@ -953,7 +960,7 @@ export function mutateDb(mutator) {
         throw err;
       }
       attempt++;
-      const delayMs = Math.min(120, 30 + attempt * 10 + crypto.randomInt(0, 25));
+      const delayMs = Math.min(200, 40 + attempt * 15 + crypto.randomInt(0, 30));
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   };
@@ -1232,6 +1239,8 @@ export async function withRedisLock(lockKey, ttlSecondsOrFn = 15, maybeFn) {
 
   if (upstash) {
     let acquired = false;
+    const ac = new AbortController();
+    const lockTimer = setTimeout(() => ac.abort(), 4500);
     try {
       const res = await fetch(upstash.url, {
         method: "POST",
@@ -1239,13 +1248,24 @@ export async function withRedisLock(lockKey, ttlSecondsOrFn = 15, maybeFn) {
           Authorization: `Bearer ${upstash.token}`,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify(["SET", key, token, "NX", "EX", String(ttlSeconds)])
+        body: JSON.stringify(["SET", key, token, "NX", "EX", String(ttlSeconds)]),
+        signal: ac.signal
       });
       const json = await res.json().catch(() => ({}));
-      acquired = res.ok && json?.result === "OK";
+      if (!res.ok || json?.error) {
+        console.error("[db] Redis lock HTTP error:", {
+          key,
+          status: res.status,
+          error: json?.error || null
+        });
+        return { locked: false, unavailable: true };
+      }
+      acquired = json?.result === "OK";
     } catch (err) {
       console.error("[db] Redis lock acquisition error:", err?.message || err);
       return { locked: false, unavailable: true };
+    } finally {
+      clearTimeout(lockTimer);
     }
 
     if (!acquired) {

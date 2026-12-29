@@ -57,6 +57,7 @@ const AUTH_ERROR_MESSAGES = {
   telegram_nonce_mismatch: "Security check failed for Telegram sign-in. Please try again.",
   telegram_missing_id: "Telegram did not return a user ID. Please try again.",
   telegram_network_error: "Network error reaching Telegram. Please try again.",
+  storage_busy: "Storage temporarily busy, please try signing in again.",
   telegram_already_linked: "This Telegram account is already linked to another BirrDrop account.",
   sign_in_required: "Please sign in first before linking an account.",
   account_not_found: "Account could not be found."
