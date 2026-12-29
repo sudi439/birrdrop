@@ -141,8 +141,10 @@ export default function App() {
   const [cancellingOrderId, setCancellingOrderId] = useState(null);
   const [refreshingSupplierOrderId, setRefreshingSupplierOrderId] = useState(null);
   const [submittingDeposit, setSubmittingDeposit] = useState(false);
+  const [loadingAccount, setLoadingAccount] = useState(true);
   const [refreshingAccount, setRefreshingAccount] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const initialThemeAppliedRef = useRef(false);
   const syncSeqRef = useRef(0);
   const catalogRef = useRef(null);
 
@@ -258,6 +260,7 @@ export default function App() {
           setDeposits([]);
         }
       } finally {
+        setLoadingAccount(false);
         if (manual) setRefreshingAccount(false);
       }
     },
@@ -981,7 +984,9 @@ export default function App() {
     } catch {
       // Ignore storage failures in restricted webviews
     }
-    applyAppTheme(theme);
+    const animate = initialThemeAppliedRef.current;
+    initialThemeAppliedRef.current = true;
+    applyAppTheme(theme, { animate });
   }, [theme]);
 
   const handleToggleTheme = () => {
@@ -1322,6 +1327,7 @@ export default function App() {
               deposits={deposits}
               orders={orders}
               submitting={submittingDeposit}
+              loading={loadingAccount}
               isSignedIn={isDesktopSignedIn}
               providers={authProviders}
               authBusy={authBusy}
@@ -1354,6 +1360,7 @@ export default function App() {
               <OrderHistory
                 orders={orders}
                 products={allProducts}
+                loading={loadingAccount}
                 selectedOrderId={selectedOrderId}
                 onSelectOrderId={setSelectedOrderId}
                 hideBackButton={hasNativeBackButton || showWebHeaderBack}

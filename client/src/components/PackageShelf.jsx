@@ -8,6 +8,7 @@ import {
 } from "../utils/cardFormat.js";
 import { sortGroupsOutOfStockLast } from "../utils/catalogGroups.js";
 import Art from "./Art.jsx";
+import { StoreCardSkeleton } from "./Skeletons.jsx";
 
 const GroupedProductCard = memo(function GroupedProductCard({ group, priority, onSelect }) {
   const outOfStock = group.allOutOfStock;
@@ -161,14 +162,7 @@ export const ShelfSkeleton = memo(function ShelfSkeleton({
       <ul className={isGrid ? "shelf-grid" : "shelf-track"} aria-hidden="true">
         {Array.from({ length: count }).map((_, idx) => (
           <li key={idx}>
-            <div className="pkg pkg-skeleton">
-              <span className="pkg-art skeleton-shimmer" />
-              <span className="pkg-body">
-                <span className="skeleton-bar skeleton-name" />
-                <span className="skeleton-bar skeleton-sub" />
-                <span className="skeleton-bar skeleton-price" />
-              </span>
-            </div>
+            <StoreCardSkeleton />
           </li>
         ))}
       </ul>

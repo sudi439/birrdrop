@@ -8202,3 +8202,25 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* Hold-to-confirm buttons inside admin tables & receipt lightbox */
+.adm-actions .htc-btn,
+.adm-lightbox-foot .htc-btn {
+  min-height: 28px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.adm-actions .htc-btn--primary,
+.adm-lightbox-foot .htc-btn--primary {
+  border-color: var(--accent, #f05232);
+  color: var(--ink);
+}
+
+.adm-actions .htc-btn--primary.is-holding,
+.adm-lightbox-foot .htc-btn--primary.is-holding {
+  color: #ffffff;
+}
+

@@ -1,6 +1,7 @@
 import { LogIn } from "lucide-react";
 import DepositForm from "./DepositForm.jsx";
 import { AuthButtons } from "./AuthButtons.jsx";
+import { WalletBalanceSkeleton } from "./Skeletons.jsx";
 import { formatEtb } from "../utils/telegram.js";
 
 const DEPOSIT_STATUS_META = {
@@ -35,6 +36,7 @@ export default function WalletTab({
   walletBalance,
   deposits = [],
   submitting,
+  loading = false,
   isSignedIn = true,
   providers = {},
   authBusy = false,
@@ -49,17 +51,21 @@ export default function WalletTab({
   return (
     <div className="wlt-page" data-testid="wallet-page">
       {/* 1. Balance Card */}
-      <section className="wlt-card wlt-balance-card" aria-label="Wallet balance">
-        <span className="wlt-balance-label">Available balance</span>
-        <strong className="wlt-balance-amount" data-testid="wallet-tab-balance">
-          {formatEtb(walletBalance)}
-        </strong>
-        {pendingCount > 0 && (
-          <span className="wlt-balance-pending">
-            {pendingCount} deposit{pendingCount === 1 ? "" : "s"} under review
-          </span>
-        )}
-      </section>
+      {loading && isSignedIn ? (
+        <WalletBalanceSkeleton />
+      ) : (
+        <section className="wlt-card wlt-balance-card" aria-label="Wallet balance">
+          <span className="wlt-balance-label">Available balance</span>
+          <strong className="wlt-balance-amount" data-testid="wallet-tab-balance">
+            {formatEtb(walletBalance)}
+          </strong>
+          {pendingCount > 0 && (
+            <span className="wlt-balance-pending">
+              {pendingCount} deposit{pendingCount === 1 ? "" : "s"} under review
+            </span>
+          )}
+        </section>
+      )}
 
       {/* 2–6. Deposit Form Card */}
       <section

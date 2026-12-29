@@ -256,6 +256,7 @@ export default function ProductDetailPage({
   const lookupSeqRef = useRef(0);
   const idFieldRef = useRef(null);
   const idInputRef = useRef(null);
+  const buyInFlightRef = useRef(false);
 
   const [openSections, setOpenSections] = useState({
     howItWorks: true,
@@ -619,6 +620,7 @@ export default function ProductDetailPage({
 
   const handleCheckout = async (e) => {
     if (e) e.preventDefault();
+    if (submitting || buyInFlightRef.current) return;
     setLocalError("");
 
     if (!selectedPkg || !activeProduct || outOfStock) return;
@@ -654,6 +656,7 @@ export default function ProductDetailPage({
     if (hasBulkEpinDynamicFields) {
       const cleanFieldsObj = dynamicFieldsCheck.values || {};
       const summaryTarget = Object.values(cleanFieldsObj).join(" · ");
+      buyInFlightRef.current = true;
       try {
         await onBuy({
           productId: activeProduct.id,
@@ -667,6 +670,8 @@ export default function ProductDetailPage({
         });
       } catch (err) {
         setLocalError(err.message);
+      } finally {
+        buyInFlightRef.current = false;
       }
       return;
     }
@@ -678,6 +683,7 @@ export default function ProductDetailPage({
       ? buildCanonicalTargetAccount(uidConfig, cleanUid, cleanZone, cleanServer)
       : "";
 
+    buyInFlightRef.current = true;
     try {
       await onBuy({
         productId: activeProduct.id,
@@ -690,6 +696,8 @@ export default function ProductDetailPage({
       });
     } catch (err) {
       setLocalError(err.message);
+    } finally {
+      buyInFlightRef.current = false;
     }
   };
 
@@ -1053,12 +1061,25 @@ export default function ProductDetailPage({
                         />
                         <button
                           type="button"
-                          className="btn-small pdp-verify-btn"
+                          className={`btn-small pdp-verify-btn ${!verifying && verifiedAccount && !verifiedAccount.formatOnly ? "is-verified" : ""}`}
                           disabled={outOfStock || verifying || String(val).trim().length < 5}
+                          aria-busy={verifying ? "true" : undefined}
                           onClick={() => runBulkEpinLookup(dynamicFields)}
                           data-testid="pdp-be-verify-btn"
                         >
-                          {verifying ? "Checking…" : "Verify"}
+                          {verifying ? (
+                            <>
+                              <Loader2 size={12} className="spin" aria-hidden="true" />
+                              <span>Checking UID…</span>
+                            </>
+                          ) : verifiedAccount && !verifiedAccount.formatOnly ? (
+                            <>
+                              <Check size={12} aria-hidden="true" />
+                              <span>Verified</span>
+                            </>
+                          ) : (
+                            "Verify"
+                          )}
                         </button>
                       </div>
                     ) : (
@@ -1163,12 +1184,25 @@ export default function ProductDetailPage({
                     />
                     <button
                       type="button"
-                      className="btn-small pdp-verify-btn"
+                      className={`btn-small pdp-verify-btn ${!verifying && verifiedAccount && !verifiedAccount.formatOnly ? "is-verified" : ""}`}
                       disabled={outOfStock || verifying || !localIdCheck.ok}
+                      aria-busy={verifying ? "true" : undefined}
                       onClick={() => runLookup(targetAccount, zoneId, server)}
                       data-testid="pdp-verify-btn"
                     >
-                      {verifying ? "Checking…" : "Verify"}
+                      {verifying ? (
+                        <>
+                          <Loader2 size={12} className="spin" aria-hidden="true" />
+                          <span>Checking UID…</span>
+                        </>
+                      ) : verifiedAccount && !verifiedAccount.formatOnly ? (
+                        <>
+                          <Check size={12} aria-hidden="true" />
+                          <span>Verified</span>
+                        </>
+                      ) : (
+                        "Verify"
+                      )}
                     </button>
                   </div>
                 </>
@@ -1223,12 +1257,25 @@ export default function ProductDetailPage({
                     </select>
                     <button
                       type="button"
-                      className="btn-small pdp-verify-btn"
+                      className={`btn-small pdp-verify-btn ${!verifying && verifiedAccount && !verifiedAccount.formatOnly ? "is-verified" : ""}`}
                       disabled={outOfStock || verifying || !localIdCheck.ok}
+                      aria-busy={verifying ? "true" : undefined}
                       onClick={() => runLookup(targetAccount, zoneId, server)}
                       data-testid="pdp-verify-btn"
                     >
-                      {verifying ? "Checking…" : "Verify"}
+                      {verifying ? (
+                        <>
+                          <Loader2 size={12} className="spin" aria-hidden="true" />
+                          <span>Checking UID…</span>
+                        </>
+                      ) : verifiedAccount && !verifiedAccount.formatOnly ? (
+                        <>
+                          <Check size={12} aria-hidden="true" />
+                          <span>Verified</span>
+                        </>
+                      ) : (
+                        "Verify"
+                      )}
                     </button>
                   </div>
                 </>
@@ -1257,12 +1304,25 @@ export default function ProductDetailPage({
                     {requiresLiveLookup && (
                       <button
                         type="button"
-                        className="btn-small pdp-verify-btn"
+                        className={`btn-small pdp-verify-btn ${!verifying && verifiedAccount && !verifiedAccount.formatOnly ? "is-verified" : ""}`}
                         disabled={outOfStock || verifying || !localIdCheck.ok}
+                        aria-busy={verifying ? "true" : undefined}
                         onClick={() => runLookup(targetAccount, zoneId, server)}
                         data-testid="pdp-verify-btn"
                       >
-                        {verifying ? "Checking…" : "Verify"}
+                        {verifying ? (
+                          <>
+                            <Loader2 size={12} className="spin" aria-hidden="true" />
+                            <span>Checking UID…</span>
+                          </>
+                        ) : verifiedAccount && !verifiedAccount.formatOnly ? (
+                          <>
+                            <Check size={12} aria-hidden="true" />
+                            <span>Verified</span>
+                          </>
+                        ) : (
+                          "Verify"
+                        )}
                       </button>
                     )}
                   </div>
@@ -1357,8 +1417,12 @@ export default function ProductDetailPage({
               type="submit"
               className={`pdp-sticky-btn ${outOfStock ? "out out-red" : ""}`}
               disabled={stickyDisabled}
+              aria-busy={submitting || (needsId && verifying) ? "true" : undefined}
             >
-              {stickyBtnLabel}
+              {(submitting || (requiresLiveLookup && verifying)) && (
+                <Loader2 size={14} className="spin" aria-hidden="true" />
+              )}
+              <span>{stickyBtnLabel}</span>
             </button>
           </div>
         </form>
@@ -1443,10 +1507,14 @@ export default function ProductDetailPage({
           type="button"
           className={`pdp-sticky-btn ${outOfStock ? "out out-red" : ""}`}
           disabled={stickyDisabled}
+          aria-busy={submitting || (needsId && verifying) ? "true" : undefined}
           onClick={handleCheckout}
           data-testid="pdp-buy-btn"
         >
-          {stickyBtnLabel}
+          {(submitting || (requiresLiveLookup && verifying)) && (
+            <Loader2 size={14} className="spin" aria-hidden="true" />
+          )}
+          <span>{stickyBtnLabel}</span>
         </button>
       </div>
     </div>

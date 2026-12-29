@@ -29,6 +29,7 @@ import { DEFAULT_GEMINI_CDK_REDEEM_URL, detectAutoRedeemUrl } from "../utils/pro
 import { copyText, formatEtb } from "../utils/telegram.js";
 import { openSupportChat } from "./SupportFab.jsx";
 import { AuthButtons } from "./AuthButtons.jsx";
+import { OrderListSkeleton } from "./Skeletons.jsx";
 
 function isGeminiCdkOrder(order, matchedProduct = null) {
   if (!order) return false;
@@ -430,6 +431,7 @@ function OrderThumb({ order, matchedProduct }) {
 export default function OrderHistory({
   orders,
   products = [],
+  loading = false,
   selectedOrderId: controlledOrderId = undefined,
   onSelectOrderId = null,
   hideBackButton = false,
@@ -1327,7 +1329,9 @@ export default function OrderHistory({
         ))}
       </div>
 
-      {!orders.length ? (
+      {loading && isSignedIn && !orders.length ? (
+        <OrderListSkeleton count={3} />
+      ) : !orders.length ? (
         <>
           <div className="od-empty-state od-empty-state--mobile" data-testid="orders-empty-state">
             <span className="od-empty-icon" aria-hidden="true">

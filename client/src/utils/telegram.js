@@ -25,21 +25,33 @@ export function isTelegramMiniApp(win = typeof window !== "undefined" ? window :
   return false;
 }
 
+let themeTransitionTimer = null;
+
 /**
  * Sync DOM theme attribute, browser theme-color meta tag, and Telegram Mini App chrome.
+ * Pass `{ animate: true }` only on user-triggered toggles (never on initial boot).
  */
-export function applyAppTheme(theme = "light") {
+export function applyAppTheme(theme = "light", { animate = false } = {}) {
   const mode = theme === "dark" ? "dark" : "light";
   const palette = THEME_CHROME[mode];
 
   if (typeof document !== "undefined") {
-    document.documentElement.dataset.theme = mode;
+    const root = document.documentElement;
+    if (animate) {
+      root.classList.add("theme-transitioning");
+      if (themeTransitionTimer) window.clearTimeout(themeTransitionTimer);
+      themeTransitionTimer = window.setTimeout(() => {
+        root.classList.remove("theme-transitioning");
+        themeTransitionTimer = null;
+      }, 180);
+    }
+    root.dataset.theme = mode;
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", palette.header);
   }
 
   const tg = typeof window !== "undefined" ? window.Telegram?.WebApp : null;
-  if (tg && (tg.initData || tg.initDataUnsafe?.user)) {
+  if (tg && (isTelegramMiniApp() || tg.initData || tg.initDataUnsafe?.user)) {
     try {
       if (typeof tg.setHeaderColor === "function") tg.setHeaderColor(palette.header);
       if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor(palette.background);
