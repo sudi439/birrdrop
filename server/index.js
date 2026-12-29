@@ -1105,7 +1105,7 @@ app.get(
       if (cached && Array.isArray(cached.categories) && Number(cached.totalItems || 0) > 0) {
         res.removeHeader("Pragma");
         res.removeHeader("Expires");
-        res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+        res.setHeader("Cache-Control", "public, max-age=0, s-maxage=30, stale-while-revalidate=60");
         res.setHeader("X-BirrDrop-Cache", "HIT");
         return res.json(cached);
       }
@@ -1124,7 +1124,7 @@ app.get(
     if (payload.totalItems > 0) {
       res.removeHeader("Pragma");
       res.removeHeader("Expires");
-      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+      res.setHeader("Cache-Control", "public, max-age=0, s-maxage=30, stale-while-revalidate=60");
       await setRedisJsonCache(CATEGORIES_CACHE_KEY, payload, 900);
       res.setHeader("X-BirrDrop-Cache", "MISS");
     } else {
@@ -1172,7 +1172,7 @@ app.get(
       if (cached && Array.isArray(cached.products) && cached.products.length > 0) {
         res.removeHeader("Pragma");
         res.removeHeader("Expires");
-        res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+        res.setHeader("Cache-Control", "public, max-age=0, s-maxage=30, stale-while-revalidate=60");
         res.setHeader("X-BirrDrop-Cache", "HIT");
         return res.json(cached);
       }
@@ -1254,7 +1254,7 @@ app.get(
     if (isCacheablePublicRead && productCacheKey && payload.products.length > 0) {
       res.removeHeader("Pragma");
       res.removeHeader("Expires");
-      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+      res.setHeader("Cache-Control", "public, max-age=0, s-maxage=30, stale-while-revalidate=60");
       await setRedisJsonCache(productCacheKey, payload, 600);
       res.setHeader("X-BirrDrop-Cache", "MISS");
     } else {
@@ -4571,6 +4571,7 @@ app.post(
       };
     });
     invalidateDbCache();
+    await invalidateCatalogCaches();
 
     metric("admin.products_bulk_updated", result.updatedCount, { action });
     return res.json({
@@ -4652,6 +4653,7 @@ app.post(
       return res.status(createdRes.status || 400).json({ error: createdRes.error });
     }
 
+    await invalidateCatalogCaches();
     return res.status(201).json({ product: createdRes.product });
   })
 );
@@ -4708,6 +4710,7 @@ app.put(
       });
     }
     invalidateDbCache();
+    await invalidateCatalogCaches();
     return res.json({ product: result.product });
   })
 );
@@ -4771,6 +4774,7 @@ app.patch(
     }
 
     invalidateDbCache();
+    await invalidateCatalogCaches();
     metric("admin.product_restocked", 1, { outcome: "success" });
     metric("admin.product_restock_duration_ms", performance.now() - startedAt);
     return res.json({
@@ -5672,6 +5676,7 @@ app.post(
         ...(result.code ? { code: result.code } : {})
       });
     }
+    await invalidateCatalogCaches();
     return res.status(201).json({ product: result.product });
   })
 );
@@ -5695,6 +5700,7 @@ const removeAllProductsHandler = wrap(async (req, res) => {
   });
   metric("products.removed_all", 1, { outcome: result.removedCount > 0 ? "success" : "noop" });
   metric("products.remove_all_duration_ms", performance.now() - startedAt);
+  await invalidateCatalogCaches();
   return res.json({ ok: true, ...result });
 });
 
@@ -5720,6 +5726,7 @@ app.delete(
         ...(result.code ? { code: result.code } : {})
       });
     }
+    await invalidateCatalogCaches();
     return res.json({ deletedId: result.deletedId });
   })
 );

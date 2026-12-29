@@ -213,6 +213,58 @@ test("Guard #4: valid non-empty writes save both rolling backup keys (birrdrop:d
       assert.ok(setKeys.includes(REDIS_BACKUP_KEY), "Expected birrdrop:db:v1:backup SET");
       assert.ok(setKeys.includes(CATALOG_REDIS_KEY), "Expected birrdrop:catalog SET");
       assert.ok(setKeys.includes(CATALOG_BACKUP_REDIS_KEY), "Expected birrdrop:catalog:backup SET");
+      const delCmd = pipe.body.find((cmd) => cmd[0] === "DEL");
+      assert.ok(delCmd && delCmd.includes("birrdrop:cache:categories:v1"), "Expected atomic cache DEL in pipeline");
+      assert.ok(delCmd.includes("birrdrop:cache:products:v1:all"), "Expected products:v1:all DEL in pipeline");
+    }
+  );
+});
+
+test("Guard #5: catalog price edit or product delete synchronously clears dynamic birrdrop:cache:* keys", async () => {
+  await withMockUpstash(
+    ({ isPipeline, body }) => {
+      if (!isPipeline && Array.isArray(body) && body[0] === "MGET") {
+        return makeJsonResponse(
+          { result: [JSON.stringify(LIVE_STATE), JSON.stringify(LIVE_CATALOG)] },
+          200
+        );
+      }
+      if (!isPipeline && Array.isArray(body) && body[0] === "SCAN") {
+        return makeJsonResponse(
+          {
+            result: [
+              "0",
+              [
+                "birrdrop:cache:categories:v1",
+                "birrdrop:cache:products:v1:all",
+                "birrdrop:cache:products:v1:cat:custom-games"
+              ]
+            ]
+          },
+          200
+        );
+      }
+      if (!isPipeline && Array.isArray(body) && body[0] === "DEL") {
+        return makeJsonResponse({ result: body.length - 1 }, 200);
+      }
+      return makeJsonResponse(body.map(() => ({ result: "OK" })), 200);
+    },
+    async (calls) => {
+      const deletedOne = {
+        ...structuredClone(LIVE_STATE),
+        ...structuredClone(LIVE_CATALOG),
+        products: LIVE_CATALOG.products.slice(0, 2)
+      };
+      await saveDb(deletedOne, { allowShrink: true });
+
+      const scanCall = calls.find((c) => !c.isPipeline && Array.isArray(c.body) && c.body[0] === "SCAN");
+      assert.ok(scanCall, "Expected synchronous SCAN for birrdrop:cache:*");
+      const delCall = calls.find((c) => !c.isPipeline && Array.isArray(c.body) && c.body[0] === "DEL");
+      assert.ok(delCall, "Expected synchronous DEL after catalog write");
+      assert.ok(
+        delCall.body.includes("birrdrop:cache:products:v1:cat:custom-games"),
+        "Expected dynamic category cache key to be deleted"
+      );
     }
   );
 });

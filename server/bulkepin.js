@@ -1680,7 +1680,7 @@ export async function syncImportedBulkEpinStockAndPrices({
   });
 
   if (mutated.syncedProducts > 0 || mutated.updatedPackages > 0) {
-    invalidateCatalogCaches().catch(() => {});
+    await invalidateCatalogCaches().catch(() => {});
   }
 
   return {
@@ -2007,7 +2007,7 @@ export function registerBulkEpinRoutes(app, { wrap, requireAdmin }) {
       });
 
       if (repriceAll) {
-        invalidateCatalogCaches().catch(() => {});
+        await invalidateCatalogCaches().catch(() => {});
       }
 
       return res.status(200).json({

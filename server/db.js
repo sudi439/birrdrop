@@ -791,6 +791,7 @@ export async function writeUpstashDb(upstash, db, { allowShrink = false } = {}) 
     if (nextProducts > 0) {
       commands.push(["SET", CATALOG_BACKUP_REDIS_KEY, catalogJson]);
     }
+    commands.push(["DEL", CATEGORIES_CACHE_KEY, ...KNOWN_PRODUCT_CACHE_KEYS]);
   }
 
   const res = await fetch(`${upstash.url}/pipeline`, {
@@ -822,7 +823,7 @@ export async function writeUpstashDb(upstash, db, { allowShrink = false } = {}) 
   updateCatalogMemCache(catalogSlice);
   if (catalogChanged) {
     lastSavedCatalogJson = catalogJson;
-    invalidateCatalogCaches().catch(() => {});
+    await invalidateCatalogCaches().catch(() => {});
   }
 }
 
@@ -1227,22 +1228,47 @@ const KNOWN_PRODUCT_CACHE_KEYS = [
 
 /**
  * Invalidate cached public catalog summaries & product lists across memory and Upstash Redis.
+ * Also scans `birrdrop:cache:*` so dynamic category cache keys are cleared immediately.
  */
 export async function invalidateCatalogCaches() {
-  const keys = [CATEGORIES_CACHE_KEY, ...KNOWN_PRODUCT_CACHE_KEYS];
-  for (const k of keys) localJsonCache.delete(k);
+  const keys = new Set([CATEGORIES_CACHE_KEY, ...KNOWN_PRODUCT_CACHE_KEYS]);
+  localJsonCache.clear();
+  memCacheCatalog = null;
+  memCacheCatalogExpiresAt = 0;
+  memCacheDb = null;
+  memCacheExpiresAt = 0;
 
   const upstash = getUpstashConfig();
   if (!upstash) return;
 
   try {
+    let cursor = "0";
+    for (let page = 0; page < 10; page++) {
+      const scanRes = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["SCAN", cursor, "MATCH", "birrdrop:cache:*", "COUNT", "200"])
+      });
+      if (!scanRes.ok) break;
+      const scanJson = await scanRes.json().catch(() => ({}));
+      const pair = Array.isArray(scanJson?.result) ? scanJson.result : null;
+      if (!pair) break;
+      cursor = String(pair[0] ?? "0");
+      const found = Array.isArray(pair[1]) ? pair[1] : [];
+      for (const k of found) keys.add(String(k));
+      if (cursor === "0") break;
+    }
+
     await fetch(upstash.url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${upstash.token}`,
         "Content-Type": "application/json"
       },
-      body: JSON.stringify(["DEL", ...keys])
+      body: JSON.stringify(["DEL", ...Array.from(keys)])
     });
   } catch {
     // Non-fatal
