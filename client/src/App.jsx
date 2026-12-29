@@ -59,6 +59,18 @@ const AUTH_ERROR_MESSAGES = {
   telegram_network_error: "Network error reaching Telegram. Please try again.",
   storage_busy: "Storage temporarily busy, please try signing in again.",
   telegram_already_linked: "This Telegram account is already linked to another BirrDrop account.",
+  google_cancelled: "Google sign-in was cancelled.",
+  google_not_configured: "Google sign-in is not configured yet.",
+  google_state_invalid: "Google sign-in session expired. Please try again.",
+  google_invalid_callback: "Invalid Google sign-in response. Please try again.",
+  google_token_exchange_failed: "Could not complete Google sign-in. Please try again.",
+  google_id_token_invalid: "Could not verify Google identity token. Please try again.",
+  google_nonce_mismatch: "Security check failed for Google sign-in. Please try again.",
+  google_email_unverified: "Your Google email address must be verified to sign in.",
+  google_network_error: "Network error reaching Google. Please try again.",
+  google_already_linked: "This Google account is already linked to another BirrDrop account.",
+  google_link_failed: "Could not link your Google account. Please try again.",
+  invalid_link_token: "Link session expired or already used. Please start linking again from Telegram.",
   sign_in_required: "Please sign in first before linking an account.",
   account_not_found: "Account could not be found."
 };
@@ -88,8 +100,7 @@ export default function App() {
       // ignore storage restrictions
     }
     return {
-      googleEnabled: Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID),
-      googleClientId: String(import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim() || null,
+      googleEnabled: true,
       telegramOidcEnabled: true
     };
   });

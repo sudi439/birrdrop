@@ -13,7 +13,7 @@ import {
   ShieldCheck
 } from "lucide-react";
 import { formatEtb, isTelegramMiniApp } from "../utils/telegram.js";
-import { AuthButtons, GoogleSignInButton } from "./AuthButtons.jsx";
+import { AuthButtons, GoogleSignInButton, buildGoogleStartHref } from "./AuthButtons.jsx";
 
 // Set VITE_SUPPORT_USERNAME in client/.env (or Vercel env vars) to your support handle.
 const SUPPORT_USERNAME = String(import.meta.env.VITE_SUPPORT_USERNAME || "Sudywork").replace(/^@/, "");
@@ -89,7 +89,6 @@ export default function AccountTab({
   onLogout = null
 }) {
   const [open, setOpen] = useState(null);
-  const [showBrowserGoogleLink, setShowBrowserGoogleLink] = useState(false);
   const inMiniApp = isTelegramMiniApp();
   const toggle = (key) => setOpen((cur) => (cur === key ? null : key));
 
@@ -159,9 +158,11 @@ export default function AccountTab({
             Sign in with Google below to attach it to your existing BirrDrop Telegram wallet and orders.
           </p>
           <GoogleSignInButton
-            clientId={providers?.googleClientId}
+            enabled={providers?.googleEnabled !== false}
             label="Link Google account"
-            onCredential={(cred) => onCompleteGoogleLink?.(cred, linkToken)}
+            mode="link"
+            linkToken={linkToken}
+            returnTo="/?tab=account"
             disabled={authBusy}
           />
         </section>
@@ -273,33 +274,20 @@ export default function AccountTab({
                       <ExternalLink size={12} aria-hidden="true" />
                       <span>Link Google account</span>
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="me-link-action-btn"
-                      disabled={authBusy || !providers?.googleEnabled}
-                      onClick={() => setShowBrowserGoogleLink((v) => !v)}
+                  ) : providers?.googleEnabled !== false ? (
+                    <a
+                      href={buildGoogleStartHref({ mode: "link", returnTo: "/?tab=account" })}
+                      className={`me-link-action-btn ${authBusy ? "disabled" : ""}`}
+                      aria-disabled={authBusy || undefined}
                       data-testid="browser-link-google-btn"
                     >
                       <Link2 size={12} aria-hidden="true" />
-                      <span>{providers?.googleEnabled ? "Link Google account" : "Unavailable"}</span>
-                    </button>
+                      <span>Link Google account</span>
+                    </a>
+                  ) : (
+                    <span className="me-linked-pill">Unavailable</span>
                   )}
                 </div>
-
-                {showBrowserGoogleLink && !googleLinked && !inMiniApp && (
-                  <div className="me-inline-google-link">
-                    <GoogleSignInButton
-                      clientId={providers?.googleClientId}
-                      label="Link Google account"
-                      onCredential={(cred) => {
-                        setShowBrowserGoogleLink(false);
-                        onCompleteGoogleLink?.(cred, "");
-                      }}
-                      disabled={authBusy}
-                    />
-                  </div>
-                )}
               </section>
 
               {!inMiniApp && (

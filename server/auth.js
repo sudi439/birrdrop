@@ -12,6 +12,9 @@ const TELEGRAM_OIDC_AUTH_URL = "https://oauth.telegram.org/auth";
 const TELEGRAM_OIDC_TOKEN_URL = "https://oauth.telegram.org/token";
 const TELEGRAM_OIDC_JWKS_URL = "https://oauth.telegram.org/.well-known/jwks.json";
 
+const GOOGLE_OAUTH_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+const GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
+
 const DEFAULT_ALLOWED_ORIGINS = [
   "https://birrdrop.com",
   "https://www.birrdrop.com",
@@ -69,6 +72,8 @@ async function storeSingleUseRecord(key, valueObj, ttlSec = STATE_TTL_SEC) {
   if (cfg) {
     const ok = await redisCommand(["SET", key, payloadStr, "EX", String(ttlSec)]);
     if (ok === "OK") return true;
+    // Fail closed when Redis is configured (serverless multi-instance safety)
+    throw new Error("AUTH_STATE_STORE_UNAVAILABLE");
   }
   localEphemeralStore.set(key, {
     value: payloadStr,
@@ -204,6 +209,16 @@ export function getGoogleClientId() {
   return String(process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || "").trim();
 }
 
+export function getGoogleOAuthConfig() {
+  const clientId = getGoogleClientId();
+  const clientSecret = String(process.env.GOOGLE_CLIENT_SECRET || "").trim();
+  return {
+    clientId,
+    clientSecret,
+    enabled: Boolean(clientId && clientSecret)
+  };
+}
+
 export function getTelegramOidcConfig() {
   const clientId = String(process.env.TELEGRAM_CLIENT_ID || "").trim();
   const clientSecret = String(process.env.TELEGRAM_CLIENT_SECRET || "").trim();
@@ -302,21 +317,23 @@ export async function consumeGoogleLinkToken(token) {
 }
 
 let cachedGoogleClient = null;
+let cachedGoogleClientId = "";
 function getGoogleOAuthClient(clientId) {
-  if (!cachedGoogleClient) {
+  if (!cachedGoogleClient || cachedGoogleClientId !== clientId) {
     cachedGoogleClient = new OAuth2Client(clientId);
+    cachedGoogleClientId = clientId;
   }
   return cachedGoogleClient;
 }
 
-export async function verifyGoogleIdToken(credential) {
+export async function verifyGoogleIdToken(credential, { expectedNonce = null } = {}) {
   const clientId = getGoogleClientId();
   if (!clientId) {
-    return { ok: false, status: 503, error: "Google Sign-In is not configured." };
+    return { ok: false, status: 503, errorCode: "google_not_configured", error: "Google Sign-In is not configured." };
   }
   const cleanCred = String(credential || "").trim();
   if (!cleanCred) {
-    return { ok: false, status: 400, error: "Missing Google credential token." };
+    return { ok: false, status: 400, errorCode: "google_id_token_invalid", error: "Missing Google credential token." };
   }
   try {
     const client = getGoogleOAuthClient(clientId);
@@ -326,12 +343,18 @@ export async function verifyGoogleIdToken(credential) {
     });
     const payload = ticket.getPayload();
     if (!payload || !payload.sub) {
-      return { ok: false, status: 401, error: "Invalid Google ID token payload." };
+      return { ok: false, status: 401, errorCode: "google_id_token_invalid", error: "Invalid Google ID token payload." };
     }
     const validIss =
       payload.iss === "accounts.google.com" || payload.iss === "https://accounts.google.com";
     if (!validIss || payload.aud !== clientId) {
-      return { ok: false, status: 401, error: "Google ID token issuer or audience mismatch." };
+      return { ok: false, status: 401, errorCode: "google_id_token_invalid", error: "Google ID token issuer or audience mismatch." };
+    }
+    if (expectedNonce !== null && String(payload.nonce || "") !== String(expectedNonce)) {
+      return { ok: false, status: 401, errorCode: "google_nonce_mismatch", error: "Google ID token nonce mismatch." };
+    }
+    if (payload.email && payload.email_verified !== true) {
+      return { ok: false, status: 401, errorCode: "google_email_unverified", error: "Google email address is not verified." };
     }
     return {
       ok: true,
@@ -349,9 +372,73 @@ export async function verifyGoogleIdToken(credential) {
     return {
       ok: false,
       status: 401,
+      errorCode: "google_id_token_invalid",
       error: err?.message || "Invalid or expired Google ID token."
     };
   }
+}
+
+export function upsertGoogleLoginUser(db, claims, nowIso = new Date().toISOString()) {
+  const { sub, email, name, firstName, lastName, avatar } = claims;
+  if (!Array.isArray(db.users)) db.users = [];
+  let user = findUserByGoogleSub(db, sub);
+  if (!user) {
+    // Identical canonical key format as legacy GIS flow so existing accounts never split
+    const canonicalKey = `google_${crypto
+      .createHash("sha256")
+      .update(sub, "utf8")
+      .digest("hex")
+      .slice(0, 20)}`;
+    user = {
+      telegramId: canonicalKey,
+      telegram_id: null,
+      google_sub: sub,
+      email,
+      name,
+      firstName,
+      lastName,
+      username: "",
+      avatar,
+      walletBalance: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+    db.users.push(user);
+  } else {
+    user.google_sub = sub;
+    if (email) user.email = email;
+    if (avatar) user.avatar = avatar;
+    if (!user.firstName && firstName) user.firstName = firstName;
+    if (!user.name && name) user.name = name;
+    user.updatedAt = nowIso;
+  }
+  return user;
+}
+
+export function linkGoogleClaimsToUser(db, targetUserKey, claims, nowIso = new Date().toISOString()) {
+  const { sub, email, avatar } = claims;
+  const targetUser = (db.users || []).find(
+    (u) => u && String(u.telegramId) === String(targetUserKey)
+  );
+  if (!targetUser) {
+    return { save: false, status: 404, code: "ACCOUNT_NOT_FOUND", errorCode: "account_not_found", error: "Account not found." };
+  }
+  const existingGoogleOwner = findUserByGoogleSub(db, sub);
+  if (existingGoogleOwner && String(existingGoogleOwner.telegramId) !== String(targetUserKey)) {
+    // NEVER silently overwrite or merge balances/orders
+    return {
+      save: false,
+      status: 409,
+      code: "GOOGLE_ALREADY_LINKED",
+      errorCode: "google_already_linked",
+      error: "This Google account is already linked to another BirrDrop account."
+    };
+  }
+  targetUser.google_sub = sub;
+  if (email) targetUser.email = email;
+  if (avatar && !targetUser.avatar) targetUser.avatar = avatar;
+  targetUser.updatedAt = nowIso;
+  return { save: true, user: targetUser };
 }
 
 export function registerWebAuthRoutes(
@@ -370,12 +457,11 @@ export function registerWebAuthRoutes(
   app.get(
     "/api/auth/providers",
     wrap(async (_req, res) => {
-      const googleClientId = getGoogleClientId();
+      const googleOAuth = getGoogleOAuthConfig();
       const tgOidc = getTelegramOidcConfig();
       res.setHeader("Cache-Control", "no-store");
       return res.json({
-        googleEnabled: Boolean(googleClientId),
-        googleClientId: googleClientId || null,
+        googleEnabled: googleOAuth.enabled,
         telegramOidcEnabled: tgOidc.enabled
       });
     })
@@ -414,7 +500,216 @@ export function registerWebAuthRoutes(
     })
   );
 
-  // Part 2: Google Identity Services Sign-In
+  // Server-side Google OAuth 2.0 Authorization Code + PKCE S256 Start
+  app.get(
+    "/api/auth/google/start",
+    wrap(async (req, res) => {
+      const googleOAuth = getGoogleOAuthConfig();
+      if (!googleOAuth.enabled) {
+        return res.status(503).json({ ok: false, error: "Google Sign-In is not configured." });
+      }
+
+      const returnTo = sanitizeNextPath(req.query?.returnTo || req.query?.next, "/?tab=account");
+      const rawMode = String(req.query?.mode || req.query?.intent || "login").trim().toLowerCase();
+      const mode = rawMode === "link" ? "link" : "login";
+      const linkToken = String(req.query?.link_token || "").trim();
+
+      let linkingUserKey = null;
+      if (mode === "link" && !linkToken) {
+        const auth = resolveRequestTelegramUser(req, null, null, { allowWebBootstrap: false });
+        if (auth.error || !auth.user) {
+          return res.redirect(302, "/?tab=account&auth_error=sign_in_required");
+        }
+        linkingUserKey = String(auth.user.id);
+      }
+
+      const origin = resolveAllowedOrigin(req);
+      const redirectUri = `${origin}/api/auth/google/callback`;
+      const nonce = crypto.randomBytes(16).toString("base64url");
+      const { codeVerifier, codeChallenge } = generatePkcePair();
+
+      let state;
+      try {
+        state = await createOidcStateRecord({
+          provider: "google",
+          nonce,
+          codeVerifier,
+          redirectUri,
+          returnTo,
+          mode,
+          linkingUserKey,
+          linkToken: mode === "link" && linkToken ? linkToken : null
+        });
+      } catch (err) {
+        console.error("[auth/google/start] state store failed:", err?.message || err);
+        return res.redirect(302, "/?tab=account&auth_error=storage_busy");
+      }
+
+      const params = new URLSearchParams({
+        client_id: googleOAuth.clientId,
+        redirect_uri: redirectUri,
+        response_type: "code",
+        scope: "openid email profile",
+        state,
+        nonce,
+        code_challenge: codeChallenge,
+        code_challenge_method: "S256",
+        prompt: "select_account"
+      });
+
+      return res.redirect(302, `${GOOGLE_OAUTH_AUTH_URL}?${params.toString()}`);
+    })
+  );
+
+  // Server-side Google OAuth 2.0 Authorization Code + PKCE S256 Callback
+  app.get(
+    "/api/auth/google/callback",
+    wrap(async (req, res) => {
+      const googleOAuth = getGoogleOAuthConfig();
+      if (!googleOAuth.enabled) {
+        return res.redirect(302, "/?tab=account&auth_error=google_not_configured");
+      }
+
+      if (req.query?.error) {
+        return res.redirect(302, "/?tab=account&auth_error=google_cancelled");
+      }
+
+      const code = String(req.query?.code || "").trim();
+      const state = String(req.query?.state || "").trim();
+      if (!code || !state) {
+        return res.redirect(302, "/?tab=account&auth_error=google_invalid_callback");
+      }
+
+      // Atomic read-and-delete FIRST (rejects missing, expired, reused, or wrong-provider state)
+      const stored = await consumeOidcStateRecord(state);
+      if (
+        !stored ||
+        stored.provider !== "google" ||
+        !stored.codeVerifier ||
+        !stored.nonce ||
+        !stored.redirectUri
+      ) {
+        return res.redirect(302, "/?tab=account&auth_error=google_state_invalid");
+      }
+
+      const tokenBody = new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        client_id: googleOAuth.clientId,
+        client_secret: googleOAuth.clientSecret,
+        redirect_uri: stored.redirectUri,
+        code_verifier: stored.codeVerifier
+      });
+
+      let tokenJson;
+      try {
+        const tokenRes = await fetch(GOOGLE_OAUTH_TOKEN_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            Accept: "application/json"
+          },
+          body: tokenBody.toString()
+        });
+        tokenJson = await tokenRes.json().catch(() => ({}));
+        if (!tokenRes.ok || !tokenJson?.id_token) {
+          console.error("[auth/google/callback] token exchange failed:", {
+            status: tokenRes.status,
+            error: tokenJson?.error || null,
+            error_description: tokenJson?.error_description || null,
+            redirectUri: stored.redirectUri
+          });
+          return res.redirect(302, "/?tab=account&auth_error=google_token_exchange_failed");
+        }
+      } catch (err) {
+        console.error("[auth/google/callback] token exchange network error:", err?.message || err);
+        return res.redirect(302, "/?tab=account&auth_error=google_network_error");
+      }
+
+      const verified = await verifyGoogleIdToken(tokenJson.id_token, {
+        expectedNonce: stored.nonce
+      });
+      if (!verified.ok) {
+        console.error("[auth/google/callback] id_token verification failed:", verified.errorCode || verified.error);
+        return res.redirect(
+          302,
+          `/?tab=account&auth_error=${encodeURIComponent(verified.errorCode || "google_id_token_invalid")}`
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const safeReturnTo = sanitizeNextPath(stored.returnTo, "/?tab=account");
+
+      if (stored.mode === "link") {
+        let targetUserKey = stored.linkingUserKey ? String(stored.linkingUserKey) : "";
+        if (stored.linkToken) {
+          const linkRecord = await consumeGoogleLinkToken(stored.linkToken);
+          if (!linkRecord || !linkRecord.userKey) {
+            return res.redirect(302, "/?tab=account&link_error=invalid_link_token");
+          }
+          targetUserKey = String(linkRecord.userKey);
+        }
+        if (!targetUserKey) {
+          return res.redirect(302, "/?tab=account&auth_error=sign_in_required");
+        }
+
+        let linkRes;
+        try {
+          linkRes = await mutateDb((db) =>
+            linkGoogleClaimsToUser(db, targetUserKey, verified.claims, nowIso)
+          );
+        } catch (err) {
+          console.error("[auth/google/callback] link mutateDb failed:", err?.code || err?.message || err);
+          return res.redirect(302, "/?tab=account&auth_error=storage_busy");
+        }
+
+        if (linkRes.error) {
+          return res.redirect(
+            302,
+            `/?tab=account&link_error=${encodeURIComponent(linkRes.errorCode || "google_link_failed")}`
+          );
+        }
+
+        const sessionToken = issueBuyerSessionToken(
+          {
+            id: String(linkRes.user.telegramId),
+            first_name: linkRes.user.firstName || verified.claims.firstName || "Buyer",
+            last_name: linkRes.user.lastName || "",
+            username: linkRes.user.username || ""
+          },
+          true
+        );
+        setSessionCookie(res, sessionToken);
+        return res.redirect(302, safeReturnTo);
+      }
+
+      // Standard Google Sign-In -> preserves identical sub mapping & existing balances/orders
+      let loginRes;
+      try {
+        loginRes = await mutateDb((db) => {
+          const user = upsertGoogleLoginUser(db, verified.claims, nowIso);
+          return { save: true, user };
+        });
+      } catch (err) {
+        console.error("[auth/google/callback] login mutateDb failed:", err?.code || err?.message || err);
+        return res.redirect(302, "/?tab=account&auth_error=storage_busy");
+      }
+
+      const sessionToken = issueBuyerSessionToken(
+        {
+          id: String(loginRes.user.telegramId),
+          first_name: loginRes.user.firstName || verified.claims.firstName || "Buyer",
+          last_name: loginRes.user.lastName || "",
+          username: loginRes.user.username || ""
+        },
+        true
+      );
+      setSessionCookie(res, sessionToken);
+      return res.redirect(302, safeReturnTo);
+    })
+  );
+
+  // Legacy POST endpoint kept for backwards compatibility
   app.post(
     "/api/auth/google",
     wrap(async (req, res) => {
@@ -422,49 +717,18 @@ export function registerWebAuthRoutes(
       if (!verified.ok) {
         return res.status(verified.status || 401).json({ ok: false, error: verified.error });
       }
-      const { sub, email, name, firstName, lastName, avatar } = verified.claims;
       const nowIso = new Date().toISOString();
 
       let dbRef = null;
       const result = await mutateDb((db) => {
-        if (!Array.isArray(db.users)) db.users = [];
-        let user = findUserByGoogleSub(db, sub);
-        if (!user) {
-          const canonicalKey = `google_${crypto
-            .createHash("sha256")
-            .update(sub, "utf8")
-            .digest("hex")
-            .slice(0, 20)}`;
-          user = {
-            telegramId: canonicalKey,
-            telegram_id: null,
-            google_sub: sub,
-            email,
-            name,
-            firstName,
-            lastName,
-            username: "",
-            avatar,
-            walletBalance: 0,
-            createdAt: nowIso,
-            updatedAt: nowIso
-          };
-          db.users.push(user);
-        } else {
-          user.google_sub = sub;
-          if (email) user.email = email;
-          if (avatar) user.avatar = avatar;
-          if (!user.firstName && firstName) user.firstName = firstName;
-          if (!user.name && name) user.name = name;
-          user.updatedAt = nowIso;
-        }
+        const user = upsertGoogleLoginUser(db, verified.claims, nowIso);
         dbRef = db;
         return { save: true, user };
       });
 
       const sessionUser = {
         id: String(result.user.telegramId),
-        first_name: result.user.firstName || name,
+        first_name: result.user.firstName || verified.claims.name,
         last_name: result.user.lastName || "",
         username: result.user.username || ""
       };
@@ -485,7 +749,7 @@ export function registerWebAuthRoutes(
   app.post(
     "/api/auth/link/google/start",
     wrap(async (req, res) => {
-      if (!getGoogleClientId()) {
+      if (!getGoogleOAuthConfig().enabled) {
         return res.status(503).json({ ok: false, error: "Google linking is not configured." });
       }
       const auth = resolveRequestTelegramUser(req, null, null, { allowWebBootstrap: false });
@@ -502,7 +766,7 @@ export function registerWebAuthRoutes(
     })
   );
 
-  // Part 2c: Complete Google Account Linking (either via one-time linkToken or active browser session)
+  // Part 2c: Legacy POST Complete Google Account Linking
   app.post(
     "/api/auth/link/google/complete",
     wrap(async (req, res) => {
@@ -531,34 +795,13 @@ export function registerWebAuthRoutes(
         targetUserKey = String(auth.user.id);
       }
 
-      const { sub, email, avatar } = verified.claims;
       const nowIso = new Date().toISOString();
 
       let dbRef = null;
       const result = await mutateDb((db) => {
-        const targetUser = (db.users || []).find(
-          (u) => u && String(u.telegramId) === targetUserKey
-        );
-        if (!targetUser) {
-          return { save: false, error: "Account not found.", status: 404 };
-        }
-        const existingGoogleOwner = findUserByGoogleSub(db, sub);
-        if (existingGoogleOwner && String(existingGoogleOwner.telegramId) !== targetUserKey) {
-          // NEVER silently overwrite or merge balances/orders
-          return {
-            save: false,
-            status: 409,
-            code: "GOOGLE_ALREADY_LINKED",
-            error: "This Google account is already linked to another BirrDrop account."
-          };
-        }
-
-        targetUser.google_sub = sub;
-        if (email) targetUser.email = email;
-        if (avatar && !targetUser.avatar) targetUser.avatar = avatar;
-        targetUser.updatedAt = nowIso;
-        dbRef = db;
-        return { save: true, user: targetUser };
+        const resObj = linkGoogleClaimsToUser(db, targetUserKey, verified.claims, nowIso);
+        if (resObj.save) dbRef = db;
+        return resObj;
       });
 
       if (result.error) {
