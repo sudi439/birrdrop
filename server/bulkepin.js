@@ -1457,13 +1457,14 @@ export async function handleBulkEpinWebhook(req, res) {
     return res.status(200).json({ ok: true, received: "webhook.test" });
   }
 
-  if (eventId) {
-    const dedupKey = `birrdrop:webhook:bulkepin:${eventId.replace(/[^a-zA-Z0-9_:-]/g, "_")}`;
-    const claimed = await claimRedisDedupKey(dedupKey, 86_400);
-    if (!claimed) {
-      metric("bulkepin.webhook_received", 1, { outcome: "duplicate" });
-      return res.status(200).json({ ok: true, duplicate: true, eventId });
-    }
+  const effectiveEventId =
+    eventId ||
+    `sha256:${crypto.createHash("sha256").update(`bulkepin:${rawBody}`, "utf8").digest("hex")}`;
+  const dedupKey = `birrdrop:webhook:bulkepin:${effectiveEventId.replace(/[^a-zA-Z0-9_:-]/g, "_")}`;
+  const claimed = await claimRedisDedupKey(dedupKey, 86_400);
+  if (!claimed) {
+    metric("bulkepin.webhook_received", 1, { outcome: "duplicate" });
+    return res.status(200).json({ ok: true, duplicate: true, eventId: effectiveEventId });
   }
 
   const supplierOrderId = String(data.order_id ?? data.id ?? "").trim();

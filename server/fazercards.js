@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { metric } from "@vercel/functions";
 import {
   getAutomationSettingsFromDb,
+  getSupplierVisibilityFromDb,
   isFazerCardsEnabledInDb,
   loadCatalogOnly,
   loadDb,
@@ -18,7 +19,7 @@ import {
 } from "./gamesCurated.js";
 import { executeCheapToolsFulfillmentForOrder, sanitizeSupplierDescription } from "./cheaptools.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
-import { restoreProductStockOnRefund, syncOutOfStockTimestamps } from "./stock.js";
+import { computeProductAvailableStock, restoreProductStockOnRefund, syncOutOfStockTimestamps } from "./stock.js";
 import { calculateNiceEtbPrice, resolveCustomerSellingPrice } from "./pricing.js";
 
 const DEFAULT_FAZERCARDS_BASE = "https://reseller.fazercards.com/api/v2";
@@ -2060,14 +2061,32 @@ export async function handleOrderFulfill(
         Number.isFinite(Number(product.cheaptoolsVariantId)) &&
         Number(product.cheaptoolsVariantId) > 0;
 
-      if ((product.stock ?? 0) <= 0 || product.supplierInStock === false) {
-        return { save: false, status: 400, error: "This item is currently out of stock." };
+      const supplierVis = getSupplierVisibilityFromDb(db);
+      if (isAutoCheapTools && supplierVis.hideCheapTools) {
+        return {
+          save: false,
+          status: 503,
+          code: "SUPPLIER_DISABLED",
+          error: "This supplier is temporarily unavailable. Please try again later."
+        };
+      }
+      if (!isAutoCheapTools && (!isFazerCardsEnabledInDb(db) || supplierVis.hideFazerCards)) {
+        return {
+          save: false,
+          status: 503,
+          code: "FAZERCARDS_DISABLED",
+          error: "FazerCards fulfillment is currently disabled."
+        };
       }
 
       const pkg = product.packages.find((p) => p.id === packageId);
       if (!pkg) return { save: false, status: 404, error: "Selected package not found." };
       if (pkg.active === false) {
         return { save: false, status: 400, error: "Selected package is currently unavailable." };
+      }
+      const availableStock = computeProductAvailableStock(product, pkg);
+      if (availableStock <= 0 || product.supplierInStock === false || pkg.inStock === false) {
+        return { save: false, status: 400, error: "This item is currently out of stock." };
       }
       const serverPriceEtb = resolveCustomerSellingPrice(product, pkg, db).priceEtb;
       if (!Number.isFinite(serverPriceEtb) || serverPriceEtb <= 0) {
@@ -2380,11 +2399,14 @@ export async function handleFazerCardsWebhook(req, res) {
         return { save: false, found: false };
       }
 
-      // Event deduplication
+      // Event deduplication (deterministic SHA-256 fallback when event_id is absent)
+      const effectiveEventId =
+        eventId ||
+        `sha256:${crypto.createHash("sha256").update(`fazercards:${rawBody || JSON.stringify(payload || {})}`, "utf8").digest("hex")}`;
       const seen = Array.isArray(order.fazercards?.processedEventIds)
         ? order.fazercards.processedEventIds
         : [];
-      if (eventId && seen.includes(eventId)) {
+      if (seen.includes(effectiveEventId)) {
         return { save: false, found: true, duplicate: true, order };
       }
 
@@ -2409,8 +2431,8 @@ export async function handleFazerCardsWebhook(req, res) {
       };
 
       const outcome = applyFazerCardsOutcome(draft, order, interpreted, { source: "webhook" });
-      if (eventId) {
-        order.fazercards.processedEventIds = [...seen.slice(-19), eventId];
+      if (effectiveEventId) {
+        order.fazercards.processedEventIds = [...seen.slice(-19), effectiveEventId];
       }
 
       return {

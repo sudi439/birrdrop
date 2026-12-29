@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useConfirmDialog } from "./ConfirmDialog.jsx";
 import {
   Ban,
   Check,
@@ -66,6 +67,7 @@ export default function BuyersHub({
   onToggleBlock,
   onViewProof
 }) {
+  const { confirm, ConfirmModal } = useConfirmDialog();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all"); // all | balance | orders | blocked
   const [sortBy, setSortBy] = useState("spent"); // spent | balance | orders | newest
@@ -320,7 +322,13 @@ export default function BuyersHub({
     const confirmMsg = nextBlocked
       ? `Block ${selectedBuyer.displayName} (ID: ${selectedBuyer.telegramId})?\n\nBlocked buyers cannot submit new deposit requests or place orders in the store.`
       : `Unblock ${selectedBuyer.displayName} (ID: ${selectedBuyer.telegramId})?\n\nThey will be able to deposit and place orders again.`;
-    if (!window.confirm(confirmMsg)) return;
+    const ok = await confirm({
+      title: nextBlocked ? "Block buyer?" : "Unblock buyer?",
+      message: confirmMsg,
+      confirmLabel: nextBlocked ? "Block buyer" : "Unblock buyer",
+      danger: nextBlocked
+    });
+    if (!ok) return;
 
     setBlockBusy(true);
     try {
@@ -889,6 +897,7 @@ export default function BuyersHub({
           </aside>
         </div>
       )}
+      {ConfirmModal}
     </div>
   );
 }

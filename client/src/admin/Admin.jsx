@@ -43,6 +43,7 @@ import GeminiCdkPanel from "./GeminiCdkPanel.jsx";
 import CheapToolsCatalogPanel from "./CheapToolsCatalogPanel.jsx";
 import FazerCardsPanel from "./FazerCardsPanel.jsx";
 import BulkEpinPanel from "./BulkEpinPanel.jsx";
+import { useConfirmDialog } from "./ConfirmDialog.jsx";
 import Art from "../components/Art.jsx";
 import BrandWordmark from "../components/BrandWordmark.jsx";
 import { brandFor } from "../utils/brand.js";
@@ -441,6 +442,7 @@ const isOpenOrder = (status) =>
   status === "Manual Review";
 
 export default function Admin() {
+  const { confirm, ConfirmModal } = useConfirmDialog();
   const [authed, setAuthed] = useState(Boolean(getToken()));
   const [tab, setTab] = useState("dashboard");
   const [depositFilter, setDepositFilter] = useState("all");
@@ -689,16 +691,20 @@ export default function Admin() {
     }
   };
 
-  const approve = (d) => {
+  const approve = async (d) => {
     const phase1Ok = Boolean(d.phase1Passed === true || d.verificationStatus === "phase1_passed");
     if (!phase1Ok) {
-      const confirmed = window.confirm(
-        `⚠️ UNVERIFIED DEPOSIT — Phase 1 (links.et) did NOT verify this receipt.\n\n` +
+      const confirmed = await confirm({
+        title: "Approve unverified deposit?",
+        message:
+          `Phase 1 (links.et) did NOT verify this receipt.\n\n` +
           `Buyer: ${d.userLabel} (ID: ${d.telegramId})\n` +
           `Amount: ${etb(d.amount)} · Method: ${d.method}\n` +
           `Ref: ${d.referenceId}\n\n` +
-          `Have you manually verified this exact transfer in your ${d.method} statement and confirmed it has not been credited before?`
-      );
+          `Have you manually verified this exact transfer in your ${d.method} statement and confirmed it has not been credited before?`,
+        confirmLabel: "Approve & Credit",
+        danger: true
+      });
       if (!confirmed) return;
       act(
         d.id,
@@ -707,12 +713,23 @@ export default function Admin() {
       );
       return;
     }
-    if (!window.confirm(`Credit ${etb(d.amount)} to ${d.userLabel} (ID: ${d.telegramId})?\nRef: ${d.referenceId} (${d.method})`)) return;
+    const ok = await confirm({
+      title: "Approve deposit?",
+      message: `Credit ${etb(d.amount)} to ${d.userLabel} (ID: ${d.telegramId})?\nRef: ${d.referenceId} (${d.method})`,
+      confirmLabel: "Approve & Credit"
+    });
+    if (!ok) return;
     act(d.id, () => adminApi.approveDeposit(d.id), "Deposit approved, wallet credited.");
   };
 
-  const reject = (d) => {
-    if (!window.confirm(`Reject ${etb(d.amount)} from ${d.userLabel} (ID: ${d.telegramId})?`)) return;
+  const reject = async (d) => {
+    const ok = await confirm({
+      title: "Reject deposit?",
+      message: `Reject ${etb(d.amount)} from ${d.userLabel} (ID: ${d.telegramId})?`,
+      confirmLabel: "Reject",
+      danger: true
+    });
+    if (!ok) return;
     act(d.id, () => adminApi.rejectDeposit(d.id), "Deposit rejected.");
   };
 
@@ -850,12 +867,17 @@ export default function Admin() {
     );
   };
 
-  const approveAndDispatch = (o) => {
+  const approveAndDispatch = async (o) => {
     const isCt = o.fulfillmentType === "auto_cheaptools" || Boolean(o.cheaptools?.variantId);
     const msg = isCt
       ? `Approve & dispatch "${o.productName} – ${o.packageLabel}" to CheapTools API for ${o.userLabel} (${etb(o.priceEtb)})?`
       : `Approve "${o.productName} – ${o.packageLabel}" for ${o.userLabel} (${etb(o.priceEtb)})?`;
-    if (!window.confirm(msg)) return;
+    const ok = await confirm({
+      title: "Approve order?",
+      message: msg,
+      confirmLabel: "Approve"
+    });
+    if (!ok) return;
     act(
       o.id,
       async () => {
@@ -953,12 +975,13 @@ export default function Admin() {
     );
   };
 
-  const fulfillViaFazerCards = (o) => {
-    if (
-      !window.confirm(
-        `Send "${o.productName} – ${o.packageLabel}" (${o.targetAccount}) to FazerCards API now?\nIf FazerCards rejects the order, ${etb(o.priceEtb)} will automatically be refunded to the buyer.`
-      )
-    ) {
+  const fulfillViaFazerCards = async (o) => {
+    const ok = await confirm({
+      title: "Dispatch via FazerCards?",
+      message: `Send "${o.productName} – ${o.packageLabel}" (${o.targetAccount}) to FazerCards API now?\nIf FazerCards rejects the order, ${etb(o.priceEtb)} will automatically be refunded to the buyer.`,
+      confirmLabel: "Dispatch now"
+    });
+    if (!ok) {
       return;
     }
     act(
@@ -1200,7 +1223,14 @@ export default function Admin() {
   }, [products]);
 
   const handleToggleSupplierVisibility = async (patch, confirmMsg = "") => {
-    if (confirmMsg && !window.confirm(confirmMsg)) return;
+    if (confirmMsg) {
+      const ok = await confirm({
+        title: "Confirm supplier change",
+        message: confirmMsg,
+        confirmLabel: "Continue"
+      });
+      if (!ok) return;
+    }
     setTogglingSupplier(true);
     try {
       const res = await adminApi.setSupplierVisibility(patch);
@@ -1291,12 +1321,19 @@ export default function Admin() {
 
   const handleRemoveAllProducts = async () => {
     if (products.length === 0) return;
-    if (!window.confirm("Are you sure you want to delete all items in the products page?")) {
+    const ok = await confirm({
+      title: "Delete all products?",
+      message: `This will permanently delete all ${products.length} products from the catalog. Existing order history is preserved.`,
+      confirmLabel: "Delete all products",
+      danger: true,
+      requireText: "DELETE_ALL"
+    });
+    if (!ok) {
       return;
     }
     setRemovingAllProducts(true);
     try {
-      const res = await adminApi.removeAllProducts();
+      const res = await adminApi.removeAllProducts("DELETE_ALL");
       setProducts([]);
       setSummary((prev) => (prev ? { ...prev, products: 0, outOfStock: 0 } : prev));
       flash(`Removed all ${res.removedCount ?? 0} products.`);
@@ -3490,6 +3527,7 @@ export default function Admin() {
           onActionApplied={load}
           onNotify={flash}
         />
+        {ConfirmModal}
       </main>
     </div>
   );

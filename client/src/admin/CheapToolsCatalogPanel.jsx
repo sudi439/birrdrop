@@ -15,6 +15,7 @@ import {
   X
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
+import { useConfirmDialog } from "./ConfirmDialog.jsx";
 import { formatAutoSyncAgo, useAutoSync } from "../utils/useAutoSync.js";
 
 const CT_ORDER_STATUS_TONE = {
@@ -78,6 +79,7 @@ export default function CheapToolsCatalogPanel({
 }) {
   const [catalog, setCatalog] = useState(null);
   const [balanceInfo, setBalanceInfo] = useState(null);
+  const { confirm, ConfirmModal } = useConfirmDialog();
   const [loading, setLoading] = useState(true);
   const [refreshingBalance, setRefreshingBalance] = useState(false);
   const [syncingStock, setSyncingStock] = useState(false);
@@ -480,15 +482,16 @@ export default function CheapToolsCatalogPanel({
   const handleBulkImportSelected = async () => {
     const ids = [...selectedVariantIds];
     if (ids.length === 0) return;
-    if (
-      !window.confirm(
-        `Bulk import & sync ${ids.length} selected CheapTools ${
-          ids.length === 1 ? "item" : "items"
-        } using ${numericRate} ETB/USD (${
-          markupMode === "flat" ? `+${numericMarkup} ETB` : `+${numericMarkup}%`
-        }) and any custom row overrides?`
-      )
-    ) {
+    const ok = await confirm({
+      title: "Bulk import CheapTools items?",
+      message: `Bulk import & sync ${ids.length} selected CheapTools ${
+        ids.length === 1 ? "item" : "items"
+      } using ${numericRate} ETB/USD (${
+        markupMode === "flat" ? `+${numericMarkup} ETB` : `+${numericMarkup}%`
+      }) and any custom row overrides?`,
+      confirmLabel: "Import & Sync"
+    });
+    if (!ok) {
       return;
     }
     setImportingBusy(true);
@@ -521,13 +524,15 @@ export default function CheapToolsCatalogPanel({
       onFlash?.("None of the selected items are currently imported in the storefront.", true);
       return;
     }
-    if (
-      !window.confirm(
-        `Remove ${importedIds.length} selected CheapTools ${
-          importedIds.length === 1 ? "item" : "items"
-        } from your BirrDrop storefront? (You can re-import anytime.)`
-      )
-    ) {
+    const ok = await confirm({
+      title: "Remove selected items?",
+      message: `Remove ${importedIds.length} selected CheapTools ${
+        importedIds.length === 1 ? "item" : "items"
+      } from your BirrDrop storefront? (You can re-import anytime.)`,
+      confirmLabel: "Remove selected",
+      danger: true
+    });
+    if (!ok) {
       return;
     }
     setRemovingBusy(true);
@@ -758,7 +763,13 @@ export default function CheapToolsCatalogPanel({
   };
 
   const handleUnimportSingle = async (item) => {
-    if (!window.confirm(`Unimport "${item.title}" from your BirrDrop catalog? (Order history is kept.)`)) {
+    const ok = await confirm({
+      title: "Unimport item?",
+      message: `Unimport "${item.title}" from your BirrDrop catalog? (Order history is kept.)`,
+      confirmLabel: "Unimport",
+      danger: true
+    });
+    if (!ok) {
       return;
     }
     setRemovingBusy(true);
@@ -1827,6 +1838,7 @@ export default function CheapToolsCatalogPanel({
           </div>
         </div>
       )}
+      {ConfirmModal}
     </section>
   );
 }

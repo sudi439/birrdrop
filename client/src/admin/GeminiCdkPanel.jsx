@@ -12,6 +12,7 @@ import {
   Trash2
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
+import { useConfirmDialog } from "./ConfirmDialog.jsx";
 import { formatAutoSyncAgo, useAutoSync } from "../utils/useAutoSync.js";
 
 const when = (iso) =>
@@ -25,6 +26,7 @@ const when = (iso) =>
     : "—";
 
 export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced }) {
+  const { confirm, ConfirmModal } = useConfirmDialog();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [syncingOrders, setSyncingOrders] = useState(false);
@@ -116,11 +118,13 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
   };
 
   const handleReplace = async (cdkRecord) => {
-    if (
-      !window.confirm(
-        `Replace CDK ${cdkRecord.masked} via Reseller API?\nThe old key will be permanently invalidated and swapped for a newly generated key.`
-      )
-    ) {
+    const ok = await confirm({
+      title: "Replace CDK?",
+      message: `Replace CDK ${cdkRecord.masked} via Reseller API?\nThe old key will be permanently invalidated and swapped for a newly generated key.`,
+      confirmLabel: "Replace CDK",
+      danger: true
+    });
+    if (!ok) {
       return;
     }
     setBusyAction(`replace:${cdkRecord.id}`);
@@ -139,7 +143,13 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
   };
 
   const handleRemove = async (cdkRecord) => {
-    if (!window.confirm(`Remove ${cdkRecord.masked} from the local reseller pool?`)) return;
+    const ok = await confirm({
+      title: "Remove CDK?",
+      message: `Remove ${cdkRecord.masked} from the local reseller pool?`,
+      confirmLabel: "Remove",
+      danger: true
+    });
+    if (!ok) return;
     setBusyAction(`remove:${cdkRecord.id}`);
     try {
       await adminApi.geminiAction({ action: "remove", cdkId: cdkRecord.id });
@@ -170,11 +180,13 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
       onFlash?.("Select or paste between 2 and 100 CDKs to merge.", true);
       return;
     }
-    if (
-      !window.confirm(
-        `Merge ${totalCount} CDKs into a single key?\nAll input keys will be invalidated and replaced in the pool.`
-      )
-    ) {
+    const ok = await confirm({
+      title: "Merge CDKs?",
+      message: `Merge ${totalCount} CDKs into a single key?\nAll input keys will be invalidated and replaced in the pool.`,
+      confirmLabel: "Merge CDKs",
+      danger: true
+    });
+    if (!ok) {
       return;
     }
     setBusyAction("merge");
@@ -224,11 +236,13 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
       payload.parts = parts;
     }
 
-    if (
-      !window.confirm(
-        "Split this CDK into multiple keys?\nThe original CDK will be invalidated and replaced with the newly generated child keys."
-      )
-    ) {
+    const ok = await confirm({
+      title: "Split CDK?",
+      message: "Split this CDK into multiple keys?\nThe original CDK will be invalidated and replaced with the newly generated child keys.",
+      confirmLabel: "Split CDK",
+      danger: true
+    });
+    if (!ok) {
       return;
     }
     setBusyAction("split");
@@ -705,6 +719,7 @@ export default function GeminiCdkPanel({ onFlash, onUnauthorized, onOrdersSynced
           </button>
         </form>
       </div>
+      {ConfirmModal}
     </section>
   );
 }

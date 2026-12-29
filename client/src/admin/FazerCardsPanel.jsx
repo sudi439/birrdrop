@@ -15,6 +15,7 @@ import {
   X
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
+import { useConfirmDialog } from "./ConfirmDialog.jsx";
 import { formatAutoSyncAgo, useAutoSync } from "../utils/useAutoSync.js";
 
 const FC_ORDER_STATUS_TONE = {
@@ -74,6 +75,7 @@ export default function FazerCardsPanel({
   onFlash,
   onUnauthorized
 }) {
+  const { confirm, ConfirmModal } = useConfirmDialog();
   const [account, setAccount] = useState(null);
   const [catalogMeta, setCatalogMeta] = useState(null);
   const [categories, setCategories] = useState([]);
@@ -302,7 +304,13 @@ export default function FazerCardsPanel({
   };
 
   const handleUnimportSingle = async (cat) => {
-    if (!window.confirm(`Unimport "${cat.name}" from your BirrDrop catalog? (Order history is kept.)`)) {
+    const ok = await confirm({
+      title: "Unimport category?",
+      message: `Unimport "${cat.name}" from your BirrDrop catalog? (Order history is kept.)`,
+      confirmLabel: "Unimport",
+      danger: true
+    });
+    if (!ok) {
       return;
     }
     setRemovingBusy(true);
@@ -513,13 +521,14 @@ export default function FazerCardsPanel({
   };
 
   const handleImportFullCatalog = async () => {
-    if (
-      !window.confirm(
-        `Import & sync ALL ${stats.total} Ethiopia-compatible FazerCards items (Top-Ups + Gift Cards, including unavailable items labeled Out of Stock) at ${numericRate} ETB/USD (${
-          markupMode === "flat" ? `+${numericMarkup} ETB` : `+${numericMarkup}%`
-        })?`
-      )
-    ) {
+    const ok = await confirm({
+      title: "Import full FazerCards catalog?",
+      message: `Import & sync ALL ${stats.total} Ethiopia-compatible FazerCards items (Top-Ups + Gift Cards, including unavailable items labeled Out of Stock) at ${numericRate} ETB/USD (${
+        markupMode === "flat" ? `+${numericMarkup} ETB` : `+${numericMarkup}%`
+      })?`,
+      confirmLabel: "Import all"
+    });
+    if (!ok) {
       return;
     }
     setImportingBusy(true);
@@ -580,13 +589,14 @@ export default function FazerCardsPanel({
   const handleBulkImportSelected = async () => {
     const ids = [...selectedCategoryIds];
     if (ids.length === 0) return;
-    if (
-      !window.confirm(
-        `Bulk import & sync ${ids.length} selected FazerCards ${
-          ids.length === 1 ? "category" : "categories"
-        } (including Out of Stock labels if unavailable)?`
-      )
-    ) {
+    const ok = await confirm({
+      title: "Bulk import selected?",
+      message: `Bulk import & sync ${ids.length} selected FazerCards ${
+        ids.length === 1 ? "category" : "categories"
+      } (including Out of Stock labels if unavailable)?`,
+      confirmLabel: "Import selected"
+    });
+    if (!ok) {
       return;
     }
     setImportingBusy(true);
@@ -628,11 +638,13 @@ export default function FazerCardsPanel({
       onFlash?.("None of the selected FazerCards categories are currently in the storefront.", true);
       return;
     }
-    if (
-      !window.confirm(
-        `Remove ${importedIds.length} selected FazerCards products from your BirrDrop storefront?`
-      )
-    ) {
+    const ok = await confirm({
+      title: "Remove selected products?",
+      message: `Remove ${importedIds.length} selected FazerCards products from your BirrDrop storefront?`,
+      confirmLabel: "Remove selected",
+      danger: true
+    });
+    if (!ok) {
       return;
     }
     setRemovingBusy(true);
@@ -659,7 +671,13 @@ export default function FazerCardsPanel({
 
   const handleRemoveAll = async () => {
     if (fazercardsStoreCount === 0) return;
-    if (!window.confirm("Are you sure you want to delete all items in FazerCards?")) {
+    const ok = await confirm({
+      title: "Delete all FazerCards items?",
+      message: "Are you sure you want to delete all items in FazerCards? Order history is preserved.",
+      confirmLabel: "Delete all",
+      danger: true
+    });
+    if (!ok) {
       return;
     }
     setRemovingBusy(true);
@@ -1978,6 +1996,7 @@ export default function FazerCardsPanel({
           </div>
         </div>
       )}
+      {ConfirmModal}
     </section>
   );
 }

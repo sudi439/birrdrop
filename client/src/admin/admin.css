@@ -828,8 +828,8 @@
 }
 
 .adm-sim-card.on {
-  border-color: rgba(255, 179, 0, 0.55);
-  background: linear-gradient(135deg, rgba(255, 179, 0, 0.08), var(--card) 55%);
+  border-color: var(--line-strong);
+  background: var(--card-active);
 }
 
 .adm-sim-head {
@@ -1102,12 +1102,12 @@
 }
 
 .ct-kpi-accent {
-  border-color: rgba(255, 59, 48, 0.45);
-  background: linear-gradient(180deg, rgba(255, 59, 48, 0.12), rgba(28, 29, 36, 0.9));
+  border-color: var(--line-strong);
+  background: var(--card);
 }
 
 .ct-kpi-accent b {
-  color: #ff5b4d;
+  color: #f05232;
 }
 
 .ct-icon-btn {
@@ -1678,8 +1678,8 @@
 }
 
 .ct-approve-btn {
-  background: linear-gradient(135deg, #ff4500, #ff5722) !important;
-  border-color: #ff4500 !important;
+  background: #f05232 !important;
+  border-color: #f05232 !important;
   color: #ffffff !important;
 }
 
@@ -1724,8 +1724,8 @@
 }
 
 .ct-subtab.on {
-  background: linear-gradient(135deg, #ff4500, #ff5722);
-  border-color: #ff4500;
+  background: #f05232;
+  border-color: #f05232;
   color: #ffffff;
 }
 
@@ -7890,4 +7890,138 @@
   .adm-pkg-row-usd {
     grid-template-columns: 1fr 1fr;
   }
+
+  /* Prevent 390px horizontal overflow on Admin Products tab */
+  .adm-shell,
+  .adm-main,
+  .adm-killswitch-bar,
+  .adm-prod-filterbar,
+  .adm-toolbar,
+  .adm-head-actions {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .adm-head-actions,
+  .adm-ks-controls,
+  .adm-prod-filterbar,
+  .adm-prod-tools,
+  .adm-export-controls,
+  .adm-table-tools,
+  .adm-export-group {
+    flex-wrap: wrap;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .adm-table-tools > *,
+  .adm-export-group > * {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .adm-ks-btn,
+  .adm-head-actions > *,
+  .adm-prod-filterbar > * {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .adm-ks-btn span {
+    white-space: normal;
+    text-align: left;
+  }
+
+  .adm-table-wrap,
+  .adm-products-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+
+/* Flat Monochrome Inline Confirmation Modal (replaces window.confirm across Admin) */
+.adm-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: rgba(8, 9, 12, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.adm-confirm-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 20px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.adm-confirm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.adm-confirm-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.adm-confirm-msg {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-body);
+  white-space: pre-line;
+}
+
+.adm-confirm-input-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.adm-confirm-input-wrap label {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.adm-confirm-input-wrap code {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.adm-confirm-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.adm-confirm-primary,
+.adm-confirm-danger {
+  background: #f05232 !important;
+  border-color: #f05232 !important;
+  color: #ffffff !important;
+}
+
+.adm-confirm-primary:disabled,
+.adm-confirm-danger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

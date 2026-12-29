@@ -1143,6 +1143,74 @@ export async function setRedisJsonCache(key, value, ttlSeconds = 900) {
 }
 
 const localDedupKeys = new Map();
+const localRateLimits = new Map();
+
+/**
+ * Increment a fixed-window rate-limit counter in Upstash Redis (`INCR` + `EXPIRE` on first hit),
+ * with a bounded in-memory fallback when Upstash is unconfigured or transiently unreachable.
+ */
+export async function incrementRateLimitCounter(key, windowSeconds = 60, { readOnly = false } = {}) {
+  const cleanKey = String(key || "").trim();
+  if (!cleanKey) return { count: 0, unavailable: false };
+  const ttl = Math.max(10, Math.floor(Number(windowSeconds) || 60));
+
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 3000);
+    try {
+      const body = readOnly
+        ? JSON.stringify(["GET", cleanKey])
+        : JSON.stringify([
+            ["INCR", cleanKey],
+            ["EXPIRE", cleanKey, String(ttl), "NX"]
+          ]);
+      const endpoint = readOnly ? upstash.url : `${upstash.url}/pipeline`;
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body,
+        signal: ac.signal
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json) {
+        if (readOnly) {
+          return { count: Math.max(0, Number(json?.result || 0) || 0), unavailable: false };
+        }
+        if (Array.isArray(json) && !json[0]?.error) {
+          return { count: Math.max(0, Number(json[0]?.result || 0) || 0), unavailable: false };
+        }
+      }
+    } catch {
+      // Fall through to bounded in-memory fallback
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const now = Date.now();
+  const existing = localRateLimits.get(cleanKey);
+  if (readOnly) {
+    if (!existing || existing.expiresAt <= now) return { count: 0, unavailable: Boolean(upstash) };
+    return { count: existing.count, unavailable: Boolean(upstash) };
+  }
+  let nextCount = 1;
+  if (existing && existing.expiresAt > now) {
+    nextCount = existing.count + 1;
+    existing.count = nextCount;
+  } else {
+    localRateLimits.set(cleanKey, { count: 1, expiresAt: now + ttl * 1000 });
+    if (localRateLimits.size > 2000) {
+      for (const [k, v] of localRateLimits.entries()) {
+        if (v.expiresAt <= now) localRateLimits.delete(k);
+      }
+    }
+  }
+  return { count: nextCount, unavailable: Boolean(upstash) };
+}
 
 /**
  * Atomically claim a deduplication key in Upstash Redis (`SET key 1 NX EX ttlSeconds`).
