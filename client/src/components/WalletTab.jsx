@@ -1,5 +1,6 @@
 import { LogIn } from "lucide-react";
 import DepositForm from "./DepositForm.jsx";
+import { AuthButtons } from "./AuthButtons.jsx";
 import { formatEtb } from "../utils/telegram.js";
 
 const DEPOSIT_STATUS_META = {
@@ -35,6 +36,9 @@ export default function WalletTab({
   deposits = [],
   submitting,
   isSignedIn = true,
+  providers = {},
+  authBusy = false,
+  onGoogleCredential = null,
   onSignIn = null,
   onSubmitDeposit
 }) {
@@ -105,15 +109,12 @@ export default function WalletTab({
         >
           <h2>Sign in to top up your wallet</h2>
           <p>Sign in to view Telebirr deposit details and track your deposits.</p>
-          <button
-            type="button"
-            className="wlt-signin-cta-desktop"
-            onClick={() => onSignIn?.()}
-            data-testid="desktop-wallet-signin-btn"
-          >
-            <LogIn size={15} strokeWidth={2.2} aria-hidden="true" />
-            <span>Sign in</span>
-          </button>
+          <AuthButtons
+            providers={providers}
+            nextPath="/?tab=wallet"
+            onGoogleCredential={onGoogleCredential}
+            busy={authBusy}
+          />
         </section>
       )}
 

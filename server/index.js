@@ -52,6 +52,12 @@ import { curateStorefrontProducts } from "./gamesCurated.js";
 import { registerGeminiRoutes, sanitizeOrder } from "./gemini.js";
 import { registerRedeemRoutes } from "./redeem.js";
 import {
+  getSessionCookieToken,
+  registerWebAuthRoutes,
+  sanitizeUserProfile,
+  setSessionCookie
+} from "./auth.js";
+import {
   buildCheapToolsLookupMaps,
   executeCheapToolsFulfillmentForOrder,
   fetchCheapToolsCatalog,
@@ -527,7 +533,7 @@ function resolveRequestTelegramUser(
   { allowWebBootstrap = false } = {}
 ) {
   const initData = String(req.body?.initData || req.get("x-telegram-init-data") || "").trim();
-  const sessionToken = String(req.get("x-buyer-session") || "").trim();
+  const sessionToken = String(req.get("x-buyer-session") || getSessionCookieToken(req) || "").trim();
   const botToken = getBotToken();
   const claimedId =
     fallbackTelegramId !== null && fallbackTelegramId !== undefined && String(fallbackTelegramId).trim()
@@ -753,9 +759,10 @@ app.post(
     }
 
     const sessionToken = issueBuyerSessionToken(resolvedUser, auth.verified);
+    setSessionCookie(res, sessionToken);
 
     return res.json({
-      user,
+      user: sanitizeUserProfile(user),
       orders: getUserOrders(db, user.telegramId),
       deposits: getUserDeposits(db, user.telegramId),
       sessionToken,
@@ -6315,6 +6322,16 @@ registerFazerCardsRoutes(app, {
 registerBulkEpinRoutes(app, {
   wrap,
   requireAdmin
+});
+
+registerWebAuthRoutes(app, {
+  wrap,
+  loadDb,
+  mutateDb,
+  issueBuyerSessionToken,
+  resolveRequestTelegramUser,
+  getUserOrders,
+  getUserDeposits
 });
 
 registerAdminAgentRoutes(app, {

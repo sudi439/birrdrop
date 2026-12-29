@@ -77,12 +77,18 @@ function readTelegramSession() {
     };
   }
 
+  // Gate mock preview user strictly behind local DEV + explicit opt-in so production
+  // NEVER leaks a fake profile ("Sudais / Browser preview") to signed-out web visitors.
+  const allowDevMock =
+    Boolean(import.meta.env.DEV) &&
+    String(import.meta.env.VITE_ENABLE_MOCK_USER || "").toLowerCase() === "true";
+
   return {
     tg: null,
     isTelegram: false,
-    isMockUser: true,
+    isMockUser: allowDevMock,
     initData: "",
-    user: resolveBrowserPreviewUser()
+    user: allowDevMock ? resolveBrowserPreviewUser() : null
   };
 }
 

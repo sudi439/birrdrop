@@ -41,6 +41,7 @@ export function setBuyerSessionToken(token) {
 async function request(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
     cache: "no-store",
+    credentials: "same-origin",
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -82,6 +83,51 @@ export async function authTelegram(payload) {
     setBuyerSessionToken(data.sessionToken);
   }
   return data;
+}
+
+export function fetchAuthProviders() {
+  return request("/auth/providers");
+}
+
+export function fetchAuthMe() {
+  return request("/auth/me");
+}
+
+export async function authWithGoogle(credential) {
+  const data = await request("/auth/google", {
+    method: "POST",
+    body: JSON.stringify({ credential })
+  });
+  if (data && typeof data.sessionToken === "string" && data.sessionToken) {
+    setBuyerSessionToken(data.sessionToken);
+  }
+  return data;
+}
+
+export function startGoogleLink() {
+  return request("/auth/link/google/start", {
+    method: "POST",
+    body: "{}"
+  });
+}
+
+export async function completeGoogleLink({ credential, linkToken = "" }) {
+  const data = await request("/auth/link/google/complete", {
+    method: "POST",
+    body: JSON.stringify({ credential, ...(linkToken ? { linkToken } : {}) })
+  });
+  if (data && typeof data.sessionToken === "string" && data.sessionToken) {
+    setBuyerSessionToken(data.sessionToken);
+  }
+  return data;
+}
+
+export async function logoutSession() {
+  setBuyerSessionToken("");
+  return request("/auth/logout", {
+    method: "POST",
+    body: "{}"
+  });
 }
 
 export function fetchCategories() {

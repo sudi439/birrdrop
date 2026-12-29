@@ -59,8 +59,8 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
         <div className="desk-footer-col desk-footer-brand">
           <BrandWordmark />
           <p>
-            Instant game top-ups, global gift cards, AI subscriptions, and streaming plans — priced
-            in Ethiopian Birr (ETB) with verified delivery.
+            Automated game top-ups, global gift cards, AI subscriptions, and streaming plans —
+            priced in Ethiopian Birr (ETB) with verified delivery.
           </p>
         </div>
 

@@ -28,6 +28,7 @@ import { parseDeliveredCredentials } from "../utils/credentials.js";
 import { DEFAULT_GEMINI_CDK_REDEEM_URL, detectAutoRedeemUrl } from "../utils/productDetails.js";
 import { copyText, formatEtb } from "../utils/telegram.js";
 import { openSupportChat } from "./SupportFab.jsx";
+import { AuthButtons } from "./AuthButtons.jsx";
 
 function isGeminiCdkOrder(order, matchedProduct = null) {
   if (!order) return false;
@@ -440,6 +441,9 @@ export default function OrderHistory({
   onRefreshSupplierOrder = null,
   refreshingSupplierOrderId = null,
   isSignedIn = true,
+  providers = {},
+  authBusy = false,
+  onGoogleCredential = null,
   onSignIn = null,
   onBrowseStore = null
 }) {
@@ -1342,15 +1346,14 @@ export default function OrderHistory({
               </span>
               <strong>Sign in to view your orders</strong>
               <p>Sign in to track live top-ups, redeem codes, and view receipts.</p>
-              <button
-                type="button"
-                className="od-empty-cta-desktop"
-                onClick={() => onSignIn?.()}
-                data-testid="desktop-orders-signin-btn"
-              >
-                <LogIn size={14} strokeWidth={2.2} aria-hidden="true" />
-                <span>Sign in</span>
-              </button>
+              <div className="od-empty-auth-wrap">
+                <AuthButtons
+                  providers={providers}
+                  nextPath="/?tab=orders"
+                  onGoogleCredential={onGoogleCredential}
+                  busy={authBusy}
+                />
+              </div>
             </div>
           ) : (
             <div

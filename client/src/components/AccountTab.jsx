@@ -1,6 +1,17 @@
 import { useState } from "react";
-import { ChevronDown, CircleHelp, Send, ShieldCheck } from "lucide-react";
-import { formatEtb } from "../utils/telegram.js";
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  CircleHelp,
+  ExternalLink,
+  Link2,
+  LogOut,
+  Send,
+  ShieldCheck
+} from "lucide-react";
+import { formatEtb, isTelegramMiniApp } from "../utils/telegram.js";
+import { AuthButtons, GoogleSignInButton } from "./AuthButtons.jsx";
 
 // Set VITE_SUPPORT_USERNAME in client/.env (or Vercel env vars) to your support handle.
 const SUPPORT_USERNAME = String(import.meta.env.VITE_SUPPORT_USERNAME || "Sudywork").replace(/^@/, "");
@@ -20,8 +31,9 @@ function openSupport() {
 function Avatar({ user, name }) {
   const [broken, setBroken] = useState(false);
   const initial = name.slice(0, 1).toUpperCase();
-  if (user?.photo_url && !broken) {
-    return <img className="me-avatar" src={user.photo_url} alt="" onError={() => setBroken(true)} />;
+  const src = user?.avatar || user?.photo_url;
+  if (src && !broken) {
+    return <img className="me-avatar" src={src} alt="" onError={() => setBroken(true)} />;
   }
   return (
     <span className="me-avatar" aria-hidden="true">
@@ -58,43 +70,223 @@ function Accordion({ id, open, onToggle, Icon, title, sub, children }) {
   );
 }
 
-export default function AccountTab({ user, walletBalance, orders, isMockUser = false }) {
+export default function AccountTab({
+  user,
+  walletBalance,
+  orders = [],
+  isMockUser = false,
+  isSignedIn = false,
+  providers = {},
+  authBusy = false,
+  authError = "",
+  linkToken = "",
+  onGoogleCredential = null,
+  onStartGoogleLink = null,
+  onCompleteGoogleLink = null,
+  onLogout = null
+}) {
   const [open, setOpen] = useState(null);
-  const name = [user?.first_name, user?.last_name].filter(Boolean).join(" ") || "Buyer";
+  const [showBrowserGoogleLink, setShowBrowserGoogleLink] = useState(false);
+  const inMiniApp = isTelegramMiniApp();
   const toggle = (key) => setOpen((cur) => (cur === key ? null : key));
+
+  const name =
+    user?.name ||
+    [user?.first_name || user?.firstName, user?.last_name || user?.lastName]
+      .filter(Boolean)
+      .join(" ") ||
+    "Buyer";
+
+  const telegramLinked = Boolean(
+    user?.telegramLinked || (user?.telegram_id && /^\d+$/.test(String(user.telegram_id))) || (inMiniApp && user?.id)
+  );
+  const googleLinked = Boolean(user?.googleLinked);
+
+  const handleSubtitle = user?.username
+    ? `@${user.username}`
+    : user?.email
+    ? user.email
+    : "No username set";
+
+  const metaLine = telegramLinked && googleLinked
+    ? `Telegram ID ${user?.telegram_id || user?.id} · Google linked`
+    : telegramLinked
+    ? `Telegram ID ${user?.telegram_id || user?.id} · ${isMockUser ? "Local dev preview" : "Telegram verified"}`
+    : googleLinked
+    ? `Google account${user?.email ? ` · ${user.email}` : ""}`
+    : "";
 
   return (
     <div className="me-page">
       <div className="page-head">
         <h1>Account</h1>
-        <p>Your Telegram profile, quick help and support.</p>
+        <p className="me-sub--mobile">Your Telegram profile, quick help and support.</p>
+        <p className="me-sub--desktop">Manage your profile, linked logins, and support.</p>
       </div>
+
+      {authError && (
+        <div className="me-alert-banner" role="alert" data-testid="account-auth-error">
+          <AlertCircle size={15} aria-hidden="true" />
+          <span>{authError}</span>
+        </div>
+      )}
+
+      {linkToken && !inMiniApp && (
+        <section className="me-link-handoff-card" data-testid="google-link-handoff-card">
+          <div className="me-link-handoff-head">
+            <Link2 size={16} aria-hidden="true" />
+            <strong>Link Google to your Telegram account</strong>
+          </div>
+          <p>
+            Sign in with Google below to attach it to your existing BirrDrop Telegram wallet and orders.
+          </p>
+          <GoogleSignInButton
+            clientId={providers?.googleClientId}
+            label="Link Google account"
+            onCredential={(cred) => onCompleteGoogleLink?.(cred, linkToken)}
+            disabled={authBusy}
+          />
+        </section>
+      )}
 
       <div className="me-grid">
         <div className="me-col-left">
-          <section className="me-card" aria-label="Profile">
-            <Avatar user={user} name={name} />
-            <div className="me-who">
-              <strong className="me-name">{name}</strong>
-              <span className="me-handle">
-                {user?.username ? `@${user.username}` : "No Telegram username"}
-              </span>
-              <span className="me-id">
-                Telegram ID {user?.id} · {isMockUser ? "Browser preview" : "Telegram verified"}
-              </span>
-            </div>
-          </section>
+          {!isSignedIn || !user ? (
+            <section className="me-signin-card" aria-label="Sign in" data-testid="account-signin-card">
+              <h2>Sign in to your account</h2>
+              <p>Access your ETB wallet, live order tracking, and redeem codes across devices.</p>
+              <AuthButtons
+                providers={providers}
+                nextPath="/?tab=account"
+                onGoogleCredential={onGoogleCredential}
+                busy={authBusy}
+              />
+            </section>
+          ) : (
+            <>
+              <section className="me-card" aria-label="Profile" data-testid="account-profile-card">
+                <Avatar user={user} name={name} />
+                <div className="me-who">
+                  <strong className="me-name">{name}</strong>
+                  <span className="me-handle">{handleSubtitle}</span>
+                  {metaLine && <span className="me-id">{metaLine}</span>}
+                </div>
+              </section>
 
-          <section className="me-stats" aria-label="Quick stats">
-            <div className="me-stat">
-              <span>Total orders</span>
-              <b data-testid="account-orders">{orders.length}</b>
-            </div>
-            <div className="me-stat">
-              <span>ETB balance</span>
-              <b data-testid="account-balance">{formatEtb(walletBalance)}</b>
-            </div>
-          </section>
+              <section className="me-stats" aria-label="Quick stats">
+                <div className="me-stat">
+                  <span>Total orders</span>
+                  <b data-testid="account-orders">{orders.length}</b>
+                </div>
+                <div className="me-stat">
+                  <span>ETB balance</span>
+                  <b data-testid="account-balance">{formatEtb(walletBalance)}</b>
+                </div>
+              </section>
+
+              <section className="me-linked-card" aria-label="Linked accounts" data-testid="account-linked-card">
+                <h3>Linked accounts</h3>
+
+                <div className="me-linked-row">
+                  <div className="me-linked-meta">
+                    <strong>Telegram</strong>
+                    <span>
+                      {telegramLinked
+                        ? user?.username
+                          ? `Linked (@${user.username})`
+                          : `Linked (ID ${user?.telegram_id || user?.id})`
+                        : "Not linked"}
+                    </span>
+                  </div>
+                  {telegramLinked ? (
+                    <span className="me-linked-pill on">
+                      <CheckCircle2 size={12} aria-hidden="true" />
+                      <span>Linked</span>
+                    </span>
+                  ) : providers?.telegramOidcEnabled ? (
+                    <a
+                      href="/api/auth/telegram/start?intent=link&next=/?tab=account"
+                      className="me-link-action-btn"
+                      data-testid="account-link-telegram-btn"
+                    >
+                      <Send size={12} aria-hidden="true" />
+                      <span>Link Telegram</span>
+                    </a>
+                  ) : (
+                    <span className="me-linked-pill">Unavailable</span>
+                  )}
+                </div>
+
+                <div className="me-linked-row">
+                  <div className="me-linked-meta">
+                    <strong>Google</strong>
+                    <span>
+                      {googleLinked
+                        ? user?.email || "Linked"
+                        : inMiniApp
+                        ? "Link in external browser"
+                        : "Not linked"}
+                    </span>
+                  </div>
+                  {googleLinked ? (
+                    <span className="me-linked-pill on">
+                      <CheckCircle2 size={12} aria-hidden="true" />
+                      <span>Linked</span>
+                    </span>
+                  ) : inMiniApp ? (
+                    <button
+                      type="button"
+                      className="me-link-action-btn"
+                      disabled={authBusy}
+                      onClick={() => onStartGoogleLink?.()}
+                      data-testid="miniapp-link-google-btn"
+                    >
+                      <ExternalLink size={12} aria-hidden="true" />
+                      <span>Link Google account</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="me-link-action-btn"
+                      disabled={authBusy || !providers?.googleEnabled}
+                      onClick={() => setShowBrowserGoogleLink((v) => !v)}
+                      data-testid="browser-link-google-btn"
+                    >
+                      <Link2 size={12} aria-hidden="true" />
+                      <span>{providers?.googleEnabled ? "Link Google account" : "Unavailable"}</span>
+                    </button>
+                  )}
+                </div>
+
+                {showBrowserGoogleLink && !googleLinked && !inMiniApp && (
+                  <div className="me-inline-google-link">
+                    <GoogleSignInButton
+                      clientId={providers?.googleClientId}
+                      label="Link Google account"
+                      onCredential={(cred) => {
+                        setShowBrowserGoogleLink(false);
+                        onCompleteGoogleLink?.(cred, "");
+                      }}
+                      disabled={authBusy}
+                    />
+                  </div>
+                )}
+              </section>
+
+              {!inMiniApp && (
+                <button
+                  type="button"
+                  className="me-signout-btn"
+                  disabled={authBusy}
+                  onClick={() => onLogout?.()}
+                  data-testid="account-signout-btn"
+                >
+                  <LogOut size={14} strokeWidth={2.1} aria-hidden="true" />
+                  <span>Sign out</span>
+                </button>
+              )}
+            </>
+          )}
         </div>
 
         <div className="me-col-right">
@@ -113,7 +305,7 @@ export default function AccountTab({ user, walletBalance, orders, isMockUser = f
             >
               <ol className="me-steps">
                 <li>
-                  <strong>Add money.</strong> Open the Wallet tab, send Telebirr or CBE to the account shown, then submit
+                  <strong>Add money.</strong> Open the Wallet tab, send Telebirr to the account shown, then submit
                   your transaction reference. Your balance is credited once we confirm the payment.
                 </li>
                 <li>

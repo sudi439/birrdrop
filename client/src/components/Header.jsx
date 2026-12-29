@@ -19,6 +19,7 @@ const USE_COMPACT_HEADER_WALLET = true;
 export default function Header({
   walletBalance,
   isSignedIn = true,
+  onOpenSignIn = null,
   onOpenWallet,
   onTopUp,
   activeTab = "store",
@@ -173,7 +174,13 @@ export default function Header({
             <button
               type="button"
               className="topbar-desktop-signin"
-              onClick={() => (onChangeTab ? onChangeTab("account") : onOpenWallet?.())}
+              onClick={() =>
+                onOpenSignIn
+                  ? onOpenSignIn()
+                  : onChangeTab
+                  ? onChangeTab("account")
+                  : onOpenWallet?.()
+              }
               data-testid="desktop-signin-btn"
             >
               <LogIn size={14} strokeWidth={2.2} aria-hidden="true" />

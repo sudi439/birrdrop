@@ -11,11 +11,16 @@ import SupportFab from "./components/SupportFab.jsx";
 import WalletTab from "./components/WalletTab.jsx";
 import AccountTab from "./components/AccountTab.jsx";
 import OrderHistory from "./components/OrderHistory.jsx";
+import { SignInModal } from "./components/AuthButtons.jsx";
 import {
   authTelegram,
+  authWithGoogle,
   cancelGeminiOrder,
+  completeGoogleLink,
   createDeposit,
   createOrder,
+  fetchAuthMe,
+  fetchAuthProviders,
   fetchCategories,
   fetchCheapToolsCatalog,
   fetchCheapToolsOrderStatus,
@@ -24,7 +29,9 @@ import {
   fetchOrderLiveStatus,
   fetchOrders,
   fetchProducts,
+  logoutSession,
   setTelegramInitData,
+  startGoogleLink,
   submitGeminiOrder,
   syncGeminiOrders
 } from "./utils/api.js";
@@ -40,11 +47,45 @@ import {
 import { applyAppTheme, isTelegramMiniApp } from "./utils/telegram.js";
 import { useAutoSync } from "./utils/useAutoSync.js";
 
+const AUTH_ERROR_MESSAGES = {
+  telegram_cancelled: "Telegram sign-in was cancelled.",
+  telegram_not_configured: "Telegram browser sign-in is not configured yet.",
+  telegram_state_invalid: "Telegram sign-in session expired. Please try again.",
+  telegram_invalid_callback: "Invalid Telegram sign-in response. Please try again.",
+  telegram_token_exchange_failed: "Could not complete Telegram sign-in. Please try again.",
+  telegram_id_token_invalid: "Could not verify Telegram identity token. Please try again.",
+  telegram_nonce_mismatch: "Security check failed for Telegram sign-in. Please try again.",
+  telegram_missing_id: "Telegram did not return a user ID. Please try again.",
+  telegram_network_error: "Network error reaching Telegram. Please try again.",
+  telegram_already_linked: "This Telegram account is already linked to another BirrDrop account.",
+  sign_in_required: "Please sign in first before linking an account.",
+  account_not_found: "Account could not be found."
+};
+
 export default function App() {
   const telegram = useTelegram();
   const [tgUser, setTgUser] = useState(() => telegram.user);
   const [walletBalance, setWalletBalance] = useState(0);
-  const [activeTab, setActiveTab] = useState("store");
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const t = new URLSearchParams(window.location.search).get("tab");
+      if (t === "wallet" || t === "orders" || t === "account" || t === "store") return t;
+      if (window.location.pathname === "/account") return "account";
+    } catch {
+      // ignore
+    }
+    return "store";
+  });
+  const [authProviders, setAuthProviders] = useState({
+    googleEnabled: Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID),
+    googleClientId: String(import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim() || null,
+    telegramOidcEnabled: false
+  });
+  const [signInModalOpen, setSignInModalOpen] = useState(false);
+  const [hasAuthenticatedSession, setHasAuthenticatedSession] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [pendingLinkToken, setPendingLinkToken] = useState("");
 
   const [activeCategoryId, setActiveCategoryId] = useState("all");
   const [expandedCategoryId, setExpandedCategoryId] = useState(null);
@@ -112,7 +153,71 @@ export default function App() {
     window.__birrDropToastTimer = window.setTimeout(() => setToast(null), 3200);
   };
 
-  // Pull balance, orders and deposits for the authenticated Telegram user.
+  // Load available browser sign-in providers & handle OAuth / link query parameters on mount
+  useEffect(() => {
+    fetchAuthProviders()
+      .then((res) => {
+        if (res && typeof res === "object") {
+          setAuthProviders((prev) => ({ ...prev, ...res }));
+        }
+      })
+      .catch(() => {});
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const errCode = params.get("auth_error") || params.get("link_error");
+      const linkTok = params.get("link_token");
+      if (errCode) {
+        setAuthError(AUTH_ERROR_MESSAGES[errCode] || "Sign-in could not be completed. Please try again.");
+        setActiveTab("account");
+      }
+      if (linkTok) {
+        setPendingLinkToken(linkTok);
+        setActiveTab("account");
+      }
+      if (errCode || linkTok) {
+        params.delete("auth_error");
+        params.delete("link_error");
+        params.delete("link_token");
+        const cleanQs = params.toString();
+        const nextUrl = `${window.location.pathname}${cleanQs ? `?${cleanQs}` : ""}${window.location.hash}`;
+        window.history.replaceState({}, "", nextUrl);
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+  }, []);
+
+  const hydrateUserFromAuthResponse = useCallback(
+    (res) => {
+      if (!res?.user) return null;
+      const u = res.user;
+      const userObj = {
+        id: String(u.telegramId || u.id || ""),
+        telegramId: String(u.telegramId || u.id || ""),
+        telegram_id: u.telegram_id || null,
+        name: u.name || [u.firstName, u.lastName].filter(Boolean).join(" ") || "Buyer",
+        first_name: u.firstName || u.first_name || u.name || "Buyer",
+        last_name: u.lastName || u.last_name || "",
+        username: u.username || "",
+        email: u.email || null,
+        avatar: u.avatar || u.photo_url || telegram.user?.photo_url || null,
+        photo_url: u.avatar || u.photo_url || telegram.user?.photo_url || null,
+        googleLinked: Boolean(u.googleLinked),
+        telegramLinked: Boolean(u.telegramLinked)
+      };
+      setTgUser(userObj);
+      setHasAuthenticatedSession(true);
+      setWalletBalance(Number(u.walletBalance || 0));
+      if (Array.isArray(res.orders)) setOrders(res.orders);
+      if (Array.isArray(res.deposits)) setDeposits(res.deposits);
+      setLastSyncedAt(new Date());
+      return userObj;
+    },
+    [telegram.user?.photo_url]
+  );
+
+  // Pull balance, orders and deposits for the authenticated user (Mini App initData OR web session cookie).
   const syncAccount = useCallback(
     async ({ manual = false } = {}) => {
       const seq = ++syncSeqRef.current;
@@ -120,41 +225,116 @@ export default function App() {
       setTelegramInitData(telegram.initData);
 
       try {
-        const authRes = await authTelegram({
-          initData: telegram.initData,
-          user: telegram.user
-        });
-        if (seq !== syncSeqRef.current) return;
-
-        const userObj = {
-          id: String(authRes.user.telegramId),
-          first_name: authRes.user.firstName,
-          last_name: authRes.user.lastName || "",
-          username: authRes.user.username || "",
-          photo_url: telegram.user?.photo_url || null
-        };
-        setTgUser(userObj);
-        setWalletBalance(authRes.user.walletBalance || 0);
-
-        if (Array.isArray(authRes.orders) && Array.isArray(authRes.deposits)) {
-          setOrders(authRes.orders);
-          setDeposits(authRes.deposits);
-        } else {
-          const [ordersRes, depositsRes] = await Promise.all([
-            fetchOrders(userObj.id),
-            fetchDeposits(userObj.id)
-          ]);
+        if (telegram.isTelegram && telegram.initData) {
+          const authRes = await authTelegram({
+            initData: telegram.initData,
+            user: telegram.user
+          });
           if (seq !== syncSeqRef.current) return;
-          setOrders(ordersRes.orders || []);
-          setDeposits(depositsRes.deposits || []);
+          const userObj = hydrateUserFromAuthResponse(authRes);
+          if (userObj && (!Array.isArray(authRes.orders) || !Array.isArray(authRes.deposits))) {
+            const [ordersRes, depositsRes] = await Promise.all([
+              fetchOrders(userObj.id),
+              fetchDeposits(userObj.id)
+            ]);
+            if (seq !== syncSeqRef.current) return;
+            setOrders(ordersRes.orders || []);
+            setDeposits(depositsRes.deposits || []);
+          }
+          return;
         }
-        setLastSyncedAt(new Date());
+
+        // Web browser mode: verify HttpOnly cookie / X-Buyer-Session via /api/auth/me
+        const meRes = await fetchAuthMe();
+        if (seq !== syncSeqRef.current) return;
+        if (meRes?.authenticated && meRes.user) {
+          hydrateUserFromAuthResponse(meRes);
+        } else if (!telegram.isMockUser) {
+          setHasAuthenticatedSession(false);
+          setTgUser(null);
+          setWalletBalance(0);
+          setOrders([]);
+          setDeposits([]);
+        }
       } finally {
         if (manual) setRefreshingAccount(false);
       }
     },
-    [telegram]
+    [telegram, hydrateUserFromAuthResponse]
   );
+
+  const handleGoogleCredential = useCallback(
+    async (credential) => {
+      setAuthBusy(true);
+      setAuthError("");
+      try {
+        const res = await authWithGoogle(credential);
+        hydrateUserFromAuthResponse(res);
+        setSignInModalOpen(false);
+        showToast("Signed in with Google.");
+      } catch (err) {
+        setAuthError(err?.message || "Google sign-in failed.");
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [hydrateUserFromAuthResponse]
+  );
+
+  const handleStartGoogleLink = useCallback(async () => {
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      const res = await startGoogleLink();
+      if (!res?.url) throw new Error("Could not generate link URL.");
+      const tg = window.Telegram?.WebApp;
+      if (isTelegramMiniApp() && typeof tg?.openLink === "function") {
+        tg.openLink(res.url);
+      } else {
+        window.open(res.url, "_blank", "noopener,noreferrer");
+      }
+    } catch (err) {
+      setAuthError(err?.message || "Could not start Google account linking.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const handleCompleteGoogleLink = useCallback(
+    async (credential, token = "") => {
+      setAuthBusy(true);
+      setAuthError("");
+      try {
+        const res = await completeGoogleLink({ credential, linkToken: token });
+        hydrateUserFromAuthResponse(res);
+        setPendingLinkToken("");
+        showToast("Google account linked to your BirrDrop profile.");
+      } catch (err) {
+        setAuthError(err?.message || "Could not link Google account.");
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [hydrateUserFromAuthResponse]
+  );
+
+  const handleLogout = useCallback(async () => {
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      await logoutSession();
+      setHasAuthenticatedSession(false);
+      setTgUser(null);
+      setWalletBalance(0);
+      setOrders([]);
+      setDeposits([]);
+      showToast("Signed out.");
+    } catch (err) {
+      setAuthError(err?.message || "Could not sign out.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
 
   const hasActiveOrders = orders.some(
     (o) =>
@@ -959,7 +1139,7 @@ export default function App() {
   };
 
   const isDesktopSignedIn = Boolean(
-    isTelegramMiniApp() || (telegram?.initData && tgUser?.id)
+    isTelegramMiniApp() || (hasAuthenticatedSession && tgUser && tgUser.id)
   );
 
   return (
@@ -968,6 +1148,7 @@ export default function App() {
         <Header
           walletBalance={walletBalance}
           isSignedIn={isDesktopSignedIn}
+          onOpenSignIn={() => setSignInModalOpen(true)}
           onOpenWallet={() => goToTab("wallet")}
           onTopUp={openTopUpFlow}
           activeTab={activeTab}
@@ -1141,7 +1322,10 @@ export default function App() {
               orders={orders}
               submitting={submittingDeposit}
               isSignedIn={isDesktopSignedIn}
-              onSignIn={() => goToTab("account")}
+              providers={authProviders}
+              authBusy={authBusy}
+              onGoogleCredential={handleGoogleCredential}
+              onSignIn={() => setSignInModalOpen(true)}
               onSubmitDeposit={handleSubmitDeposit}
             />
           ) : activeTab === "account" ? (
@@ -1150,6 +1334,15 @@ export default function App() {
               walletBalance={walletBalance}
               orders={orders}
               isMockUser={telegram.isMockUser}
+              isSignedIn={isDesktopSignedIn}
+              providers={authProviders}
+              authBusy={authBusy}
+              authError={authError}
+              linkToken={pendingLinkToken}
+              onGoogleCredential={handleGoogleCredential}
+              onStartGoogleLink={handleStartGoogleLink}
+              onCompleteGoogleLink={handleCompleteGoogleLink}
+              onLogout={handleLogout}
             />
           ) : (
             <>
@@ -1172,13 +1365,26 @@ export default function App() {
                 onRefreshSupplierOrder={handleRefreshCheapToolsOrder}
                 refreshingSupplierOrderId={refreshingSupplierOrderId}
                 isSignedIn={isDesktopSignedIn}
-                onSignIn={() => goToTab("account")}
+                providers={authProviders}
+                authBusy={authBusy}
+                onGoogleCredential={handleGoogleCredential}
+                onSignIn={() => setSignInModalOpen(true)}
                 onBrowseStore={() => goToTab("store")}
               />
             </>
           )}
         </main>
       )}
+
+      <SignInModal
+        open={signInModalOpen}
+        onClose={() => setSignInModalOpen(false)}
+        providers={authProviders}
+        nextPath={`/?tab=${activeTab}`}
+        onGoogleCredential={handleGoogleCredential}
+        busy={authBusy}
+        error={authError}
+      />
 
       {!pdpOpen && (
         <DesktopFooter onSelectCategory={handleSelectCategory} onChangeTab={goToTab} />

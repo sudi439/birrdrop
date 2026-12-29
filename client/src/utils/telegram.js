@@ -72,15 +72,23 @@ export function initTelegramApp() {
     return {
       isTelegram: true,
       initData: tg.initData || "",
-      user: tg.initDataUnsafe?.user || DEV_USER,
+      user: tg.initDataUnsafe?.user || null,
+      isMockUser: false,
       tg
     };
   }
 
+  // Gate mock preview user strictly behind local dev + explicit opt-in so production
+  // NEVER leaks a fake profile ("Sudais / Browser preview") to signed-out web visitors.
+  const allowDevMock =
+    Boolean(import.meta.env.DEV) &&
+    String(import.meta.env.VITE_ENABLE_MOCK_USER || "").toLowerCase() === "true";
+
   return {
     isTelegram: false,
     initData: "",
-    user: DEV_USER,
+    user: allowDevMock ? DEV_USER : null,
+    isMockUser: allowDevMock,
     tg: null
   };
 }
