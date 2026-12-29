@@ -1,0 +1,44 @@
+name: Daily Upstash Redis Backup
+
+on:
+  schedule:
+    # Run once daily at 03:00 UTC (06:00 EAT)
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstash-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Read-only Upstash snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run read-only Upstash backup
+        env:
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/birrdrop-backup"
+          node scripts/backup-upstash.mjs --out "$RUNNER_TEMP/birrdrop-backup"
+
+      - name: Upload encrypted backup artifact (30-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: birrdrop-upstash-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/birrdrop-backup
+          retention-days: 30
+          if-no-files-found: error

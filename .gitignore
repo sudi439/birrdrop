@@ -18,6 +18,10 @@ server/.env
 server/db.json
 server/db.json.tmp
 
+# Local backups & scratch dumps (NEVER commit user/order JSON dumps)
+backups/
+scratch/
+
 # Vercel & local tooling
 .vercel/
 .DS_Store
