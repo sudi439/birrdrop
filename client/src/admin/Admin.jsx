@@ -52,7 +52,6 @@ import BulkEpinPanel from "./BulkEpinPanel.jsx";
 import { useConfirmDialog } from "./ConfirmDialog.jsx";
 import Art from "../components/Art.jsx";
 import BrandWordmark from "../components/BrandWordmark.jsx";
-import HoldToConfirmButton from "../components/HoldToConfirmButton.jsx";
 import { brandFor } from "../utils/brand.js";
 import { isTelegramMiniApp } from "../utils/telegram.js";
 import { formatAutoSyncAgo, useAutoSync } from "../utils/useAutoSync.js";
@@ -249,19 +248,17 @@ function ReceiptLightboxModal({ deposit, busy, onClose, onApprove, onReject }) {
           <div className="adm-lightbox-foot-right">
             {awaiting && (
               <>
-                <HoldToConfirmButton
-                  variant="primary"
-                  className="btn-small"
-                  label="Approve & Credit"
-                  holdLabel="Hold to credit"
-                  loadingLabel="Crediting…"
+                <button
+                  type="button"
+                  className="btn-small adm-btn-approve"
                   disabled={busy}
-                  data-testid={`lightbox-approve-deposit-${deposit.id}`}
-                  onConfirm={async () => {
-                    await onApprove(deposit, { skipConfirm: true });
+                  onClick={async () => {
+                    await onApprove(deposit);
                     onClose();
                   }}
-                />
+                >
+                  Approve &amp; Credit
+                </button>
                 <button
                   type="button"
                   className="btn-small adm-btn-reject"
@@ -833,7 +830,7 @@ export default function Admin() {
     }
   };
 
-  const approve = async (d, { skipConfirm = false } = {}) => {
+  const approve = async (d) => {
     const phase1Ok = Boolean(d.phase1Passed === true || d.verificationStatus === "phase1_passed");
     if (!phase1Ok) {
       const confirmed = await confirm({
@@ -855,15 +852,13 @@ export default function Admin() {
       );
       return;
     }
-    if (!skipConfirm) {
-      const ok = await confirm({
-        title: "Approve deposit?",
-        message: `Credit ${etb(d.amount)} to ${d.userLabel} (ID: ${d.telegramId})?\nRef: ${d.referenceId} (${d.method})`,
-        confirmLabel: "Approve & Credit"
-      });
-      if (!ok) return;
-    }
-    await act(d.id, () => adminApi.approveDeposit(d.id), "Deposit approved, wallet credited.");
+    const ok = await confirm({
+      title: "Approve deposit?",
+      message: `Credit ${etb(d.amount)} to ${d.userLabel} (ID: ${d.telegramId})?\nRef: ${d.referenceId} (${d.method})`,
+      confirmLabel: "Approve & Credit"
+    });
+    if (!ok) return;
+    act(d.id, () => adminApi.approveDeposit(d.id), "Deposit approved, wallet credited.");
   };
 
   const reject = async (d) => {
@@ -2337,16 +2332,9 @@ export default function Admin() {
                           <td className="adm-actions">
                             {awaitingReview ? (
                               <>
-                                <HoldToConfirmButton
-                                  variant="primary"
-                                  className="btn-small"
-                                  label="Approve"
-                                  holdLabel="Hold to confirm"
-                                  loadingLabel="Crediting…"
-                                  disabled={busyId === d.id}
-                                  data-testid={`approve-deposit-${d.id}`}
-                                  onConfirm={() => approve(d, { skipConfirm: true })}
-                                />
+                                <button type="button" className="btn-small adm-btn-approve" disabled={busyId === d.id} onClick={() => approve(d)}>
+                                  Approve
+                                </button>
                                 <button type="button" className="btn-small adm-btn-reject" disabled={busyId === d.id} onClick={() => reject(d)}>
                                   Reject
                                 </button>
@@ -2547,16 +2535,15 @@ export default function Admin() {
                                     >
                                       Retry Auto-Buy
                                     </button>
-                                    <HoldToConfirmButton
-                                      variant="neutral"
-                                      className="btn-small"
-                                      label="Refund"
-                                      holdLabel="Hold to refund"
-                                      loadingLabel="Refunding…"
+                                    <button
+                                      type="button"
+                                      className="btn-small adm-btn-reject"
                                       disabled={busyId === o.id}
-                                      onConfirm={() => rejectAndRefund(o)}
+                                      onClick={() => rejectAndRefund(o)}
                                       data-testid={`refund-autobuy-${o.id}`}
-                                    />
+                                    >
+                                      Refund
+                                    </button>
                                   </>
                                 )}
                                 {(isPendingApproval || isApprovedFailed) && (
@@ -2571,16 +2558,15 @@ export default function Admin() {
                                   </button>
                                 )}
                                 {(isPendingApproval || isApprovedFailed) && (
-                                  <HoldToConfirmButton
-                                    variant="neutral"
-                                    className="btn-small"
-                                    label="Reject & Refund ETB"
-                                    holdLabel="Hold to refund"
-                                    loadingLabel="Refunding…"
+                                  <button
+                                    type="button"
+                                    className="btn-small adm-btn-reject"
                                     disabled={busyId === o.id}
-                                    onConfirm={() => rejectAndRefund(o)}
+                                    onClick={() => rejectAndRefund(o)}
                                     data-testid={`reject-order-${o.id}`}
-                                  />
+                                  >
+                                    Reject &amp; Refund ETB
+                                  </button>
                                 )}
                                 {o.fazercards?.orderId && o.status === "Processing" && (
                                   <button
@@ -2654,16 +2640,14 @@ export default function Admin() {
                                   </button>
                                 )}
                                 {!isPendingApproval && !isApprovedFailed && (
-                                  <HoldToConfirmButton
-                                    variant="neutral"
-                                    className="btn-small"
-                                    label="Refund"
-                                    holdLabel="Hold to refund"
-                                    loadingLabel="Refunding…"
+                                  <button
+                                    type="button"
+                                    className="btn-small danger"
                                     disabled={busyId === o.id}
-                                    data-testid={`refund-order-${o.id}`}
-                                    onConfirm={() => refund(o)}
-                                  />
+                                    onClick={() => refund(o)}
+                                  >
+                                    Refund
+                                  </button>
                                 )}
                               </>
                             ) : (
@@ -2675,16 +2659,14 @@ export default function Admin() {
                                   !o.walletRefunded &&
                                   !o.voucherCode &&
                                   Boolean(o.cheaptools?.error || o.fazercards?.error) && (
-                                    <HoldToConfirmButton
-                                      variant="neutral"
-                                      className="btn-small"
-                                      label="Refund"
-                                      holdLabel="Hold to refund"
-                                      loadingLabel="Refunding…"
+                                    <button
+                                      type="button"
+                                      className="btn-small danger"
                                       disabled={busyId === o.id}
-                                      data-testid={`refund-failed-order-${o.id}`}
-                                      onConfirm={() => refund(o)}
-                                    />
+                                      onClick={() => refund(o)}
+                                    >
+                                      Refund
+                                    </button>
                                   )}
                               </>
                             )}

@@ -24,7 +24,7 @@ const CATEGORY_ICONS = {
 
 const CHIPS = [{ id: "all", label: "All" }, ...STOREFRONT_CATEGORIES];
 
-const CategoryCard = memo(function CategoryCard({ chip, active, empty, count, onSelect }) {
+const CategoryCard = memo(function CategoryCard({ chip, active, empty, onSelect }) {
   const Icon = CATEGORY_ICONS[chip.id] || LayoutGrid;
   return (
     <button
@@ -38,11 +38,6 @@ const CategoryCard = memo(function CategoryCard({ chip, active, empty, count, on
     >
       <Icon size={14} strokeWidth={2.1} className="cat-chip-icon" aria-hidden="true" />
       <span className="cat-chip-label">{chip.label}</span>
-      {active && typeof count === "number" && count > 0 && (
-        <span className="cat-chip-count" aria-label={`${count} items`}>
-          {count}
-        </span>
-      )}
     </button>
   );
 });
@@ -87,7 +82,6 @@ const CategoryGrid = memo(function CategoryGrid({
               chip={chip}
               active={active}
               empty={empty}
-              count={count}
               onSelect={onSelect}
             />
           );

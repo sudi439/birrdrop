@@ -6,7 +6,6 @@ import {
   CircleHelp,
   ExternalLink,
   Link2,
-  Loader2,
   LogOut,
   Send,
   ShieldCheck
@@ -88,7 +87,6 @@ export default function AccountTab({
 }) {
   const [open, setOpen] = useState(null);
   const [showBrowserGoogleLink, setShowBrowserGoogleLink] = useState(false);
-  const [linkingProvider, setLinkingProvider] = useState(null);
   const inMiniApp = isTelegramMiniApp();
   const toggle = (key) => setOpen((cur) => (cur === key ? null : key));
 
@@ -208,23 +206,11 @@ export default function AccountTab({
                   ) : providers?.telegramOidcEnabled ? (
                     <a
                       href="/api/auth/telegram/start?intent=link&next=/?tab=account"
-                      className={`me-link-action-btn ${linkingProvider === "telegram" ? "is-busy" : ""}`}
-                      aria-busy={linkingProvider === "telegram" ? "true" : undefined}
-                      onClick={(e) => {
-                        if (linkingProvider) {
-                          e.preventDefault();
-                          return;
-                        }
-                        setLinkingProvider("telegram");
-                      }}
+                      className="me-link-action-btn"
                       data-testid="account-link-telegram-btn"
                     >
-                      {linkingProvider === "telegram" ? (
-                        <Loader2 size={12} className="spin" aria-hidden="true" />
-                      ) : (
-                        <Send size={12} aria-hidden="true" />
-                      )}
-                      <span>{linkingProvider === "telegram" ? "Linking…" : "Link Telegram"}</span>
+                      <Send size={12} aria-hidden="true" />
+                      <span>Link Telegram</span>
                     </a>
                   ) : (
                     <span className="me-linked-pill">Unavailable</span>
@@ -251,49 +237,23 @@ export default function AccountTab({
                     <button
                       type="button"
                       className="me-link-action-btn"
-                      disabled={authBusy || linkingProvider === "google"}
-                      aria-busy={authBusy || linkingProvider === "google" ? "true" : undefined}
-                      onClick={async () => {
-                        if (authBusy || linkingProvider) return;
-                        setLinkingProvider("google");
-                        try {
-                          await onStartGoogleLink?.();
-                        } finally {
-                          setLinkingProvider(null);
-                        }
-                      }}
+                      disabled={authBusy}
+                      onClick={() => onStartGoogleLink?.()}
                       data-testid="miniapp-link-google-btn"
                     >
-                      {authBusy || linkingProvider === "google" ? (
-                        <Loader2 size={12} className="spin" aria-hidden="true" />
-                      ) : (
-                        <ExternalLink size={12} aria-hidden="true" />
-                      )}
-                      <span>
-                        {authBusy || linkingProvider === "google" ? "Linking…" : "Link Google account"}
-                      </span>
+                      <ExternalLink size={12} aria-hidden="true" />
+                      <span>Link Google account</span>
                     </button>
                   ) : (
                     <button
                       type="button"
                       className="me-link-action-btn"
-                      disabled={authBusy || linkingProvider === "google" || !providers?.googleEnabled}
-                      aria-busy={authBusy || linkingProvider === "google" ? "true" : undefined}
+                      disabled={authBusy || !providers?.googleEnabled}
                       onClick={() => setShowBrowserGoogleLink((v) => !v)}
                       data-testid="browser-link-google-btn"
                     >
-                      {authBusy || linkingProvider === "google" ? (
-                        <Loader2 size={12} className="spin" aria-hidden="true" />
-                      ) : (
-                        <Link2 size={12} aria-hidden="true" />
-                      )}
-                      <span>
-                        {authBusy || linkingProvider === "google"
-                          ? "Linking…"
-                          : providers?.googleEnabled
-                          ? "Link Google account"
-                          : "Unavailable"}
-                      </span>
+                      <Link2 size={12} aria-hidden="true" />
+                      <span>{providers?.googleEnabled ? "Link Google account" : "Unavailable"}</span>
                     </button>
                   )}
                 </div>

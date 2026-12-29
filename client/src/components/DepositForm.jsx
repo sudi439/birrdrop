@@ -120,10 +120,7 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
   const [receiptFile, setReceiptFile] = useState(null); // { dataUrl, fileName, sizeBytes }
   const [dragOver, setDragOver] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
-  const [statusBanner, setStatusBanner] = useState(null);
-  const [submitSuccess, setSubmitSuccess] = useState(false);
-  const inFlightRef = useRef(false);
-  const successTimerRef = useRef(null); // { state: 'checking'|'passed'|'pending'|'failed', text }
+  const [statusBanner, setStatusBanner] = useState(null); // { state: 'checking'|'passed'|'pending'|'failed', text }
   const [paymentAccounts, setPaymentAccounts] = useState(FALLBACK_PAYMENT_ACCOUNTS);
   const [loadingAccounts, setLoadingAccounts] = useState(true);
   const fileInputRef = useRef(null);
@@ -222,7 +219,6 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (submitting || inFlightRef.current) return;
     const num = Number(amount);
     if (!Number.isFinite(num) || num <= 0) {
       setStatusBanner({ state: "failed", text: "Enter a valid deposit amount in ETB." });
@@ -238,8 +234,6 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
       return;
     }
 
-    inFlightRef.current = true;
-    setSubmitSuccess(false);
     setStatusBanner({
       state: "checking",
       text: "Checking Telebirr receipt…"
@@ -262,12 +256,6 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
 
       const vState = res?.verification?.state || "pending_review";
       const vMessage = res?.verification?.message;
-
-      if (vState !== "failed") {
-        setSubmitSuccess(true);
-        if (successTimerRef.current) window.clearTimeout(successTimerRef.current);
-        successTimerRef.current = window.setTimeout(() => setSubmitSuccess(false), 1600);
-      }
 
       if (res?.autoApproved || vState === "auto_approved") {
         setStatusBanner({
@@ -325,8 +313,6 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
         title: "Verification failed",
         text: err.message || "Could not verify deposit. Please double-check and try again."
       });
-    } finally {
-      inFlightRef.current = false;
     }
   };
 
@@ -533,20 +519,14 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
         {/* 6. Primary CTA */}
         <button
           type="submit"
-          className={`wlt-submit-btn ${submitSuccess ? "is-success" : ""}`}
-          disabled={submitting || inFlightRef.current}
-          aria-busy={submitting ? "true" : undefined}
+          className="wlt-submit-btn"
+          disabled={submitting}
           data-testid="wallet-submit-btn"
         >
           {submitting ? (
             <>
               <Loader2 size={15} className="spin" aria-hidden="true" />
-              <span>Submitting…</span>
-            </>
-          ) : submitSuccess ? (
-            <>
-              <Check size={15} aria-hidden="true" />
-              <span>Saved</span>
+              <span>Checking receipt (Phase 1)…</span>
             </>
           ) : (
             <span>Submit for Verification</span>
