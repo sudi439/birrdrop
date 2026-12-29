@@ -1,4 +1,4 @@
-import { Clock, Headphones, Send, ShieldCheck, Smartphone, Zap } from "lucide-react";
+import { Clock, Send, ShieldCheck, Wallet, Zap } from "lucide-react";
 import BrandWordmark from "./BrandWordmark.jsx";
 import { openSupportChat, SUPPORT_USERNAME } from "./SupportFab.jsx";
 
@@ -15,7 +15,7 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
       <div className="desk-trust-bar">
         <div className="desk-trust-item">
           <span className="desk-trust-icon" aria-hidden="true">
-            <Smartphone size={17} strokeWidth={2} />
+            <Wallet size={22} strokeWidth={2} />
           </span>
           <div>
             <strong>Telebirr</strong>
@@ -25,7 +25,7 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
 
         <div className="desk-trust-item">
           <span className="desk-trust-icon" aria-hidden="true">
-            <ShieldCheck size={17} strokeWidth={2} />
+            <ShieldCheck size={22} strokeWidth={2} />
           </span>
           <div>
             <strong>UID Verification</strong>
@@ -35,7 +35,7 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
 
         <div className="desk-trust-item">
           <span className="desk-trust-icon" aria-hidden="true">
-            <Zap size={17} strokeWidth={2} />
+            <Zap size={22} strokeWidth={2} />
           </span>
           <div>
             <strong>Automated Delivery</strong>
@@ -45,7 +45,7 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
 
         <div className="desk-trust-item">
           <span className="desk-trust-icon" aria-hidden="true">
-            <Headphones size={17} strokeWidth={2} />
+            <Send size={22} strokeWidth={2} />
           </span>
           <div>
             <strong>Telegram Support</strong>
@@ -158,11 +158,6 @@ export default function DesktopFooter({ onSelectCategory, onChangeTab }) {
 
       <div className="desk-footer-bottom">
         <span>© {new Date().getFullYear()} BirrDrop. All rights reserved.</span>
-        <span className="desk-footer-legal-links">
-          <a href="/privacy">Privacy Policy</a>
-          <span>·</span>
-          <a href="/terms">Terms</a>
-        </span>
       </div>
     </footer>
   );
