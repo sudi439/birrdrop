@@ -1278,6 +1278,117 @@ export async function deleteRedisCacheKey(key) {
   }
 }
 
+const localAdminKv = new Map();
+
+/**
+ * Strict key-value helpers for admin TOTP replay protection & HttpOnly session revocation.
+ * When Upstash Redis is configured, errors return `{ ok: false, unavailable: true }` so callers
+ * can fail closed on Redis outages. Local dev / tests without Upstash use an in-process Map.
+ */
+export async function getAdminRedisValue(key) {
+  const cleanKey = String(key || "").trim();
+  if (!cleanKey) return { ok: true, value: null, unavailable: false };
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 3500);
+    try {
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["GET", cleanKey]),
+        signal: ac.signal
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json || json.error) {
+        return { ok: false, value: null, unavailable: true };
+      }
+      return { ok: true, value: json.result == null ? null : String(json.result), unavailable: false };
+    } catch {
+      return { ok: false, value: null, unavailable: true };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const entry = localAdminKv.get(cleanKey);
+  if (!entry) return { ok: true, value: null, unavailable: false };
+  if (entry.expiresAt && entry.expiresAt <= Date.now()) {
+    localAdminKv.delete(cleanKey);
+    return { ok: true, value: null, unavailable: false };
+  }
+  return { ok: true, value: entry.value, unavailable: false };
+}
+
+export async function setAdminRedisValue(key, value, ttlSeconds = 0) {
+  const cleanKey = String(key || "").trim();
+  if (!cleanKey) return { ok: false, unavailable: false };
+  const strVal = String(value ?? "");
+  const ttl = Math.floor(Number(ttlSeconds) || 0);
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 3500);
+    try {
+      const cmd = ttl > 0 ? ["SET", cleanKey, strVal, "EX", String(ttl)] : ["SET", cleanKey, strVal];
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(cmd),
+        signal: ac.signal
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json || json.error || json.result !== "OK") {
+        return { ok: false, unavailable: true };
+      }
+      return { ok: true, unavailable: false };
+    } catch {
+      return { ok: false, unavailable: true };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  localAdminKv.set(cleanKey, {
+    value: strVal,
+    expiresAt: ttl > 0 ? Date.now() + ttl * 1000 : 0
+  });
+  return { ok: true, unavailable: false };
+}
+
+export async function deleteAdminRedisValue(key) {
+  const cleanKey = String(key || "").trim();
+  if (!cleanKey) return { ok: true, unavailable: false };
+  localAdminKv.delete(cleanKey);
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 3500);
+    try {
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["DEL", cleanKey]),
+        signal: ac.signal
+      });
+      if (!res.ok) return { ok: false, unavailable: true };
+      return { ok: true, unavailable: false };
+    } catch {
+      return { ok: false, unavailable: true };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return { ok: true, unavailable: false };
+}
+
 /**
  * Acquire a distributed atomic lock (Upstash Redis `SET key token NX EX ttlSeconds`,
  * with a deterministic in-process lock fallback when Upstash Redis is not configured)

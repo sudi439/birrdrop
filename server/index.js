@@ -59,6 +59,11 @@ import {
   setSessionCookie
 } from "./auth.js";
 import {
+  ADMIN_SESSION_COOKIE_NAME,
+  registerAdminAuthRoutes,
+  verifyAdminSessionCookie
+} from "./adminAuth.js";
+import {
   buildCheapToolsLookupMaps,
   executeCheapToolsFulfillmentForOrder,
   fetchCheapToolsCatalog,
@@ -175,9 +180,10 @@ function isAllowedCorsOrigin(origin) {
   return false;
 }
 
-function isAdminRequest(req) {
+function isAdminBearerRequest(req) {
   const header = req.get("authorization") || "";
-  const given = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  const xAdmin = String(req.get("x-admin-token") || "").trim();
+  const given = header.startsWith("Bearer ") ? header.slice(7).trim() : xAdmin;
   if (!given) return false;
   // Hash both sides so the comparison is constant-time and length-safe.
   const a = crypto.createHash("sha256").update(given).digest();
@@ -185,24 +191,50 @@ function isAdminRequest(req) {
   return crypto.timingSafeEqual(a, b);
 }
 
+function isAdminRequest(req) {
+  return Boolean(req?.__adminSession?.valid) || isAdminBearerRequest(req);
+}
+
+function isMutationMethod(method) {
+  const m = String(method || "GET").toUpperCase();
+  return m === "POST" || m === "PUT" || m === "PATCH" || m === "DELETE";
+}
+
+function assertAdminCookieCsrf(req) {
+  if (!isMutationMethod(req?.method)) return { ok: true };
+  // Only enforce cookie CSRF when request is authenticated via cookie (not explicit Bearer token)
+  if (isAdminBearerRequest(req)) return { ok: true };
+  const origin = String(req?.headers?.origin || "").trim();
+  const secFetchSite = String(req?.headers?.["sec-fetch-site"] || "").trim().toLowerCase();
+  if (origin && !isAllowedCorsOrigin(origin)) {
+    return { ok: false, error: "Untrusted Origin for cookie-authenticated admin request." };
+  }
+  if (secFetchSite === "cross-site") {
+    return { ok: false, error: "Cross-site admin mutation blocked." };
+  }
+  return { ok: true };
+}
+
 async function requireAdmin(req, res, next) {
   if (req.__adminAuthorized === true) return next();
   const ip = getClientIp(req);
   const ipKey = crypto.createHash("sha256").update(ip).digest("hex").slice(0, 24);
 
-  const failCheck = await incrementRateLimitCounter(
-    `birrdrop:rl:admin:fail:${ipKey}`,
-    ADMIN_AUTH_FAIL_WINDOW_SEC,
-    { readOnly: true }
-  );
-  if (failCheck.count >= ADMIN_AUTH_FAIL_LIMIT) {
-    res.set("Retry-After", String(ADMIN_AUTH_FAIL_WINDOW_SEC));
-    return res.status(429).json({
-      error: "Too many failed admin authentication attempts. Please try again later."
-    });
-  }
+  const hasCookieSession = Boolean(req?.__adminSession?.valid);
+  const hasBearer = isAdminBearerRequest(req);
 
-  if (!isAdminRequest(req)) {
+  if (!hasCookieSession && !hasBearer) {
+    const failCheck = await incrementRateLimitCounter(
+      `birrdrop:rl:admin:fail:${ipKey}`,
+      ADMIN_AUTH_FAIL_WINDOW_SEC,
+      { readOnly: true }
+    );
+    if (failCheck.count >= ADMIN_AUTH_FAIL_LIMIT) {
+      res.set("Retry-After", String(ADMIN_AUTH_FAIL_WINDOW_SEC));
+      return res.status(429).json({
+        error: "Too many failed admin authentication attempts. Please try again later."
+      });
+    }
     const failInc = await incrementRateLimitCounter(
       `birrdrop:rl:admin:fail:${ipKey}`,
       ADMIN_AUTH_FAIL_WINDOW_SEC
@@ -213,7 +245,14 @@ async function requireAdmin(req, res, next) {
         error: "Too many failed admin authentication attempts. Please try again later."
       });
     }
-    return res.status(401).json({ error: "Admin token required." });
+    return res.status(401).json({ error: "Admin authentication required." });
+  }
+
+  if (hasCookieSession && !hasBearer) {
+    const csrf = assertAdminCookieCsrf(req);
+    if (!csrf.ok) {
+      return res.status(403).json({ error: csrf.error });
+    }
   }
 
   const reqRate = await incrementRateLimitCounter(
@@ -331,11 +370,23 @@ app.use(
     }
   })
 );
-app.use("/api", (_req, res, next) => {
+app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
   res.set("Pragma", "no-cache");
   res.set("Expires", "0");
-  next();
+  const cookieHeader = String(req.headers?.cookie || "");
+  if (!cookieHeader.includes(`${ADMIN_SESSION_COOKIE_NAME}=`)) {
+    return next();
+  }
+  verifyAdminSessionCookie(req, { getAdminToken })
+    .then((session) => {
+      req.__adminSession = session;
+      next();
+    })
+    .catch(() => {
+      req.__adminSession = { valid: false, method: null, jti: null };
+      next();
+    });
 });
 
 const TELEGRAM_INITDATA_MAX_AGE_SECONDS = 24 * 60 * 60; // 24h
@@ -1017,7 +1068,17 @@ function setNoStoreHeaders(res) {
   res.set("Expires", "0");
 }
 
-// Defense-in-depth: EVERY /api/admin/* route requires valid ADMIN_TOKEN and no-store caching.
+// Admin TOTP + Recovery Token + HttpOnly Session endpoints (mounted BEFORE requireAdmin)
+registerAdminAuthRoutes(app, {
+  wrap,
+  getClientIp,
+  getAdminToken,
+  isAdminBearerRequest,
+  resolveRequestTelegramUser,
+  loadDb
+});
+
+// Defense-in-depth: EVERY other /api/admin/* route requires valid admin session cookie or ADMIN_TOKEN.
 app.use("/api/admin", (req, res, next) => {
   setNoStoreHeaders(res);
   return requireAdmin(req, res, next);

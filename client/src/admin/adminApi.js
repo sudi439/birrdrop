@@ -1,38 +1,20 @@
-const KEY = "birrdrop_admin_token";
+const LEGACY_TOKEN_KEY = "birrdrop_admin_token";
 
-export const getToken = () => {
-  try {
-    return localStorage.getItem(KEY) || sessionStorage.getItem(KEY) || "";
-  } catch {
-    return "";
-  }
-};
-
-export const setToken = (t) => {
-  try {
-    localStorage.setItem(KEY, t);
-    sessionStorage.setItem(KEY, t);
-  } catch {
-    // Ignore storage errors in restricted webviews
-  }
-};
-
-export const clearToken = () => {
-  try {
-    localStorage.removeItem(KEY);
-    sessionStorage.removeItem(KEY);
-  } catch {
-    // Ignore storage errors in restricted webviews
-  }
-};
+// One-time cleanup: purge any legacy ADMIN_TOKEN previously saved in browser storage
+try {
+  if (typeof localStorage !== "undefined") localStorage.removeItem(LEGACY_TOKEN_KEY);
+  if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(LEGACY_TOKEN_KEY);
+} catch {
+  // Ignore storage errors in restricted webviews
+}
 
 async function call(path, options = {}) {
   const res = await fetch(`/api/admin${path}`, {
     cache: "no-store",
+    credentials: "include",
     ...options,
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${getToken()}`,
       ...(options.headers || {})
     }
   });
@@ -40,6 +22,7 @@ async function call(path, options = {}) {
   if (!res.ok) {
     const err = new Error(data.error || `Request failed (${res.status})`);
     err.status = res.status;
+    if (data.retryAfterSec) err.retryAfterSec = Number(data.retryAfterSec);
     throw err;
   }
   return data;
@@ -48,10 +31,10 @@ async function call(path, options = {}) {
 async function callRoot(path, options = {}) {
   const res = await fetch(`/api${path}`, {
     cache: "no-store",
+    credentials: "include",
     ...options,
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${getToken()}`,
       ...(options.headers || {})
     }
   });
@@ -59,10 +42,19 @@ async function callRoot(path, options = {}) {
   if (!res.ok) {
     const err = new Error(data.error || `Request failed (${res.status})`);
     err.status = res.status;
+    if (data.retryAfterSec) err.retryAfterSec = Number(data.retryAfterSec);
     throw err;
   }
   return data;
 }
+
+export const checkAdminSession = () => call("/auth/session");
+export const loginAdminWithTotp = (code) =>
+  call("/auth/totp", { method: "POST", body: JSON.stringify({ code }) });
+export const loginAdminWithRecoveryToken = (token) =>
+  call("/auth/token", { method: "POST", body: JSON.stringify({ token }) });
+export const logoutAdmin = () =>
+  call("/auth/logout", { method: "POST", body: "{}" });
 
 const post = (path, body) => call(path, { method: "POST", body: JSON.stringify(body || {}) });
 const put = (path, body) => call(path, { method: "PUT", body: JSON.stringify(body || {}) });
@@ -70,6 +62,10 @@ const patch = (path, body) => call(path, { method: "PATCH", body: JSON.stringify
 const del = (path) => call(path, { method: "DELETE" });
 
 export const adminApi = {
+  checkAdminSession,
+  loginAdminWithTotp,
+  loginAdminWithRecoveryToken,
+  logoutAdmin,
   snapshot: () => call("/snapshot"),
   summary: () => call("/summary"),
   getSettings: () => call("/settings"),

@@ -31,7 +31,13 @@ import {
   Wallet,
   X
 } from "lucide-react";
-import { adminApi, clearToken, getToken, setToken } from "./adminApi.js";
+import {
+  adminApi,
+  checkAdminSession,
+  loginAdminWithRecoveryToken,
+  loginAdminWithTotp,
+  logoutAdmin
+} from "./adminApi.js";
 import { downloadSourcePricesPdf } from "./exportSourcePricesPdf.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import DashboardHub, { formatRelativeSync } from "./DashboardHub.jsx";
@@ -137,7 +143,7 @@ function ReceiptLightboxModal({ deposit, busy, onClose, onApprove, onReject }) {
     async function loadProof() {
       try {
         const res = await fetch(`/api/admin/deposits/${encodeURIComponent(deposit.id)}/proof`, {
-          headers: { Authorization: `Bearer ${getToken()}` }
+          credentials: "include"
         });
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
@@ -276,51 +282,177 @@ function ReceiptLightboxModal({ deposit, busy, onClose, onApprove, onReject }) {
   );
 }
 
-function Login({ onDone }) {
-  const [value, setValue] = useState("");
+function Login({ totpConfigured = true, onDone }) {
+  const [code, setCode] = useState("");
+  const [showRecovery, setShowRecovery] = useState(!totpConfigured);
+  const [recoveryToken, setRecoveryToken] = useState("");
   const [error, setError] = useState("");
+  const [retrySec, setRetrySec] = useState(0);
   const [busy, setBusy] = useState(false);
 
-  const submit = async (e) => {
+  useEffect(() => {
+    if (!totpConfigured) setShowRecovery(true);
+  }, [totpConfigured]);
+
+  useEffect(() => {
+    if (retrySec <= 0) return undefined;
+    const id = window.setInterval(() => {
+      setRetrySec((cur) => (cur > 1 ? cur - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [retrySec]);
+
+  const handleCodeChange = (raw) => {
+    const digits = String(raw || "").replace(/\D+/g, "").slice(0, 6);
+    setCode(digits);
+    if (error) setError("");
+  };
+
+  const submitTotp = async (e) => {
     e.preventDefault();
+    if (code.length !== 6 || busy || retrySec > 0) return;
     setBusy(true);
     setError("");
-    setToken(value.trim());
     try {
-      await adminApi.summary();
+      await loginAdminWithTotp(code);
       onDone();
     } catch (err) {
-      clearToken();
-      setError(err.status === 401 ? "That token isn't right." : err.message);
+      if (err.status === 429 && err.retryAfterSec) {
+        setRetrySec(err.retryAfterSec);
+      }
+      setError(err.message || "Invalid authenticator code.");
     } finally {
       setBusy(false);
     }
   };
 
+  const submitRecovery = async (e) => {
+    e.preventDefault();
+    if (!recoveryToken.trim() || busy || retrySec > 0) return;
+    setBusy(true);
+    setError("");
+    try {
+      await loginAdminWithRecoveryToken(recoveryToken.trim());
+      setRecoveryToken("");
+      onDone();
+    } catch (err) {
+      if (err.status === 429 && err.retryAfterSec) {
+        setRetrySec(err.retryAfterSec);
+      }
+      setError(err.message || "Invalid recovery token.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retryLabel =
+    retrySec > 0
+      ? `Try again in ${Math.floor(retrySec / 60)}:${String(retrySec % 60).padStart(2, "0")}`
+      : "";
+
   return (
     <div className="adm-login">
-      <form onSubmit={submit}>
-        <BrandWordmark suffix="admin" />
-        <label className="label" htmlFor="admin-token">
-          Admin token
-        </label>
-        <input
-          id="admin-token"
-          type="password"
-          className="input"
-          autoComplete="current-password"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          autoFocus
-        />
-        {error && <p className="note warn">{error}</p>}
-        <button type="submit" className="btn-main" disabled={busy || !value.trim()}>
-          {busy ? "Checking…" : "Sign in"}
-        </button>
-        <p className="adm-hint">
-          The token is <code>ADMIN_TOKEN</code> in <code>server/.env</code>.
-        </p>
-      </form>
+      <div className="adm-login-card" data-testid="admin-login-card">
+        <div className="adm-login-brand">
+          <BrandWordmark suffix="admin" />
+        </div>
+
+        <div className="adm-login-head">
+          <h1>Admin sign in</h1>
+          <p>Enter the 6-digit code from your authenticator app.</p>
+        </div>
+
+        <form onSubmit={submitTotp} className="adm-login-form">
+          <label className="adm-login-label" htmlFor="admin-totp-code">
+            Authenticator code
+          </label>
+          <input
+            id="admin-totp-code"
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            placeholder="000000"
+            className="adm-totp-input"
+            value={code}
+            onChange={(e) => handleCodeChange(e.target.value)}
+            onPaste={(e) => {
+              e.preventDefault();
+              handleCodeChange(e.clipboardData.getData("text"));
+            }}
+            disabled={busy || !totpConfigured}
+            autoFocus={totpConfigured}
+            data-testid="admin-totp-input"
+          />
+
+          {!totpConfigured && (
+            <p className="adm-login-note">
+              Authenticator login is not configured yet. Use your recovery token below.
+            </p>
+          )}
+
+          {error && (
+            <p className="adm-login-error" role="alert" data-testid="admin-login-error">
+              {error}
+              {retryLabel ? ` (${retryLabel})` : ""}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            className="adm-login-submit"
+            disabled={busy || !totpConfigured || code.length !== 6 || retrySec > 0}
+            data-testid="admin-totp-submit"
+          >
+            {busy && !showRecovery ? "Verifying…" : "Verify & Sign in"}
+          </button>
+        </form>
+
+        <div className="adm-login-recovery">
+          <button
+            type="button"
+            className="adm-login-recovery-toggle"
+            onClick={() => {
+              setShowRecovery((v) => !v);
+              setError("");
+            }}
+            aria-expanded={showRecovery}
+            data-testid="admin-recovery-toggle"
+          >
+            Lost authenticator? Use recovery token
+          </button>
+
+          {showRecovery && (
+            <form onSubmit={submitRecovery} className="adm-login-recovery-form">
+              <label className="adm-login-label" htmlFor="admin-recovery-token">
+                Recovery token
+              </label>
+              <input
+                id="admin-recovery-token"
+                type="password"
+                className="input"
+                autoComplete="current-password"
+                placeholder="Enter recovery token"
+                value={recoveryToken}
+                onChange={(e) => {
+                  setRecoveryToken(e.target.value);
+                  if (error) setError("");
+                }}
+                disabled={busy}
+                data-testid="admin-recovery-input"
+              />
+              <button
+                type="submit"
+                className="adm-login-recovery-btn"
+                disabled={busy || !recoveryToken.trim() || retrySec > 0}
+                data-testid="admin-recovery-submit"
+              >
+                {busy ? "Verifying…" : "Sign in with recovery token"}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -443,7 +575,9 @@ const isOpenOrder = (status) =>
 
 export default function Admin() {
   const { confirm, ConfirmModal } = useConfirmDialog();
-  const [authed, setAuthed] = useState(Boolean(getToken()));
+  const [authed, setAuthed] = useState(false);
+  const [sessionChecked, setSessionChecked] = useState(false);
+  const [totpConfigured, setTotpConfigured] = useState(true);
   const [tab, setTab] = useState("dashboard");
   const [depositFilter, setDepositFilter] = useState("all");
   const [orderFilter, setOrderFilter] = useState("all");
@@ -533,7 +667,7 @@ export default function Admin() {
 
   const signOut = useCallback(() => {
     loadSeqRef.current++;
-    clearToken();
+    logoutAdmin().catch(() => {});
     setSummary(null);
     setDeposits([]);
     setOrders([]);
@@ -546,10 +680,6 @@ export default function Admin() {
   }, []);
 
   const load = useCallback(async ({ silent = false } = {}) => {
-    if (!getToken()) {
-      signOut();
-      return;
-    }
     const seq = ++loadSeqRef.current;
     if (!silent) setLoading(true);
     try {
@@ -627,15 +757,24 @@ export default function Admin() {
   }, [signOut]);
 
   useEffect(() => {
-    const onStorage = (e) => {
-      if (e.key === "birrdrop_admin_token") {
-        if (!e.newValue) signOut();
-        else setAuthed(true);
-      }
+    let active = true;
+    checkAdminSession()
+      .then((res) => {
+        if (!active) return;
+        setTotpConfigured(res?.totpConfigured !== false);
+        setAuthed(Boolean(res?.authenticated));
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthed(false);
+      })
+      .finally(() => {
+        if (active) setSessionChecked(true);
+      });
+    return () => {
+      active = false;
     };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, [signOut]);
+  }, []);
 
   useEffect(() => {
     if (!authed) return undefined;
@@ -1554,7 +1693,19 @@ export default function Admin() {
     return [...set];
   }, [categoriesList, products]);
 
-  if (!authed) return <Login onDone={() => setAuthed(true)} />;
+  if (!sessionChecked) {
+    return (
+      <div className="adm-login">
+        <div className="adm-login-card">
+          <div className="adm-login-brand">
+            <BrandWordmark suffix="admin" />
+          </div>
+          <p className="adm-login-note">Checking session…</p>
+        </div>
+      </div>
+    );
+  }
+  if (!authed) return <Login totpConfigured={totpConfigured} onDone={() => setAuthed(true)} />;
 
   const navBadges = {
     deposits: summary?.pendingDeposits || 0,
