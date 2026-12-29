@@ -64,13 +64,29 @@ export default function Hero({ onPick }) {
               decoding="async"
               onError={(e) => (e.currentTarget.style.display = "none")}
             />
-            <div className="hero-copy">
+            <div className="hero-copy hero-copy--mobile">
               <span className="hero-kicker">{slide.kicker}</span>
               <h2>{slide.title}</h2>
               <button type="button" className="hero-cta" onClick={() => onPick(slide.category)}>
                 <span>{slide.cta}</span>
                 <ArrowRight size={14} strokeWidth={2.5} aria-hidden="true" />
               </button>
+            </div>
+            <div className="hero-copy hero-copy--desktop">
+              <span className="hero-kicker hero-kicker--desktop">
+                {slide.desktopKicker || slide.kicker}
+              </span>
+              <h2>{slide.desktopTitle || slide.title}</h2>
+              {slide.desktopSub && <p className="hero-sub--desktop">{slide.desktopSub}</p>}
+              <div className="hero-cta-row--desktop">
+                <button type="button" className="hero-cta" onClick={() => onPick(slide.category)}>
+                  <span>{slide.cta}</span>
+                  <ArrowRight size={14} strokeWidth={2.5} aria-hidden="true" />
+                </button>
+                {slide.desktopTrust && (
+                  <span className="hero-trust--desktop">{slide.desktopTrust}</span>
+                )}
+              </div>
             </div>
           </article>
         ))}

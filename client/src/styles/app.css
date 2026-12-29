@@ -7102,6 +7102,13 @@ ul {
    Responsive Desktop / PC Layout (>= 1024px) — Full-Width Eneba + Razer Gold
    Mobile, Telegram Mini App, PWA, and Capacitor APK (< 1024px) are untouched.
    ========================================================================== */
+/* Desktop-only elements stay completely hidden below 1024px (mobile-freeze guarantee) */
+.hero-copy--desktop,
+.topbar-desktop-signin,
+.topbar-desktop-support {
+  display: none;
+}
+
 @media (min-width: 1024px) {
   .app-shell {
     width: 100%;
@@ -7117,20 +7124,24 @@ ul {
     display: none !important;
   }
 
-  /* 1. Full-Width Desktop Header: Logo (left) · Search (center) · Nav + Theme + Wallet (right) */
+  /* 1. Centered 1280px Desktop Header: Logo (left) · Search (center) · Nav + Support + Sign-in/Wallet + Theme (right) */
   .topbar,
   .topbar.topbar--compact,
   .pdp-top {
     width: 100%;
     margin: 0;
-    padding: 12px clamp(24px, 3vw, 48px);
+    padding: 10px 0;
   }
 
   .topbar-row {
+    width: 100%;
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 0 32px;
     display: grid;
-    grid-template-columns: auto minmax(280px, 520px) auto;
+    grid-template-columns: auto minmax(260px, 460px) auto;
     align-items: center;
-    gap: 24px;
+    gap: 20px;
   }
 
   .topbar-desktop-search {
@@ -7221,12 +7232,52 @@ ul {
 
   .topbar-nav-link.on {
     color: var(--ink);
-    background: var(--accent-soft);
-    border-color: rgba(255, 77, 46, 0.35);
+    background: var(--card);
+    border-color: var(--line-strong, rgba(255, 255, 255, 0.14));
   }
 
   .topbar-nav-link.on svg {
-    color: var(--accent);
+    color: #f05232;
+  }
+
+  .wallet-pill--desktop-signed-out {
+    display: none !important;
+  }
+
+  .topbar-desktop-signin,
+  .topbar-desktop-support {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--header-btn-border);
+    background: var(--header-btn-bg);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  .topbar-desktop-signin:hover,
+  .topbar-desktop-support:hover {
+    border-color: var(--line-strong, rgba(255, 255, 255, 0.22));
+    background: var(--card);
+  }
+
+  .topbar-desktop-signin {
+    background: var(--card);
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+
+  .topbar-desktop-support svg {
+    color: var(--muted);
+  }
+
+  .topbar-desktop-support:hover svg {
+    color: #f05232;
   }
 
   .topbar-nav-dot {
@@ -7238,60 +7289,112 @@ ul {
 
   .main {
     width: 100%;
-    padding: 20px clamp(24px, 3vw, 48px) 36px;
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 14px 32px 32px;
   }
 
-  /* 2. Full-Width Razer Gold Style Hero Banner */
+  /* 2. Centered Matte Dark Desktop Hero Banner (compact 280px height for full Popular row above fold) */
   .hero {
     width: 100%;
-    margin-bottom: 18px;
+    margin-bottom: 10px;
   }
 
   .hero-slide {
     width: 100%;
-    aspect-ratio: 16 / 4.2;
-    max-height: 330px;
+    height: 280px;
+    aspect-ratio: auto;
+    max-height: 280px;
     border-radius: 12px;
-    border: 1px solid var(--line);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: #14161c !important;
+    overflow: hidden;
   }
 
-  .hero-copy {
-    padding: 36px 44px;
-    max-width: 52%;
-    gap: 10px;
+  .hero-slide img {
+    object-fit: cover;
+    object-position: right center;
+    -webkit-mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.92) 44%, rgba(0, 0, 0, 0) 82%);
+    mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.92) 44%, rgba(0, 0, 0, 0) 82%);
   }
 
-  .hero-kicker {
-    font-size: 12px;
+  .hero-copy--mobile {
+    display: none !important;
+  }
+
+  .hero-copy--desktop {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 28px 36px;
+    max-width: 58%;
+    gap: 8px;
+  }
+
+  .hero-kicker--desktop {
+    font-size: 11.5px;
+    font-weight: 700;
     letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #f05232;
   }
 
-  .hero-copy h2 {
-    font-size: 34px;
+  .hero-copy--desktop h2 {
+    font-size: 30px;
     line-height: 1.12;
+    letter-spacing: -0.02em;
+    margin: 0;
   }
 
-  .hero-cta {
-    margin-top: 6px;
-    padding: 10px 20px;
+  .hero-sub--desktop {
+    margin: 0;
     font-size: 14px;
-    border-radius: 9px;
+    line-height: 1.45;
+    color: rgba(255, 255, 255, 0.72);
+    max-width: 480px;
   }
 
-  /* 3. Clean Desktop Category Tabs (complete reset of mobile pill rules) */
+  .hero-cta-row--desktop {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 8px;
+  }
+
+  .hero-copy--desktop .hero-cta {
+    margin-top: 0;
+    padding: 9px 18px;
+    font-size: 13.5px;
+    border-radius: 8px;
+    background: #f05232;
+    color: #ffffff;
+  }
+
+  .hero-trust--desktop {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.56);
+    white-space: nowrap;
+  }
+
+  .hero-dots {
+    margin-top: 8px;
+  }
+
+  /* 3. Anchored Single-Row Desktop Category Strip */
   .cat-chips-bar {
     position: static;
     width: 100%;
-    margin: 0 0 26px;
-    padding: 4px 0 0;
+    margin: 0 0 16px;
+    padding: 0;
     background: transparent;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   }
 
   .cat-chips-track {
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 6px;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 4px;
     min-height: 0;
     overflow: visible;
   }
@@ -7301,11 +7404,11 @@ ul {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 5px;
     height: auto;
     min-height: 0;
     max-height: none;
-    padding: 10px 18px 12px;
+    padding: 8px 10px 10px;
     margin-bottom: -1px;
     background: transparent;
     border: none;
@@ -7313,6 +7416,7 @@ ul {
     border-radius: 0;
     box-shadow: none;
     color: var(--muted);
+    white-space: nowrap;
     transition: color 0.15s ease, border-color 0.15s ease;
   }
 
@@ -7353,17 +7457,17 @@ ul {
     box-shadow: none;
   }
 
-  /* 4. Fluid Responsive Product Grid (4 cols @ 1024px, 5 cols @ 1280px, 6 cols @ 1600px) */
+  /* 4. Fluid Responsive Product Grid (4 cols @ 1024px, 5 cols @ 1280px) */
   .shelf {
-    margin-bottom: 30px;
+    margin-bottom: 24px;
   }
 
   .section-head {
-    margin-bottom: 14px;
+    margin-bottom: 10px;
   }
 
   .section-head-title {
-    font-size: 19px;
+    font-size: 18px;
   }
 
   .shelf-grid,
@@ -7371,9 +7475,9 @@ ul {
   .shelf-track {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 16px;
+    gap: 14px;
     margin: 0;
-    padding: 2px 0 8px;
+    padding: 2px 0 6px;
     overflow: visible;
     scroll-snap-type: none;
   }
@@ -7398,21 +7502,23 @@ ul {
     min-width: 0;
     height: 100%;
     border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
     transition: border-color 0.18s ease, transform 0.18s ease, background-color 0.18s ease;
   }
 
   .pkg:hover:not(.out),
   .card:hover:not(.out) {
-    border-color: var(--accent);
+    border-color: #f05232;
     background: var(--card-active);
     transform: translateY(-2px);
   }
 
   .pkg-art,
   .card-art {
-    aspect-ratio: 4 / 3;
-    background: #1c1e26 !important;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    aspect-ratio: 16 / 10;
+    background: #1a1c24 !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: none;
   }
 
   /* Balance Popular row to exact full rows with zero orphan slots (4-col -> 8 items) */
@@ -7427,13 +7533,22 @@ ul {
     object-position: center;
   }
 
+  .pkg-art.art-logo img,
+  .pkg-art[data-brand-badge="ROBLOX"] img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    object-position: center;
+    padding: 16px;
+  }
+
   .pkg-body {
-    padding: 12px 13px 13px;
-    gap: 4px;
+    padding: 10px 12px 11px;
+    gap: 3px;
   }
 
   .pkg-name {
-    font-size: 14px;
+    font-size: 13.5px;
     font-weight: 700;
   }
 
@@ -7442,7 +7557,7 @@ ul {
   }
 
   .pkg-price {
-    font-size: 14.5px;
+    font-size: 14px;
   }
 
   .pkg-hover-cta {
@@ -7651,12 +7766,13 @@ ul {
     margin: 0;
   }
 
-  /* Full-Width Desktop Trust Strip & 4-Column Footer */
+  /* Centered 1280px Desktop Trust Strip & 4-Column Footer */
   .desk-footer {
     display: block;
     width: 100%;
-    margin-top: 32px;
-    padding: 28px clamp(24px, 3vw, 48px) 0;
+    max-width: 1280px;
+    margin: 28px auto 0;
+    padding: 28px 32px 0;
     border-top: 1px solid var(--line);
   }
 
@@ -7789,8 +7905,7 @@ ul {
   }
 
   .support-fab {
-    right: 28px;
-    bottom: 28px;
+    display: none !important;
   }
 }
 
@@ -7807,18 +7922,5 @@ ul {
   }
   .shelf[data-testid="shelf-popular"] .shelf-track > li:nth-child(n + 11) {
     display: none;
-  }
-}
-
-@media (min-width: 1600px) {
-  .shelf-grid,
-  .grid,
-  .shelf-track {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-
-  /* 6-col desktop -> 12 items (2 full rows of 6, zero orphan slots) */
-  .shelf[data-testid="shelf-popular"] .shelf-track > li:nth-child(n + 11) {
-    display: flex;
   }
 }

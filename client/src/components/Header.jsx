@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
-import { ArrowLeft, CircleUser, Moon, Plus, ReceiptText, Search, Store, Sun, Wallet, X } from "lucide-react";
+import { ArrowLeft, CircleUser, Headset, LogIn, Moon, Plus, ReceiptText, Search, Store, Sun, Wallet, X } from "lucide-react";
 import { formatEtb } from "../utils/telegram.js";
 import BrandWordmark from "./BrandWordmark.jsx";
+import { openSupportChat } from "./SupportFab.jsx";
 
 const DESKTOP_TABS = [
   { key: "store", label: "Store", Icon: Store },
@@ -17,6 +18,7 @@ const USE_COMPACT_HEADER_WALLET = true;
 
 export default function Header({
   walletBalance,
+  isSignedIn = true,
   onOpenWallet,
   onTopUp,
   activeTab = "store",
@@ -147,7 +149,7 @@ export default function Header({
             <div
               role="button"
               tabIndex={0}
-              className="wallet-pill"
+              className={`wallet-pill ${!isSignedIn ? "wallet-pill--desktop-signed-out" : ""}`}
               onClick={onOpenWallet}
               onKeyDown={handleWalletKeyDown}
               data-testid="wallet-balance"
@@ -166,6 +168,29 @@ export default function Header({
               </button>
             </div>
           )}
+
+          {!isSignedIn && (
+            <button
+              type="button"
+              className="topbar-desktop-signin"
+              onClick={() => (onChangeTab ? onChangeTab("account") : onOpenWallet?.())}
+              data-testid="desktop-signin-btn"
+            >
+              <LogIn size={14} strokeWidth={2.2} aria-hidden="true" />
+              <span>Sign in</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="topbar-desktop-support"
+            onClick={() => openSupportChat()}
+            aria-label="Contact BirrDrop support"
+            data-testid="desktop-support-btn"
+          >
+            <Headset size={14} strokeWidth={2.1} aria-hidden="true" />
+            <span>Support</span>
+          </button>
 
           <button
             type="button"

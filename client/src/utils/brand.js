@@ -231,7 +231,11 @@ export const HERO_SLIDES = [
     kicker: "Game Top-Ups",
     title: "Top up with just a Player ID",
     cta: "Shop Game Top-Ups",
-    category: "game-topups"
+    category: "game-topups",
+    desktopKicker: "Game Top-Ups · ETB",
+    desktopTitle: "Gift cards & game top-ups in ETB",
+    desktopSub: "Pay with Telebirr. Instant top-ups & codes delivered straight to your Orders tab.",
+    desktopTrust: "Auto-delivered · Codes in Orders"
   },
   {
     id: "cards",
@@ -241,7 +245,11 @@ export const HERO_SLIDES = [
     kicker: "Gift Cards",
     title: "Codes land in your Orders tab",
     cta: "Shop Gift Cards",
-    category: "gift-cards"
+    category: "gift-cards",
+    desktopKicker: "Gift Cards · ETB",
+    desktopTitle: "Steam, Roblox & PSN gift cards",
+    desktopSub: "Pay with Telebirr. Instant codes delivered straight to your Orders tab.",
+    desktopTrust: "Auto-delivered · Codes in Orders"
   },
   {
     id: "subs",
@@ -251,7 +259,11 @@ export const HERO_SLIDES = [
     kicker: "AI Tools & Subscriptions",
     title: "Gemini, ChatGPT, Claude & more",
     cta: "Shop AI Tools",
-    category: "ai-tools"
+    category: "ai-tools",
+    desktopKicker: "AI Tools & Subscriptions",
+    desktopTitle: "Gemini, ChatGPT, Claude & more",
+    desktopSub: "Pay with Telebirr. Verified plans delivered straight to your Orders tab.",
+    desktopTrust: "Auto-delivered · Instant setup"
   }
 ];
 

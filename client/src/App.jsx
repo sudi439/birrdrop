@@ -963,6 +963,7 @@ export default function App() {
       {!pdpOpen && (
         <Header
           walletBalance={walletBalance}
+          isSignedIn={Boolean(isTelegramMiniApp() || (telegram?.initData && tgUser?.id))}
           onOpenWallet={() => goToTab("wallet")}
           onTopUp={openTopUpFlow}
           activeTab={activeTab}

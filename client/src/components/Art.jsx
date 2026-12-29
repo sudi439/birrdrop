@@ -84,6 +84,7 @@ const Art = memo(function Art({
   return (
     <span
       className={`art ${brand.isBrandLogo ? "art-logo" : ""} ${className}`}
+      data-brand-badge={brand.badge || ""}
       style={{ background: brand.bg, color: brand.fg }}
     >
       {!brand.image || failed ? (
