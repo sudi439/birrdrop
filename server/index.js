@@ -64,6 +64,14 @@ import {
   verifyAdminSessionCookie
 } from "./adminAuth.js";
 import {
+  notifyDepositApproved,
+  notifyDepositRejected,
+  notifyDepositSubmitted,
+  notifyOrderCompleted,
+  notifyOrderPlaced,
+  notifyOrderRefunded
+} from "./telegramNotify.js";
+import {
   buildCheapToolsLookupMaps,
   executeCheapToolsFulfillmentForOrder,
   fetchCheapToolsCatalog,
@@ -1882,6 +1890,11 @@ app.post(
 
     invalidateCatalogCaches().catch(() => {});
 
+    // Notify buyer (and optional admin) after DB commit, before returning HTTP response
+    if (result.body?.order) {
+      await notifyOrderPlaced({ order: result.body.order }).catch(() => {});
+    }
+
     metric("orders.created", 1, {
       outcome: result.body.order?.status || "pending_approval",
       delivery_type: result.fulfillmentType || "manual"
@@ -2535,6 +2548,13 @@ app.post(
         ...(result.code ? { code: result.code } : {})
       });
     }
+
+    // Notify buyer (Deposit Processing or Deposit Approved) + optional admin alert after DB commit
+    await notifyDepositSubmitted({
+      deposit: result.deposit,
+      autoApproved: Boolean(result.autoApproved),
+      walletBalance: result.walletBalance
+    }).catch(() => {});
 
     metric("deposits.created", 1, {
       outcome: result.autoApproved ? "auto_approved" : verification.state,
@@ -5806,6 +5826,10 @@ app.post(
       });
     }
     invalidateDbCache();
+    await notifyDepositApproved({
+      deposit: result.deposit,
+      walletBalance: result.walletBalance
+    }).catch(() => {});
     metric("deposits.reviewed", 1, { status: "approved" });
     return res.json({ deposit: result.deposit, walletBalance: result.walletBalance });
   })
@@ -5851,6 +5875,10 @@ app.post(
       });
     }
     invalidateDbCache();
+    await notifyDepositRejected({
+      deposit: result.deposit,
+      reason: String((req.body || {}).reason || (req.body || {}).note || "").trim()
+    }).catch(() => {});
     metric("deposits.reviewed", 1, { status: "rejected" });
     return res.json({ deposit: result.deposit });
   })
@@ -6222,6 +6250,11 @@ app.post(
       });
     }
     invalidateDbCache();
+    await notifyOrderRefunded({
+      order: result.order,
+      walletBalance: result.walletBalance,
+      reason: String((req.body || {}).reason || (req.body || {}).note || "").trim()
+    }).catch(() => {});
     metric("orders.status_changed", 1, { status: "rejected_refunded" });
     return res.json({ ok: true, order: sanitizeOrder(result.order), walletBalance: result.walletBalance });
   })
@@ -6287,6 +6320,7 @@ app.post(
       });
     }
     invalidateDbCache();
+    await notifyOrderCompleted({ order: result.order }).catch(() => {});
     metric("orders.status_changed", 1, { status: "delivered" });
     return res.json({ order: sanitizeOrder(result.order) });
   })
@@ -6394,6 +6428,11 @@ app.post(
       });
     }
     invalidateDbCache();
+    await notifyOrderRefunded({
+      order: result.order,
+      walletBalance: result.walletBalance,
+      reason: String((req.body || {}).note || "").trim()
+    }).catch(() => {});
     metric("orders.status_changed", 1, { status: "refunded" });
     return res.json({ order: sanitizeOrder(result.order), walletBalance: result.walletBalance });
   })
