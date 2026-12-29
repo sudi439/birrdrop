@@ -478,12 +478,14 @@
 .adm-scrim {
   align-items: center;
   padding: 16px;
+  z-index: 150;
 }
 
 .adm-modal {
+  width: 100%;
   max-width: 620px;
-  border: 1.5px solid var(--ink);
-  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
 }
 
 .adm-form-grid {
@@ -8201,4 +8203,60 @@
 .adm-login-recovery-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* Flat monochrome AdminErrorBoundary recovery panel */
+.adm-error-boundary {
+  position: fixed;
+  inset: 0;
+  z-index: 980;
+  background: rgba(10, 11, 15, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.adm-error-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 20px 22px;
+  border-radius: 12px;
+  background: var(--card, #14161c);
+  border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.14));
+  color: var(--ink, #f8fafc);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.adm-error-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.adm-error-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.adm-error-msg {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--sunken, #0e0f13);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  color: var(--muted, #9aa0ae);
+  font-size: 12.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  word-break: break-word;
+}
+
+.adm-error-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }

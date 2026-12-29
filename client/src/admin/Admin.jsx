@@ -50,6 +50,7 @@ import CheapToolsCatalogPanel from "./CheapToolsCatalogPanel.jsx";
 import FazerCardsPanel from "./FazerCardsPanel.jsx";
 import BulkEpinPanel from "./BulkEpinPanel.jsx";
 import { useConfirmDialog } from "./ConfirmDialog.jsx";
+import AdminErrorBoundary from "./AdminErrorBoundary.jsx";
 import Art from "../components/Art.jsx";
 import BrandWordmark from "../components/BrandWordmark.jsx";
 import { brandFor } from "../utils/brand.js";
@@ -573,7 +574,7 @@ const isOpenOrder = (status) =>
   status === "Processing" ||
   status === "Manual Review";
 
-export default function Admin() {
+function AdminWorkspace() {
   const { confirm, ConfirmModal } = useConfirmDialog();
   const [authed, setAuthed] = useState(false);
   const [sessionChecked, setSessionChecked] = useState(false);
@@ -3036,10 +3037,11 @@ export default function Admin() {
                   </thead>
                   <tbody>
                     {shownProducts.map((p) => {
+                      const pkgs = Array.isArray(p?.packages) ? p.packages.filter(Boolean) : [];
                       const activePkg =
-                        p.packages?.find((pkg) => pkg && pkg.active !== false) || p.packages?.[0] || null;
-                      const minPrice = p.packages?.length
-                        ? Math.min(...p.packages.map((pkg) => Number(pkg.priceEtb || 0)))
+                        pkgs.find((pkg) => pkg && pkg.active !== false) || pkgs[0] || null;
+                      const minPrice = pkgs.length
+                        ? Math.min(...pkgs.map((pkg) => Number(pkg.priceEtb || 0)))
                         : 0;
                       const primaryPrice = activePkg ? Number(activePkg.priceEtb || 0) : minPrice;
                       const stockCount = Math.max(
@@ -3101,8 +3103,8 @@ export default function Admin() {
                                   {p.featured && <span className="adm-mini-badge">Featured</span>}
                                 </span>
                                 <span className="adm-sub">
-                                  {p.deliveryType} · {p.packages.length}{" "}
-                                  {p.packages.length === 1 ? "option" : "options"}
+                                  {p.deliveryType || "Digital"} · {pkgs.length}{" "}
+                                  {pkgs.length === 1 ? "option" : "options"}
                                   {p.cheaptoolsVariantId ? ` · CheapTools v#${p.cheaptoolsVariantId}` : ""}
                                   {p.fulfillmentType === "auto_fazercards" && p.fazercardsCategoryId
                                     ? ` · FazerCards (${p.fazercardsCategoryId})`
@@ -3165,7 +3167,7 @@ export default function Admin() {
                                   data-testid={`prod-price-${p.id}`}
                                 >
                                   <span className="strong">
-                                    {p.packages.length > 1 ? `from ${etb(minPrice)}` : etb(primaryPrice)}
+                                    {pkgs.length > 1 ? `from ${etb(minPrice)}` : etb(primaryPrice)}
                                   </span>
                                   <Pencil size={11} className="adm-price-pencil" aria-hidden="true" />
                                 </button>
@@ -3652,13 +3654,19 @@ export default function Admin() {
         )}
 
         {editingProduct !== undefined && (
-          <ProductEditorModal
-            product={editingProduct}
-            categories={categoriesList}
-            saving={savingProduct}
-            onClose={() => setEditingProduct(undefined)}
-            onSave={handleSaveProduct}
-          />
+          <AdminErrorBoundary
+            title="Could not open product editor"
+            resetKey={editingProduct?.id || "new"}
+            onReset={() => setEditingProduct(undefined)}
+          >
+            <ProductEditorModal
+              product={editingProduct}
+              categories={categoriesList}
+              saving={savingProduct}
+              onClose={() => setEditingProduct(undefined)}
+              onSave={handleSaveProduct}
+            />
+          </AdminErrorBoundary>
         )}
 
         {viewingProofDeposit && (
@@ -3681,5 +3689,13 @@ export default function Admin() {
         {ConfirmModal}
       </main>
     </div>
+  );
+}
+
+export default function Admin() {
+  return (
+    <AdminErrorBoundary title="Admin panel error">
+      <AdminWorkspace />
+    </AdminErrorBoundary>
   );
 }

@@ -101,6 +101,8 @@ export default function ProductEditorModal({
       ? "auto_cheaptools"
       : product?.fulfillmentType === "auto_fazercards"
       ? "auto_fazercards"
+      : product?.fulfillmentType === "auto_bulkepin"
+      ? "auto_bulkepin"
       : "manual"
   );
   const [cheaptoolsVariantId, setCheaptoolsVariantId] = useState(
@@ -136,15 +138,9 @@ export default function ProductEditorModal({
     el.style.height = `${Math.max(96, el.scrollHeight)}px`;
   };
 
-  useEffect(() => {
-    if (activeTab !== "details") return;
-    autoResizeTextarea(descTextareaRef.current);
-    autoResizeTextarea(howTextareaRef.current);
-    autoResizeTextarea(notesTextareaRef.current);
-  }, [activeTab, description, howItWorksText, importantNotes]);
   const [redeemUrl, setRedeemUrl] = useState(product?.redeemUrl || "");
-  const [imageUrl, setImageUrl] = useState(product?.imageUrl || "");
-  const [bannerImage, setBannerImage] = useState(product?.bannerImage || "");
+  const [imageUrl, setImageUrl] = useState(String(product?.imageUrl || ""));
+  const [bannerImage, setBannerImage] = useState(String(product?.bannerImage || ""));
   const [processingImage, setProcessingImage] = useState(false);
   const [processingBanner, setProcessingBanner] = useState(false);
   const [requiresId, setRequiresId] = useState(initialRequiresId);
@@ -158,12 +154,12 @@ export default function ProductEditorModal({
     product?.inputPlaceholder || (product?.inputType === "email" ? "you@example.com" : "e.g. 5123456789")
   );
   const [packages, setPackages] = useState(() =>
-    product?.packages?.length
-      ? product.packages.map((pkg) => ({
-          id: pkg.id,
-          label: pkg.label,
-          priceEtb: String(pkg.priceEtb),
-          tag: pkg.tag || "Standard",
+    Array.isArray(product?.packages) && product.packages.length
+      ? product.packages.filter(Boolean).map((pkg) => ({
+          id: pkg.id || "",
+          label: String(pkg.label || ""),
+          priceEtb: String(pkg.priceEtb ?? 0),
+          tag: String(pkg.tag || "Standard"),
           popular: Boolean(pkg.popular || /popular/i.test(String(pkg.tag || ""))),
           active: pkg.active !== false,
           fazercardsCardId: pkg.fazercardsCardId || pkg.fazercardsOfferId || "",
@@ -190,8 +186,15 @@ export default function ProductEditorModal({
   const [activeTab, setActiveTab] = useState("basics");
   const [error, setError] = useState("");
 
-  const isUploadedDataUrl = imageUrl.startsWith("data:image/");
-  const isBannerDataUrl = bannerImage.startsWith("data:image/");
+  useEffect(() => {
+    if (activeTab !== "details") return;
+    autoResizeTextarea(descTextareaRef.current);
+    autoResizeTextarea(howTextareaRef.current);
+    autoResizeTextarea(notesTextareaRef.current);
+  }, [activeTab, description, howItWorksText, importantNotes]);
+
+  const isUploadedDataUrl = String(imageUrl || "").startsWith("data:image/");
+  const isBannerDataUrl = String(bannerImage || "").startsWith("data:image/");
   const liveDetectedRedeemUrl =
     detectAutoRedeemUrl({
       ...(product || {}),
