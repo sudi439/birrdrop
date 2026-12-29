@@ -656,22 +656,25 @@ async function readUpstashDb(upstash) {
     return { ...stateObj, ...catalogObj };
   }
 
-  // Auto-seed birrdrop:catalog cleanly from legacy birrdrop:db:v1 on first read (zero downtime)
+  // Auto-seed birrdrop:catalog cleanly from legacy birrdrop:db:v1 on first read (zero downtime),
+  // but NEVER overwrite birrdrop:catalog with an empty products array if rawCatalog was missing/evicted.
   const extractedCatalog = extractCatalogSlice(stateObj);
-  const catalogJson = JSON.stringify(extractedCatalog);
-  try {
-    await fetch(upstash.url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${upstash.token}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(["SET", CATALOG_REDIS_KEY, catalogJson])
-    });
-    lastSavedCatalogJson = catalogJson;
-    updateCatalogMemCache(extractedCatalog);
-  } catch (err) {
-    console.warn("[db] Auto-seed birrdrop:catalog failed (non-fatal):", err?.message || err);
+  if (extractedCatalog.products.length > 0) {
+    const catalogJson = JSON.stringify(extractedCatalog);
+    try {
+      await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["SET", CATALOG_REDIS_KEY, catalogJson])
+      });
+      lastSavedCatalogJson = catalogJson;
+      updateCatalogMemCache(extractedCatalog);
+    } catch (err) {
+      console.warn("[db] Auto-seed birrdrop:catalog failed (non-fatal):", err?.message || err);
+    }
   }
   return stateObj;
 }

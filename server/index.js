@@ -1099,13 +1099,13 @@ app.get(
   "/api/categories",
   wrap(async (req, res) => {
     const forceRefresh = req.query?.refresh === "1";
-    res.removeHeader("Pragma");
-    res.removeHeader("Expires");
-    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
 
     if (!forceRefresh) {
       const cached = await getRedisJsonCache(CATEGORIES_CACHE_KEY);
-      if (cached && Array.isArray(cached.categories)) {
+      if (cached && Array.isArray(cached.categories) && Number(cached.totalItems || 0) > 0) {
+        res.removeHeader("Pragma");
+        res.removeHeader("Expires");
+        res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
         res.setHeader("X-BirrDrop-Cache", "HIT");
         return res.json(cached);
       }
@@ -1121,8 +1121,16 @@ app.get(
       cachedAt: new Date().toISOString()
     };
 
-    await setRedisJsonCache(CATEGORIES_CACHE_KEY, payload, 900);
-    res.setHeader("X-BirrDrop-Cache", "MISS");
+    if (payload.totalItems > 0) {
+      res.removeHeader("Pragma");
+      res.removeHeader("Expires");
+      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+      await setRedisJsonCache(CATEGORIES_CACHE_KEY, payload, 900);
+      res.setHeader("X-BirrDrop-Cache", "MISS");
+    } else {
+      setNoStoreHeaders(res);
+      res.setHeader("X-BirrDrop-Cache", "BYPASS-EMPTY");
+    }
     return res.json(payload);
   })
 );
@@ -1160,17 +1168,14 @@ app.get(
       : null;
 
     if (isCacheablePublicRead && productCacheKey) {
-      res.removeHeader("Pragma");
-      res.removeHeader("Expires");
-      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
-
       const cached = await getRedisJsonCache(productCacheKey);
-      if (cached && Array.isArray(cached.products)) {
+      if (cached && Array.isArray(cached.products) && cached.products.length > 0) {
+        res.removeHeader("Pragma");
+        res.removeHeader("Expires");
+        res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
         res.setHeader("X-BirrDrop-Cache", "HIT");
         return res.json(cached);
       }
-    } else {
-      setNoStoreHeaders(res);
     }
 
     const db = await loadDb({ bypassCache: isFreshRequest });
@@ -1246,9 +1251,17 @@ app.get(
       filteredOutCount: hiddenRegionalCount
     };
 
-    if (isCacheablePublicRead && productCacheKey) {
+    if (isCacheablePublicRead && productCacheKey && payload.products.length > 0) {
+      res.removeHeader("Pragma");
+      res.removeHeader("Expires");
+      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
       await setRedisJsonCache(productCacheKey, payload, 600);
       res.setHeader("X-BirrDrop-Cache", "MISS");
+    } else {
+      setNoStoreHeaders(res);
+      if (isCacheablePublicRead && payload.products.length === 0) {
+        res.setHeader("X-BirrDrop-Cache", "BYPASS-EMPTY");
+      }
     }
 
     res.json(payload);
