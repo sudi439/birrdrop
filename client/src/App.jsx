@@ -110,6 +110,7 @@ export default function App() {
   const [authHydrated, setAuthHydrated] = useState(() => Boolean(telegram.isTelegram || telegram.isMockUser));
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [walletAuthNotice, setWalletAuthNotice] = useState("");
   const [pendingLinkToken, setPendingLinkToken] = useState("");
 
   const [activeCategoryId, setActiveCategoryId] = useState("all");
@@ -248,6 +249,7 @@ export default function App() {
       };
       setTgUser(userObj);
       setHasAuthenticatedSession(true);
+      setWalletAuthNotice("");
       setWalletBalance(Number(u.walletBalance || 0));
       if (Array.isArray(res.orders)) setOrders(res.orders);
       if (Array.isArray(res.deposits)) setDeposits(res.deposits);
@@ -639,11 +641,18 @@ export default function App() {
   );
 
   const handleSubmitDeposit = async ({ amount, method, referenceId, cbeAccountSuffix, receiptImage }) => {
+    if (!isDesktopSignedIn || !tgUser?.id) {
+      setHasAuthenticatedSession(false);
+      setTgUser(null);
+      setWalletBalance(0);
+      setOrders([]);
+      setDeposits([]);
+      setWalletAuthNotice("Session expired. Please sign in to continue.");
+      throw new Error("Please sign in to make a deposit.");
+    }
     setSubmittingDeposit(true);
     try {
       const res = await createDeposit({
-        telegramId: String(tgUser.id),
-        user: tgUser,
         amount,
         method,
         referenceId,
@@ -667,6 +676,19 @@ export default function App() {
         showToast("Deposit submitted — awaiting manual review.");
       }
       return res;
+    } catch (err) {
+      if (err?.status === 401 || err?.code === "AUTH_REQUIRED") {
+        setHasAuthenticatedSession(false);
+        setTgUser(null);
+        setWalletBalance(0);
+        setOrders([]);
+        setDeposits([]);
+        try {
+          window.sessionStorage?.removeItem("birrdrop_had_session_v1");
+        } catch {}
+        setWalletAuthNotice("Session expired. Please sign in to continue.");
+      }
+      throw err;
     } finally {
       setSubmittingDeposit(false);
     }
@@ -1370,10 +1392,10 @@ export default function App() {
               orders={orders}
               submitting={submittingDeposit}
               isSignedIn={isDesktopSignedIn}
+              authHydrated={authHydrated}
+              authNotice={walletAuthNotice}
               providers={authProviders}
               authBusy={authBusy}
-              onGoogleCredential={handleGoogleCredential}
-              onSignIn={() => setSignInModalOpen(true)}
               onSubmitDeposit={handleSubmitDeposit}
             />
           ) : activeTab === "orders" ? (

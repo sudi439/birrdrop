@@ -7369,6 +7369,77 @@ input[type="search"]::-ms-reveal {
   text-align: center;
 }
 
+/* Signed-out Wallet sign-in gate (applies cleanly on BOTH mobile & desktop) */
+.wlt-gate-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  padding-bottom: 96px;
+}
+
+@media (min-width: 768px) {
+  .wlt-gate-page {
+    padding-bottom: 0;
+  }
+}
+
+.wlt-signin-gate {
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 24px 20px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+@media (min-width: 640px) {
+  .wlt-signin-gate {
+    padding: 28px 28px;
+  }
+}
+
+.wlt-signin-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: 400px;
+  margin: 0 auto;
+}
+
+.wlt-signin-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.wlt-signin-head p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.wlt-auth-notice {
+  margin: 0 auto;
+  width: 100%;
+  max-width: 400px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--sunken);
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
 .auth-inline-error,
 .me-alert-banner {
   display: flex;

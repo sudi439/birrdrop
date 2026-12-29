@@ -841,7 +841,7 @@ export function registerWebAuthRoutes(
         return res.redirect(302, "/?tab=account&auth_error=telegram_not_configured");
       }
 
-      const nextPath = sanitizeNextPath(req.query?.next, "/?tab=account");
+      const nextPath = sanitizeNextPath(req.query?.returnTo || req.query?.next, "/?tab=account");
       const intent = String(req.query?.intent || "login").trim().toLowerCase() === "link" ? "link" : "login";
 
       let linkingUserKey = null;

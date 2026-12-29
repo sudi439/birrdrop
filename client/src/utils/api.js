@@ -56,7 +56,10 @@ async function request(path, options = {}) {
     if (res.status === 401 && path !== "/auth/telegram") {
       setBuyerSessionToken("");
     }
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const err = new Error(data.message || data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.code = data.code || (data.error === "AUTH_REQUIRED" ? "AUTH_REQUIRED" : undefined);
+    throw err;
   }
   return data;
 }

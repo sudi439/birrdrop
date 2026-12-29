@@ -2162,14 +2162,23 @@ app.post(
   "/api/deposits",
   wrap(async (req, res) => {
     const startedAt = performance.now();
+
+    // Strict authentication check FIRST — ignore any client-supplied userId/accountId/telegramId
+    // and NEVER fall back to guest/anonymous/mock users or touch Redis/DB on unauthenticated requests.
+    const auth = resolveRequestTelegramUser(req, null, null, { allowWebBootstrap: false });
+    if (auth.error || !auth.user?.id) {
+      return res.status(auth.status === 503 ? 503 : 401).json({
+        error: "AUTH_REQUIRED",
+        message: "Please sign in to make a deposit."
+      });
+    }
+
     const overrideCheck = assertNoClientFinancialOverrides(req.body, { forbidAmount: false });
     if (!overrideCheck.ok) {
       return res.status(403).json({ error: overrideCheck.error });
     }
 
     const {
-      telegramId: bodyTelegramId,
-      user: bodyUser,
       amount,
       method,
       referenceId,
@@ -2177,10 +2186,6 @@ app.post(
       receiptImage
     } = req.body || {};
 
-    const auth = resolveRequestTelegramUser(req, bodyUser, bodyTelegramId);
-    if (auth.error) {
-      return res.status(auth.status).json({ error: auth.error });
-    }
     const resolvedTelegramId = String(auth.user.id);
     if (!isStrictPositiveFiniteNumber(amount, { max: 10_000_000 })) {
       return res.status(400).json({ error: "Deposit amount must be a positive number up to 10,000,000 ETB." });
@@ -2595,8 +2600,18 @@ app.get(
 app.get(
   "/api/deposits/:telegramId",
   wrap(async (req, res) => {
-    const auth = resolveRequestTelegramUser(req, null, req.params.telegramId);
-    if (auth.error) return res.status(auth.status).json({ error: auth.error });
+    const auth = resolveRequestTelegramUser(req, null, req.params.telegramId, {
+      allowWebBootstrap: false
+    });
+    if (auth.error || !auth.user?.id) {
+      if (auth.status === 403) {
+        return res.status(403).json({ error: auth.error });
+      }
+      return res.status(auth.status === 503 ? 503 : 401).json({
+        error: "AUTH_REQUIRED",
+        message: "Please sign in to make a deposit."
+      });
+    }
     const targetId = String(auth.user.id);
     const db = await loadDb({ bypassCache: true });
     res.json({ deposits: getUserDeposits(db, targetId) });
