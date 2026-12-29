@@ -21,7 +21,7 @@ function ensureGisInitialized(gsi, clientId) {
   gsi.initialize({
     client_id: clientId,
     auto_select: false,
-    use_fedcm_for_prompt: true,
+    itp_support: true,
     callback: (response) => {
       if (response?.credential) {
         activeErrorHandler?.("");
@@ -107,10 +107,12 @@ export function GoogleSignInButton({
         width: clampedWidth
       });
 
-      // Wait for the cross-origin GIS iframe to actually load before hiding the
-      // underlying dark placeholder so there is never an empty gap or white flash.
+      // Match iframe color-scheme to active theme so Chromium/Brave never paints a
+      // white default canvas behind the dark Google button, and keep the underlying
+      // placeholder visible until the iframe fires load.
       const iframe = btnHostRef.current.querySelector("iframe");
       if (iframe) {
+        iframe.style.colorScheme = gisTheme === "filled_black" ? "dark" : "light";
         const markLoaded = () => {
           if (!cancelled) setGisReady(true);
         };
