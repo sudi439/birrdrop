@@ -101,6 +101,7 @@ export const adminApi = {
   updateProduct: (id, payload) => put(`/products/${encodeURIComponent(id)}`, payload),
   restockProduct: (id, payload) => patch(`/products/${encodeURIComponent(id)}/stock`, payload),
   duplicateProduct: (id) => post(`/products/${encodeURIComponent(id)}/duplicate`),
+  announceProduct: (id) => post(`/products/${encodeURIComponent(id)}/announce`),
   deleteProduct: (id) => del(`/products/${encodeURIComponent(id)}`),
   removeAllProducts: (confirmation = "DELETE_ALL") =>
     call("/products", { method: "DELETE", body: JSON.stringify({ confirmation }) }),

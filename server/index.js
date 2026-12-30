@@ -65,6 +65,7 @@ import {
   verifyAdminSessionCookie
 } from "./adminAuth.js";
 import {
+  announceProductToTelegramChannel,
   notifyDepositApproved,
   notifyDepositRejected,
   notifyDepositSubmitted,
@@ -5710,6 +5711,25 @@ app.get(
         cheaptools: cheaptoolsOrders
       }
     });
+  })
+);
+
+app.post(
+  "/api/admin/products/:id/announce",
+  requireAdmin,
+  wrap(async (req, res) => {
+    const catalog = await loadCatalogOnly({ bypassCache: true });
+    const product = (catalog.products || []).find((p) => String(p.id) === String(req.params.id));
+    if (!product) {
+      return res.status(404).json({ ok: false, error: "Product not found." });
+    }
+    const out = await announceProductToTelegramChannel(product);
+    if (!out.ok) {
+      metric("admin.product_announced", 1, { outcome: "error" });
+      return res.status(out.status || 502).json({ ok: false, error: out.error });
+    }
+    metric("admin.product_announced", 1, { outcome: "success", method: out.method });
+    return res.json(out);
   })
 );
 

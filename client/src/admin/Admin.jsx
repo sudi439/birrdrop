@@ -23,6 +23,7 @@ import {
   Power,
   RefreshCw,
   Search,
+  Send,
   ShieldAlert,
   KeyRound,
   ShoppingCart,
@@ -1138,17 +1139,37 @@ function AdminWorkspace() {
     );
   };
 
-  const handleSaveProduct = async (payload) => {
+  const handleSaveProduct = async (payload, options = {}) => {
     setSavingProduct(true);
     loadSeqRef.current++;
     try {
+      let savedProduct = null;
       if (editingProduct?.id) {
-        await adminApi.updateProduct(editingProduct.id, payload);
-        flash(`Updated "${payload.name}".`);
+        const res = await adminApi.updateProduct(editingProduct.id, payload);
+        savedProduct = res?.product || { id: editingProduct.id, name: payload.name };
       } else {
-        await adminApi.createProduct(payload);
-        flash(`Created "${payload.name}".`);
+        const res = await adminApi.createProduct(payload);
+        savedProduct = res?.product || null;
       }
+
+      if (options?.announceToChannel && savedProduct?.id) {
+        try {
+          await adminApi.announceProduct(savedProduct.id);
+          flash(
+            editingProduct?.id
+              ? `Updated "${payload.name}" and posted to Telegram Channel.`
+              : `Created "${payload.name}" and posted to Telegram Channel.`
+          );
+        } catch (announceErr) {
+          flash(
+            `Saved "${payload.name}", but Telegram Channel post failed: ${announceErr.message || "Unknown error"}`,
+            true
+          );
+        }
+      } else {
+        flash(editingProduct?.id ? `Updated "${payload.name}".` : `Created "${payload.name}".`);
+      }
+
       setEditingProduct(undefined);
       loadSeqRef.current++;
       await load();
@@ -1160,6 +1181,21 @@ function AdminWorkspace() {
       throw err;
     } finally {
       setSavingProduct(false);
+    }
+  };
+
+  const handleAnnounceProduct = async (product) => {
+    if (!product?.id) return;
+    setOpenRowMenuId(null);
+    setBusyId(product.id);
+    try {
+      await adminApi.announceProduct(product.id);
+      flash(`Posted "${product.name}" to Telegram Channel.`);
+    } catch (err) {
+      if (err.status === 401) signOut();
+      else flash(err.message || "Could not post to Telegram Channel.", true);
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -3369,6 +3405,16 @@ function AdminWorkspace() {
                               </button>
                               {openRowMenuId === p.id && (
                                 <div className="adm-row-menu" role="menu">
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="adm-row-menu-item"
+                                    onClick={() => handleAnnounceProduct(p)}
+                                    data-testid={`prod-announce-${p.id}`}
+                                  >
+                                    <Send size={12} aria-hidden="true" />
+                                    <span>Post to Channel</span>
+                                  </button>
                                   <button
                                     type="button"
                                     role="menuitem"

@@ -185,6 +185,7 @@ export default function ProductEditorModal({
   );
   const [activeTab, setActiveTab] = useState("basics");
   const [error, setError] = useState("");
+  const [announceToChannel, setAnnounceToChannel] = useState(false);
 
   useEffect(() => {
     if (activeTab !== "details") return;
@@ -446,7 +447,7 @@ export default function ProductEditorModal({
         inputLabel: requiresId ? inputLabel.trim() : null,
         inputPlaceholder: requiresId ? inputPlaceholder.trim() : null,
         packages: cleanedPackages
-      });
+      }, { announceToChannel });
     } catch (err) {
       setError(err.message);
     }
@@ -1234,6 +1235,18 @@ export default function ProductEditorModal({
           {error && <p className="note warn">{error}</p>}
 
           <div className="adm-modal-foot">
+            <label
+              className="adm-check"
+              style={{ marginRight: "auto", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}
+            >
+              <input
+                type="checkbox"
+                checked={announceToChannel}
+                onChange={(e) => setAnnounceToChannel(e.target.checked)}
+                data-testid="prod-announce-on-save"
+              />
+              <span>Post to Channel on save</span>
+            </label>
             <button type="button" className="btn-small" onClick={onClose}>
               Cancel
             </button>

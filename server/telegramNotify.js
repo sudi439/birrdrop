@@ -545,3 +545,190 @@ export async function notifyOrderRefunded({ order, walletBalance = null, reason 
     dedupKey: `birrdrop:tgnotify:order_refunded:${idKey}`
   });
 }
+
+function getChannelId() {
+  return String(process.env.TELEGRAM_CHANNEL_ID || "").trim();
+}
+
+function buildProductMiniAppDeepLink(productId) {
+  const botUsername =
+    String(process.env.TELEGRAM_BOT_USERNAME || "BirrDropBot")
+      .trim()
+      .replace(/^@/, "") || "BirrDropBot";
+  const shortName =
+    String(process.env.TELEGRAM_MINI_APP_SHORT_NAME || "app")
+      .trim()
+      .replace(/^\/+|\/+$/g, "") || "app";
+  const safeId = String(productId || "")
+    .trim()
+    .replace(/[^A-Za-z0-9_-]/g, "-")
+    .slice(0, 55);
+  return `https://t.me/${botUsername}/${shortName}?startapp=product_${safeId}`;
+}
+
+function resolveProductDisplayPriceEtb(product) {
+  const pkgs = Array.isArray(product?.packages) ? product.packages : [];
+  const activePrices = pkgs
+    .filter((p) => p && p.active !== false && Number(p.priceEtb) > 0)
+    .map((p) => Number(p.priceEtb));
+  const fallbackPrices = pkgs
+    .filter((p) => p && Number(p.priceEtb) > 0)
+    .map((p) => Number(p.priceEtb));
+  if (activePrices.length > 0) return Math.min(...activePrices);
+  if (fallbackPrices.length > 0) return Math.min(...fallbackPrices);
+  const top = Number(product?.priceEtb || 0);
+  return Number.isFinite(top) && top > 0 ? top : 0;
+}
+
+/**
+ * Post a product arrival announcement to the configured Telegram Channel (TELEGRAM_CHANNEL_ID).
+ * Uses sendPhoto when the product has an image (https:// URL or data:image/*), falling back to
+ * sendMessage when no image is present or if Telegram rejects the photo URL.
+ */
+export async function announceProductToTelegramChannel(product, { timeoutMs = 10_000 } = {}) {
+  const token = getBotToken();
+  if (!token) {
+    return {
+      ok: false,
+      status: 503,
+      error: "TELEGRAM_BOT_TOKEN is not configured on the server."
+    };
+  }
+
+  const channelId = getChannelId();
+  if (!channelId) {
+    return {
+      ok: false,
+      status: 503,
+      error: "TELEGRAM_CHANNEL_ID is not configured on the server."
+    };
+  }
+
+  if (!product || !product.id) {
+    return { ok: false, status: 400, error: "Invalid product." };
+  }
+
+  const productName = String(product.name || product.id).trim();
+  const minPrice = resolveProductDisplayPriceEtb(product);
+  const priceText = minPrice > 0 ? minPrice.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "0";
+  const deepLink = buildProductMiniAppDeepLink(product.id);
+
+  const text = [
+    `⚡ New arrival! 📩`,
+    ``,
+    productName,
+    `💵 Price: ${priceText} ETB`,
+    ``,
+    `Now available on BirrDrop.`
+  ].join("\n");
+
+  const replyMarkup = {
+    inline_keyboard: [[{ text: "🛒 Buy now", url: deepLink }]]
+  };
+
+  const rawImage = String(product.imageUrl || product.bannerImage || "").trim();
+  const httpsPhotoUrl = resolveHttpsButtonUrl(rawImage);
+  const dataImageMatch = !httpsPhotoUrl
+    ? rawImage.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i)
+    : null;
+
+  const callTgJson = async (method, payload) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+      const json = await res.json().catch(() => ({}));
+      return { httpStatus: res.status, json };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const callTgMultipartPhoto = async (mime, base64Data) => {
+    const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : mime.includes("gif") ? "gif" : "jpg";
+    const buf = Buffer.from(base64Data, "base64");
+    const form = new FormData();
+    form.append("chat_id", channelId);
+    form.append("caption", text);
+    form.append("reply_markup", JSON.stringify(replyMarkup));
+    form.append("photo", new Blob([buf], { type: mime }), `product.${ext}`);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+        method: "POST",
+        body: form,
+        signal: controller.signal
+      });
+      const json = await res.json().catch(() => ({}));
+      return { httpStatus: res.status, json };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  try {
+    if (httpsPhotoUrl) {
+      const photoRes = await callTgJson("sendPhoto", {
+        chat_id: channelId,
+        photo: httpsPhotoUrl,
+        caption: text,
+        reply_markup: replyMarkup
+      });
+      if (photoRes.json?.ok) {
+        return {
+          ok: true,
+          status: 200,
+          method: "sendPhoto",
+          channelId,
+          messageId: photoRes.json?.result?.message_id ?? null,
+          deepLink
+        };
+      }
+      // Fall back to sendMessage if Telegram couldn't fetch/decode the remote photo URL
+    } else if (dataImageMatch) {
+      const photoRes = await callTgMultipartPhoto(dataImageMatch[1], dataImageMatch[2]);
+      if (photoRes.json?.ok) {
+        return {
+          ok: true,
+          status: 200,
+          method: "sendPhoto",
+          channelId,
+          messageId: photoRes.json?.result?.message_id ?? null,
+          deepLink
+        };
+      }
+    }
+
+    const msgRes = await callTgJson("sendMessage", {
+      chat_id: channelId,
+      text,
+      disable_web_page_preview: true,
+      reply_markup: replyMarkup
+    });
+    if (!msgRes.json?.ok) {
+      const desc = redactBotToken(msgRes.json?.description || `Telegram API error (HTTP ${msgRes.httpStatus})`);
+      return { ok: false, status: 502, error: desc };
+    }
+    return {
+      ok: true,
+      status: 200,
+      method: "sendMessage",
+      channelId,
+      messageId: msgRes.json?.result?.message_id ?? null,
+      deepLink
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: redactBotToken(err?.name === "AbortError" ? "Telegram API request timed out." : err?.message || "Telegram API error")
+    };
+  }
+}

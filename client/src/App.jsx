@@ -989,6 +989,32 @@ export default function App() {
     setSelectedPackageId(null);
   }, []);
 
+  // Support Telegram Mini App & web deep-links: ?startapp=product_<id> or tgWebAppStartParam=product_<id>
+  const handledStartParamRef = useRef(false);
+  useEffect(() => {
+    if (handledStartParamRef.current || !Array.isArray(allProducts) || allProducts.length === 0) {
+      return;
+    }
+    const qs = new URLSearchParams(window.location.search || "");
+    const rawParam = String(
+      window.Telegram?.WebApp?.initDataUnsafe?.start_param ||
+        qs.get("tgWebAppStartParam") ||
+        qs.get("startapp") ||
+        ""
+    ).trim();
+    if (!rawParam.startsWith("product_")) {
+      handledStartParamRef.current = true;
+      return;
+    }
+    const targetId = rawParam.slice("product_".length).trim();
+    const matched = allProducts.find((p) => String(p.id) === targetId);
+    if (matched) {
+      handledStartParamRef.current = true;
+      setActiveTab("store");
+      openProduct(matched);
+    }
+  }, [allProducts, openProduct]);
+
   const scrollToCatalog = useCallback(() => {
     window.requestAnimationFrame(() => {
       catalogRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
