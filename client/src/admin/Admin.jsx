@@ -2797,17 +2797,41 @@ function AdminWorkspace() {
             </section>
 
             <section className="adm-card adm-products-card">
-            {stockSync.warnings.length > 0 && (
-              <div className="ops-sync-warn" style={{ marginBottom: 12 }} role="status" data-testid="products-sync-warning">
-                <AlertTriangle size={14} aria-hidden="true" />
-                <span>
-                  {stockSync.warnings
-                    .map((w) => `${w.label || w.supplier}: ${w.message}`)
-                    .join(" · ")}{" "}
-                  Showing last known stock.
-                </span>
-              </div>
-            )}
+            {stockSync.warnings.length > 0 && (() => {
+              const be503 = [];
+              const others = [];
+              for (const w of stockSync.warnings) {
+                const sup = String(w?.supplier || w?.label || "").toLowerCase();
+                const msg = String(w?.message || "");
+                if (sup.includes("bulk") && /503|temporarily unavailable/i.test(msg)) {
+                  be503.push(msg);
+                } else {
+                  others.push(`${w.label || w.supplier}: ${msg}`);
+                }
+              }
+              const parts = [];
+              if (be503.length === 1 && /temporarily unavailable/i.test(be503[0])) {
+                parts.push(be503[0]);
+              } else if (be503.length > 0) {
+                parts.push(
+                  `Bulk Epin API temporarily unavailable (HTTP 503) — showing last known stock for ${be503.length} product${
+                    be503.length === 1 ? "" : "s"
+                  }`
+                );
+              }
+              parts.push(...others);
+              const bannerText = parts.join(" · ");
+              const needsSuffix = !/last known stock/i.test(bannerText);
+              return (
+                <div className="ops-sync-warn" style={{ marginBottom: 12 }} role="status" data-testid="products-sync-warning">
+                  <AlertTriangle size={14} aria-hidden="true" />
+                  <span>
+                    {bannerText}
+                    {needsSuffix ? " Showing last known stock." : ""}
+                  </span>
+                </div>
+              );
+            })()}
             <div className="adm-prod-sticky-head">
               <div className="adm-card-head">
                 <div className="adm-card-title">

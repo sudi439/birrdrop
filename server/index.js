@@ -5425,6 +5425,9 @@ export async function ensureFreshSupplierStock({
           matched: beRes.syncedProducts || 0,
           updated: beRes.updatedPackages || 0,
           warnings: Array.isArray(beRes.warnings) ? beRes.warnings : [],
+          circuitBroken: Boolean(beRes.circuitBroken),
+          failed503Count: Number(beRes.failed503Count || 0),
+          affected503ProductCount: Number(beRes.affected503ProductCount || 0),
           lastSyncedAt: syncedAt
         };
       }).catch((err) => ({ locked: true, value: { error: err?.message || "Could not reach Bulk Epin API." } }));
@@ -5442,11 +5445,21 @@ export async function ensureFreshSupplierStock({
         };
         warnings.push({ supplier: "bulkepin", label: "Bulk Epin", message: lockRes.value.error });
       } else if (lockRes.value?.ok) {
-        didMutate = true;
+        if (lockRes.value.matched > 0 || lockRes.value.updated > 0) {
+          didMutate = true;
+        }
         totalMatched += lockRes.value.matched;
         totalUpdated += lockRes.value.updated;
+        const hasWarnings = (lockRes.value.warnings || []).length > 0;
+        const beStatus = !hasWarnings
+          ? "ok"
+          : lockRes.value.matched > 0
+          ? "partial"
+          : "error";
         suppliers.bulkepin = {
-          status: "ok",
+          status: beStatus,
+          ...(hasWarnings ? { error: lockRes.value.warnings[0] } : {}),
+          ...(lockRes.value.circuitBroken ? { circuitBroken: true } : {}),
           matched: lockRes.value.matched,
           updated: lockRes.value.updated,
           lastSyncedAt: lockRes.value.lastSyncedAt

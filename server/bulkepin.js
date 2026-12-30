@@ -39,7 +39,7 @@ function setCache(key, value, ttlMs = 60_000) {
 
 async function callBulkEpinApi(
   endpoint,
-  { method = "GET", body = null, timeoutMs = 10_000, retries = 1 } = {}
+  { method = "GET", body = null, timeoutMs = 10_000, retries = 1, retryDelayMs = null } = {}
 ) {
   const apiKey = getBulkEpinApiKey();
   if (!apiKey) {
@@ -64,6 +64,7 @@ async function callBulkEpinApi(
         headers: {
           Authorization: `Bearer ${apiKey}`,
           Accept: "application/json",
+          "User-Agent": "BirrDrop/1.0 (+https://birrdrop.com)",
           ...(body !== null ? { "Content-Type": "application/json" } : {})
         },
         ...(body !== null ? { body: JSON.stringify(body) } : {}),
@@ -96,7 +97,11 @@ async function callBulkEpinApi(
     } finally {
       clearTimeout(timer);
     }
-    await new Promise((r) => setTimeout(r, 350 * attempt));
+    const delayMs =
+      Number.isFinite(Number(retryDelayMs)) && Number(retryDelayMs) >= 0
+        ? Number(retryDelayMs)
+        : 350 * attempt;
+    await new Promise((r) => setTimeout(r, delayMs));
   }
   return lastRes;
 }
@@ -349,7 +354,7 @@ export function computeBulkEpinEtbPrice(priceUsd, config = {}) {
   });
 }
 
-export async function getOffers(kind = "topups", id = "") {
+export async function getOffers(kind = "topups", id = "", { retries = 1, retryDelayMs = null } = {}) {
   const normKind = normalizeBulkEpinKind(kind);
   const params = new URLSearchParams();
   if (normKind) params.set("kind", normKind);
@@ -358,7 +363,8 @@ export async function getOffers(kind = "topups", id = "") {
   const res = await callBulkEpinApi(`/offers${qs ? `?${qs}` : ""}`, {
     method: "GET",
     timeoutMs: 12_000,
-    retries: 1
+    retries,
+    retryDelayMs
   });
   if (!res.ok) {
     return {
@@ -1556,24 +1562,97 @@ export async function syncImportedBulkEpinStockAndPrices({
 
   const offersByTarget = new Map();
   const warnings = [];
+  const otherWarnings = [];
+  const failed503Targets = new Set();
+  const skippedCircuitTargets = new Set();
 
-  await Promise.all(
-    Array.from(targetsMap.entries()).map(async ([mapKey, target]) => {
-      const res = await getOffers(target.kind, target.id);
-      if (!res.ok) {
-        if (res.transient || res.status === 503) {
-          warnings.push(`Bulk Epin ${target.kind}/${target.id}: transient HTTP ${res.status} (stock preserved)`);
-        } else {
-          warnings.push(`Bulk Epin ${target.kind}/${target.id}: ${res.error || `HTTP ${res.status}`}`);
-        }
-        return;
+  const BATCH_SIZE = 2;
+  const BATCH_DELAY_MS = 400;
+  const RETRY_503_DELAY_MS = 1500;
+  const CIRCUIT_BREAKER_THRESHOLD = 3;
+
+  const targetEntries = Array.from(targetsMap.entries());
+  let failed503Count = 0;
+  let circuitBroken = false;
+
+  for (let i = 0; i < targetEntries.length; i += BATCH_SIZE) {
+    if (circuitBroken) {
+      for (let j = i; j < targetEntries.length; j++) {
+        skippedCircuitTargets.add(targetEntries[j][0]);
       }
-      offersByTarget.set(mapKey, res);
-    })
-  );
+      break;
+    }
+
+    if (i > 0) {
+      await new Promise((r) => setTimeout(r, BATCH_DELAY_MS));
+    }
+
+    const batch = targetEntries.slice(i, i + BATCH_SIZE);
+    const batchResults = await Promise.all(
+      batch.map(async ([mapKey, target]) => {
+        let res = await getOffers(target.kind, target.id, { retries: 0 });
+        if (!res.ok && res.status === 503) {
+          await new Promise((r) => setTimeout(r, RETRY_503_DELAY_MS));
+          res = await getOffers(target.kind, target.id, { retries: 0 });
+        }
+        return { mapKey, target, res };
+      })
+    );
+
+    for (const { mapKey, target, res } of batchResults) {
+      if (res.ok) {
+        offersByTarget.set(mapKey, res);
+      } else if (res.status === 503 || res.transient) {
+        failed503Count++;
+        failed503Targets.add(mapKey);
+        if (failed503Count >= CIRCUIT_BREAKER_THRESHOLD) {
+          circuitBroken = true;
+        }
+      } else {
+        otherWarnings.push(`Bulk Epin ${target.kind}/${target.id}: ${res.error || `HTTP ${res.status}`}`);
+      }
+    }
+  }
+
+  // Count Bulk Epin products impacted by 503 failures or circuit-breaker skips (all preserve last known stock)
+  const impactedTargetKeys = new Set([...failed503Targets, ...skippedCircuitTargets]);
+  let affected503ProductCount = 0;
+  if (impactedTargetKeys.size > 0) {
+    for (const prod of preDb.products || []) {
+      if (!prod) continue;
+      if (targetProductId && String(prod.id) !== targetProductId) continue;
+      const prodKey = String(prod.bulkepinProductKey || prod.bulkepinCategoryId || "").trim();
+      const prodKind = normalizeBulkEpinKind(prod.bulkepinKind || "topups");
+      const prodImpacted = prodKey && impactedTargetKeys.has(`${prodKind}::${prodKey}`);
+      const pkgImpacted = (prod.packages || []).some((pkg) => {
+        const pkKey = String(pkg?.bulkepinProductKey || pkg?.bulkepinCategoryId || "").trim();
+        const pkKind = normalizeBulkEpinKind(pkg?.bulkepinKind || prodKind);
+        return pkKey && impactedTargetKeys.has(`${pkKind}::${pkKey}`);
+      });
+      if (prodImpacted || pkgImpacted) {
+        affected503ProductCount++;
+      }
+    }
+    const countLabel = affected503ProductCount || impactedTargetKeys.size;
+    warnings.push(
+      `Bulk Epin API temporarily unavailable (HTTP 503) — showing last known stock for ${countLabel} product${
+        countLabel === 1 ? "" : "s"
+      }`
+    );
+  }
+  warnings.push(...otherWarnings);
 
   if (offersByTarget.size === 0) {
-    return { ok: true, status: 200, syncedProducts: 0, updatedPackages: 0, warnings };
+    return {
+      ok: true,
+      status: 200,
+      syncedProducts: 0,
+      updatedPackages: 0,
+      warnings,
+      circuitBroken,
+      failed503Count,
+      affected503ProductCount
+    };
   }
 
   const nowIso = new Date().toISOString();
@@ -1689,6 +1768,9 @@ export async function syncImportedBulkEpinStockAndPrices({
     syncedProducts: mutated.syncedProducts,
     updatedPackages: mutated.updatedPackages,
     warnings,
+    circuitBroken,
+    failed503Count,
+    affected503ProductCount,
     pricing: pricingCfg
   };
 }

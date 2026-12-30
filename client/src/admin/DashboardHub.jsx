@@ -513,15 +513,41 @@ export default function DashboardHub({
             </div>
           </div>
 
-          {syncWarnings.length > 0 && (
-            <div className="ops-sync-warn" role="status" data-testid="ops-sync-warning">
-              <AlertTriangle size={14} aria-hidden="true" />
-              <span>
-                {syncWarnings.map((w) => `${w.label || w.supplier}: ${w.message}`).join(" · ")}{" "}
-                Showing last known stock.
-              </span>
-            </div>
-          )}
+          {syncWarnings.length > 0 && (() => {
+            const be503 = [];
+            const others = [];
+            for (const w of syncWarnings) {
+              const sup = String(w?.supplier || w?.label || "").toLowerCase();
+              const msg = String(w?.message || "");
+              if (sup.includes("bulk") && /503|temporarily unavailable/i.test(msg)) {
+                be503.push(msg);
+              } else {
+                others.push(`${w.label || w.supplier}: ${msg}`);
+              }
+            }
+            const parts = [];
+            if (be503.length === 1 && /temporarily unavailable/i.test(be503[0])) {
+              parts.push(be503[0]);
+            } else if (be503.length > 0) {
+              parts.push(
+                `Bulk Epin API temporarily unavailable (HTTP 503) — showing last known stock for ${be503.length} product${
+                  be503.length === 1 ? "" : "s"
+                }`
+              );
+            }
+            parts.push(...others);
+            const bannerText = parts.join(" · ");
+            const needsSuffix = !/last known stock/i.test(bannerText);
+            return (
+              <div className="ops-sync-warn" role="status" data-testid="ops-sync-warning">
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>
+                  {bannerText}
+                  {needsSuffix ? " Showing last known stock." : ""}
+                </span>
+              </div>
+            );
+          })()}
 
           {lowStockApiProducts.length === 0 ? (
             <div className="ops-empty" data-testid="ops-low-stock-empty">
