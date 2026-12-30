@@ -127,31 +127,42 @@ export default function DepositForm({ submitting, onSubmitDeposit }) {
 
   useEffect(() => {
     let cancelled = false;
-    fetchPaymentAccounts()
-      .then((res) => {
-        if (cancelled) return;
-        const pa = res?.paymentAccounts;
-        if (!pa) return;
-        setPaymentAccounts({
-          Telebirr: {
-            label: "Telebirr",
-            accountName:
-              String(pa.telebirr?.accountName || "").trim() ||
-              FALLBACK_PAYMENT_ACCOUNTS.Telebirr.accountName,
-            accountNumber:
-              String(pa.telebirr?.phoneNumber || "").trim() ||
-              FALLBACK_PAYMENT_ACCOUNTS.Telebirr.accountNumber
-          }
+    const loadAccounts = () => {
+      fetchPaymentAccounts()
+        .then((res) => {
+          if (cancelled) return;
+          const pa = res?.paymentAccounts;
+          if (!pa) return;
+          setPaymentAccounts({
+            Telebirr: {
+              label: "Telebirr",
+              accountName:
+                String(pa.telebirr?.accountName || "").trim() ||
+                FALLBACK_PAYMENT_ACCOUNTS.Telebirr.accountName,
+              accountNumber:
+                String(pa.telebirr?.phoneNumber || "").trim() ||
+                FALLBACK_PAYMENT_ACCOUNTS.Telebirr.accountNumber
+            }
+          });
+        })
+        .catch(() => {
+          // Keep safe fallback defaults if network request fails
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingAccounts(false);
         });
-      })
-      .catch(() => {
-        // Keep safe fallback defaults if network request fails
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingAccounts(false);
-      });
+    };
+
+    loadAccounts();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") loadAccounts();
+    };
+    window.addEventListener("focus", loadAccounts);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", loadAccounts);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 

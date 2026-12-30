@@ -268,3 +268,48 @@ test("Guard #5: catalog price edit or product delete synchronously clears dynami
     }
   );
 });
+
+test("Guard #6: settings-only paymentAccounts update persists to birrdrop:catalog & backup and clears caches", async () => {
+  await withMockUpstash(
+    ({ isPipeline, body }) => {
+      if (!isPipeline && Array.isArray(body) && body[0] === "MGET") {
+        return makeJsonResponse(
+          { result: [JSON.stringify(LIVE_STATE), JSON.stringify(LIVE_CATALOG)] },
+          200
+        );
+      }
+      if (!isPipeline && Array.isArray(body) && body[0] === "SCAN") {
+        return makeJsonResponse({ result: ["0", []] }, 200);
+      }
+      if (!isPipeline && Array.isArray(body) && body[0] === "DEL") {
+        return makeJsonResponse({ result: 1 }, 200);
+      }
+      return makeJsonResponse(body.map(() => ({ result: "OK" })), 200);
+    },
+    async (calls) => {
+      const updatedSettings = {
+        ...structuredClone(LIVE_STATE),
+        ...structuredClone(LIVE_CATALOG),
+        settings: {
+          ...LIVE_CATALOG.settings,
+          paymentAccounts: {
+            telebirr: { accountName: "BirrDrop Live", phoneNumber: "0940534865" },
+            cbe: { accountName: "BirrDrop CBE", accountNumber: "1000482910457" },
+            updatedAt: "2026-12-30T05:00:00.000Z"
+          }
+        }
+      };
+      await saveDb(updatedSettings);
+
+      const pipe = calls.find((c) => c.isPipeline);
+      assert.ok(pipe, "Expected pipeline write for settings-only update");
+      const setCat = pipe.body.find((cmd) => cmd[0] === "SET" && cmd[1] === CATALOG_REDIS_KEY);
+      assert.ok(setCat, "Expected birrdrop:catalog SET for settings-only update");
+      assert.ok(setCat[2].includes("0940534865"), "Expected updated Telebirr phone number in catalog JSON");
+      const setCatBak = pipe.body.find((cmd) => cmd[0] === "SET" && cmd[1] === CATALOG_BACKUP_REDIS_KEY);
+      assert.ok(setCatBak, "Expected birrdrop:catalog:backup SET");
+      const delCmd = pipe.body.find((cmd) => cmd[0] === "DEL");
+      assert.ok(delCmd, "Expected atomic cache DEL in pipeline");
+    }
+  );
+});

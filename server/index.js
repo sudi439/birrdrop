@@ -2606,10 +2606,8 @@ app.post(
 app.get(
   "/api/settings/payment-accounts",
   wrap(async (_req, res) => {
-    const catalog = await loadCatalogOnly();
-    res.removeHeader("Pragma");
-    res.removeHeader("Expires");
-    res.setHeader("Cache-Control", "public, max-age=300, s-maxage=600, stale-while-revalidate=600");
+    const catalog = await loadCatalogOnly({ bypassCache: true });
+    setNoStoreHeaders(res);
     res.json({ paymentAccounts: getPaymentAccountsFromDb(catalog) });
   })
 );
@@ -3186,7 +3184,8 @@ app.get(
   "/api/admin/settings/payment-accounts",
   requireAdmin,
   wrap(async (_req, res) => {
-    const db = await loadDb();
+    const db = await loadDb({ bypassCache: true });
+    setNoStoreHeaders(res);
     res.json({ paymentAccounts: getPaymentAccountsFromDb(db) });
   })
 );
@@ -3229,6 +3228,9 @@ app.put(
       };
       return { save: true, paymentAccounts: getPaymentAccountsFromDb(db) };
     });
+
+    invalidateDbCache();
+    await invalidateCatalogCaches();
 
     metric("admin.payment_accounts_updated", 1);
     return res.json({ ok: true, paymentAccounts: result.paymentAccounts });
