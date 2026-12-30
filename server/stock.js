@@ -156,6 +156,7 @@ function hasExplicitPkgStock(pkg) {
 function isPkgMarkedOos(pkg) {
   if (!pkg || typeof pkg !== "object") return true;
   if (pkg.active === false) return true;
+  if (pkg.manualOutOfStock === true) return true;
   if (pkg.inStock === false) return true;
   return /^out\s+of\s+stock$/i.test(String(pkg.tag || "").trim());
 }

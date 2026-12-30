@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -6,6 +6,8 @@ import {
   Bot,
   Boxes,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   CreditCard,
   Eye,
@@ -40,6 +42,10 @@ import {
   logoutAdmin
 } from "./adminApi.js";
 import { downloadSourcePricesPdf } from "./exportSourcePricesPdf.js";
+import {
+  downloadDepositsReportPdf,
+  downloadOrdersReportPdf
+} from "./exportAdminReportsPdf.js";
 import ProductEditorModal from "./ProductEditorModal.jsx";
 import DashboardHub, { formatRelativeSync } from "./DashboardHub.jsx";
 import BuyersHub from "./BuyersHub.jsx";
@@ -596,7 +602,12 @@ function AdminWorkspace() {
   const [productSort, setProductSort] = useState("default"); // default | name_asc | price_asc | price_desc | stock_asc | stock_desc
   const [exportSupplier, setExportSupplier] = useState("all");
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportingOrdersPdf, setExportingOrdersPdf] = useState(false);
+  const [exportingDepositsPdf, setExportingDepositsPdf] = useState(false);
   const [exportVisibility, setExportVisibility] = useState("live");
+  const [expandedOffersIds, setExpandedOffersIds] = useState(() => new Set());
+  const [pkgDrafts, setPkgDrafts] = useState({});
+  const [savingPkgKey, setSavingPkgKey] = useState(null);
   const [pricingRates, setPricingRates] = useState({ cheaptools: 200, fazercards: 200 });
   const [selectedProductIds, setSelectedProductIds] = useState(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -1421,6 +1432,194 @@ function AdminWorkspace() {
     }
   };
 
+  const handleExportOrdersPdf = async () => {
+    if (exportingOrdersPdf || shownOrders.length === 0) return;
+    setExportingOrdersPdf(true);
+    try {
+      const labelMap = { all: "All Orders", active: "Active", delivered: "Delivered", refunded: "Refunded" };
+      const { filename, count } = await downloadOrdersReportPdf({
+        orders: shownOrders,
+        filterLabel: labelMap[orderFilter] || orderFilter,
+        exchangeRates: {
+          cheaptools: pricingRates.cheaptools,
+          fazercards: pricingRates.fazercards,
+          bulkepin: pricingRates.fazercards || pricingRates.cheaptools || 200
+        }
+      });
+      flash(`Exported ${filename} (${count} orders).`);
+    } catch (err) {
+      flash(err.message || "Failed to export Orders PDF.", true);
+    } finally {
+      setExportingOrdersPdf(false);
+    }
+  };
+
+  const handleExportDepositsPdf = async () => {
+    if (exportingDepositsPdf || shownDeposits.length === 0) return;
+    setExportingDepositsPdf(true);
+    try {
+      const labelMap = { all: "All Deposits", pending: "Pending", approved: "Approved", rejected: "Rejected" };
+      const { filename, count } = await downloadDepositsReportPdf({
+        deposits: shownDeposits,
+        filterLabel: labelMap[depositFilter] || depositFilter
+      });
+      flash(`Exported ${filename} (${count} deposits).`);
+    } catch (err) {
+      flash(err.message || "Failed to export Deposits PDF.", true);
+    } finally {
+      setExportingDepositsPdf(false);
+    }
+  };
+
+  const toggleExpandedOffers = (productId) => {
+    setExpandedOffersIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(productId)) next.delete(productId);
+      else next.add(productId);
+      return next;
+    });
+  };
+
+  const getPkgDraft = (productId, pkg) => {
+    const key = `${productId}::${pkg.id}`;
+    const existing = pkgDrafts[key];
+    if (existing) return existing;
+    return {
+      priceEtb: String(pkg.priceEtb ?? ""),
+      wholesaleUsd:
+        pkg.wholesaleUsd !== undefined && pkg.wholesaleUsd !== null && Number(pkg.wholesaleUsd) > 0
+          ? String(pkg.wholesaleUsd)
+          : pkg.baseCostUsd !== undefined && pkg.baseCostUsd !== null && Number(pkg.baseCostUsd) > 0
+          ? String(pkg.baseCostUsd)
+          : "",
+      stock:
+        pkg.stock !== undefined && pkg.stock !== null && pkg.stock !== ""
+          ? String(pkg.stock)
+          : ""
+    };
+  };
+
+  const updatePkgDraft = (productId, pkg, field, value) => {
+    const key = `${productId}::${pkg.id}`;
+    setPkgDrafts((prev) => {
+      const base = prev[key] || {
+        priceEtb: String(pkg.priceEtb ?? ""),
+        wholesaleUsd:
+          pkg.wholesaleUsd !== undefined && pkg.wholesaleUsd !== null && Number(pkg.wholesaleUsd) > 0
+            ? String(pkg.wholesaleUsd)
+            : pkg.baseCostUsd !== undefined && pkg.baseCostUsd !== null && Number(pkg.baseCostUsd) > 0
+            ? String(pkg.baseCostUsd)
+            : "",
+        stock:
+          pkg.stock !== undefined && pkg.stock !== null && pkg.stock !== ""
+            ? String(pkg.stock)
+            : ""
+      };
+      return { ...prev, [key]: { ...base, [field]: value } };
+    });
+  };
+
+  const handleSavePackageRow = async (product, pkg) => {
+    const key = `${product.id}::${pkg.id}`;
+    const draft = getPkgDraft(product.id, pkg);
+    const nextPrice = Math.round(Number(draft.priceEtb));
+    if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
+      flash(`"${pkg.label}" price must be greater than 0 ETB.`, true);
+      return;
+    }
+    const rawUsd = String(draft.wholesaleUsd ?? "").trim();
+    const parsedUsd = rawUsd === "" ? null : Number(rawUsd);
+    if (rawUsd !== "" && (!Number.isFinite(parsedUsd) || parsedUsd <= 0)) {
+      flash(`"${pkg.label}" cost (USD) must be a positive number.`, true);
+      return;
+    }
+    const rawStock = String(draft.stock ?? "").trim();
+    const parsedStock = rawStock === "" ? null : Math.floor(Number(rawStock));
+    if (rawStock !== "" && (!Number.isFinite(parsedStock) || parsedStock < 0)) {
+      flash(`"${pkg.label}" stock must be 0 or greater.`, true);
+      return;
+    }
+
+    const existingPkgs = Array.isArray(product.packages) ? product.packages : [];
+    const nextPackages = existingPkgs.map((item) => {
+      if (String(item.id) !== String(pkg.id)) return item;
+      const updated = { ...item, priceEtb: nextPrice };
+      if (parsedUsd !== null) {
+        updated.wholesaleUsd = parsedUsd;
+        updated.baseCostUsd = parsedUsd;
+      }
+      if (parsedStock !== null) {
+        updated.stock = parsedStock;
+        if (!updated.manualOutOfStock) {
+          updated.inStock = parsedStock > 0;
+        }
+      }
+      return updated;
+    });
+
+    const prevProducts = products;
+    setSavingPkgKey(key);
+    setProducts((list) =>
+      list.map((item) => (item.id === product.id ? { ...item, packages: nextPackages } : item))
+    );
+    try {
+      const res = await adminApi.updateProduct(product.id, { packages: nextPackages });
+      if (res?.product) {
+        setProducts((list) => list.map((item) => (item.id === product.id ? res.product : item)));
+      }
+      setPkgDrafts((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      flash(`Updated "${pkg.label}" to ${nextPrice.toLocaleString("en-US")} ETB.`);
+    } catch (err) {
+      setProducts(prevProducts);
+      if (err.status === 401) signOut();
+      else flash(err.message || `Could not update "${pkg.label}".`, true);
+    } finally {
+      setSavingPkgKey(null);
+    }
+  };
+
+  const handleTogglePackageManualOos = async (product, pkg) => {
+    const key = `${product.id}::${pkg.id}`;
+    const nextManualOos = !(pkg.manualOutOfStock === true);
+    const existingPkgs = Array.isArray(product.packages) ? product.packages : [];
+    const nextPackages = existingPkgs.map((item) =>
+      String(item.id) === String(pkg.id)
+        ? {
+            ...item,
+            manualOutOfStock: nextManualOos,
+            inStock: nextManualOos ? false : (item.stock === undefined || Number(item.stock) > 0)
+          }
+        : item
+    );
+
+    const prevProducts = products;
+    setSavingPkgKey(key);
+    setProducts((list) =>
+      list.map((item) => (item.id === product.id ? { ...item, packages: nextPackages } : item))
+    );
+    try {
+      const res = await adminApi.updateProduct(product.id, { packages: nextPackages });
+      if (res?.product) {
+        setProducts((list) => list.map((item) => (item.id === product.id ? res.product : item)));
+      }
+      flash(
+        nextManualOos
+          ? `"${pkg.label}" marked Out of Stock (Manual OOS).`
+          : `"${pkg.label}" restored from Manual OOS.`
+      );
+    } catch (err) {
+      setProducts(prevProducts);
+      if (err.status === 401) signOut();
+      else flash(err.message || `Could not toggle Manual OOS for "${pkg.label}".`, true);
+    } finally {
+      setSavingPkgKey(null);
+    }
+  };
+
   const supplierCounts = useMemo(() => {
     let cheaptools = 0;
     let fazercards = 0;
@@ -1681,11 +1880,18 @@ function AdminWorkspace() {
         }
       }
       if (productSupplierFilter !== "all") {
-        const isCt = p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0;
+        const isBe =
+          p.supplier === "bulkepin" ||
+          p.fulfillmentType === "auto_bulkepin" ||
+          Boolean(String(p.bulkepinProductKey || p.bulkepinCategoryId || "").trim());
+        const isCt =
+          !isBe &&
+          (p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0);
         const isFc =
+          !isBe &&
           !isCt &&
           (p.fulfillmentType === "auto_fazercards" || Boolean(String(p.fazercardsCategoryId || "").trim()));
-        const key = isCt ? "cheaptools" : isFc ? "fazercards" : "manual";
+        const key = isBe ? "bulkepin" : isCt ? "cheaptools" : isFc ? "fazercards" : "manual";
         if (key !== productSupplierFilter) return false;
       }
       if (!q) return true;
@@ -2283,22 +2489,38 @@ function AdminWorkspace() {
                 <h2>Deposit requests</h2>
                 <span>{shownDeposits.length} shown</span>
               </div>
-              <div className="adm-filters" role="group" aria-label="Deposit status filter">
-                {[
-                  ["all", "All", depositCounts.all],
-                  ["pending", "Pending", depositCounts.pending],
-                  ["approved", "Approved", depositCounts.approved],
-                  ["rejected", "Rejected", depositCounts.rejected]
-                ].map(([key, label, count]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`adm-pill ${depositFilter === key ? "on" : ""}`}
-                    onClick={() => setDepositFilter(key)}
-                  >
-                    {label} <span>{count}</span>
-                  </button>
-                ))}
+              <div className="adm-head-actions">
+                <div className="adm-filters" role="group" aria-label="Deposit status filter">
+                  {[
+                    ["all", "All", depositCounts.all],
+                    ["pending", "Pending", depositCounts.pending],
+                    ["approved", "Approved", depositCounts.approved],
+                    ["rejected", "Rejected", depositCounts.rejected]
+                  ].map(([key, label, count]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`adm-pill ${depositFilter === key ? "on" : ""}`}
+                      onClick={() => setDepositFilter(key)}
+                    >
+                      {label} <span>{count}</span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="btn-small adm-export-btn"
+                  disabled={exportingDepositsPdf || shownDeposits.length === 0}
+                  onClick={handleExportDepositsPdf}
+                  data-testid="deposits-export-pdf-btn"
+                >
+                  {exportingDepositsPdf ? (
+                    <Loader2 size={13} className="spin" aria-hidden="true" />
+                  ) : (
+                    <FileDown size={13} aria-hidden="true" />
+                  )}
+                  <span>{exportingDepositsPdf ? "Exporting…" : "Export PDF"}</span>
+                </button>
               </div>
             </div>
             <div className="adm-table-wrap">
@@ -2438,22 +2660,38 @@ function AdminWorkspace() {
                 <h2>All orders</h2>
                 <span>{shownOrders.length} shown</span>
               </div>
-              <div className="adm-filters" role="group" aria-label="Order status filter">
-                {[
-                  ["all", "All", orderCounts.all],
-                  ["active", "Active", orderCounts.active],
-                  ["delivered", "Delivered", orderCounts.delivered],
-                  ["refunded", "Refunded", orderCounts.refunded]
-                ].map(([key, label, count]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`adm-pill ${orderFilter === key ? "on" : ""}`}
-                    onClick={() => setOrderFilter(key)}
-                  >
-                    {label} <span>{count}</span>
-                  </button>
-                ))}
+              <div className="adm-head-actions">
+                <div className="adm-filters" role="group" aria-label="Order status filter">
+                  {[
+                    ["all", "All", orderCounts.all],
+                    ["active", "Active", orderCounts.active],
+                    ["delivered", "Delivered", orderCounts.delivered],
+                    ["refunded", "Refunded", orderCounts.refunded]
+                  ].map(([key, label, count]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`adm-pill ${orderFilter === key ? "on" : ""}`}
+                      onClick={() => setOrderFilter(key)}
+                    >
+                      {label} <span>{count}</span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="btn-small adm-export-btn"
+                  disabled={exportingOrdersPdf || shownOrders.length === 0}
+                  onClick={handleExportOrdersPdf}
+                  data-testid="orders-export-pdf-btn"
+                >
+                  {exportingOrdersPdf ? (
+                    <Loader2 size={13} className="spin" aria-hidden="true" />
+                  ) : (
+                    <FileDown size={13} aria-hidden="true" />
+                  )}
+                  <span>{exportingOrdersPdf ? "Exporting…" : "Export PDF"}</span>
+                </button>
               </div>
             </div>
             <div className="adm-table-wrap">
@@ -2949,6 +3187,7 @@ function AdminWorkspace() {
                     data-testid="admin-products-supplier-filter"
                   >
                     <option value="all">All suppliers</option>
+                    <option value="bulkepin">Bulk Epin</option>
                     <option value="cheaptools">CheapTools</option>
                     <option value="fazercards">FazerCards</option>
                     <option value="manual">Manual / Gemini</option>
@@ -2974,6 +3213,7 @@ function AdminWorkspace() {
                       data-testid="admin-export-supplier-select"
                     >
                       <option value="all">All Suppliers</option>
+                      <option value="bulkepin">Bulk Epin Only</option>
                       <option value="cheaptools">CheapTools Only</option>
                       <option value="fazercards">FazerCards Only</option>
                       <option value="manual">Manual / Gemini</option>
@@ -3306,6 +3546,22 @@ function AdminWorkspace() {
                             {(isCt || isFc || isBe) && <span className="ops-api-tag">API</span>}
                           </div>
                           <div className="adm-prod-card-actions">
+                            {pkgs.length > 1 && (
+                              <button
+                                type="button"
+                                className={`adm-offers-btn ${expandedOffersIds.has(p.id) ? "on" : ""}`}
+                                onClick={() => toggleExpandedOffers(p.id)}
+                                aria-expanded={expandedOffersIds.has(p.id)}
+                                data-testid={`prod-offers-mobile-${p.id}`}
+                              >
+                                <span>Offers ({pkgs.length})</span>
+                                {expandedOffersIds.has(p.id) ? (
+                                  <ChevronUp size={12} aria-hidden="true" />
+                                ) : (
+                                  <ChevronDown size={12} aria-hidden="true" />
+                                )}
+                              </button>
+                            )}
                             <button
                               type="button"
                               className={`adm-oos-toggle ${isManualOos ? "on" : ""}`}
@@ -3373,6 +3629,84 @@ function AdminWorkspace() {
                             </div>
                           </div>
                         </div>
+
+                        {pkgs.length > 1 && expandedOffersIds.has(p.id) && (
+                          <div className="adm-offers-sublist" data-testid={`prod-offers-list-mobile-${p.id}`}>
+                            {pkgs.map((pkg) => {
+                              const pKey = `${p.id}::${pkg.id}`;
+                              const draft = getPkgDraft(p.id, pkg);
+                              const pkgManualOos = pkg.manualOutOfStock === true;
+                              const isSavingThis = savingPkgKey === pKey;
+                              return (
+                                <div key={pkg.id} className={`adm-offer-item ${pkgManualOos ? "oos" : ""}`}>
+                                  <div className="adm-offer-item-head">
+                                    <span className="adm-offer-item-name">
+                                      {pkg.label}
+                                      {pkgManualOos && <span className="adm-manual-oos-badge">Manual OOS</span>}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className={`adm-oos-toggle ${pkgManualOos ? "on" : ""}`}
+                                      disabled={isSavingThis}
+                                      onClick={() => handleTogglePackageManualOos(p, pkg)}
+                                    >
+                                      {pkgManualOos ? "Manual OOS" : "Mark OOS"}
+                                    </button>
+                                  </div>
+                                  <div className="adm-offer-item-inputs">
+                                    <label className="adm-offer-field">
+                                      <span>Price (ETB)</span>
+                                      <input
+                                        type="number"
+                                        min="1"
+                                        step="1"
+                                        className="adm-inline-input"
+                                        value={draft.priceEtb}
+                                        onChange={(e) => updatePkgDraft(p.id, pkg, "priceEtb", e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Enter") {
+                                            e.preventDefault();
+                                            handleSavePackageRow(p, pkg);
+                                          }
+                                        }}
+                                      />
+                                    </label>
+                                    <label className="adm-offer-field">
+                                      <span>Cost (USD)</span>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        className="adm-inline-input"
+                                        value={draft.wholesaleUsd}
+                                        onChange={(e) => updatePkgDraft(p.id, pkg, "wholesaleUsd", e.target.value)}
+                                      />
+                                    </label>
+                                    <label className="adm-offer-field">
+                                      <span>Stock</span>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="1"
+                                        className="adm-inline-input sm"
+                                        value={draft.stock}
+                                        onChange={(e) => updatePkgDraft(p.id, pkg, "stock", e.target.value)}
+                                      />
+                                    </label>
+                                    <button
+                                      type="button"
+                                      className="btn-tiny adm-inline-save adm-offer-save-btn"
+                                      disabled={isSavingThis}
+                                      onClick={() => handleSavePackageRow(p, pkg)}
+                                    >
+                                      {isSavingThis ? "…" : "Save"}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </article>
                     );
                   })}
@@ -3444,8 +3778,8 @@ function AdminWorkspace() {
                           : null;
 
                         return (
+                          <Fragment key={p.id}>
                           <tr
-                            key={p.id}
                             className={`${!isVisible || isSupplierHidden ? "adm-row-muted" : ""} ${
                               isSelected ? "adm-row-selected" : ""
                             }`}
@@ -3701,6 +4035,22 @@ function AdminWorkspace() {
                             </div>
                           </td>
                           <td className="adm-actions">
+                            {pkgs.length > 1 && (
+                              <button
+                                type="button"
+                                className={`adm-offers-btn ${expandedOffersIds.has(p.id) ? "on" : ""}`}
+                                onClick={() => toggleExpandedOffers(p.id)}
+                                aria-expanded={expandedOffersIds.has(p.id)}
+                                data-testid={`prod-offers-${p.id}`}
+                              >
+                                <span>Offers ({pkgs.length})</span>
+                                {expandedOffersIds.has(p.id) ? (
+                                  <ChevronUp size={12} aria-hidden="true" />
+                                ) : (
+                                  <ChevronDown size={12} aria-hidden="true" />
+                                )}
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="btn-small"
@@ -3761,6 +4111,104 @@ function AdminWorkspace() {
                             </div>
                           </td>
                         </tr>
+                        {pkgs.length > 1 && expandedOffersIds.has(p.id) && (
+                          <tr className="adm-offers-row" data-testid={`prod-offers-row-${p.id}`}>
+                            <td colSpan={7}>
+                              <div className="adm-offers-panel">
+                                <div className="adm-offers-panel-head">
+                                  <strong>{p.name} — Individual Offers ({pkgs.length})</strong>
+                                  <span className="adm-sub">Edit any tier independently and save</span>
+                                </div>
+                                <div className="adm-offers-grid">
+                                  {pkgs.map((pkg) => {
+                                    const pKey = `${p.id}::${pkg.id}`;
+                                    const draft = getPkgDraft(p.id, pkg);
+                                    const pkgManualOos = pkg.manualOutOfStock === true;
+                                    const isSavingThis = savingPkgKey === pKey;
+                                    return (
+                                      <div
+                                        key={pkg.id}
+                                        className={`adm-offer-item desktop ${pkgManualOos ? "oos" : ""}`}
+                                        data-testid={`prod-offer-item-${pkg.id}`}
+                                      >
+                                        <span className="adm-offer-item-name">
+                                          {pkg.label}
+                                          {pkgManualOos && (
+                                            <span className="adm-manual-oos-badge">Manual OOS</span>
+                                          )}
+                                        </span>
+                                        <div className="adm-offer-item-inputs desktop">
+                                          <label className="adm-offer-field">
+                                            <span>Price (ETB)</span>
+                                            <input
+                                              type="number"
+                                              min="1"
+                                              step="1"
+                                              className="adm-inline-input"
+                                              value={draft.priceEtb}
+                                              onChange={(e) =>
+                                                updatePkgDraft(p.id, pkg, "priceEtb", e.target.value)
+                                              }
+                                              onKeyDown={(e) => {
+                                                if (e.key === "Enter") {
+                                                  e.preventDefault();
+                                                  handleSavePackageRow(p, pkg);
+                                                }
+                                              }}
+                                            />
+                                          </label>
+                                          <label className="adm-offer-field">
+                                            <span>Cost (USD)</span>
+                                            <input
+                                              type="number"
+                                              min="0"
+                                              step="0.01"
+                                              className="adm-inline-input"
+                                              value={draft.wholesaleUsd}
+                                              onChange={(e) =>
+                                                updatePkgDraft(p.id, pkg, "wholesaleUsd", e.target.value)
+                                              }
+                                            />
+                                          </label>
+                                          <label className="adm-offer-field">
+                                            <span>Stock</span>
+                                            <input
+                                              type="number"
+                                              min="0"
+                                              step="1"
+                                              className="adm-inline-input sm"
+                                              value={draft.stock}
+                                              onChange={(e) =>
+                                                updatePkgDraft(p.id, pkg, "stock", e.target.value)
+                                              }
+                                            />
+                                          </label>
+                                          <button
+                                            type="button"
+                                            className={`adm-oos-toggle ${pkgManualOos ? "on" : ""}`}
+                                            disabled={isSavingThis}
+                                            onClick={() => handleTogglePackageManualOos(p, pkg)}
+                                          >
+                                            {pkgManualOos ? "Manual OOS" : "Mark OOS"}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="btn-tiny adm-inline-save adm-offer-save-btn"
+                                            disabled={isSavingThis}
+                                            onClick={() => handleSavePackageRow(p, pkg)}
+                                          >
+                                            {isSavingThis ? "Saving…" : "Save"}
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                        </Fragment>
                       );
                     })}
                     </tbody>

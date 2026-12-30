@@ -5,13 +5,16 @@ import {
   Check,
   Copy,
   ExternalLink,
+  FileDown,
   Image as ImageIcon,
+  Loader2,
   Minus,
   Plus,
   Search,
   ShieldCheck,
   X
 } from "lucide-react";
+import { downloadBuyersReportPdf } from "./exportAdminReportsPdf.js";
 
 const etb = (n) => `${Number(n || 0).toLocaleString("en-US")} ETB`;
 
@@ -80,6 +83,7 @@ export default function BuyersHub({
   const [adjustError, setAdjustError] = useState("");
   const [adjustBusy, setAdjustBusy] = useState(false);
   const [blockBusy, setBlockBusy] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   // Close drawer on Escape
   useEffect(() => {
@@ -338,6 +342,29 @@ export default function BuyersHub({
     }
   };
 
+  const handleExportBuyersPdf = async () => {
+    if (exportingPdf || filteredUsers.length === 0) return;
+    setExportingPdf(true);
+    try {
+      const labelMap = {
+        all: "All Buyers",
+        balance: "Has Balance (> 0 ETB)",
+        orders: "Has Orders",
+        blocked: "Blocked"
+      };
+      await downloadBuyersReportPdf({
+        buyers: filteredUsers,
+        filterLabel: search.trim()
+          ? `${labelMap[filter] || filter} · Search "${search.trim()}"`
+          : labelMap[filter] || filter
+      });
+    } catch {
+      // Non-fatal
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   return (
     <div className="buy-hub" data-testid="admin-buyers-hub">
       {/* 1. Compact 3-Card Top Summary Strip */}
@@ -410,6 +437,21 @@ export default function BuyersHub({
               <option value="newest">Newest</option>
             </select>
           </label>
+
+          <button
+            type="button"
+            className="btn-small adm-export-btn"
+            disabled={exportingPdf || filteredUsers.length === 0}
+            onClick={handleExportBuyersPdf}
+            data-testid="buyers-export-pdf-btn"
+          >
+            {exportingPdf ? (
+              <Loader2 size={13} className="spin" aria-hidden="true" />
+            ) : (
+              <FileDown size={13} aria-hidden="true" />
+            )}
+            <span>{exportingPdf ? "Exporting…" : "Export PDF"}</span>
+          </button>
         </div>
 
         <div className="buy-filter-pills" role="group" aria-label="Buyer filters">

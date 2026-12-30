@@ -97,18 +97,21 @@ function formatPrettyDateTime(iso) {
 }
 
 function resolveExchangeRateLabel(report) {
+  const beRate = Number(report?.summary?.exchangeRates?.bulkepin || 0);
   const ctRate = Number(report?.summary?.exchangeRates?.cheaptools || 0);
   const fcRate = Number(report?.summary?.exchangeRates?.fazercards || 0);
+  const validBe = Number.isFinite(beRate) && beRate > 0 ? beRate : null;
   const validCt = Number.isFinite(ctRate) && ctRate > 0 ? ctRate : null;
   const validFc = Number.isFinite(fcRate) && fcRate > 0 ? fcRate : null;
+  const gamesRate = validBe || validFc;
 
-  if (validCt && validFc && validCt !== validFc) {
+  if (validCt && gamesRate && validCt !== gamesRate) {
     return {
       primaryRate: validCt,
-      label: `Exchange Rate: 1 USD = ${validCt.toLocaleString("en-US")} ETB (Games: ${validFc.toLocaleString("en-US")} ETB)`
+      label: `Exchange Rate: 1 USD = ${validCt.toLocaleString("en-US")} ETB (Games: ${gamesRate.toLocaleString("en-US")} ETB)`
     };
   }
-  const activeRate = validCt || validFc;
+  const activeRate = validCt || gamesRate;
   if (activeRate) {
     return {
       primaryRate: activeRate,
@@ -140,10 +143,11 @@ export function buildPriceListPdfData(report) {
   let profitCount = 0;
   const lowProfitItems = [];
 
+  const includeHidden = report?.visibilityFilter === "all";
   for (const grp of rawGroups) {
     for (const row of grp?.rows || []) {
       if (!row) continue;
-      if (row.visible === false) continue;
+      if (!includeHidden && row.visible === false) continue;
 
       const optionKey =
         row.optionKey ||
@@ -588,11 +592,43 @@ export async function createProfitReportPdfDoc(report) {
 }
 
 /**
+ * Cross-browser PDF saver that works reliably on desktop Chrome/Firefox/Edge
+ * AND mobile Chrome/Safari browsers.
+ */
+export function savePdfCrossBrowser(doc, filename) {
+  try {
+    const blob = doc.output("blob");
+    if (blob && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.rel = "noopener";
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      window.setTimeout(() => {
+        try {
+          document.body.removeChild(link);
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }, 2500);
+      return;
+    }
+  } catch {
+    // Fall back to jsPDF native save
+  }
+  doc.save(filename);
+}
+
+/**
  * Generate and download the BirrDrop Internal Profit & Price Report PDF.
  */
 export async function downloadSourcePricesPdf(report) {
   const { doc, filename, pdfData } = await createProfitReportPdfDoc(report);
-  doc.save(filename);
+  savePdfCrossBrowser(doc, filename);
   return {
     filename,
     totalProducts: pdfData.summary.totalProducts,

@@ -8464,5 +8464,148 @@
     align-items: center;
     gap: 6px;
     margin-left: auto;
+    flex-wrap: wrap;
   }
+}
+
+/* ================================================================
+   Collapsible Multi-Package Offers Panel & Header Export Controls
+   ================================================================ */
+.adm-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.adm-offers-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  background: var(--sunken, #141519);
+  border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.14));
+  color: var(--ink, #f4f4f5);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.adm-offers-btn:hover {
+  border-color: var(--ink, #f4f4f5);
+}
+
+.adm-offers-btn.on {
+  border-color: #f05232;
+  color: #f05232;
+}
+
+.adm-offers-row > td {
+  padding: 0 !important;
+  background: var(--sunken, #0f1014);
+}
+
+.adm-offers-panel {
+  padding: 12px 16px;
+  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-bottom: 1px solid var(--line-strong, rgba(255, 255, 255, 0.14));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.adm-offers-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--ink, #f4f4f5);
+}
+
+.adm-offers-grid,
+.adm-offers-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.adm-offers-sublist {
+  padding-top: 10px;
+  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+}
+
+.adm-offer-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--card, #141519);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+}
+
+.adm-offer-item.desktop {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.adm-offer-item.oos {
+  border-color: rgba(240, 82, 50, 0.45);
+}
+
+.adm-offer-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.adm-offer-item-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink, #f4f4f5);
+  word-break: normal;
+  overflow-wrap: break-word;
+  min-width: 140px;
+}
+
+.adm-offer-item-inputs {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.adm-offer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--muted, #a1a1aa);
+}
+
+.adm-offer-field .adm-inline-input {
+  width: 88px;
+  height: 28px;
+  padding: 0 7px;
+  font-size: 12px;
+}
+
+.adm-offer-field .adm-inline-input.sm {
+  width: 68px;
+}
+
+.adm-offer-save-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  font-weight: 600;
 }

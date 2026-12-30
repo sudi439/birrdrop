@@ -1796,8 +1796,17 @@ export async function syncImportedBulkEpinStockAndPrices({
           continue;
         }
 
-        const nextInStock = matched.inStock !== false;
-        const nextStock = nextInStock ? (typeof matched.stock === "number" ? matched.stock : 99) : 0;
+        const nextInStock = pkg.manualOutOfStock === true ? false : matched.inStock !== false;
+        const nextStock =
+          pkg.manualOutOfStock === true
+            ? typeof pkg.stock === "number"
+              ? pkg.stock
+              : 99
+            : nextInStock
+            ? typeof matched.stock === "number"
+              ? matched.stock
+              : 99
+            : 0;
         pkg.inStock = nextInStock;
         pkg.stock = nextStock;
         if (Array.isArray(matched.fields) && matched.fields.length > 0) {

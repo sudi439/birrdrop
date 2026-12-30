@@ -3682,6 +3682,17 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
       if (typeof rawPkg.inStock === "boolean") {
         pkgObj.inStock = rawPkg.inStock;
       }
+      if (typeof rawPkg.manualOutOfStock === "boolean") {
+        pkgObj.manualOutOfStock = rawPkg.manualOutOfStock;
+        if (rawPkg.manualOutOfStock) {
+          pkgObj.inStock = false;
+        } else if (pkgObj.stock === undefined || pkgObj.stock > 0) {
+          pkgObj.inStock = true;
+        }
+      } else if (prevPkg?.manualOutOfStock === true) {
+        pkgObj.manualOutOfStock = true;
+        pkgObj.inStock = false;
+      }
       const pkgFcCat = String(rawPkg.fazercardsCategoryId || prevPkg?.fazercardsCategoryId || "").trim();
       const pkgFcCard = String(rawPkg.fazercardsCardId || rawPkg.fazercardsOfferId || prevPkg?.fazercardsCardId || "").trim();
       const pkgFcKind =
@@ -3691,8 +3702,16 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
           ? "topup"
           : prevPkg?.fazercardsKind || null;
       const pkgFcFieldKey = String(rawPkg.fazercardsFieldKey || prevPkg?.fazercardsFieldKey || "").trim();
-      const pkgUsd = Number(rawPkg.wholesaleUsd ?? prevPkg?.wholesaleUsd);
-      const pkgBaseCostUsd = Number(rawPkg.baseCostUsd ?? prevPkg?.baseCostUsd);
+      const hasExplicitRawUsd =
+        rawPkg.wholesaleUsd !== undefined &&
+        rawPkg.wholesaleUsd !== null &&
+        rawPkg.wholesaleUsd !== "" &&
+        Number.isFinite(Number(rawPkg.wholesaleUsd)) &&
+        Number(rawPkg.wholesaleUsd) > 0;
+      const pkgUsd = hasExplicitRawUsd ? Number(rawPkg.wholesaleUsd) : Number(prevPkg?.wholesaleUsd);
+      const pkgBaseCostUsd = hasExplicitRawUsd
+        ? Number(rawPkg.wholesaleUsd)
+        : Number(rawPkg.baseCostUsd ?? prevPkg?.baseCostUsd);
       if (pkgFcCat) pkgObj.fazercardsCategoryId = pkgFcCat;
       if (pkgFcCard) pkgObj.fazercardsCardId = pkgFcCard;
       if (pkgFcKind) pkgObj.fazercardsKind = pkgFcKind;
@@ -4392,21 +4411,27 @@ app.get(
   wrap(async (req, res) => {
     setNoStoreHeaders(res);
     const rawFilter = String(req.query?.supplier || "all").trim().toLowerCase();
-    const supplierFilter = ["all", "cheaptools", "fazercards", "manual"].includes(rawFilter)
+    const supplierFilter = ["all", "bulkepin", "cheaptools", "fazercards", "manual"].includes(rawFilter)
       ? rawFilter
       : "all";
     const rawVis = String(req.query?.visibility || "all").trim().toLowerCase();
     const visibilityFilter = rawVis === "live" ? "live" : "all";
 
     const db = await loadDb({ bypassCache: true });
+    const bulkepinRate =
+      Number(db.bulkepinConfig?.exchangeRateEtb) > 0
+        ? Number(db.bulkepinConfig.exchangeRateEtb)
+        : Number(db.settings?.exchangeRateEtb) > 0
+        ? Number(db.settings.exchangeRateEtb)
+        : 200;
     const fazercardsRate =
       Number(db.fazercardsConfig?.exchangeRateEtb) > 0
         ? Number(db.fazercardsConfig.exchangeRateEtb)
-        : 200;
+        : bulkepinRate;
     const cheaptoolsRate =
       Number(db.cheaptoolsConfig?.exchangeRateEtb) > 0
         ? Number(db.cheaptoolsConfig.exchangeRateEtb)
-        : fazercardsRate;
+        : bulkepinRate;
     const fcMarkupMode = db.fazercardsConfig?.markupMode === "flat" ? "flat" : "percent";
     const fcMarkupValue =
       db.fazercardsConfig?.markupValue ?? db.fazercardsConfig?.profitMarginPct ?? 25;
@@ -4414,6 +4439,7 @@ app.get(
     const ctMarkupValue = db.cheaptoolsConfig?.markupValue ?? 25;
 
     const groupDefs = [
+      { key: "bulkepin", label: "Bulk Epin" },
       { key: "cheaptools", label: "CheapTools" },
       { key: "fazercards", label: "FazerCards" },
       { key: "manual", label: "Manual / Gemini" }
@@ -4453,8 +4479,13 @@ app.get(
       if (prod.availableStock > 0) activeProducts++;
       else outOfStockProducts++;
 
-      const rate = supplier.key === "cheaptools" ? cheaptoolsRate : fazercardsRate;
-      const group = groupMap.get(supplier.key);
+      const rate =
+        supplier.key === "cheaptools"
+          ? cheaptoolsRate
+          : supplier.key === "bulkepin"
+          ? bulkepinRate
+          : fazercardsRate;
+      const group = groupMap.get(supplier.key) || groupMap.get("manual");
       group.productCount++;
 
       // Use only active packages, sorted by resolved customer selling price ascending (matching ProductDetailPage)
@@ -4573,6 +4604,7 @@ app.get(
         outOfStockProducts,
         totalRows,
         exchangeRates: {
+          bulkepin: bulkepinRate,
           cheaptools: cheaptoolsRate,
           fazercards: fazercardsRate
         },
