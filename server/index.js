@@ -1708,8 +1708,9 @@ app.post(
           }
         }
 
+        const orderId = `ORD-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
         const order = {
-          id: `ORD-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+          id: orderId,
           telegramId: String(user.telegramId),
           buyerName,
           buyerUsername: user.username || "",
@@ -7000,7 +7001,7 @@ registerAdminAgentRoutes(app, {
   signingSecret: getAdminToken()
 });
 
-app.use((err, _req, res, _next) => {
+app.use((err, req, res, _next) => {
   if (err && (err.type === "entity.parse.failed" || (err instanceof SyntaxError && err.status === 400))) {
     return res.status(400).json({ error: "Invalid JSON request body." });
   }
@@ -7009,17 +7010,31 @@ app.use((err, _req, res, _next) => {
   }
   if (err && (err.status === 503 || err.code === "STORAGE_BUSY")) {
     return res.status(503).json({
-      error: "Storage temporarily busy, please retry.",
-      code: "STORAGE_BUSY"
+      error: err.code === "STORAGE_BUSY" ? "Storage temporarily busy, please retry." : (err.message || "Service temporarily unavailable, please retry."),
+      code: err.code || "SERVICE_UNAVAILABLE"
     });
   }
-  // Never expose stack traces, raw internal error messages, or environment variables in API responses.
-  const safeMsg = String(err?.message || "Unhandled error").replace(
-    /(Bearer\s+[A-Za-z0-9._-]+|vk_live_[A-Za-z0-9_-]+|AIza[0-9A-Za-z_-]{20,}|[0-9]{8,}:[A-Za-z0-9_-]{20,})/g,
-    "[REDACTED]"
+  const redact = (val) =>
+    String(val || "").replace(
+      /(Bearer\s+[A-Za-z0-9._-]+|vk_live_[A-Za-z0-9_-]+|qg_live_[A-Za-z0-9_-]+|AIza[0-9A-Za-z_-]{20,}|[0-9]{8,}:[A-Za-z0-9_-]{20,})/g,
+      "[REDACTED]"
+    );
+  const safeMsg = redact(err?.message || "Unhandled error");
+  const safeStack = redact(err?.stack || "");
+  console.error(
+    `API error [${req?.method || "?"} ${req?.originalUrl || req?.path || "?"}]:`,
+    safeMsg,
+    safeStack ? `\n${safeStack}` : ""
   );
-  console.error("API error:", safeMsg);
-  return res.status(500).json({ error: "Internal server error." });
+  if (err && Number.isInteger(err.status) && err.status >= 400 && err.status < 500) {
+    return res.status(err.status).json({
+      error: safeMsg || `Request failed (${err.status}).`,
+      ...(err.code ? { code: err.code } : {})
+    });
+  }
+  return res.status(500).json({
+    error: "Order could not be processed right now. Please try again in a moment."
+  });
 });
 
 if (!process.env.VERCEL && !process.env.BIRRDROP_DISABLE_LISTEN) {

@@ -392,12 +392,21 @@ export default function ProductDetailPage({
         if (seq !== lookupSeqRef.current) return null;
         if (err?.status === 404 || /not\s+found|invalid/i.test(String(err?.message || ""))) {
           setVerifyError(err.message || "Player not found. Double-check your ID.");
-        } else {
-          // Non-blocking fallback on timeout / transient lookup error
-          setVerifyError("");
+          setVerifiedAccount(null);
+          return null;
         }
-        setVerifiedAccount(null);
-        return null;
+        // Non-blocking fallback on timeout / transient lookup error after explicit Verify click
+        const fallbackAccount = {
+          accountId: uid,
+          nickname: null,
+          region: null,
+          formatOnly: true,
+          note: "ID format accepted — double-check before buying",
+          compositeKey
+        };
+        setVerifiedAccount(fallbackAccount);
+        setVerifyError("");
+        return fallbackAccount;
       } finally {
         if (seq === lookupSeqRef.current) setVerifying(false);
       }
@@ -405,29 +414,7 @@ export default function ProductDetailPage({
     [activeProduct?.id, bulkEpinLookupKeys, dynamicFields]
   );
 
-  useEffect(() => {
-    if (!isBulkEpinTopupLookup || !bulkEpinLookupKeys?.primaryKey || outOfStock) return;
-    const uid = String(dynamicFields[bulkEpinLookupKeys.primaryKey] || "").trim();
-    const zId = bulkEpinLookupKeys.zoneKey
-      ? String(dynamicFields[bulkEpinLookupKeys.zoneKey] || "").trim()
-      : "";
-    const srv = bulkEpinLookupKeys.serverKey
-      ? String(dynamicFields[bulkEpinLookupKeys.serverKey] || "").trim()
-      : "";
-
-    if (
-      uid.length < 5 ||
-      (bulkEpinLookupKeys.zoneRequired && !zId) ||
-      (bulkEpinLookupKeys.serverRequired && !srv)
-    ) {
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      runBulkEpinLookup(dynamicFields);
-    }, 550);
-    return () => clearTimeout(timer);
-  }, [isBulkEpinTopupLookup, bulkEpinLookupKeys, dynamicFields, outOfStock, runBulkEpinLookup]);
+  // Explicit lookup only: Player ID verification runs ONLY when the user clicks the Verify button.
 
   useEffect(() => {
     setSelectedOptKey(pickInitialOptionKey(orderedOptions, initialPackageId, product?.id));
@@ -627,6 +614,11 @@ export default function ProductDetailPage({
       if (hasBulkEpinDynamicFields) {
         if (!dynamicFieldsCheck.ok) {
           setLocalError(dynamicFieldsCheck.error || "Please complete all required fields.");
+          focusPlayerIdField();
+          return;
+        }
+        if (isBulkEpinTopupLookup && !verifiedAccount) {
+          setVerifyError("Please click Verify to check your Player ID before buying.");
           focusPlayerIdField();
           return;
         }
