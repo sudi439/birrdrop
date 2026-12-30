@@ -178,6 +178,20 @@ export function computeProductAvailableStock(product, db = null) {
   const activePkgs = packages.filter((pkg) => pkg && pkg.active !== false);
   const packageStocks = new Map();
 
+  // Manual Admin Out-of-Stock override takes absolute precedence over supplier & local stock
+  if (product.manualOutOfStock === true) {
+    for (const pkg of packages) {
+      if (!pkg) continue;
+      packageStocks.set(pkg.id, { stock: 0, inStock: false });
+    }
+    return {
+      availableStock: 0,
+      inStock: false,
+      stockSource: "manual_oos",
+      packageStocks
+    };
+  }
+
   // 1. Inline code-pool products (product.codePool / product.codes)
   const inlinePoolCount = getInlineCodePoolStock(product);
   if (inlinePoolCount !== null) {
@@ -336,6 +350,7 @@ export function decorateProductWithStock(
     stock: availableStock,
     availableStock,
     inStock,
+    outOfStock: !inStock,
     stockSource,
     outOfStockSince: prodGrace.outOfStockSince,
     autoHidden: false,

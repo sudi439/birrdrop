@@ -8260,3 +8260,209 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+/* ================================================================
+   Responsive Admin Products Catalog + Manual Out-of-Stock Controls
+   ================================================================ */
+.adm-products-desktop-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.adm-products-table th.adm-col-product,
+.adm-products-table td.adm-col-product {
+  min-width: 240px;
+  max-width: 380px;
+}
+
+.adm-shell .adm-prod-name,
+.adm-prod-card-name {
+  word-break: normal;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+
+.adm-manual-oos-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  background: var(--sunken, #0e0f13);
+  border: 1px solid #f05232;
+  color: #f05232;
+  vertical-align: middle;
+}
+
+.adm-oos-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  background: var(--sunken, #141519);
+  border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.14));
+  color: var(--muted, #a1a1aa);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.adm-oos-toggle:hover:not(:disabled) {
+  border-color: var(--ink, #f4f4f5);
+  color: var(--ink, #f4f4f5);
+}
+
+.adm-oos-toggle.on {
+  background: #f05232;
+  border-color: #f05232;
+  color: #ffffff;
+}
+
+.adm-oos-toggle.on:hover:not(:disabled) {
+  background: #d94628;
+  border-color: #d94628;
+  color: #ffffff;
+}
+
+.adm-oos-toggle:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.adm-products-mobile-list {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .adm-products-desktop-wrap {
+    display: none;
+  }
+
+  .adm-products-mobile-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .adm-mobile-select-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 2px 2px;
+  }
+
+  .adm-mobile-select-all {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--muted, #a1a1aa);
+    cursor: pointer;
+  }
+
+  .adm-prod-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 10px;
+    background: var(--sunken, #16171b);
+    border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.1));
+  }
+
+  .adm-prod-card.muted {
+    opacity: 0.72;
+  }
+
+  .adm-prod-card.selected {
+    border-color: #f05232;
+  }
+
+  .adm-prod-card-top {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .adm-prod-card-check {
+    margin-top: 4px;
+    flex-shrink: 0;
+  }
+
+  .adm-prod-card-title-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .adm-prod-card-name {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--ink, #f4f4f5);
+  }
+
+  .adm-prod-card-mid {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  }
+
+  .adm-prod-card-cat {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted, #a1a1aa);
+    background: var(--card, #121214);
+    border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+    padding: 3px 8px;
+    border-radius: 6px;
+  }
+
+  .adm-prod-card-price {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+  }
+
+  .adm-prod-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  }
+
+  .adm-prod-card-stock {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .adm-prod-card-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+  }
+}

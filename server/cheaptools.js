@@ -1797,6 +1797,16 @@ export async function syncImportedCheapToolsStockAndPrices({
         prod.supplierInStock = isInStock;
         changed = true;
       }
+      if (prod.manualOutOfStock === true) {
+        if (prod.inStock !== false) {
+          prod.inStock = false;
+          changed = true;
+        }
+        if (prod.outOfStock !== true) {
+          prod.outOfStock = true;
+          changed = true;
+        }
+      }
       if (prod.badge !== nextBadge) {
         prod.badge = nextBadge;
         changed = true;

@@ -1824,9 +1824,16 @@ export async function syncImportedBulkEpinStockAndPrices({
 
       if (touchedProd) {
         prod.supplierInStock = anyInStock;
-        prod.inStock = anyInStock;
-        prod.stock = anyInStock ? Math.max(1, totalStock) : 0;
-        prod.availableStock = prod.stock;
+        if (prod.manualOutOfStock === true) {
+          prod.inStock = false;
+          prod.outOfStock = true;
+          prod.availableStock = 0;
+        } else {
+          prod.inStock = anyInStock;
+          prod.outOfStock = !anyInStock;
+          prod.stock = anyInStock ? Math.max(1, totalStock) : 0;
+          prod.availableStock = prod.stock;
+        }
         prod.lastSyncedAt = nowIso;
         syncedProducts++;
       }

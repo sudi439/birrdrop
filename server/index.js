@@ -3833,6 +3833,8 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
       ? "auto_cheaptools"
       : rawFulfillment === "auto_fazercards"
       ? "auto_fazercards"
+      : rawFulfillment === "auto_bulkepin"
+      ? "auto_bulkepin"
       : "manual";
   if (fulfillmentType === "auto_cheaptools" && !cheaptoolsVariantId) {
     return { error: "CheapTools Variant ID is required when fulfillment type is auto_cheaptools." };
@@ -3858,6 +3860,11 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
   if (!regionCheck.allowed) {
     return { error: regionCheck.reason };
   }
+
+  const manualOutOfStock =
+    typeof body.manualOutOfStock === "boolean"
+      ? body.manualOutOfStock
+      : Boolean(existing?.manualOutOfStock);
 
   return {
     data: {
@@ -3901,6 +3908,7 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
       bannerImage,
       visible,
       featured,
+      manualOutOfStock,
       sortOrder,
       description,
       packages
@@ -4759,7 +4767,7 @@ app.put(
         );
       if (req.body?.stock !== undefined && !bodyHasExplicitPkgStocks) {
         applyProductStockOverride(updated, parsed.data.stock);
-      } else {
+      } else if (!updated.manualOutOfStock) {
         updated.stock = computeProductAvailableStock(updated, db).availableStock;
       }
 

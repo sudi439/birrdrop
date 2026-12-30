@@ -1328,6 +1328,41 @@ function AdminWorkspace() {
     }
   };
 
+  const handleToggleManualOos = async (p) => {
+    const nextManualOos = !Boolean(p.manualOutOfStock);
+    const prevProducts = products;
+    setProducts((list) =>
+      list.map((item) =>
+        item.id === p.id
+          ? {
+              ...item,
+              manualOutOfStock: nextManualOos,
+              outOfStock: nextManualOos || Number(item.availableStock ?? item.stock ?? 0) <= 0,
+              availableStock: nextManualOos ? 0 : Math.max(0, Number(item.stock ?? 0))
+            }
+          : item
+      )
+    );
+    setBusyId(p.id);
+    try {
+      const res = await adminApi.updateProduct(p.id, { manualOutOfStock: nextManualOos });
+      if (res?.product) {
+        setProducts((list) => list.map((item) => (item.id === p.id ? res.product : item)));
+      }
+      flash(
+        nextManualOos
+          ? `"${p.name}" marked Out of Stock (Manual OOS).`
+          : `"${p.name}" restored from Manual OOS.`
+      );
+    } catch (err) {
+      setProducts(prevProducts);
+      if (err.status === 401) signOut();
+      else flash(err.message || "Could not update Manual OOS status.", true);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const toggleSelectProduct = (id) => {
     setSelectedProductIds((prev) => {
       const next = new Set(prev);
@@ -1669,9 +1704,10 @@ function AdminWorkspace() {
     let low = 0;
     for (const p of baseFilteredProducts) {
       const stock = Math.max(0, Math.floor(Number(p.availableStock ?? p.stock ?? 0) || 0));
+      const isOos = p.manualOutOfStock === true || stock <= 0;
       if (p.visible === false) hidden++;
       else visible++;
-      if (stock <= 0) oos++;
+      if (isOos) oos++;
       else if (stock <= 10) low++;
     }
     return {
@@ -1686,10 +1722,11 @@ function AdminWorkspace() {
   const shownProducts = useMemo(() => {
     const list = baseFilteredProducts.filter((p) => {
       const stock = Math.max(0, Math.floor(Number(p.availableStock ?? p.stock ?? 0) || 0));
+      const isOos = p.manualOutOfStock === true || stock <= 0;
       if (productStatusFilter === "visible") return p.visible !== false;
       if (productStatusFilter === "hidden") return p.visible === false;
-      if (productStatusFilter === "oos") return stock <= 0;
-      if (productStatusFilter === "low") return stock > 0 && stock <= 10;
+      if (productStatusFilter === "oos") return isOos;
+      if (productStatusFilter === "low") return !isOos && stock > 0 && stock <= 10;
       return true;
     });
 
@@ -3069,112 +3106,381 @@ function AdminWorkspace() {
                 </div>
               )}
             </div>
-            <div className="adm-table-wrap">
-              {shownProducts.length === 0 ? (
+            {shownProducts.length === 0 ? (
+              <div className="adm-table-wrap">
                 <p className="adm-empty" data-testid="products-empty-state">
                   {products.length === 0
                     ? "No items yet. Click “+ New product” to add one."
                     : "No products match your search or filters."}
                 </p>
-              ) : (
-                <table className="adm-table adm-products-table">
-                  <thead>
-                    <tr>
-                      <th className="adm-check-col">
-                        <input
-                          type="checkbox"
-                          checked={allShownSelected}
-                          onChange={toggleSelectAllShown}
-                          aria-label="Select all filtered products"
-                          data-testid="admin-prod-select-all"
-                        />
-                      </th>
-                      <th>Product</th>
-                      <th>Category</th>
-                      <th className="num">Price</th>
-                      <th>Stock</th>
-                      <th>Visibility</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {shownProducts.map((p) => {
-                      const pkgs = Array.isArray(p?.packages) ? p.packages.filter(Boolean) : [];
-                      const activePkg =
-                        pkgs.find((pkg) => pkg && pkg.active !== false) || pkgs[0] || null;
-                      const minPrice = pkgs.length
-                        ? Math.min(...pkgs.map((pkg) => Number(pkg.priceEtb || 0)))
-                        : 0;
-                      const primaryPrice = activePkg ? Number(activePkg.priceEtb || 0) : minPrice;
-                      const stockCount = Math.max(
-                        0,
-                        Math.floor(Number(p.availableStock ?? p.stock ?? 0) || 0)
-                      );
-                      const isVisible = p.visible !== false;
-                      const isCt =
-                        p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0;
-                      const isFc =
-                        !isCt &&
-                        (p.fulfillmentType === "auto_fazercards" ||
-                          String(p.fazercardsCategoryId || "").trim());
-                      const isSupplierHidden = Boolean(
-                        p.supplierHidden ||
-                          (isCt && supplierVisibility.hideCheapTools) ||
-                          (isFc && supplierVisibility.hideFazerCards)
-                      );
-                      const isSelected = selectedProductIds.has(p.id);
-                      const isEditingPrice = inlinePriceEdit?.id === p.id;
-                      const isEditingStock = inlineStockEdit?.id === p.id;
+              </div>
+            ) : (
+              <>
+                {/* Mobile stacked product cards (< 768px) */}
+                <div className="adm-products-mobile-list" data-testid="admin-products-mobile-list">
+                  <div className="adm-mobile-select-bar">
+                    <label className="adm-mobile-select-all">
+                      <input
+                        type="checkbox"
+                        checked={allShownSelected}
+                        onChange={toggleSelectAllShown}
+                        aria-label="Select all filtered products"
+                      />
+                      <span>Select all ({shownProducts.length})</span>
+                    </label>
+                  </div>
+                  {shownProducts.map((p) => {
+                    const pkgs = Array.isArray(p?.packages) ? p.packages.filter(Boolean) : [];
+                    const activePkg =
+                      pkgs.find((pkg) => pkg && pkg.active !== false) || pkgs[0] || null;
+                    const minPrice = pkgs.length
+                      ? Math.min(...pkgs.map((pkg) => Number(pkg.priceEtb || 0)))
+                      : 0;
+                    const primaryPrice = activePkg ? Number(activePkg.priceEtb || 0) : minPrice;
+                    const isManualOos = p.manualOutOfStock === true;
+                    const stockCount = isManualOos
+                      ? 0
+                      : Math.max(0, Math.floor(Number(p.availableStock ?? p.stock ?? 0) || 0));
+                    const isVisible = p.visible !== false;
+                    const isCt =
+                      p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0;
+                    const isFc =
+                      !isCt &&
+                      (p.fulfillmentType === "auto_fazercards" ||
+                        String(p.fazercardsCategoryId || "").trim());
+                    const isBe =
+                      !isCt &&
+                      !isFc &&
+                      (p.supplier === "bulkepin" || p.fulfillmentType === "auto_bulkepin");
+                    const isSupplierHidden = Boolean(
+                      p.supplierHidden ||
+                        (isCt && supplierVisibility.hideCheapTools) ||
+                        (isFc && supplierVisibility.hideFazerCards)
+                    );
+                    const isSelected = selectedProductIds.has(p.id);
+                    const isEditingPrice = inlinePriceEdit?.id === p.id;
 
-                      const rawUsd = Number(activePkg?.wholesaleUsd ?? p.wholesaleUsd);
-                      const hasWholesale = Number.isFinite(rawUsd) && rawUsd > 0;
-                      const fxRate = isCt ? pricingRates.cheaptools : pricingRates.fazercards;
-                      const costEtb = hasWholesale ? rawUsd * fxRate : null;
-                      const marginPct =
-                        costEtb && costEtb > 0
-                          ? Math.round(((primaryPrice - costEtb) / costEtb) * 100)
-                          : null;
-                      const formattedUsd = hasWholesale
-                        ? rawUsd < 1
-                          ? `$${rawUsd.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}`
-                          : `$${rawUsd.toFixed(2)}`
+                    const rawUsd = Number(activePkg?.wholesaleUsd ?? p.wholesaleUsd);
+                    const hasWholesale = Number.isFinite(rawUsd) && rawUsd > 0;
+                    const fxRate = isCt ? pricingRates.cheaptools : pricingRates.fazercards;
+                    const costEtb = hasWholesale ? rawUsd * fxRate : null;
+                    const marginPct =
+                      costEtb && costEtb > 0
+                        ? Math.round(((primaryPrice - costEtb) / costEtb) * 100)
                         : null;
+                    const formattedUsd = hasWholesale
+                      ? rawUsd < 1
+                        ? `$${rawUsd.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}`
+                        : `$${rawUsd.toFixed(2)}`
+                      : null;
 
-                      return (
-                        <tr
-                          key={p.id}
-                          className={`${!isVisible || isSupplierHidden ? "adm-row-muted" : ""} ${
-                            isSelected ? "adm-row-selected" : ""
-                          }`}
-                        >
-                          <td className="adm-check-col">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => toggleSelectProduct(p.id)}
-                              aria-label={`Select ${p.name}`}
-                              data-testid={`prod-select-${p.id}`}
-                            />
-                          </td>
-                          <td>
-                            <div className="adm-prod-cell">
-                              <AdminProductThumb product={p} />
-                              <div className="adm-prod-meta">
-                                <span className="strong adm-prod-name">
-                                  {p.name}
-                                  {p.featured && <span className="adm-mini-badge">Featured</span>}
+                    return (
+                      <article
+                        key={p.id}
+                        className={`adm-prod-card ${!isVisible || isSupplierHidden ? "muted" : ""} ${
+                          isSelected ? "selected" : ""
+                        }`}
+                        data-testid={`admin-prod-card-${p.id}`}
+                      >
+                        <div className="adm-prod-card-top">
+                          <input
+                            type="checkbox"
+                            className="adm-prod-card-check"
+                            checked={isSelected}
+                            onChange={() => toggleSelectProduct(p.id)}
+                            aria-label={`Select ${p.name}`}
+                          />
+                          <AdminProductThumb product={p} />
+                          <div className="adm-prod-card-title-wrap">
+                            <span className="adm-prod-card-name">
+                              {p.name}
+                              {p.featured && <span className="adm-mini-badge">Featured</span>}
+                              {isManualOos && (
+                                <span className="adm-manual-oos-badge" data-testid={`prod-manual-oos-badge-${p.id}`}>
+                                  Manual OOS
                                 </span>
-                                <span className="adm-sub">
-                                  {p.deliveryType || "Digital"} · {pkgs.length}{" "}
-                                  {pkgs.length === 1 ? "option" : "options"}
-                                  {p.cheaptoolsVariantId ? ` · CheapTools v#${p.cheaptoolsVariantId}` : ""}
-                                  {p.fulfillmentType === "auto_fazercards" && p.fazercardsCategoryId
-                                    ? ` · FazerCards (${p.fazercardsCategoryId})`
-                                    : ""}
-                                </span>
+                              )}
+                            </span>
+                            <span className="adm-sub">
+                              {p.deliveryType || "Digital"} · {pkgs.length}{" "}
+                              {pkgs.length === 1 ? "option" : "options"}
+                              {isCt ? ` · CheapTools v#${p.cheaptoolsVariantId}` : ""}
+                              {isBe ? " · Bulk E-Pin" : ""}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className={`adm-vis-toggle ${isVisible ? "on" : "off"}`}
+                            disabled={busyId === p.id}
+                            onClick={() => handleToggleProductVisible(p)}
+                          >
+                            {isVisible ? "Visible" : "Hidden"}
+                          </button>
+                        </div>
+
+                        <div className="adm-prod-card-mid">
+                          <span className="adm-prod-card-cat">{p.category}</span>
+                          <div className="adm-prod-card-price">
+                            {isEditingPrice ? (
+                              <div className="adm-inline-edit">
+                                <input
+                                  type="number"
+                                  min="1"
+                                  step="1"
+                                  autoFocus
+                                  className="adm-inline-input"
+                                  value={inlinePriceEdit.value}
+                                  onChange={(e) =>
+                                    setInlinePriceEdit({ id: p.id, value: e.target.value })
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      handleCommitInlinePrice(p, inlinePriceEdit.value);
+                                    } else if (e.key === "Escape") {
+                                      setInlinePriceEdit(null);
+                                    }
+                                  }}
+                                  aria-label={`Edit ETB price for ${p.name}`}
+                                />
+                                <button
+                                  type="button"
+                                  className="btn-tiny adm-inline-save"
+                                  onClick={() => handleCommitInlinePrice(p, inlinePriceEdit.value)}
+                                  title="Save price"
+                                >
+                                  <Check size={11} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-tiny"
+                                  onClick={() => setInlinePriceEdit(null)}
+                                  title="Cancel"
+                                >
+                                  <X size={11} />
+                                </button>
                               </div>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="adm-price-trigger"
+                                  disabled={busyId === p.id}
+                                  onClick={() =>
+                                    setInlinePriceEdit({ id: p.id, value: String(primaryPrice) })
+                                  }
+                                >
+                                  <span className="strong">
+                                    {pkgs.length > 1 ? `from ${etb(minPrice)}` : etb(primaryPrice)}
+                                  </span>
+                                  <Pencil size={11} className="adm-price-pencil" aria-hidden="true" />
+                                </button>
+                                {hasWholesale && (
+                                  <span
+                                    className={`adm-cost-ref ${
+                                      marginPct !== null && marginPct < 0 ? "neg" : ""
+                                    }`}
+                                  >
+                                    Cost {formattedUsd}
+                                    {marginPct !== null
+                                      ? ` · ${marginPct >= 0 ? "+" : ""}${marginPct}%`
+                                      : ""}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="adm-prod-card-foot">
+                          <div className="adm-prod-card-stock">
+                            {isManualOos ? (
+                              <span className="ops-stock-tag oos">Out of Stock (Manual)</span>
+                            ) : stockCount === 0 ? (
+                              <span className="ops-stock-tag oos">0 left (OOS)</span>
+                            ) : (
+                              <span className={`ops-stock-tag ${stockCount <= 3 ? "low" : "ok"}`}>
+                                {stockCount.toLocaleString("en-US")} left
+                              </span>
+                            )}
+                            {(isCt || isFc || isBe) && <span className="ops-api-tag">API</span>}
+                          </div>
+                          <div className="adm-prod-card-actions">
+                            <button
+                              type="button"
+                              className={`adm-oos-toggle ${isManualOos ? "on" : ""}`}
+                              disabled={busyId === p.id}
+                              onClick={() => handleToggleManualOos(p)}
+                              data-testid={`prod-manual-oos-mobile-${p.id}`}
+                            >
+                              {isManualOos ? "Manual OOS" : "Mark OOS"}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-small"
+                              disabled={busyId === p.id}
+                              onClick={() => setEditingProduct(p)}
+                            >
+                              Edit
+                            </button>
+                            <div className="adm-row-menu-wrap">
+                              <button
+                                type="button"
+                                className="btn-small adm-more-btn"
+                                disabled={busyId === p.id}
+                                aria-label={`More actions for ${p.name}`}
+                                aria-expanded={openRowMenuId === p.id}
+                                onClick={() =>
+                                  setOpenRowMenuId((prev) => (prev === p.id ? null : p.id))
+                                }
+                              >
+                                <MoreHorizontal size={14} aria-hidden="true" />
+                              </button>
+                              {openRowMenuId === p.id && (
+                                <div className="adm-row-menu" role="menu">
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="adm-row-menu-item"
+                                    onClick={() => handleAnnounceProduct(p)}
+                                  >
+                                    <Send size={12} aria-hidden="true" />
+                                    <span>Post to Channel</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="adm-row-menu-item"
+                                    onClick={() => {
+                                      setOpenRowMenuId(null);
+                                      handleDuplicateProduct(p);
+                                    }}
+                                  >
+                                    <Copy size={12} aria-hidden="true" />
+                                    <span>Duplicate</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="adm-row-menu-item danger"
+                                    onClick={() => handleDeleteProduct(p)}
+                                  >
+                                    <Trash2 size={12} aria-hidden="true" />
+                                    <span>Delete…</span>
+                                  </button>
+                                </div>
+                              )}
                             </div>
-                          </td>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop & tablet table (>= 768px and Desktop site mode) */}
+                <div className="adm-table-wrap adm-products-desktop-wrap">
+                  <table className="adm-table adm-products-table">
+                    <thead>
+                      <tr>
+                        <th className="adm-check-col">
+                          <input
+                            type="checkbox"
+                            checked={allShownSelected}
+                            onChange={toggleSelectAllShown}
+                            aria-label="Select all filtered products"
+                            data-testid="admin-prod-select-all"
+                          />
+                        </th>
+                        <th className="adm-col-product">Product</th>
+                        <th>Category</th>
+                        <th className="num">Price</th>
+                        <th>Stock</th>
+                        <th>Visibility</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {shownProducts.map((p) => {
+                        const pkgs = Array.isArray(p?.packages) ? p.packages.filter(Boolean) : [];
+                        const activePkg =
+                          pkgs.find((pkg) => pkg && pkg.active !== false) || pkgs[0] || null;
+                        const minPrice = pkgs.length
+                          ? Math.min(...pkgs.map((pkg) => Number(pkg.priceEtb || 0)))
+                          : 0;
+                        const primaryPrice = activePkg ? Number(activePkg.priceEtb || 0) : minPrice;
+                        const isManualOos = p.manualOutOfStock === true;
+                        const stockCount = isManualOos
+                          ? 0
+                          : Math.max(0, Math.floor(Number(p.availableStock ?? p.stock ?? 0) || 0));
+                        const isVisible = p.visible !== false;
+                        const isCt =
+                          p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0;
+                        const isFc =
+                          !isCt &&
+                          (p.fulfillmentType === "auto_fazercards" ||
+                            String(p.fazercardsCategoryId || "").trim());
+                        const isSupplierHidden = Boolean(
+                          p.supplierHidden ||
+                            (isCt && supplierVisibility.hideCheapTools) ||
+                            (isFc && supplierVisibility.hideFazerCards)
+                        );
+                        const isSelected = selectedProductIds.has(p.id);
+                        const isEditingPrice = inlinePriceEdit?.id === p.id;
+                        const isEditingStock = inlineStockEdit?.id === p.id;
+
+                        const rawUsd = Number(activePkg?.wholesaleUsd ?? p.wholesaleUsd);
+                        const hasWholesale = Number.isFinite(rawUsd) && rawUsd > 0;
+                        const fxRate = isCt ? pricingRates.cheaptools : pricingRates.fazercards;
+                        const costEtb = hasWholesale ? rawUsd * fxRate : null;
+                        const marginPct =
+                          costEtb && costEtb > 0
+                            ? Math.round(((primaryPrice - costEtb) / costEtb) * 100)
+                            : null;
+                        const formattedUsd = hasWholesale
+                          ? rawUsd < 1
+                            ? `$${rawUsd.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}`
+                            : `$${rawUsd.toFixed(2)}`
+                          : null;
+
+                        return (
+                          <tr
+                            key={p.id}
+                            className={`${!isVisible || isSupplierHidden ? "adm-row-muted" : ""} ${
+                              isSelected ? "adm-row-selected" : ""
+                            }`}
+                          >
+                            <td className="adm-check-col">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleSelectProduct(p.id)}
+                                aria-label={`Select ${p.name}`}
+                                data-testid={`prod-select-${p.id}`}
+                              />
+                            </td>
+                            <td className="adm-col-product">
+                              <div className="adm-prod-cell">
+                                <AdminProductThumb product={p} />
+                                <div className="adm-prod-meta">
+                                  <span className="strong adm-prod-name">
+                                    {p.name}
+                                    {p.featured && <span className="adm-mini-badge">Featured</span>}
+                                    {isManualOos && (
+                                      <span className="adm-manual-oos-badge">Manual OOS</span>
+                                    )}
+                                  </span>
+                                  <span className="adm-sub">
+                                    {p.deliveryType || "Digital"} · {pkgs.length}{" "}
+                                    {pkgs.length === 1 ? "option" : "options"}
+                                    {p.cheaptoolsVariantId ? ` · CheapTools v#${p.cheaptoolsVariantId}` : ""}
+                                    {p.fulfillmentType === "auto_fazercards" && p.fazercardsCategoryId
+                                      ? ` · FazerCards (${p.fazercardsCategoryId})`
+                                      : ""}
+                                  </span>
+                                </div>
+                              </div>
+                            </td>
                           <td>{p.category}</td>
                           <td className="num">
                             {isEditingPrice ? (
@@ -3355,6 +3661,20 @@ function AdminWorkspace() {
                                   </div>
                                 </>
                               )}
+                              <button
+                                type="button"
+                                className={`adm-oos-toggle ${isManualOos ? "on" : ""}`}
+                                disabled={busyId === p.id}
+                                onClick={() => handleToggleManualOos(p)}
+                                title={
+                                  isManualOos
+                                    ? "Click to clear Manual OOS and restore live stock"
+                                    : "Force Out of Stock on storefront (preserved across supplier syncs)"
+                                }
+                                data-testid={`prod-manual-oos-${p.id}`}
+                              >
+                                {isManualOos ? "Manual OOS" : "Mark OOS"}
+                              </button>
                             </div>
                           </td>
                           <td>
@@ -3443,10 +3763,11 @@ function AdminWorkspace() {
                         </tr>
                       );
                     })}
-                  </tbody>
-                </table>
-              )}
-            </div>
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </section>
           </>
         )}
