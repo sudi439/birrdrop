@@ -606,7 +606,12 @@ function sanitizeOrderForCustomer(order, product = null) {
   } = base;
 
   const canRefreshStatus = Boolean(
-    base.status === "Processing" && (cheaptoolsOrderId || cheaptools?.orderId)
+    base.status === "Processing" &&
+      (bulkepin?.orderId ||
+        base.bulkepinOrderId ||
+        cheaptoolsOrderId ||
+        cheaptools?.orderId ||
+        fazercards?.orderId)
   );
   const isUidDirect = Boolean(
     fazercards ||
@@ -1955,20 +1960,20 @@ app.get(
 
     if (needsBulkEpinSync) {
       const syncRes = await syncSingleBulkEpinOrder(existing.id, {
-        cooldownMs: 4000,
+        cooldownMs: 15_000,
         timeoutMs: 4500,
         source: "buyer_poll"
       }).catch(() => null);
       polled = Boolean(syncRes?.checked);
     } else if (needsFazerCardsSync) {
       const syncRes = await syncSingleFazerCardsOrder(existing.id, {
-        cooldownMs: 5000,
+        cooldownMs: 15_000,
         timeoutMs: 5500
       }).catch(() => null);
       polled = Boolean(syncRes?.checked);
     } else if (needsCheapToolsSync) {
       const syncRes = await syncSingleCheapToolsOrder(existing.id, {
-        cooldownMs: 5000,
+        cooldownMs: 15_000,
         timeoutMs: 5000
       }).catch(() => null);
       polled = Boolean(syncRes?.checked);
@@ -1980,7 +1985,7 @@ app.get(
     );
     const freshUser = (freshDb.users || []).find((u) => String(u.telegramId) === targetId);
     return res.json({
-      order: freshOrder ? sanitizeOrder(freshOrder) : sanitizeOrder(existing),
+      order: freshOrder ? sanitizeOrderForCustomer(freshOrder) : sanitizeOrderForCustomer(existing),
       walletBalance: freshUser ? Number(freshUser.walletBalance || 0) : 0,
       polled
     });
@@ -2004,24 +2009,33 @@ app.get(
     const activeBulkEpinOrders = userProcessingOrders
       .filter((o) => Boolean(o.bulkepin?.orderId || o.bulkepinOrderId))
       .slice(0, 3);
-    const hasLegacySupplierPending = userProcessingOrders.some((o) =>
-      Boolean(o.fazercards?.orderId || o.cheaptoolsOrderId || o.cheaptools?.orderId)
+    const activeCheapToolsOrders = userProcessingOrders
+      .filter((o) => Boolean(o.cheaptoolsOrderId || o.cheaptools?.orderId))
+      .slice(0, 3);
+    const hasLegacyFazerCardsPending = userProcessingOrders.some((o) =>
+      Boolean(o.fazercards?.orderId)
     );
 
-    if (activeBulkEpinOrders.length > 0) {
-      await Promise.all(
-        activeBulkEpinOrders.map((o) =>
+    if (activeBulkEpinOrders.length > 0 || activeCheapToolsOrders.length > 0) {
+      await Promise.all([
+        ...activeBulkEpinOrders.map((o) =>
           syncSingleBulkEpinOrder(o.id, {
-            cooldownMs: 4000,
+            cooldownMs: 15_000,
             timeoutMs: 4500,
             source: "buyer_orders_tab"
           }).catch(() => null)
+        ),
+        ...activeCheapToolsOrders.map((o) =>
+          syncSingleCheapToolsOrder(o.id, {
+            cooldownMs: 15_000,
+            timeoutMs: 4500
+          }).catch(() => null)
         )
-      );
+      ]);
     }
 
-    // Only enqueue pending FazerCards & CheapTools order polling if this user actually has one open
-    if (hasLegacySupplierPending) {
+    // Only enqueue legacy FazerCards polling if this user actually has one open
+    if (hasLegacyFazerCardsPending) {
       await enqueueJob(
         "sync-pending-orders",
         {
@@ -2034,22 +2048,18 @@ app.get(
           deduplicationId: buildTimeBucketDedupId("sync-pending-orders", 30, targetId),
           retries: 3,
           fallbackFn: () =>
-            Promise.all([
-              syncPendingFazerCardsOrders({
-                telegramId: targetId,
-                maxOrders: 3,
-                minIntervalMs: 15_000
-              }).catch(() => {}),
-              syncPendingCheapToolsOrders({
-                telegramId: targetId,
-                maxOrders: 3,
-                minIntervalMs: 15_000
-              }).catch(() => {})
-            ])
+            syncPendingFazerCardsOrders({
+              telegramId: targetId,
+              maxOrders: 3,
+              minIntervalMs: 15_000
+            }).catch(() => {})
         }
       ).catch(() => {});
     }
-    const db = activeBulkEpinOrders.length > 0 ? await loadStateOnly({ bypassCache: true }) : preDb;
+    const db =
+      activeBulkEpinOrders.length > 0 || activeCheapToolsOrders.length > 0
+        ? await loadStateOnly({ bypassCache: true })
+        : preDb;
     res.json({ orders: getUserOrders(db, targetId) });
   })
 );
@@ -5654,6 +5664,74 @@ app.post(
     }
 
     return res.status(400).json({ ok: false, error: `Unknown job type: ${jobType || "(empty)"}` });
+  })
+);
+
+// Lightweight cron endpoint (every 2 minutes via Vercel Schedules) that checks ONLY
+// currently "Processing" orders using loadStateOnly() and exits immediately if there are none.
+app.get(
+  "/api/cron/sync-orders",
+  wrap(async (req, res) => {
+    setNoStoreHeaders(res);
+    const startedAt = performance.now();
+    const auth = isValidCronRequest(req);
+    if (!auth.ok) {
+      metric("cron.sync_orders", 1, { outcome: "unauthorized" });
+      return res.status(auth.status).json({ ok: false, error: auth.error });
+    }
+
+    const stateSnap = await loadStateOnly({ bypassCache: true });
+    const openProcessing = (stateSnap.orders || []).filter((o) => o && o.status === "Processing");
+    if (openProcessing.length === 0) {
+      metric("cron.sync_orders", 1, { outcome: "noop" });
+      return res.json({
+        ok: true,
+        skipped: true,
+        openProcessing: 0,
+        durationMs: Math.round(performance.now() - startedAt)
+      });
+    }
+
+    const hasBe = openProcessing.some((o) => Boolean(o.bulkepin?.orderId || o.bulkepinOrderId));
+    const hasCt = openProcessing.some((o) => Boolean(o.cheaptoolsOrderId || o.cheaptools?.orderId));
+    const hasFc = openProcessing.some((o) => Boolean(o.fazercards?.orderId));
+
+    const [bulkepin, cheaptools, fazercards] = await Promise.all([
+      hasBe
+        ? syncPendingBulkEpinOrders({
+            maxOrders: 10,
+            minIntervalMs: 15_000,
+            timeoutMs: 5000,
+            source: "cron_orders"
+          }).catch((err) => ({ checked: 0, delivered: 0, failed: 0, error: err?.message || "bulkepin_err" }))
+        : Promise.resolve({ checked: 0, delivered: 0, failed: 0, skipped: true }),
+      hasCt
+        ? syncPendingCheapToolsOrders({
+            maxOrders: 10,
+            minIntervalMs: 15_000
+          }).catch((err) => ({ checked: 0, delivered: 0, error: err?.message || "cheaptools_err" }))
+        : Promise.resolve({ checked: 0, delivered: 0, skipped: true }),
+      hasFc
+        ? syncPendingFazerCardsOrders({
+            maxOrders: 10,
+            minIntervalMs: 15_000,
+            timeoutMs: 5000,
+            source: "cron_orders"
+          }).catch((err) => ({ checked: 0, delivered: 0, failed: 0, error: err?.message || "fazercards_err" }))
+        : Promise.resolve({ checked: 0, delivered: 0, failed: 0, skipped: true })
+    ]);
+
+    metric("cron.sync_orders", 1, { outcome: "success" });
+    metric("cron.sync_orders_duration_ms", performance.now() - startedAt);
+    return res.json({
+      ok: true,
+      skipped: false,
+      openProcessing: openProcessing.length,
+      bulkepin,
+      cheaptools,
+      fazercards,
+      durationMs: Math.round(performance.now() - startedAt)
+    });
   })
 );
 

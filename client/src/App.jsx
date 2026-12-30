@@ -419,7 +419,8 @@ export default function App() {
         o &&
         o.status === "Processing" &&
         Boolean(
-          o.bulkepin?.orderId ||
+          o.canRefreshStatus ||
+            o.bulkepin?.orderId ||
             o.bulkepinOrderId ||
             o.fazercards?.orderId ||
             o.cheaptoolsOrderId ||
@@ -430,9 +431,9 @@ export default function App() {
     .map((o) => String(o.id))
     .join(",");
 
-  // Fast adaptive live status polling for active Processing Bulk Epin / FazerCards / CheapTools orders.
-  // Polls every 2.5s for the first 2 minutes, then eases to 7s; pauses when hidden and refreshes
-  // immediately on visibilitychange or window focus; stops automatically when no active orders remain.
+  // Adaptive live status polling for active Processing Bulk Epin / CheapTools / FazerCards orders.
+  // Polls every 15s while visible (matching server per-order cooldown); pauses when hidden and
+  // refreshes on focus; stops automatically when no active Processing orders remain.
   useEffect(() => {
     if (!processingSupplierOrderIdsKey || !tgUser?.id) return undefined;
 
@@ -442,7 +443,7 @@ export default function App() {
     let cancelled = false;
     let timerId = null;
     const startedAt = Date.now();
-    const getNextDelayMs = () => (Date.now() - startedAt < 120_000 ? 5000 : 15000);
+    const getNextDelayMs = () => (Date.now() - startedAt < 120_000 ? 15_000 : 25_000);
 
     const pollProcessingOrders = async () => {
       if (cancelled) return;

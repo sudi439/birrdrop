@@ -4,6 +4,7 @@ import {
   claimRedisDedupKey,
   invalidateCatalogCaches,
   loadDb,
+  loadStateOnly,
   mutateDb,
   withRedisLock as defaultWithRedisLock
 } from "./db.js";
@@ -1431,7 +1432,7 @@ export async function syncPendingBulkEpinOrders({
   source = "auto_poll"
 } = {}) {
   if (!isBulkEpinConfigured()) return { checked: 0, delivered: 0, failed: 0 };
-  const db = await loadDb({ bypassCache: true });
+  const db = await loadStateOnly({ bypassCache: true });
   const now = Date.now();
   const candidates = (db.orders || []).filter((o) => {
     if (!o || o.status !== "Processing") return false;
