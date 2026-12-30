@@ -1772,6 +1772,7 @@ app.post(
                   offerId: bulkepinMap.offerId,
                   fieldKey: bulkepinMap.fieldKey,
                   ...(hasCleanOrderFields ? { fields: cleanOrderFields } : {}),
+                  idempotencyKey: `birrdrop-${orderId}`,
                   orderId: null,
                   status: autoBuyEnabled ? "processing" : "pending_approval",
                   codes: null,
@@ -1851,6 +1852,7 @@ app.post(
         {
           quantity: 1,
           customerEmail: result.autoBuyDispatch.customerEmail,
+          sandboxOverride: false,
           failureStatus: "Processing",
           autoBuyMode: true,
           telegramId: resolvedTelegramId
@@ -1926,7 +1928,7 @@ app.post(
 app.get(
   "/api/orders/:orderId/status",
   wrap(async (req, res) => {
-    res.setHeader("Cache-Control", "no-store");
+    setNoStoreHeaders(res);
     const auth = resolveRequestTelegramUser(req);
     if (auth.error) return res.status(auth.status).json({ error: auth.error });
     const targetId = String(auth.user.id);
@@ -1987,6 +1989,7 @@ app.get(
 app.get(
   "/api/orders/:telegramId",
   wrap(async (req, res) => {
+    setNoStoreHeaders(res);
     const auth = resolveRequestTelegramUser(req, null, req.params.telegramId);
     if (auth.error) return res.status(auth.status).json({ error: auth.error });
     const targetId = String(auth.user.id);

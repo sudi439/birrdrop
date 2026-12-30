@@ -640,6 +640,22 @@ export async function placeCheapToolsPurchase({
 }) {
   const startedAt = performance.now();
   const sandbox = isCheapToolsSandbox(sandboxOverride);
+  const isProdEnv =
+    process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
+  if (isProdEnv && (sandbox || isCheapToolsSandbox(null))) {
+    return {
+      ok: false,
+      status: 503,
+      sandbox: false,
+      sandboxBlocked: true,
+      data: {
+        success: false,
+        error: "sandbox_blocked_in_production",
+        message: "CheapTools sandbox mode is blocked for live production orders."
+      }
+    };
+  }
+
   const cleanRef = String(birrDropOrderId || "").trim();
   const vId = Number(variantId);
   const qty = Math.max(1, Math.floor(Number(quantity || 1)));
@@ -844,23 +860,56 @@ export function interpretCheapToolsResponse(apiRes) {
     };
   }
 
-  // Normalize 400 (out_of_stock), 401 (auth_failed), 402 (insufficient_balance), 422 (validation_error), 5xx -> manual_review / approved_failed
+  // Normalize 400 (out_of_stock), 401 (auth_failed), 402 (insufficient_balance), 422 (validation_error), 5xx
   const rawErr = String(raw.error || payload.error || "").trim();
   const rawMsg = String(raw.message || payload.message || rawErr || "").trim();
   const normalizedCode = normalizeCheapToolsErrorCode(apiRes.status, rawErr, rawMsg);
+  const httpStatus = Number(apiRes.status || 0);
+
+  const isTransientOrNonTerminal =
+    Boolean(apiRes.sandboxBlocked) ||
+    !httpStatus ||
+    httpStatus >= 500 ||
+    httpStatus === 429 ||
+    httpStatus === 401 ||
+    httpStatus === 402 ||
+    (!isExplicitFailure && Boolean(orderId));
+
+  if (isTransientOrNonTerminal && !isExplicitFailure) {
+    return {
+      outcome: "pending",
+      explicitTerminalFailure: false,
+      transient: true,
+      orderId,
+      supplierStatus: rawStatus || "processing",
+      deliveredCode: null,
+      deliveries: [],
+      costUsd,
+      sandbox: isSandboxOrder,
+      rawResponse,
+      error: normalizedCode,
+      message: rawMsg || `Transient CheapTools response (${normalizedCode}, HTTP ${httpStatus || 503}) — awaiting confirmation.`,
+      httpStatus: httpStatus || 503
+    };
+  }
+
+  const isDeterministicReject =
+    isExplicitFailure || ([400, 404, 422].includes(httpStatus) && !orderId);
 
   return {
-    outcome: "manual_review",
+    outcome: isDeterministicReject ? "manual_review" : "pending",
+    explicitTerminalFailure: isDeterministicReject,
+    transient: !isDeterministicReject,
     orderId,
-    supplierStatus: "failed",
+    supplierStatus: isDeterministicReject ? (rawStatus || "failed") : (rawStatus || "processing"),
     deliveredCode: null,
     deliveries: [],
     costUsd,
     sandbox: isSandboxOrder,
     rawResponse,
     error: normalizedCode,
-    message: rawMsg || `CheapTools returned ${normalizedCode} (HTTP ${apiRes.status || 502}).`,
-    httpStatus: apiRes.status || 502
+    message: rawMsg || `CheapTools returned ${normalizedCode} (HTTP ${httpStatus || 502}).`,
+    httpStatus: httpStatus || 502
   };
 }
 
@@ -969,9 +1018,9 @@ export function applyCheapToolsResultToOrder(
     return;
   }
 
-  // Failed or timed-out supplier call in autoBuyMode -> automatically refund deducted ETB once
+  // Explicit terminal supplier rejection in autoBuyMode -> idempotent single-credit wallet refund
   const reasonText = interpreted.message || interpreted.error || "Supplier API error";
-  if (autoBuyMode) {
+  if (autoBuyMode && interpreted.explicitTerminalFailure === true) {
     order.autoBuyFailed = true;
     order.autoBuyError = String(reasonText).slice(0, 220);
 
@@ -979,12 +1028,35 @@ export function applyCheapToolsResultToOrder(
     let walletBalance = null;
     if (db) {
       const user = (db.users || []).find((u) => String(u.telegramId) === String(order.telegramId));
-      if (!order.walletRefunded) {
+      const canRefund =
+        !order.walletRefunded &&
+        !order.refundedAt &&
+        !order.refundTxId &&
+        order.status !== "Refunded" &&
+        order.status !== "Delivered";
+      if (canRefund) {
         if (user) {
           const prevBal = Number.isFinite(Number(user.walletBalance)) ? Number(user.walletBalance) : 0;
-          user.walletBalance = Number((prevBal + Number(order.priceEtb || 0)).toFixed(2));
-          walletBalance = user.walletBalance;
+          const refundAmount = Number(order.priceEtb || 0);
+          const nextBal = Number((prevBal + refundAmount).toFixed(2));
+          const refundTxId = `REF-${Date.now()}-${crypto.randomInt(100, 999)}`;
+          user.walletBalance = nextBal;
+          walletBalance = nextBal;
           order.walletRefunded = true;
+          order.refundedAt = nowIso;
+          order.refundTxId = refundTxId;
+          if (!Array.isArray(user.transactions)) user.transactions = [];
+          user.transactions.unshift({
+            id: refundTxId,
+            type: "credit",
+            amount: refundAmount,
+            previousBalance: prevBal,
+            newBalance: nextBal,
+            note: `Order ${order.id} auto-refunded: ${String(reasonText).slice(0, 200)}`,
+            source: "order_refund",
+            orderId: order.id,
+            createdAt: nowIso
+          });
           refundedNow = true;
         }
         const product = (db.products || []).find((p) => p.id === order.productId);
@@ -996,16 +1068,20 @@ export function applyCheapToolsResultToOrder(
       }
     }
 
-    order.status = "Refunded";
-    order.refundedAt = order.refundedAt || nowIso;
-    order.note = `Unable to complete automatically — ${Number(
-      order.priceEtb || 0
-    ).toLocaleString("en-US")} ETB has been refunded to your BirrDrop wallet.`;
+    if (order.status !== "Delivered") {
+      order.status = "Refunded";
+      order.refundedAt = order.refundedAt || nowIso;
+      order.note = `Unable to complete automatically — ${Number(
+        order.priceEtb || 0
+      ).toLocaleString("en-US")} ETB has been refunded to your BirrDrop wallet.`;
+    }
     return { refunded: refundedNow, walletBalance };
   }
 
-  order.status = failureStatus;
-  order.note = "Unable to complete automatically — our team is reviewing your order.";
+  order.status = autoBuyMode ? "Processing" : failureStatus;
+  order.note = autoBuyMode
+    ? "Order confirmed — awaiting supplier confirmation."
+    : "Unable to complete automatically — our team is reviewing your order.";
   return { refunded: false, walletBalance: null };
 }
 
@@ -1022,13 +1098,16 @@ export async function executeCheapToolsFulfillmentForOrder(
     telegramId = null
   } = {}
 ) {
+  const isProdEnv =
+    process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
+  const effectiveSandboxOverride = autoBuyMode && isProdEnv ? false : sandboxOverride;
   const apiRes = await placeCheapToolsPurchase({
     birrDropOrderId,
     variantId,
     quantity,
     customerEmail,
-    sandboxScenario,
-    sandboxOverride
+    sandboxScenario: autoBuyMode && isProdEnv ? null : sandboxScenario,
+    sandboxOverride: effectiveSandboxOverride
   });
   const interpreted = interpretCheapToolsResponse(apiRes);
 
@@ -1051,7 +1130,7 @@ export async function executeCheapToolsFulfillmentForOrder(
     });
 
   let finalized;
-  if (autoBuyMode && interpreted.outcome === "manual_review") {
+  if (autoBuyMode && interpreted.outcome === "manual_review" && interpreted.explicitTerminalFailure === true) {
     let targetTgId = telegramId ? String(telegramId) : "";
     if (!targetTgId) {
       const snap = await loadDb({ bypassCache: true }).catch(() => null);

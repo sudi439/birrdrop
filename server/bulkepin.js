@@ -814,6 +814,8 @@ export function interpretBulkEpinOrderResponse(apiRes) {
     if (classified === "failed") {
       return {
         outcome: "failed",
+        explicitTerminal: true,
+        transient: false,
         supplierOrderId,
         supplierStatus: rawStatus || "failed",
         deliveredCode: null,
@@ -826,6 +828,8 @@ export function interpretBulkEpinOrderResponse(apiRes) {
     if (classified === "submitted") {
       return {
         outcome: "processing",
+        explicitTerminal: false,
+        transient: false,
         supplierOrderId,
         supplierStatus: "submitted",
         deliveredCode: null,
@@ -837,6 +841,8 @@ export function interpretBulkEpinOrderResponse(apiRes) {
     }
     return {
       outcome: "processing",
+      explicitTerminal: false,
+      transient: false,
       supplierOrderId,
       supplierStatus: "processing",
       deliveredCode: null,
@@ -847,15 +853,58 @@ export function interpretBulkEpinOrderResponse(apiRes) {
     };
   }
 
+  const httpStatus = Number(apiRes?.status || 0);
+  const isTransientOrAmbiguous =
+    apiRes?.transient === true ||
+    !httpStatus ||
+    httpStatus >= 500 ||
+    httpStatus === 429 ||
+    (typeof data?.raw === "string" && !rawStatus && !supplierOrderId);
+
+  if (isTransientOrAmbiguous) {
+    return {
+      outcome: "processing",
+      explicitTerminal: false,
+      transient: true,
+      supplierOrderId,
+      supplierStatus: "processing",
+      deliveredCode: null,
+      codes: null,
+      delivery: null,
+      error: errorMessage || `Transient supplier response (HTTP ${httpStatus || 503}) — awaiting confirmation.`,
+      httpStatus: httpStatus || 503
+    };
+  }
+
+  const isDeterministicPreCreationReject =
+    [400, 404, 422].includes(httpStatus) && !supplierOrderId;
+
+  if (classified === "failed" || isDeterministicPreCreationReject) {
+    return {
+      outcome: "failed",
+      explicitTerminal: true,
+      transient: false,
+      supplierOrderId,
+      supplierStatus: rawStatus || "failed",
+      deliveredCode: null,
+      codes: null,
+      delivery: null,
+      error: errorMessage || `Bulk Epin rejected order (HTTP ${httpStatus}).`,
+      httpStatus
+    };
+  }
+
   return {
-    outcome: "failed",
+    outcome: "processing",
+    explicitTerminal: false,
+    transient: true,
     supplierOrderId,
-    supplierStatus: rawStatus || "failed",
+    supplierStatus: rawStatus || "processing",
     deliveredCode: null,
     codes: null,
     delivery: null,
-    error: errorMessage || `Bulk Epin returned HTTP ${apiRes.status || 502}.`,
-    httpStatus: apiRes.status || 502
+    error: errorMessage || `Unconfirmed supplier response (HTTP ${httpStatus}) — awaiting confirmation.`,
+    httpStatus
   };
 }
 
@@ -1086,17 +1135,17 @@ export function applyBulkEpinOutcome(
     return { refunded: false, newlyDelivered, walletBalance: null };
   }
 
-  if (interpreted.outcome === "processing") {
+  if (interpreted.outcome !== "failed" || interpreted.explicitTerminal !== true) {
     order.status = "Processing";
     order.processingAt = order.processingAt || nowIso;
     order.autoBuyFailed = false;
-    order.autoBuyError = null;
+    order.autoBuyError = interpreted.transient ? String(interpreted.error || "").slice(0, 220) || null : null;
     if (autoBuyMode) order.autoFulfilled = true;
     order.note = "Order confirmed — preparing your digital item.";
     return { refunded: false, newlyDelivered: false, walletBalance: null };
   }
 
-  // Failed / Cancelled / Refunded -> idempotent single-credit wallet refund
+  // Explicit terminal Failed / Cancelled / Refunded -> idempotent single-credit wallet refund
   const rawFailureReason = String(interpreted.error || "Order rejected by supplier").trim().slice(0, 220);
   const buyerFailureReason = sanitizeBulkEpinReasonForBuyer(rawFailureReason);
 
@@ -1107,12 +1156,37 @@ export function applyBulkEpinOutcome(
 
   let walletBalance = null;
   let refundedNow = false;
-  if (!order.walletRefunded) {
+  const canRefund =
+    !order.walletRefunded &&
+    !order.refundedAt &&
+    !order.refundTxId &&
+    order.status !== "Refunded" &&
+    order.status !== "Delivered";
+
+  if (canRefund) {
     const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
     if (user) {
-      user.walletBalance = Number((Number(user.walletBalance || 0) + Number(order.priceEtb || 0)).toFixed(2));
-      walletBalance = user.walletBalance;
+      const prevBalance = Number.isFinite(Number(user.walletBalance)) ? Number(user.walletBalance) : 0;
+      const refundAmount = Number(order.priceEtb || 0);
+      const nextBalance = Number((prevBalance + refundAmount).toFixed(2));
+      const refundTxId = `REF-${Date.now()}-${crypto.randomInt(100, 999)}`;
+      user.walletBalance = nextBalance;
+      walletBalance = nextBalance;
       order.walletRefunded = true;
+      order.refundedAt = nowIso;
+      order.refundTxId = refundTxId;
+      if (!Array.isArray(user.transactions)) user.transactions = [];
+      user.transactions.unshift({
+        id: refundTxId,
+        type: "credit",
+        amount: refundAmount,
+        previousBalance: prevBalance,
+        newBalance: nextBalance,
+        note: `Order ${order.id} auto-refunded: ${buyerFailureReason}`,
+        source: "order_refund",
+        orderId: order.id,
+        createdAt: nowIso
+      });
       refundedNow = true;
     }
     const product = db.products.find((p) => p.id === order.productId);
@@ -1124,13 +1198,15 @@ export function applyBulkEpinOutcome(
     walletBalance = user ? user.walletBalance : null;
   }
 
-  order.status = "Refunded";
-  order.refundedAt = order.refundedAt || nowIso;
-  order.refundReason = buyerFailureReason;
-  order.bulkepin.refundReason = rawFailureReason;
-  order.note = `Refunded ${Number(
-    order.priceEtb || 0
-  ).toLocaleString("en-US")} ETB to your BirrDrop wallet. Reason: ${buyerFailureReason}`;
+  if (order.status !== "Delivered") {
+    order.status = "Refunded";
+    order.refundedAt = order.refundedAt || nowIso;
+    order.refundReason = buyerFailureReason;
+    order.bulkepin.refundReason = rawFailureReason;
+    order.note = `Refunded ${Number(
+      order.priceEtb || 0
+    ).toLocaleString("en-US")} ETB to your BirrDrop wallet. Reason: ${buyerFailureReason}`;
+  }
   return { refunded: refundedNow, newlyDelivered: false, walletBalance, refundReason: buyerFailureReason };
 }
 
