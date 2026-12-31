@@ -3912,6 +3912,12 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
       ? body.manualOutOfStock
       : Boolean(existing?.manualOutOfStock);
 
+  const requiredFields = Array.isArray(body.requiredFields)
+    ? body.requiredFields
+    : requiresId === false && Array.isArray(existing?.requiredFields)
+    ? []
+    : existing?.requiredFields;
+
   return {
     data: {
       name,
@@ -3944,6 +3950,7 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
       redeemUrl,
       supplierRedeemUrl: existing?.supplierRedeemUrl ?? null,
       requiresId,
+      ...(requiredFields !== undefined ? { requiredFields } : {}),
       inputType,
       inputLabel,
       inputPlaceholder,
