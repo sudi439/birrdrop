@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Upload, X } from "lucide-react";
 import Art from "../components/Art.jsx";
 import { detectAutoRedeemUrl, inferDeliveryMode } from "../utils/productDetails.js";
+import { adminApi } from "./adminApi.js";
 
 const DEFAULT_CATEGORIES = ["Games & Passes", "Game Currencies", "Game Passes", "Subscriptions"];
 const DELIVERY_TYPE_OPTIONS = [
@@ -28,6 +29,23 @@ const EDITOR_TABS = [
   { id: "delivery", label: "Delivery & Redemption" },
   { id: "details", label: "Details & Notes" }
 ];
+
+function needsFullCheapToolsDescription(text, productName = "") {
+  const clean = String(text || "").replace(/\r\n/g, "\n").trim();
+  if (!clean) return true;
+  const withoutWarranty = clean.replace(/\n\s*[•\-*]\s*Warranty:[^\n]*$/i, "").trim();
+  if (!withoutWarranty) return true;
+  if (/—\s*instant automated digital delivery\b/i.test(withoutWarranty)) return true;
+  const normName = String(productName || "").trim().toLowerCase();
+  if (normName) {
+    const lower = withoutWarranty.toLowerCase();
+    if (lower === normName) return true;
+    const baseName = normName.split(/\s+[—–-]\s+/)[0].trim();
+    if (baseName.length >= 3 && lower === baseName) return true;
+  }
+  if (/(?:\.{3}|…)\s*$/.test(withoutWarranty)) return true;
+  return withoutWarranty.split("\n").some((line) => /[A-Za-z0-9](?:\.{3}|…)\s*$/.test(line.trim()));
+}
 
 /**
  * Resize and compress a local image file to a lightweight JPEG data URL
@@ -108,6 +126,11 @@ export default function ProductEditorModal({
   const [cheaptoolsVariantId, setCheaptoolsVariantId] = useState(
     product?.cheaptoolsVariantId ? String(product.cheaptoolsVariantId) : ""
   );
+  const [resolvedCheaptoolsSlug, setResolvedCheaptoolsSlug] = useState(
+    String(product?.cheaptoolsSlug || product?._cheaptoolsMeta?.slug || "")
+  );
+  const [loadingFullDescription, setLoadingFullDescription] = useState(false);
+  const descriptionDirtyRef = useRef(false);
   const [fazercardsKind, setFazercardsKind] = useState(
     product?.fazercardsKind === "gift_card" ? "gift_card" : "topup"
   );
@@ -205,6 +228,81 @@ export default function ProductEditorModal({
     autoResizeTextarea(howTextareaRef.current);
     autoResizeTextarea(notesTextareaRef.current);
   }, [activeTab, description, howItWorksText, importantNotes]);
+
+  useEffect(() => {
+    descriptionDirtyRef.current = false;
+    const isCheapTools =
+      product?.fulfillmentType === "auto_cheaptools" ||
+      Number(product?.cheaptoolsVariantId) > 0 ||
+      Boolean(product?._cheaptoolsMeta);
+    if (!isCheapTools) {
+      setLoadingFullDescription(false);
+      return;
+    }
+
+    const slug = String(product?.cheaptoolsSlug || product?._cheaptoolsMeta?.slug || "").trim();
+    const variantIdRaw = Number(product?.cheaptoolsVariantId || product?._cheaptoolsMeta?.variantId || 0);
+    const variantId = Number.isFinite(variantIdRaw) && variantIdRaw > 0 ? Math.floor(variantIdRaw) : null;
+    const productIdRaw = Number(product?.cheaptoolsProductId || product?._cheaptoolsMeta?.productId || 0);
+    const productId = Number.isFinite(productIdRaw) && productIdRaw > 0 ? Math.floor(productIdRaw) : null;
+
+    if (!slug && !variantId && !productId) {
+      setLoadingFullDescription(false);
+      return;
+    }
+
+    const initialDesc = String(product?.description || "");
+    const initialName = String(product?.name || "");
+    if (!needsFullCheapToolsDescription(initialDesc, initialName)) {
+      setLoadingFullDescription(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingFullDescription(true);
+
+    adminApi
+      .cheaptoolsProductDetails({
+        id: variantId || slug || productId,
+        slug,
+        variantId,
+        productId,
+        title: initialName,
+        hasWarranty:
+          product?.hasWarranty !== undefined
+            ? Boolean(product.hasWarranty)
+            : product?._cheaptoolsMeta?.hasWarranty,
+        warrantyDurationDays:
+          product?.warrantyDurationDays !== undefined
+            ? Number(product.warrantyDurationDays)
+            : product?._cheaptoolsMeta?.warrantyDurationDays
+      })
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.slug) {
+          setResolvedCheaptoolsSlug(String(res.slug).trim());
+        }
+        if (
+          !descriptionDirtyRef.current &&
+          res?.ok &&
+          typeof res.description === "string" &&
+          res.description.trim() &&
+          (res.source === "product_page" || !res.truncated)
+        ) {
+          setDescription(res.description);
+        }
+      })
+      .catch(() => {
+        // Non-fatal: keep prefilled description; server save path also retries full fetch.
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingFullDescription(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [product]);
 
   const isUploadedDataUrl = String(imageUrl || "").startsWith("data:image/");
   const isBannerDataUrl = String(bannerImage || "").startsWith("data:image/");
@@ -449,7 +547,9 @@ export default function ProductEditorModal({
         cheaptoolsProductId:
           fulfillmentType === "auto_cheaptools" ? product?.cheaptoolsProductId ?? null : null,
         cheaptoolsSlug:
-          fulfillmentType === "auto_cheaptools" ? product?.cheaptoolsSlug ?? null : null,
+          fulfillmentType === "auto_cheaptools"
+            ? (resolvedCheaptoolsSlug || product?.cheaptoolsSlug || null)
+            : null,
         hasWarranty: product?.hasWarranty ?? false,
         warrantyDurationDays: product?.warrantyDurationDays ?? 0,
         fazercardsCategoryId: fulfillmentType === "auto_fazercards" ? cleanFcCategory : null,
@@ -1178,9 +1278,21 @@ export default function ProductEditorModal({
           {activeTab === "details" && (
             <div className="adm-tab-panel" data-testid="editor-panel-details">
               <div className="field">
-                <label className="label" htmlFor="prod-desc">
-                  Description (Product Summary)
-                </label>
+                <div className="adm-desc-label-row">
+                  <label className="label" htmlFor="prod-desc" style={{ marginBottom: 0 }}>
+                    Description (Product Summary)
+                  </label>
+                  {loadingFullDescription && (
+                    <span
+                      className="adm-desc-loading"
+                      role="status"
+                      aria-live="polite"
+                      data-testid="prod-desc-loading"
+                    >
+                      Loading full description…
+                    </span>
+                  )}
+                </div>
                 <textarea
                   ref={descTextareaRef}
                   id="prod-desc"
@@ -1189,6 +1301,7 @@ export default function ProductEditorModal({
                   placeholder="Full product overview shown on the Product Detail Page (line breaks and bullets are preserved)"
                   value={description}
                   onChange={(e) => {
+                    descriptionDirtyRef.current = true;
                     setDescription(e.target.value);
                     autoResizeTextarea(e.target);
                   }}

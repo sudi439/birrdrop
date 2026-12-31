@@ -642,6 +642,10 @@ export default function CheapToolsCatalogPanel({
       _cheaptoolsMeta: {
         wholesaleUsd: item.price_usd,
         variantId: item.variant_id,
+        productId: item.productId || null,
+        slug: item.slug || "",
+        hasWarranty: Boolean(item.has_warranty),
+        warrantyDurationDays: item.warranty_duration_days || 0,
         suggestedEtb: pricing.retailEtb
       }
     });

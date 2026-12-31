@@ -321,12 +321,18 @@ export function sanitizeSupplierDescription(raw) {
 }
 
 export function isTruncatedDescription(text, productName = "") {
-  const clean = String(text || "").trim();
+  const clean = String(text || "").replace(/\r\n/g, "\n").trim();
   if (!clean) return true;
-  const withoutWarranty = clean.replace(/\n•\s*Warranty:[^\n]*$/i, "").trim();
+  const withoutWarranty = clean.replace(/\n\s*[•\-*]\s*Warranty:[^\n]*$/i, "").trim();
   if (!withoutWarranty) return true;
+  if (/—\s*instant automated digital delivery\b/i.test(withoutWarranty)) return true;
   const normName = String(productName || "").trim().toLowerCase();
-  if (normName && withoutWarranty.toLowerCase() === normName) return true;
+  if (normName) {
+    const lowerDesc = withoutWarranty.toLowerCase();
+    if (lowerDesc === normName) return true;
+    const baseName = normName.split(/\s+[—–-]\s+/)[0].trim();
+    if (baseName.length >= 3 && lowerDesc === baseName) return true;
+  }
   if (/(?:\.{3}|…)\s*$/.test(withoutWarranty)) return true;
   // Also catch any mid-sentence truncation ending a line with "..." or "…"
   return withoutWarranty.split("\n").some((line) => /[A-Za-z0-9](?:\.{3}|…)\s*$/.test(line.trim()));
@@ -409,6 +415,212 @@ export async function fetchCheapToolsFullDescription(
     }
   }
   return null;
+}
+
+function appendCheapToolsWarrantyLine(text, hasWarranty, warrantyDurationDays) {
+  const base = String(text || "").trim();
+  const days = Number.isFinite(Number(warrantyDurationDays))
+    ? Math.max(0, Math.floor(Number(warrantyDurationDays)))
+    : 0;
+  if (!hasWarranty || days <= 0 || /warranty/i.test(base)) {
+    return sanitizeSupplierDescription(base);
+  }
+  return sanitizeSupplierDescription(
+    base ? `${base}\n• Warranty: ${days} days included` : `• Warranty: ${days} days included`
+  );
+}
+
+function isEmptyOrTitleOnlyDescription(text, productName = "") {
+  const clean = String(text || "").replace(/\r\n/g, "\n").trim();
+  if (!clean) return true;
+  const withoutWarranty = clean.replace(/\n\s*[•\-*]\s*Warranty:[^\n]*$/i, "").trim();
+  if (!withoutWarranty) return true;
+  const normName = String(productName || "").trim().toLowerCase();
+  if (!normName) return false;
+  const lower = withoutWarranty.toLowerCase();
+  if (lower === normName) return true;
+  const baseName = normName.split(/\s+[—–-]\s+/)[0].trim();
+  return baseName.length >= 3 && lower === baseName;
+}
+
+/**
+ * Resolve the full, untruncated CheapTools description for any variant/product/slug.
+ * Looks up missing slugs via the CheapTools catalog, scrapes the full product overview page,
+ * sanitizes upstream branding/HTML, appends warranty details if missing, and falls back cleanly.
+ */
+export async function resolveFullCheapToolsDescription(
+  {
+    id = null,
+    slug = "",
+    variantId = null,
+    productId = null,
+    title = "",
+    fallbackDescription = "",
+    hasWarranty = null,
+    warrantyDurationDays = null,
+    timeoutMs = 15000,
+    retries = 1
+  } = {},
+  deps = {}
+) {
+  const fetchCatalog =
+    typeof deps.fetchCatalog === "function" ? deps.fetchCatalog : fetchCheapToolsCatalog;
+  const fetchFull =
+    typeof deps.fetchFullDescription === "function"
+      ? deps.fetchFullDescription
+      : fetchCheapToolsFullDescription;
+
+  const rawId = String(id ?? "").trim();
+  const idIsNumeric = /^\d+$/.test(rawId);
+  const numericId = idIsNumeric ? Number(rawId) : null;
+
+  let cleanSlug = String(slug || (!idIsNumeric ? rawId : "")).trim();
+  const parsedVariant = Number(variantId);
+  let effectiveVariantId =
+    Number.isFinite(parsedVariant) && parsedVariant > 0
+      ? Math.floor(parsedVariant)
+      : numericId && numericId > 0
+      ? numericId
+      : null;
+  const parsedProduct = Number(productId);
+  let effectiveProductId =
+    Number.isFinite(parsedProduct) && parsedProduct > 0 ? Math.floor(parsedProduct) : null;
+  let effectiveTitle = String(title || "").trim();
+  let effectiveHasWarranty = typeof hasWarranty === "boolean" ? hasWarranty : false;
+  let effectiveWarrantyDays = Number.isFinite(Number(warrantyDurationDays))
+    ? Math.max(0, Math.floor(Number(warrantyDurationDays)))
+    : 0;
+  let catalogFallbackDesc = "";
+
+  const needsCatalogLookup =
+    !cleanSlug ||
+    !effectiveTitle ||
+    hasWarranty === null ||
+    warrantyDurationDays === null ||
+    !String(fallbackDescription || "").trim();
+
+  if (needsCatalogLookup && (cleanSlug || effectiveVariantId || effectiveProductId)) {
+    try {
+      const catRes = await fetchCatalog();
+      const items = Array.isArray(catRes?.body?.products) ? catRes.body.products : [];
+      const matched =
+        (effectiveVariantId
+          ? items.find((item) => Number(item?.variant_id) === effectiveVariantId)
+          : null) ||
+        (effectiveProductId
+          ? items.find((item) => Number(item?.productId) === effectiveProductId)
+          : null) ||
+        (numericId
+          ? items.find((item) => Number(item?.productId) === numericId)
+          : null) ||
+        (cleanSlug
+          ? items.find(
+              (item) => String(item?.slug || "").trim().toLowerCase() === cleanSlug.toLowerCase()
+            )
+          : null) ||
+        null;
+
+      if (matched) {
+        if (!cleanSlug && matched.slug) cleanSlug = String(matched.slug).trim();
+        if (!effectiveVariantId && Number(matched.variant_id) > 0) {
+          effectiveVariantId = Math.floor(Number(matched.variant_id));
+        }
+        if (!effectiveProductId && Number(matched.productId) > 0) {
+          effectiveProductId = Math.floor(Number(matched.productId));
+        }
+        if (!effectiveTitle && matched.title) effectiveTitle = String(matched.title).trim();
+        if (hasWarranty === null) effectiveHasWarranty = Boolean(matched.has_warranty);
+        if (warrantyDurationDays === null && Number.isFinite(Number(matched.warranty_duration_days))) {
+          effectiveWarrantyDays = Math.max(0, Math.floor(Number(matched.warranty_duration_days)));
+        }
+        if (matched.description) catalogFallbackDesc = String(matched.description).trim();
+      }
+    } catch {
+      // Non-fatal: continue with whatever slug/fallback metadata was already provided.
+    }
+  }
+
+  if (cleanSlug) {
+    let fullDesc = null;
+    try {
+      fullDesc = await fetchFull(cleanSlug, { timeoutMs, retries });
+    } catch {
+      fullDesc = null;
+    }
+    const cleanedFull = sanitizeSupplierDescription(fullDesc || "");
+    if (cleanedFull && !isEmptyOrTitleOnlyDescription(cleanedFull, effectiveTitle)) {
+      const finalDescription = appendCheapToolsWarrantyLine(
+        cleanedFull,
+        effectiveHasWarranty,
+        effectiveWarrantyDays
+      );
+      return {
+        ok: true,
+        status: 200,
+        source: "product_page",
+        slug: cleanSlug,
+        variantId: effectiveVariantId,
+        productId: effectiveProductId,
+        title: effectiveTitle || null,
+        description: finalDescription,
+        truncated: isTruncatedDescription(finalDescription, effectiveTitle)
+      };
+    }
+  }
+
+  const rawFallback = String(fallbackDescription || catalogFallbackDesc || "").trim();
+  const sanitizedFallback = sanitizeSupplierDescription(rawFallback);
+
+  if (sanitizedFallback && !isEmptyOrTitleOnlyDescription(sanitizedFallback, effectiveTitle)) {
+    const finalFallback = appendCheapToolsWarrantyLine(
+      sanitizedFallback,
+      effectiveHasWarranty,
+      effectiveWarrantyDays
+    );
+    return {
+      ok: true,
+      status: 200,
+      source: "catalog_fallback",
+      slug: cleanSlug || null,
+      variantId: effectiveVariantId,
+      productId: effectiveProductId,
+      title: effectiveTitle || null,
+      description: finalFallback,
+      truncated: isTruncatedDescription(finalFallback, effectiveTitle)
+    };
+  }
+
+  if (effectiveTitle) {
+    const generated = appendCheapToolsWarrantyLine(
+      `${effectiveTitle} — instant automated digital delivery straight to your BirrDrop Orders tab.`,
+      effectiveHasWarranty,
+      effectiveWarrantyDays
+    );
+    return {
+      ok: true,
+      status: 200,
+      source: "generated_fallback",
+      slug: cleanSlug || null,
+      variantId: effectiveVariantId,
+      productId: effectiveProductId,
+      title: effectiveTitle,
+      description: generated,
+      truncated: false
+    };
+  }
+
+  return {
+    ok: false,
+    status: 404,
+    error: "CheapTools product details not found.",
+    source: "none",
+    slug: cleanSlug || null,
+    variantId: effectiveVariantId,
+    productId: effectiveProductId,
+    title: null,
+    description: "",
+    truncated: true
+  };
 }
 
 export function flattenCheapToolsProducts(rawProducts = []) {
@@ -2014,12 +2226,36 @@ export async function bulkImportAvailableCheapToolsProducts({
     return item.in_stock === true && Number(item.available_count || 0) > 0;
   });
 
-  // Pre-fetch full untruncated descriptions for any manual import targets with truncated subtitles
+  // Pre-fetch full untruncated descriptions for any manual import/re-import targets
+  // whose catalog description OR existing saved description is empty, title-only, or truncated.
+  let existingTruncatedVariantIds = new Set();
+  try {
+    const snapshot = await loadDb();
+    for (const prod of snapshot.products || []) {
+      const vid = Number(prod?.cheaptoolsVariantId);
+      if (
+        Number.isFinite(vid) &&
+        vid > 0 &&
+        !prod.manualDescriptionLock &&
+        isTruncatedDescription(prod.description, prod.name)
+      ) {
+        existingTruncatedVariantIds.add(vid);
+      }
+    }
+  } catch {
+    // Non-fatal: still fetch slugs for any catalog items with truncated descriptions.
+  }
+
   const importFullDescBySlug = new Map();
   const importSlugs = [
     ...new Set(
       targetItems
-        .filter((item) => item?.slug && isTruncatedDescription(item.description, item.title))
+        .filter(
+          (item) =>
+            item?.slug &&
+            (isTruncatedDescription(item.description, item.title) ||
+              existingTruncatedVariantIds.has(Number(item.variant_id)))
+        )
         .map((item) => item.slug)
     )
   ];
@@ -2096,19 +2332,19 @@ export async function bulkImportAvailableCheapToolsProducts({
           existing.badge = nextBadge;
           changed = true;
         }
-        const fetchedFullForExisting = item.slug ? importFullDescBySlug.get(item.slug) : null;
+        const fetchedFullForExisting =
+          (item.slug ? importFullDescBySlug.get(item.slug) : null) ||
+          (!isTruncatedDescription(item.description, item.title) ? item.description : null);
         if (
           !existing.manualDescriptionLock &&
           fetchedFullForExisting &&
           isTruncatedDescription(existing.description, existing.name)
         ) {
-          const warrantyLine =
-            item.has_warranty &&
-            item.warranty_duration_days > 0 &&
-            !/warranty/i.test(fetchedFullForExisting)
-              ? `\n• Warranty: ${item.warranty_duration_days} days included`
-              : "";
-          const nextDesc = sanitizeSupplierDescription(`${fetchedFullForExisting}${warrantyLine}`);
+          const nextDesc = appendCheapToolsWarrantyLine(
+            fetchedFullForExisting,
+            item.has_warranty,
+            item.warranty_duration_days
+          );
           if (nextDesc && existing.description !== nextDesc) {
             existing.description = nextDesc;
             changed = true;
@@ -2135,14 +2371,20 @@ export async function bulkImportAvailableCheapToolsProducts({
       if (usedIds.has(id)) id = `${id}-${crypto.randomInt(10, 99)}`;
       usedIds.add(id);
 
-      const baseDescription =
-        (item.slug && importFullDescBySlug.get(item.slug)) ||
-        item.description ||
-        `${title} — instant automated digital delivery to your BirrDrop Orders tab.`;
-      const warrantyNote =
-        item.has_warranty && item.warranty_duration_days > 0 && !/warranty/i.test(baseDescription)
-          ? `\n• Warranty: ${item.warranty_duration_days} days included`
+      const fetchedFullForNew = item.slug ? importFullDescBySlug.get(item.slug) : null;
+      const cleanCatalogDesc =
+        item.description && !isEmptyOrTitleOnlyDescription(item.description, title)
+          ? item.description
           : "";
+      const baseDescription =
+        fetchedFullForNew ||
+        cleanCatalogDesc ||
+        `${title} — instant automated digital delivery to your BirrDrop Orders tab.`;
+      const finalDescription = appendCheapToolsWarrantyLine(
+        baseDescription,
+        item.has_warranty,
+        item.warranty_duration_days
+      );
 
       const created = {
         id,
@@ -2167,7 +2409,7 @@ export async function bulkImportAvailableCheapToolsProducts({
         accent: "#ff3b30",
         voucherPrefix: null,
         imageUrl: null,
-        description: `${baseDescription}${warrantyNote}`,
+        description: finalDescription,
         packages: [
           {
             id: `${id}-ct-${vid}`,
@@ -2438,6 +2680,60 @@ export function registerCheapToolsRoutes(
     "/api/cheaptools/catalog",
     requireAdmin,
     wrap(async (req, res) => handleCheapToolsCatalog(req, res))
+  );
+
+  const handleProductDetailsRequest = async (req, res) => {
+    const id = req.params?.id ?? req.query?.id ?? "";
+    const slug = req.query?.slug ?? "";
+    const variantId = req.query?.variantId ?? req.query?.variant_id ?? null;
+    const productId = req.query?.productId ?? req.query?.product_id ?? null;
+    const title = req.query?.title ?? "";
+    const hasWarrantyRaw = req.query?.hasWarranty;
+    const hasWarranty =
+      hasWarrantyRaw === undefined
+        ? null
+        : hasWarrantyRaw === "1" || hasWarrantyRaw === "true" || hasWarrantyRaw === true;
+    const warrantyDaysRaw = req.query?.warrantyDurationDays;
+    const warrantyDurationDays =
+      warrantyDaysRaw === undefined || warrantyDaysRaw === ""
+        ? null
+        : Number(warrantyDaysRaw);
+
+    if (
+      !String(id || "").trim() &&
+      !String(slug || "").trim() &&
+      !String(variantId || "").trim() &&
+      !String(productId || "").trim()
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: "Provide a CheapTools id, slug, variantId, or productId."
+      });
+    }
+
+    const details = await resolveFullCheapToolsDescription({
+      id,
+      slug,
+      variantId,
+      productId,
+      title,
+      hasWarranty,
+      warrantyDurationDays
+    });
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(details.status || (details.ok ? 200 : 404)).json(details);
+  };
+
+  app.get(
+    "/api/admin/cheaptools/product-details/:id",
+    requireAdmin,
+    wrap(handleProductDetailsRequest)
+  );
+
+  app.get(
+    "/api/admin/cheaptools/product-details",
+    requireAdmin,
+    wrap(handleProductDetailsRequest)
   );
 
   app.get(

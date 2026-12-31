@@ -132,6 +132,31 @@ export const adminApi = {
   geminiSyncAll: () =>
     callRoot("/gemini/sync", { method: "POST", body: JSON.stringify({ all: true }) }),
   cheaptoolsCatalog: () => callRoot("/cheaptools/catalog"),
+  cheaptoolsProductDetails: ({
+    id = "",
+    slug = "",
+    variantId = null,
+    productId = null,
+    title = "",
+    hasWarranty = null,
+    warrantyDurationDays = null
+  } = {}) => {
+    const pathId = String(id || variantId || slug || productId || "").trim();
+    const params = new URLSearchParams();
+    if (slug) params.set("slug", String(slug));
+    if (variantId) params.set("variantId", String(variantId));
+    if (productId) params.set("productId", String(productId));
+    if (title) params.set("title", String(title));
+    if (typeof hasWarranty === "boolean") params.set("hasWarranty", hasWarranty ? "1" : "0");
+    if (warrantyDurationDays !== null && warrantyDurationDays !== undefined && Number(warrantyDurationDays) >= 0) {
+      params.set("warrantyDurationDays", String(warrantyDurationDays));
+    }
+    const qs = params.toString();
+    const base = pathId
+      ? `/cheaptools/product-details/${encodeURIComponent(pathId)}`
+      : "/cheaptools/product-details";
+    return call(qs ? `${base}?${qs}` : base);
+  },
   cheaptoolsBalance: () => callRoot("/cheaptools/balance"),
   cheaptoolsOrders: () => callRoot("/cheaptools/orders"),
   cheaptoolsSyncAllOrders: () => callRoot("/cheaptools/orders/sync-all", { method: "POST", body: "{}" }),

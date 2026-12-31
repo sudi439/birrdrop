@@ -81,6 +81,7 @@ import {
   isTruncatedDescription,
   matchLiveCheapToolsProduct,
   registerCheapToolsRoutes,
+  resolveFullCheapToolsDescription,
   sanitizeSupplierDescription,
   syncPendingCheapToolsOrders,
   syncSingleCheapToolsOrder
@@ -4730,37 +4731,28 @@ app.post(
       return res.status(400).json({ error: parsed.error });
     }
 
-    // If manually importing a CheapTools item whose pre-filled description is still the
-    // 90-char truncated catalog subtitle ("..."), fetch the full untruncated description before saving.
+    // If manually importing a CheapTools item whose pre-filled description is empty,
+    // title-only, a generic stub, or still the 90-char truncated catalog subtitle ("..."),
+    // fetch the full untruncated description before saving.
     if (
       (parsed.data.fulfillmentType === "auto_cheaptools" ||
         Number(parsed.data.cheaptoolsVariantId) > 0) &&
-      isTruncatedDescription(parsed.data.description)
+      isTruncatedDescription(parsed.data.description, parsed.data.name)
     ) {
-      let targetSlug = String(parsed.data.cheaptoolsSlug || "").trim();
-      if (!targetSlug && Number(parsed.data.cheaptoolsVariantId) > 0) {
-        try {
-          const catRes = await fetchCheapToolsCatalog();
-          const matched = (catRes?.body?.products || []).find(
-            (item) => Number(item?.variant_id) === Number(parsed.data.cheaptoolsVariantId)
-          );
-          if (matched?.slug) targetSlug = String(matched.slug).trim();
-        } catch {
-          // Non-fatal: keep submitted description if catalog lookup fails
-        }
+      const resolved = await resolveFullCheapToolsDescription({
+        slug: parsed.data.cheaptoolsSlug || "",
+        variantId: parsed.data.cheaptoolsVariantId || null,
+        productId: parsed.data.cheaptoolsProductId || null,
+        title: parsed.data.name,
+        fallbackDescription: parsed.data.description,
+        hasWarranty: parsed.data.hasWarranty,
+        warrantyDurationDays: parsed.data.warrantyDurationDays
+      }).catch(() => null);
+      if (resolved?.slug) {
+        parsed.data.cheaptoolsSlug = resolved.slug;
       }
-      if (targetSlug) {
-        parsed.data.cheaptoolsSlug = targetSlug;
-        const fullDesc = await fetchCheapToolsFullDescription(targetSlug).catch(() => null);
-        if (fullDesc) {
-          const warrantyLine =
-            parsed.data.hasWarranty &&
-            Number(parsed.data.warrantyDurationDays) > 0 &&
-            !/warranty/i.test(fullDesc)
-              ? `\n• Warranty: ${parsed.data.warrantyDurationDays} days included`
-              : "";
-          parsed.data.description = sanitizeSupplierDescription(`${fullDesc}${warrantyLine}`);
-        }
+      if (resolved?.ok && resolved.description && (resolved.source === "product_page" || !resolved.truncated)) {
+        parsed.data.description = resolved.description;
       }
     }
 
@@ -4800,6 +4792,66 @@ app.put(
   "/api/admin/products/:id",
   requireAdmin,
   wrap(async (req, res) => {
+    const bodyForSave = { ...(req.body || {}) };
+    let autoHealedCheapToolsDesc = false;
+
+    // If saving/re-importing a CheapTools product with an empty, title-only, or truncated ("...")
+    // description, fetch the full untruncated CheapTools description before mutating DB.
+    try {
+      const preDb = await loadDb();
+      const preExisting = (preDb.products || []).find((p) => p.id === req.params.id);
+      if (preExisting) {
+        const targetFulfillment = bodyForSave.fulfillmentType ?? preExisting.fulfillmentType;
+        const targetVariantId = Number(
+          bodyForSave.cheaptoolsVariantId ?? preExisting.cheaptoolsVariantId
+        );
+        const isCheapToolsProduct =
+          targetFulfillment === "auto_cheaptools" ||
+          (Number.isFinite(targetVariantId) && targetVariantId > 0);
+        const incomingName = String(bodyForSave.name ?? preExisting.name ?? "").trim();
+        const incomingDesc =
+          bodyForSave.description !== undefined
+            ? String(bodyForSave.description ?? "")
+            : String(preExisting.description || "");
+        const shouldCheckHeal =
+          bodyForSave.description !== undefined || !preExisting.manualDescriptionLock;
+
+        if (isCheapToolsProduct && shouldCheckHeal && isTruncatedDescription(incomingDesc, incomingName)) {
+          const resolved = await resolveFullCheapToolsDescription({
+            slug: bodyForSave.cheaptoolsSlug ?? preExisting.cheaptoolsSlug ?? "",
+            variantId: Number.isFinite(targetVariantId) && targetVariantId > 0 ? targetVariantId : null,
+            productId: bodyForSave.cheaptoolsProductId ?? preExisting.cheaptoolsProductId ?? null,
+            title: incomingName,
+            fallbackDescription: incomingDesc,
+            hasWarranty:
+              bodyForSave.hasWarranty !== undefined
+                ? Boolean(bodyForSave.hasWarranty)
+                : Boolean(preExisting.hasWarranty),
+            warrantyDurationDays:
+              bodyForSave.warrantyDurationDays !== undefined
+                ? Number(bodyForSave.warrantyDurationDays)
+                : Number(preExisting.warrantyDurationDays || 0),
+            timeoutMs: 8000,
+            retries: 0
+          }).catch(() => null);
+
+          if (resolved?.slug && !String(bodyForSave.cheaptoolsSlug || preExisting.cheaptoolsSlug || "").trim()) {
+            bodyForSave.cheaptoolsSlug = resolved.slug;
+          }
+          if (
+            resolved?.ok &&
+            resolved.description &&
+            (resolved.source === "product_page" || !resolved.truncated)
+          ) {
+            bodyForSave.description = resolved.description;
+            autoHealedCheapToolsDesc = true;
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: continue normal save path
+    }
+
     const result = await mutateDb((db) => {
       const idx = db.products.findIndex((p) => p.id === req.params.id);
       if (idx === -1) {
@@ -4807,16 +4859,18 @@ app.put(
       }
 
       const existing = db.products[idx];
-      const parsed = normalizeProductPayload(req.body || {}, existing, getCategoriesFromDb(db));
+      const parsed = normalizeProductPayload(bodyForSave, existing, getCategoriesFromDb(db));
       if (parsed.error) {
         return { save: false, status: 400, error: parsed.error };
       }
 
       const updated = { ...existing, ...parsed.data, id: existing.id, updatedAt: new Date().toISOString() };
       if (
+        !autoHealedCheapToolsDesc &&
         typeof req.body?.description === "string" &&
         req.body.description.trim() &&
-        req.body.description.trim() !== String(existing.description || "").trim()
+        req.body.description.trim() !== String(existing.description || "").trim() &&
+        !isTruncatedDescription(req.body.description, updated.name)
       ) {
         updated.manualDescriptionLock = true;
       }
