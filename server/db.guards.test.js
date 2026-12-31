@@ -293,7 +293,7 @@ test("Guard #6: settings-only paymentAccounts update persists to birrdrop:catalo
         settings: {
           ...LIVE_CATALOG.settings,
           paymentAccounts: {
-            telebirr: { accountName: "BirrDrop Live", phoneNumber: "0940534865" },
+            telebirr: { accountName: "Sudeis", phoneNumber: "0951047070" },
             cbe: { accountName: "BirrDrop CBE", accountNumber: "1000482910457" },
             updatedAt: "2026-12-30T05:00:00.000Z"
           }
@@ -305,7 +305,7 @@ test("Guard #6: settings-only paymentAccounts update persists to birrdrop:catalo
       assert.ok(pipe, "Expected pipeline write for settings-only update");
       const setCat = pipe.body.find((cmd) => cmd[0] === "SET" && cmd[1] === CATALOG_REDIS_KEY);
       assert.ok(setCat, "Expected birrdrop:catalog SET for settings-only update");
-      assert.ok(setCat[2].includes("0940534865"), "Expected updated Telebirr phone number in catalog JSON");
+      assert.ok(setCat[2].includes("0951047070"), "Expected updated Telebirr phone number in catalog JSON");
       const setCatBak = pipe.body.find((cmd) => cmd[0] === "SET" && cmd[1] === CATALOG_BACKUP_REDIS_KEY);
       assert.ok(setCatBak, "Expected birrdrop:catalog:backup SET");
       const delCmd = pipe.body.find((cmd) => cmd[0] === "DEL");

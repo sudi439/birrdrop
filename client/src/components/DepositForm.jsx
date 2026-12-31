@@ -17,8 +17,8 @@ import { fetchPaymentAccounts } from "../utils/api.js";
 const FALLBACK_PAYMENT_ACCOUNTS = {
   Telebirr: {
     label: "Telebirr",
-    accountName: "BirrDrop Digital ET",
-    accountNumber: "0911 24 88 90"
+    accountName: "Sudeis",
+    accountNumber: "0951047070"
   }
 };
 

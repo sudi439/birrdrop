@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { verifyDepositWithLinksEt } from "./linksEt.js";
+import { BIRRDROP_PAYMENT_ACCOUNTS, verifyDepositWithLinksEt } from "./linksEt.js";
+import { getDefaultPaymentAccounts } from "./db.js";
 
 const LIVE_ACCOUNTS = {
-  telebirr: { accountName: "BirrDrop Digital ET", phoneNumber: "0940534865" },
+  telebirr: { accountName: "Sudeis", phoneNumber: "0951047070" },
   cbe: { accountName: "BirrDrop Digital Trading", accountNumber: "1000482910457" }
 };
 
@@ -34,8 +35,8 @@ test("screenshot with wrong amount (2894.01 vs 500) is hard-rejected (failed -> 
               source: "telebirr-html",
               receiptNo: "TB289401",
               amount: "2894.01 Birr",
-              receiverAccount: "0940****65",
-              receiverName: "BirrDrop Digital ET"
+              receiverAccount: "0951****70",
+              receiverName: "Sudeis"
             }
           }
         }
@@ -215,8 +216,8 @@ test("valid matching screenshot passes Phase 1 (phase1_passed -> saved as pendin
             source: "telebirr-html",
             receiptNo: "TBOK500",
             amount: "500 Birr",
-            receiverAccount: "0940****65",
-            receiverName: "BirrDrop Digital ET",
+            receiverAccount: "0951****70",
+            receiverName: "Sudeis",
             payerName: "Dawit"
           }
         }
@@ -237,7 +238,7 @@ test("valid matching screenshot passes Phase 1 (phase1_passed -> saved as pendin
   assert.equal(res.settledAmount, 500);
 });
 
-test("Telebirr receipt with 2519****4865 and legal name passes when Admin display name differs (account number matches)", async () => {
+test("Telebirr receipt with 2519****7070 and legal name passes when Admin display name differs (account number matches)", async () => {
   process.env.LINKS_ET_API_KEY = "vk_live_test_key_never_logged";
   let sentBody = null;
   globalThis.fetch = async (_url, opts) => {
@@ -253,7 +254,7 @@ test("Telebirr receipt with 2519****4865 and legal name passes when Admin displa
           match: true,
           account: "match",
           name: "not_sent",
-          receiver: { name: "sudeis fuad ahemed", account: "2519****4865" }
+          receiver: { name: "sudeis fuad ahemed", account: "2519****7070" }
         },
         amountCheck: { match: true, result: "exact", expected: 355, paid: 355, difference: 0 },
         upstream: {
@@ -268,7 +269,7 @@ test("Telebirr receipt with 2519****4865 and legal name passes when Admin displa
               source: "telebirr-html",
               receiptNo: "TB355REAL",
               amount: "355 Birr",
-              receiverAccount: "2519****4865",
+              receiverAccount: "2519****7070",
               receiverName: "sudeis fuad ahemed"
             }
           }
@@ -283,13 +284,25 @@ test("Telebirr receipt with 2519****4865 and legal name passes when Admin displa
     receiptImageDataUrl: SAMPLE_SCREENSHOT,
     expectedAmount: 355,
     paymentAccounts: {
-      telebirr: { accountName: "Sudeis", phoneNumber: "0940534865" },
+      telebirr: { accountName: "Sudeis", phoneNumber: "0951047070" },
       cbe: LIVE_ACCOUNTS.cbe
     }
   });
 
-  assert.equal(sentBody.expect.receiverAccount, "0940534865");
+  assert.equal(sentBody.expect.receiverAccount, "0951047070");
   assert.equal(sentBody.expect.receiverName, undefined);
   assert.equal(res.state, "phase1_passed");
   assert.equal(res.settledAmount, 355);
+});
+
+test("Default Telebirr payment account falls back to 0951047070 and Sudeis", () => {
+  if (!process.env.BIRRDROP_TELEBIRR_ACCOUNT) {
+    assert.equal(BIRRDROP_PAYMENT_ACCOUNTS.Telebirr.accountNumber, "0951047070");
+    assert.equal(BIRRDROP_PAYMENT_ACCOUNTS.Telebirr.accountNumberClean, "0951047070");
+    assert.equal(getDefaultPaymentAccounts().telebirr.phoneNumber, "0951047070");
+  }
+  if (!process.env.BIRRDROP_TELEBIRR_NAME) {
+    assert.equal(BIRRDROP_PAYMENT_ACCOUNTS.Telebirr.accountName, "Sudeis");
+    assert.equal(getDefaultPaymentAccounts().telebirr.accountName, "Sudeis");
+  }
 });

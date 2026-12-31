@@ -72,8 +72,8 @@ const DEFAULT_STOCK_BY_ID = {};
 export function getDefaultPaymentAccounts() {
   return {
     telebirr: {
-      accountName: (process.env.BIRRDROP_TELEBIRR_NAME || "BirrDrop Digital ET").trim(),
-      phoneNumber: (process.env.BIRRDROP_TELEBIRR_ACCOUNT || "0911 24 88 90").trim()
+      accountName: (process.env.BIRRDROP_TELEBIRR_NAME || "Sudeis").trim(),
+      phoneNumber: (process.env.BIRRDROP_TELEBIRR_ACCOUNT || "0951047070").trim()
     },
     cbe: {
       accountName: (process.env.BIRRDROP_CBE_NAME || "BirrDrop Digital Trading").trim(),

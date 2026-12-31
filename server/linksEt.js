@@ -22,9 +22,9 @@ const MAX_VERIFY_IMAGE_BASE64_BYTES = 5 * 1024 * 1024; // links.et limit: 5 MB o
 export const BIRRDROP_PAYMENT_ACCOUNTS = {
   Telebirr: {
     label: "Telebirr",
-    accountName: (process.env.BIRRDROP_TELEBIRR_NAME || "BirrDrop Digital ET").trim(),
-    accountNumber: (process.env.BIRRDROP_TELEBIRR_ACCOUNT || "0911 24 88 90").trim(),
-    accountNumberClean: (process.env.BIRRDROP_TELEBIRR_ACCOUNT || "0911248890").replace(/\D+/g, "")
+    accountName: (process.env.BIRRDROP_TELEBIRR_NAME || "Sudeis").trim(),
+    accountNumber: (process.env.BIRRDROP_TELEBIRR_ACCOUNT || "0951047070").trim(),
+    accountNumberClean: (process.env.BIRRDROP_TELEBIRR_ACCOUNT || "0951047070").replace(/\D+/g, "")
   },
   CBE: {
     label: "Commercial Bank of Ethiopia",
