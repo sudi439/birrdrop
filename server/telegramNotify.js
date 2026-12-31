@@ -1,7 +1,9 @@
-import { claimRedisDedupKey } from "./db.js";
+import { claimRedisDedupKey, loadCatalogOnly } from "./db.js";
 
 const DEFAULT_TIMEOUT_MS = 8000;
 const DEDUP_TTL_SEC = 86_400; // 24 hours
+export const DEFAULT_PRODUCT_DETAILS_MAX_CHARS = 900;
+export const TELEGRAM_SAFE_MAX_CHARS = 3900; // well under Telegram's 4,096-char hard limit
 export const SUPPORT_USERNAME =
   String(process.env.SUPPORT_TELEGRAM_USERNAME || process.env.SUPPORT_USERNAME || "Fourth233")
     .trim()
@@ -412,7 +414,15 @@ export async function notifyDepositRejected({ deposit, reason = "" } = {}) {
 // ============================================================================
 
 function buildOrderTargetLine(order) {
-  const target = String(order?.targetAccount || order?.userId || "").trim();
+  const fieldsObj = order?.bulkepin?.fields || order?.checkoutFields || null;
+  const fromFields =
+    fieldsObj && typeof fieldsObj === "object" && !Array.isArray(fieldsObj)
+      ? Object.values(fieldsObj)
+          .map((v) => String(v ?? "").trim())
+          .filter(Boolean)
+          .join(" · ")
+      : "";
+  const target = String(order?.targetAccount || order?.userId || order?.playerId || fromFields || "").trim();
   const nick = String(order?.verifiedNickname || "").trim();
   if (!target && !nick) return "";
   if (target && nick) {
@@ -421,12 +431,289 @@ function buildOrderTargetLine(order) {
   return `Account: <code>${escapeHtml(target || nick)}</code>`;
 }
 
-export async function notifyOrderPlaced({ order } = {}) {
+function decodeHtmlEntities(str) {
+  return String(str ?? "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&#(\d+);/g, (_m, num) => {
+      const cp = parseInt(num, 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
+    });
+}
+
+export function sanitizeProductDescriptionForTelegram(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  let text = raw
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n")
+    .replace(/<\/li>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "- ")
+    .replace(/<[^>]+>/g, "");
+  text = decodeHtmlEntities(text)
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t]+\n/g, "\n");
+
+  // Never expose upstream supplier domains/names to buyers
+  text = text
+    .replace(/https?:\/\/(?:www\.|reseller\.)?(?:cheaptools\.shop|fazercards\.com)[^\s)"]*/gi, "")
+    .replace(/\bvia\s+(?:CheapTools|FazerCards)\b/gi, "by BirrDrop")
+    .replace(/\b(?:CheapTools|FazerCards)\b/gi, "BirrDrop");
+
+  return text
+    .split("\n")
+    .map((line) => line.replace(/[ \t]{2,}/g, " ").trimEnd())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function isBoilerplateOrEmptyDescription(cleanedText, productName = "") {
+  const raw = String(cleanedText || "").trim();
+  if (!raw) return true;
+  const normRaw = raw.toLowerCase();
+  const normName = String(productName || "").trim().toLowerCase();
+  if (normName && normRaw === normName) return true;
+  if (/^.+\s+delivered\s+via\s+.+\.?$/i.test(raw)) return true;
+  if (
+    /^.+\s+[—–-]\s+automated\s+(?:instant\s+)?(?:(?:fazercards|birrdrop|bulk\s*epin)\s+)?delivery(?:\s+via\s+birrdrop)?\.?$/i.test(
+      raw
+    )
+  ) {
+    return true;
+  }
+  if (/^.+\s+[—–-]\s+instant\s+automated\s+digital\s+delivery/i.test(raw)) return true;
+  return false;
+}
+
+function inferDeliveryLabelForTelegram(product = {}, order = {}) {
+  const mode = String(product?.deliveryMode || "").trim().toLowerCase();
+  if (mode === "uid_topup") return "Direct UID Top-Up";
+  if (mode === "redeem_code") return "Digital Redeem Code";
+  if (mode === "subscription") return "Subscription Activation";
+  if (mode === "manual") return "Manual Delivery";
+
+  const beKind = String(product?.bulkepinKind || order?.bulkepinKind || "").trim().toLowerCase();
+  if (beKind === "giftcards" || beKind === "gamekeys") return "Digital Redeem Code";
+  if (beKind === "topups") return "Direct UID Top-Up";
+
+  const rawType = String(product?.deliveryType || order?.deliveryType || "").trim().toLowerCase();
+  if (rawType.includes("uid") || rawType.includes("top-up") || rawType.includes("topup")) {
+    return "Direct UID Top-Up";
+  }
+  if (rawType.includes("subscription") || rawType.includes("activation") || rawType.includes("invite")) {
+    return "Subscription Activation";
+  }
+  if (rawType.includes("manual")) return "Manual Delivery";
+  if (rawType.includes("code") || rawType.includes("instant")) return "Digital Redeem Code";
+
+  const needsId = Boolean(product?.requiresId ?? (product?.inputType && product.inputType !== "none"));
+  if (needsId) {
+    return product?.inputType === "email" || product?.category === "Subscriptions"
+      ? "Subscription Activation"
+      : "Direct UID Top-Up";
+  }
+  return product?.category === "Subscriptions" ? "Subscription Activation" : "Digital Redeem Code";
+}
+
+function inferRegionForTelegram(product = {}, order = {}) {
+  const explicit = String(product?.region || order?.region || "").trim();
+  if (explicit) return explicit;
+  const name = String(product?.name || order?.productName || "");
+  const m = name.match(/\(([^)]+)\)/);
+  if (m && /^(global|mena|bh|by|kw|us|eu|tr|ethiopia)/i.test(m[1].trim())) {
+    return m[1].trim().replace(/\s*region$/i, "").trim();
+  }
+  return "Global";
+}
+
+function inferWarrantyForTelegram(product = {}, order = {}) {
+  const name = String(product?.name || order?.productName || "");
+  const desc = String(product?.description || "");
+  const combined = `${name}\n${desc}`;
+  if (product?.hasWarranty && Number(product?.warrantyDurationDays) > 0) {
+    return `${product.warrantyDurationDays}-Day Warranty`;
+  }
+  if (/\(\s*nw\s*\)|\bnw\b|non[- ]?warr(?:an|na)t/i.test(name)) {
+    return "No Warranty";
+  }
+  const explicitDays =
+    name.match(/\b(\d+)\s*[- ]?days?\s+(?:full\s+)?(?:warr(?:an|na)ty|guarantee)\b/i) ||
+    name.match(/\bw(\d+)d\b|\b(\d+)dw\b/i) ||
+    desc.match(/\bwarranty\s*:\s*(\d+)\s*[- ]?days?\b/i) ||
+    desc.match(/\b(\d+)\s*[- ]?days?\s+(?:full\s+)?(?:warr(?:an|na)ty|guarantee)\b/i);
+  if (explicitDays) {
+    const days = explicitDays[1] || explicitDays[2];
+    if (Number(days) > 0) return `${days}-Day Warranty`;
+  }
+  const explicitMonths =
+    name.match(/\b(\d+)\s*[- ]?months?\s+(?:full\s+)?(?:warr(?:an|na)ty|guarantee)\b/i) ||
+    desc.match(/\bwarranty\s*:\s*(?:full\s+)?(\d+)\s*[- ]?months?\b/i) ||
+    desc.match(/\b(\d+)\s*[- ]?months?\s+(?:full\s+)?(?:warr(?:an|na)ty|guarantee)\b/i);
+  if (explicitMonths && Number(explicitMonths[1]) > 0) {
+    return `${explicitMonths[1]}-Month Warranty`;
+  }
+  if (/\(\s*fw\s*\)|\bfw\b|full\s+warr(?:an|na)t/i.test(combined)) {
+    return "Full Warranty";
+  }
+  if (/\bno\s+warr(?:an|na)ty\b/i.test(desc)) {
+    return "No Warranty";
+  }
+  return "BirrDrop delivery guarantee";
+}
+
+export function buildFallbackProductDetails(product = {}, order = {}) {
+  const category = String(product?.category || order?.category || "Digital Product").trim();
+  const deliveryType = inferDeliveryLabelForTelegram(product, order);
+  const region = inferRegionForTelegram(product, order);
+  const warranty = inferWarrantyForTelegram(product, order);
+  return [
+    `Category: ${category}`,
+    `Delivery Type: ${deliveryType}`,
+    `Region: ${region}`,
+    `Warranty: ${warranty}`
+  ].join("\n");
+}
+
+export function truncatePlainText(text, maxChars = DEFAULT_PRODUCT_DETAILS_MAX_CHARS) {
+  const clean = String(text ?? "").trim();
+  const limit = Math.max(10, Math.floor(Number(maxChars) || DEFAULT_PRODUCT_DETAILS_MAX_CHARS));
+  if (clean.length <= limit) {
+    return { text: clean, truncated: false };
+  }
+  const sliceBudget = Math.max(1, limit - 1);
+  let cut = clean.slice(0, sliceBudget);
+  const minBreak = Math.floor(sliceBudget * 0.75);
+  const lastBreak = Math.max(cut.lastIndexOf("\n"), cut.lastIndexOf(" "));
+  if (lastBreak >= minBreak) {
+    cut = cut.slice(0, lastBreak);
+  }
+  cut = cut.replace(/[\s,;:–—-]+$/u, "").trimEnd();
+  if (!cut) cut = clean.slice(0, sliceBudget).trimEnd();
+  return { text: `${cut}…`, truncated: true };
+}
+
+export function resolveOrderProductDetails(
+  product = null,
+  order = null,
+  { maxChars = DEFAULT_PRODUCT_DETAILS_MAX_CHARS } = {}
+) {
+  const prod = product && typeof product === "object" ? product : {};
+  const ord = order && typeof order === "object" ? order : {};
+  const productName = String(prod.name || ord.productName || "").trim();
+  const cleaned = sanitizeProductDescriptionForTelegram(String(prod.description || ""));
+  const useFallback = isBoilerplateOrEmptyDescription(cleaned, productName);
+  const baseText = useFallback ? buildFallbackProductDetails(prod, ord) : cleaned;
+  const { text, truncated } = truncatePlainText(baseText, maxChars);
+  return { text, isFallback: useFallback, truncated };
+}
+
+export async function lookupProductForOrder(order, product = null) {
+  if (product && typeof product === "object") return product;
+  const productId = String(order?.productId || "").trim();
+  if (!productId) return null;
+  try {
+    const catalog = await loadCatalogOnly();
+    const list = Array.isArray(catalog?.products) ? catalog.products : [];
+    return list.find((p) => p && String(p.id) === productId) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildOrderDeliveredHtml({
+  order,
+  product = null,
+  heading = "Order Delivered",
+  maxDetailsChars = DEFAULT_PRODUCT_DETAILS_MAX_CHARS,
+  maxMessageChars = TELEGRAM_SAFE_MAX_CHARS
+} = {}) {
+  const ord = order && typeof order === "object" ? order : {};
+  const prod = product && typeof product === "object" ? product : null;
+  const itemLabel =
+    [ord.productName || prod?.name, ord.packageLabel].filter(Boolean).join(" — ") || "Digital Item";
+  const targetLine = buildOrderTargetLine(ord);
+  // Redemption codes/credentials go STRICTLY to the buyer's private DM (never admin)
+  const code = String(ord.deliveredCode || ord.voucherCode || ord.sdkCode || "").trim();
+  const safeRedeemUrl = resolveHttpsButtonUrl(
+    ord.redeemUrl || prod?.redeemUrl || prod?.supplierRedeemUrl || ""
+  );
+  const safeNote = sanitizeSafeReason(ord.note);
+  const priceNum = Number(ord.priceEtb);
+  const hasPrice = Number.isFinite(priceNum) && priceNum > 0;
+
+  const baseLines = [
+    `<b>${escapeHtml(heading)}</b>`,
+    ``,
+    `Item: ${escapeHtml(itemLabel)}`
+  ];
+  if (hasPrice) {
+    baseLines.push(`Total: <code>${escapeHtml(formatEtb(priceNum))}</code>`);
+  }
+  baseLines.push(`Order ID: <code>${escapeHtml(ord.id || "")}</code>`);
+  if (targetLine) baseLines.push(targetLine);
+  if (code) {
+    baseLines.push(``, `Code / Credentials:`, `<code>${escapeHtml(code)}</code>`);
+  }
+  if (safeRedeemUrl) {
+    baseLines.push(
+      `Redeem Link: <a href="${escapeHtml(safeRedeemUrl)}">${escapeHtml(safeRedeemUrl)}</a>`
+    );
+  }
+  if (safeNote) {
+    baseLines.push(`Note: ${escapeHtml(safeNote)}`);
+  }
+  baseLines.push(`Status: Delivered`);
+
+  const baseHtml = baseLines.join("\n");
+  const detailsHeader = `\n\n<b>Product Details</b>\n`;
+  const hardLimit = Math.max(256, Math.min(4096, Math.floor(Number(maxMessageChars) || TELEGRAM_SAFE_MAX_CHARS)));
+  const resolved = resolveOrderProductDetails(prod, ord, { maxChars: maxDetailsChars });
+
+  const renderWithDetails = (plainDetails) => `${baseHtml}${detailsHeader}${escapeHtml(plainDetails)}`;
+  let html = renderWithDetails(resolved.text);
+
+  // Enforce Telegram's 4,096-char hard limit strictly by shrinking only the plain details text BEFORE escaping
+  if (html.length > hardLimit) {
+    const remainingForEscapedDetails = hardLimit - baseHtml.length - detailsHeader.length;
+    if (remainingForEscapedDetails < 40) {
+      html = baseHtml.length <= hardLimit ? baseHtml : baseHtml.slice(0, hardLimit);
+    } else {
+      let plainBudget = Math.min(resolved.text.length, remainingForEscapedDetails);
+      while (plainBudget >= 24) {
+        const shrunk = truncatePlainText(resolved.text, plainBudget).text;
+        const candidate = renderWithDetails(shrunk);
+        if (candidate.length <= hardLimit) {
+          html = candidate;
+          break;
+        }
+        plainBudget -= Math.max(16, Math.ceil((candidate.length - hardLimit) * 0.8));
+      }
+      if (html.length > hardLimit) {
+        html = baseHtml.length <= hardLimit ? baseHtml : baseHtml.slice(0, hardLimit);
+      }
+    }
+  }
+
+  return {
+    html,
+    details: resolved
+  };
+}
+
+export async function notifyOrderPlaced({ order, product = null } = {}) {
   if (!order?.id) return { ok: false, status: "missing_order" };
 
-  // If instant delivery already succeeded on checkout, send Order Completed instead of Order Placed
+  // If instant delivery already succeeded on checkout, send Order Delivered instead of Order Placed
   if (order.status === "Delivered" || order.status === "Completed") {
-    return notifyOrderCompleted({ order });
+    return notifyOrderCompleted({ order, product });
   }
   // If auto-buy already failed & refunded on checkout, let the refund message handle it
   if (order.status === "Refunded") {
@@ -484,33 +771,18 @@ export async function notifyOrderPlaced({ order } = {}) {
   return { buyer: buyerRes, admin: adminRes || null };
 }
 
-export async function notifyOrderCompleted({ order } = {}) {
+export async function notifyOrderCompleted({ order, product = null } = {}) {
   if (!order?.id) return { ok: false, status: "missing_order" };
   const idKey = safeEntitySegment(order.id);
-  const item = escapeHtml([order.productName, order.packageLabel].filter(Boolean).join(" — ") || "Digital Item");
-  const targetLine = buildOrderTargetLine(order);
-  // Redemption codes/credentials go STRICTLY to the buyer's private DM (never admin)
-  const code = String(order.deliveredCode || order.voucherCode || order.sdkCode || "").trim();
-  const safeNote = sanitizeSafeReason(order.note);
-
-  const lines = [
-    `<b>Order Completed</b>`,
-    ``,
-    `Item: ${item}`,
-    `Order ID: <code>${escapeHtml(order.id)}</code>`
-  ];
-  if (targetLine) lines.push(targetLine);
-  if (code) {
-    lines.push(``, `Code / PIN:`, `<code>${escapeHtml(code)}</code>`);
-  }
-  if (safeNote) {
-    lines.push(`Note: ${escapeHtml(safeNote)}`);
-  }
-  lines.push(`Status: Delivered`);
+  const resolvedProduct = await lookupProductForOrder(order, product);
+  const { html } = buildOrderDeliveredHtml({
+    order,
+    product: resolvedProduct
+  });
 
   return sendBotMessage({
     chatId: order.telegramId,
-    html: lines.join("\n"),
+    html,
     buttons: buyerOrdersButtons(),
     dedupKey: `birrdrop:tgnotify:order_completed:${idKey}`
   });

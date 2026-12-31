@@ -1927,7 +1927,10 @@ app.post(
 
     // Notify buyer (and optional admin) after DB commit, before returning HTTP response
     if (result.body?.order) {
-      await notifyOrderPlaced({ order: result.body.order }).catch(() => {});
+      await notifyOrderPlaced({
+        order: result.body.order,
+        product: result.productSnapshot || null
+      }).catch(() => {});
     }
 
     metric("orders.created", 1, {
@@ -5730,6 +5733,7 @@ app.post(
       const tgRes = await sendTelegramMessageDirect({
         chatId: payload.chatId,
         text: payload.text,
+        parseMode: payload.parseMode || null,
         replyMarkup: payload.replyMarkup || null,
         disableWebPagePreview: payload.disableWebPagePreview !== false
       });
@@ -6367,7 +6371,7 @@ app.post(
           order.redemptionRequired = true;
           order.note =
             "Approved by admin — copy your SDK Activation Code and open the Redemption Portal (/redeem) to activate.";
-          return { save: true, mode: "sdk_code", order };
+          return { save: true, mode: "sdk_code", order, product: product || null };
         }
 
         // 5. Instant local code product -> generate code & deliver upon approval
@@ -6376,14 +6380,14 @@ app.post(
           order.fulfilledAt = nowIso;
           order.voucherCode = order.voucherCode || generateVoucherCode(product?.voucherPrefix || "DROP");
           order.note = "Approved by admin — instant code delivered.";
-          return { save: true, mode: "instant", order };
+          return { save: true, mode: "instant", order, product: product || null };
         }
 
         // 6. Manual fulfillment product -> move to Processing for admin completion
         order.status = "Processing";
         order.processingAt = nowIso;
         order.note = String((req.body || {}).note || "").trim().slice(0, 300) || "Approved by admin — fulfillment in progress.";
-        return { save: true, mode: "manual", order };
+        return { save: true, mode: "manual", order, product: product || null };
       });
 
       if (prep.error) {
@@ -6402,6 +6406,9 @@ app.post(
             failureStatus: "approved_failed"
           }
         );
+        if (fulfilledCt.order?.status === "Delivered") {
+          await notifyOrderCompleted({ order: fulfilledCt.order }).catch(() => {});
+        }
         metric("orders.status_changed", 1, {
           status: fulfilledCt.order?.status || "approved_failed",
           vendor: "cheaptools"
@@ -6457,6 +6464,9 @@ app.post(
           prep.fazercardsMap,
           prep.targetAccount
         );
+        if (fulfilledFc.order?.status === "Delivered") {
+          await notifyOrderCompleted({ order: fulfilledFc.order }).catch(() => {});
+        }
         metric("orders.status_changed", 1, {
           status: fulfilledFc.order?.status || "Processing",
           vendor: "fazercards"
@@ -6475,6 +6485,9 @@ app.post(
         };
       }
 
+      if (prep.order?.status === "Delivered") {
+        await notifyOrderCompleted({ order: prep.order, product: prep.product || null }).catch(() => {});
+      }
       metric("orders.status_changed", 1, { status: prep.order?.status || "Processing" });
       metric("orders.duration_ms", performance.now() - startedAt);
       return {
@@ -6631,7 +6644,9 @@ app.post(
       if (note) order.note = note.slice(0, 300);
       const voucherCode = String((req.body || {}).voucherCode || "").trim();
       if (voucherCode) order.voucherCode = voucherCode.slice(0, 120);
-      return { save: true, order };
+      const product =
+        (db.products || []).find((p) => p && String(p.id) === String(order.productId)) || null;
+      return { save: true, order, product };
     });
 
     if (result.error) {
@@ -6641,7 +6656,7 @@ app.post(
       });
     }
     invalidateDbCache();
-    await notifyOrderCompleted({ order: result.order }).catch(() => {});
+    await notifyOrderCompleted({ order: result.order, product: result.product || null }).catch(() => {});
     metric("orders.status_changed", 1, { status: "delivered" });
     return res.json({ order: sanitizeOrder(result.order) });
   })

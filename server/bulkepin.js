@@ -11,6 +11,7 @@ import {
 import { calculateNiceEtbPrice } from "./pricing.js";
 import { enqueueJob, sendTelegramMessageDirect } from "./queue.js";
 import { restoreProductStockOnRefund } from "./stock.js";
+import { buildOrderDeliveredHtml, lookupProductForOrder } from "./telegramNotify.js";
 
 const DEFAULT_BULK_EPIN_BASE = "https://bulkepin.com/api/public/v1";
 
@@ -1017,7 +1018,7 @@ function formatOrderTargetLine(order) {
   return `Account: ${targetVal || nick}`;
 }
 
-export function buildBulkEpinBuyerTelegramMessage(order, outcome, reason = null) {
+export function buildBulkEpinBuyerTelegramMessage(order, outcome, reason = null, product = null) {
   const itemLabel =
     [order?.productName, order?.packageLabel].filter(Boolean).join(" — ") || "Digital Item";
   const appUrl = resolveMiniAppBaseUrl();
@@ -1038,89 +1039,91 @@ export function buildBulkEpinBuyerTelegramMessage(order, outcome, reason = null)
         [{ text: "Open Wallet in BirrDrop", web_app: { url: `${appUrl}/?tab=wallet` } }]
       ]
     };
-    return { statusKey: "refunded", text, replyMarkup };
+    return { statusKey: "refunded", text, parseMode: null, replyMarkup };
   }
 
   if (outcome === "delivered") {
-    const targetLine = formatOrderTargetLine(order);
-    const code = String(order?.deliveredCode || order?.voucherCode || "").trim();
-    const lines = [
-      `✅ Order Completed — BirrDrop`,
-      ``,
-      `Your order for ${itemLabel} has been completed!`,
-      ``,
-      `Order ID: ${order.id}`
-    ];
-    if (targetLine) lines.push(targetLine);
-    if (code) {
-      lines.push(``);
-      lines.push(`Code / PIN:`);
-      lines.push(code);
-    }
-    lines.push(`Status: Completed`);
+    const { html } = buildOrderDeliveredHtml({
+      order,
+      product,
+      heading: "Order Delivered — BirrDrop"
+    });
     const replyMarkup = {
       inline_keyboard: [
         [{ text: "View Order in BirrDrop", web_app: { url: `${appUrl}/?tab=orders` } }]
       ]
     };
-    return { statusKey: "completed", text: lines.join("\n"), replyMarkup };
+    return { statusKey: "completed", text: html, parseMode: "HTML", replyMarkup };
   }
 
   return null;
 }
 
-export async function notifyBulkEpinBuyerTelegram(order, outcome, reason = null) {
-  const chatId = String(order?.telegramId || "").trim();
-  if (!/^-?\d{5,}$/.test(chatId)) {
-    return { sent: false, skipped: true, reason: "invalid_chat_id" };
+export async function notifyBulkEpinBuyerTelegram(order, outcome, reason = null, product = null) {
+  try {
+    const chatId = String(order?.telegramId || "").trim();
+    if (!/^-?\d{5,}$/.test(chatId)) {
+      return { sent: false, skipped: true, reason: "invalid_chat_id" };
+    }
+
+    const resolvedProduct =
+      outcome === "delivered" ? await lookupProductForOrder(order, product) : product;
+    const built = buildBulkEpinBuyerTelegramMessage(order, outcome, reason, resolvedProduct);
+    if (!built) {
+      return { sent: false, skipped: true, reason: "non_terminal_status" };
+    }
+
+    const safeOrderKey = String(order.id || "ord").replace(/[^a-zA-Z0-9_-]/g, "-");
+    // Share the unified order_completed dedup key for delivered messages so instant checkout never sends two DMs
+    const dedupKey =
+      built.statusKey === "completed"
+        ? `birrdrop:tgnotify:order_completed:${safeOrderKey}`
+        : `tg:notified:${safeOrderKey}:${built.statusKey}`;
+    const claimed = await claimRedisDedupKey(dedupKey, 7 * 86_400).catch(() => true);
+    if (!claimed) {
+      return { sent: false, duplicate: true, dedupKey };
+    }
+
+    // Send directly first (tight 4.5s timeout) so buyer receives the DM immediately
+    const directRes = await sendTelegramMessageDirect({
+      chatId,
+      text: built.text,
+      parseMode: built.parseMode || null,
+      replyMarkup: built.replyMarkup,
+      disableWebPagePreview: true,
+      timeoutMs: 4500
+    });
+
+    if (directRes?.ok) {
+      return { sent: true, direct: true, dedupKey };
+    }
+
+    // Only fall back to QStash retries if the direct Telegram API call failed/timed out
+    if (directRes?.retryable !== false) {
+      await enqueueJob(
+        "notify-telegram",
+        {
+          chatId,
+          text: built.text,
+          parseMode: built.parseMode || null,
+          replyMarkup: built.replyMarkup,
+          disableWebPagePreview: true,
+          orderId: order.id,
+          kind: built.statusKey
+        },
+        {
+          deduplicationId: `bd-tg-${built.statusKey}-${safeOrderKey}`,
+          retries: 3
+        }
+      ).catch(() => {});
+      return { sent: false, queuedRetry: true, dedupKey, error: directRes?.error };
+    }
+
+    return { sent: false, error: directRes?.error || "telegram_send_failed", dedupKey };
+  } catch (err) {
+    console.warn("[bulkepin] Buyer Telegram notification failed:", err?.message || err);
+    return { sent: false, error: "telegram_notify_exception" };
   }
-
-  const built = buildBulkEpinBuyerTelegramMessage(order, outcome, reason);
-  if (!built) {
-    return { sent: false, skipped: true, reason: "non_terminal_status" };
-  }
-
-  const safeOrderKey = String(order.id || "ord").replace(/[^a-zA-Z0-9_-]/g, "-");
-  const dedupKey = `tg:notified:${safeOrderKey}:${built.statusKey}`;
-  const claimed = await claimRedisDedupKey(dedupKey, 7 * 86_400);
-  if (!claimed) {
-    return { sent: false, duplicate: true, dedupKey };
-  }
-
-  // Send directly first (tight 4.5s timeout) so buyer receives the DM immediately
-  const directRes = await sendTelegramMessageDirect({
-    chatId,
-    text: built.text,
-    replyMarkup: built.replyMarkup,
-    disableWebPagePreview: true,
-    timeoutMs: 4500
-  });
-
-  if (directRes?.ok) {
-    return { sent: true, direct: true, dedupKey };
-  }
-
-  // Only fall back to QStash retries if the direct Telegram API call failed/timed out
-  if (directRes?.retryable !== false) {
-    await enqueueJob(
-      "notify-telegram",
-      {
-        chatId,
-        text: built.text,
-        replyMarkup: built.replyMarkup,
-        disableWebPagePreview: true,
-        orderId: order.id,
-        kind: built.statusKey
-      },
-      {
-        deduplicationId: `bd-tg-${built.statusKey}-${safeOrderKey}`,
-        retries: 3
-      }
-    ).catch(() => {});
-    return { sent: false, queuedRetry: true, dedupKey, error: directRes?.error };
-  }
-
-  return { sent: false, error: directRes?.error || "telegram_send_failed", dedupKey };
 }
 
 export function applyBulkEpinOutcome(
@@ -1262,9 +1265,11 @@ export async function executeBulkEpinFulfillmentForOrder(
         autoBuyMode
       });
       const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
+      const product = (db.products || []).find((p) => p && String(p.id) === String(order.productId)) || null;
       return {
         save: true,
         order,
+        product,
         refunded: outcome.refunded,
         newlyDelivered: outcome.newlyDelivered,
         walletBalance: user ? user.walletBalance : outcome.walletBalance
@@ -1290,9 +1295,9 @@ export async function executeBulkEpinFulfillmentForOrder(
   }
 
   if (finalized.refunded && finalized.order) {
-    await notifyBulkEpinBuyerTelegram(finalized.order, "failed", finalized.order.refundReason);
+    await notifyBulkEpinBuyerTelegram(finalized.order, "failed", finalized.order.refundReason).catch(() => {});
   } else if (finalized.newlyDelivered && finalized.order) {
-    await notifyBulkEpinBuyerTelegram(finalized.order, "delivered");
+    await notifyBulkEpinBuyerTelegram(finalized.order, "delivered", null, finalized.product).catch(() => {});
   }
 
   metric("bulkepin.order_fulfilled", 1, {
@@ -1387,9 +1392,12 @@ export async function syncSingleBulkEpinOrder(
 
         if (interpreted.outcome === "delivered" || interpreted.outcome === "failed") {
           const outcome = applyBulkEpinOutcome(draft, target, interpreted, { source });
+          const product =
+            (db.products || []).find((p) => p && String(p.id) === String(target.productId)) || null;
           return {
             save: true,
             order: target,
+            product,
             updated: true,
             outcome: interpreted.outcome,
             refunded: outcome.refunded,
@@ -1428,9 +1436,9 @@ export async function syncSingleBulkEpinOrder(
     }
 
     if (mutated.refunded && mutated.order) {
-      await notifyBulkEpinBuyerTelegram(mutated.order, "failed", mutated.order.refundReason);
+      await notifyBulkEpinBuyerTelegram(mutated.order, "failed", mutated.order.refundReason).catch(() => {});
     } else if (mutated.newlyDelivered && mutated.order) {
-      await notifyBulkEpinBuyerTelegram(mutated.order, "delivered");
+      await notifyBulkEpinBuyerTelegram(mutated.order, "delivered", null, mutated.product).catch(() => {});
     }
 
     return {

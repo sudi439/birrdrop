@@ -67,6 +67,7 @@ function getQStashClient() {
 export async function sendTelegramMessageDirect({
   chatId,
   text,
+  parseMode = null,
   disableWebPagePreview = true,
   replyMarkup = null,
   timeoutMs = 5000
@@ -89,6 +90,9 @@ export async function sendTelegramMessageDirect({
       text: cleanText,
       disable_web_page_preview: Boolean(disableWebPagePreview)
     };
+    if (parseMode && typeof parseMode === "string") {
+      body.parse_mode = parseMode;
+    }
     if (replyMarkup && typeof replyMarkup === "object") {
       body.reply_markup = replyMarkup;
     }

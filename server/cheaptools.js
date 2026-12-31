@@ -6,6 +6,11 @@ import { evaluateRegionCompatibility } from "./regionFilter.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
 import { restoreProductStockOnRefund, syncOutOfStockTimestamps } from "./stock.js";
 import { calculateNiceEtbPrice } from "./pricing.js";
+import {
+  buildOrderDeliveredHtml,
+  lookupProductForOrder,
+  notifyOrderCompleted
+} from "./telegramNotify.js";
 
 const DEFAULT_CHEAPTOOLS_BASE = "https://www.cheaptools.shop/api/v1";
 
@@ -1158,37 +1163,38 @@ export async function executeCheapToolsFulfillmentForOrder(
   };
 }
 
-async function notifyTelegramOrderDelivered(order) {
+async function notifyTelegramOrderDelivered(order, product = null) {
   if (!order || order.status !== "Delivered") return;
   if (globalThis.__BIRRDROP_SKIP_TG_NOTIFY__) return;
-  const botToken = String(process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || "").trim();
-  const chatId = String(order.telegramId || "").trim();
-  if (!botToken || !/^\d{5,}$/.test(chatId)) return;
-
-  const text = [
-    "Your BirrDrop order is ready!",
-    `Product: ${order.productName || "Digital Item"}`,
-    `Order ID: ${order.id}`,
-    "Open the BirrDrop app -> Orders to reveal your code/credentials."
-  ].join("\n");
-
-  const safeOrderKey = String(order.id || "ord").replace(/[^a-zA-Z0-9_-]/g, "-");
-  await enqueueJob(
-    "notify-telegram",
-    {
-      chatId,
-      text,
-      disableWebPagePreview: true,
-      orderId: order.id,
-      kind: "delivered"
-    },
-    {
-      deduplicationId: `bd-tg-delivered-${safeOrderKey}`,
-      retries: 3,
-      fallbackFn: () =>
-        sendTelegramMessageDirect({ chatId, text, disableWebPagePreview: true })
+  try {
+    const resolvedProduct = await lookupProductForOrder(order, product);
+    const res = await notifyOrderCompleted({ order, product: resolvedProduct });
+    if (res?.ok || res?.status === "duplicate" || res?.status === "unreachable" || res?.status === "no_telegram" || res?.status === "not_configured") {
+      return;
     }
-  ).catch(() => {});
+    // Transient error / rate limit -> enqueue retry via QStash with HTML-escaped Product Details
+    const chatId = String(order.telegramId || "").trim();
+    if (!/^-?\d{5,}$/.test(chatId)) return;
+    const { html } = buildOrderDeliveredHtml({ order, product: resolvedProduct });
+    const safeOrderKey = String(order.id || "ord").replace(/[^a-zA-Z0-9_-]/g, "-");
+    await enqueueJob(
+      "notify-telegram",
+      {
+        chatId,
+        text: html,
+        parseMode: "HTML",
+        disableWebPagePreview: true,
+        orderId: order.id,
+        kind: "delivered"
+      },
+      {
+        deduplicationId: `bd-tg-delivered-${safeOrderKey}`,
+        retries: 3
+      }
+    ).catch(() => {});
+  } catch (err) {
+    console.warn("[cheaptools] Buyer Telegram delivered notification failed:", err?.message || err);
+  }
 }
 
 export async function syncBirrDropOrderWithCheapTools(
@@ -1200,6 +1206,7 @@ export async function syncBirrDropOrderWithCheapTools(
   const interpreted = interpretCheapToolsResponse(statusRes);
 
   let updatedOrder = null;
+  let updatedProduct = null;
   let newlyDelivered = false;
   if (statusRes.ok || interpreted.outcome === "pending" || interpreted.outcome === "delivered") {
     const dbRes = await mutateDb((db) => {
@@ -1210,21 +1217,24 @@ export async function syncBirrDropOrderWithCheapTools(
             (o.cheaptoolsOrderId && String(o.cheaptoolsOrderId) === String(publicId)) ||
             (o.cheaptools?.orderId && String(o.cheaptools.orderId) === String(publicId))
         );
-      if (!target) return { save: false, order: null, newlyDelivered: false };
+      if (!target) return { save: false, order: null, product: null, newlyDelivered: false };
       const wasDelivered = target.status === "Delivered" && Boolean(target.voucherCode) && !isRawSupplierJson(target.voucherCode);
       if (interpreted.outcome === "delivered" || interpreted.outcome === "pending") {
         applyCheapToolsResultToOrder(target, interpreted);
         const nowDelivered = target.status === "Delivered" && Boolean(target.voucherCode);
-        return { save: true, order: target, newlyDelivered: !wasDelivered && nowDelivered };
+        const product =
+          (db.products || []).find((p) => p && String(p.id) === String(target.productId)) || null;
+        return { save: true, order: target, product, newlyDelivered: !wasDelivered && nowDelivered };
       }
-      return { save: false, order: target, newlyDelivered: false };
+      return { save: false, order: target, product: null, newlyDelivered: false };
     });
     updatedOrder = dbRes.order;
+    updatedProduct = dbRes.product || null;
     newlyDelivered = Boolean(dbRes.newlyDelivered);
   }
 
   if (newlyDelivered && updatedOrder) {
-    notifyTelegramOrderDelivered(updatedOrder).catch(() => {});
+    notifyTelegramOrderDelivered(updatedOrder, updatedProduct).catch(() => {});
   }
 
   return {
@@ -1530,13 +1540,16 @@ export async function handleCheapToolsWebhook(req, res) {
       if (eventId && hasValidCode) {
         order.cheaptools.processedEventIds = [...seen.slice(-19), eventId];
       }
+      const product =
+        (db.products || []).find((p) => p && String(p.id) === String(order.productId)) || null;
       return {
         save: true,
         found: true,
         duplicate: false,
         outcome: hasValidCode ? "delivered" : "pending",
         newlyDelivered: !wasDelivered && hasValidCode,
-        order
+        order,
+        product
       };
     }
 
@@ -1544,7 +1557,7 @@ export async function handleCheapToolsWebhook(req, res) {
   });
 
   if (updated.newlyDelivered && updated.order) {
-    notifyTelegramOrderDelivered(updated.order).catch(() => {});
+    notifyTelegramOrderDelivered(updated.order, updated.product || null).catch(() => {});
   }
 
   metric("cheaptools.duration_ms", performance.now() - startedAt);
