@@ -2,7 +2,7 @@
 // for the BirrDrop Product Detail Page (PDP). Zero fake reviews or placeholder filler.
 
 export const DELIVERY_MODE_LABELS = {
-  uid_topup: "Direct UID Top-Up",
+  uid_topup: "Automatic",
   redeem_code: "Digital Redeem Code",
   subscription: "Subscription Activation",
   manual: "Manual Delivery"
@@ -74,8 +74,12 @@ function inferRegion(product = {}) {
   return "Global";
 }
 
-function inferDeliveryTime(product = {}) {
+function inferDeliveryTime(product = {}, mode = "redeem_code") {
   const explicit = String(product.deliveryTime || "").trim();
+  if (mode === "uid_topup") {
+    if (explicit && !/^(?:instant|5[–-]15\s*mins?)$/i.test(explicit)) return explicit;
+    return "Automatic";
+  }
   // Mandatory Admin Approval Gate: never claim "Instant" when orders wait for admin approval
   if (explicit && !/^instant$/i.test(explicit)) return explicit;
   return "5–15 mins";
@@ -329,9 +333,13 @@ function inferDefaultOverview(
 
   const categoryLine = product.category ? `Category: ${product.category}` : null;
   const deliveryLabel = DELIVERY_MODE_LABELS[mode] || "Digital Delivery";
+  const deliveryLine =
+    mode === "uid_topup"
+      ? `Delivery Type: ${deliveryLabel}`
+      : `Delivery Type: ${deliveryLabel} (${speed})`;
   const metaLines = [
     categoryLine,
-    `Delivery Type: ${deliveryLabel} (${speed})`,
+    deliveryLine,
     `Region: ${region}`,
     `Warranty: ${warranty}`
   ]

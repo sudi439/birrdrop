@@ -686,7 +686,7 @@ test("13. Product details never render blank for title-only or Bulk Epin boilerp
   // parseDescriptionBlocks itself never drops the only line when equal to productName
   assert.equal(parseDescriptionBlocks("Exact Title", "Exact Title").blocks.length, 1);
 
-  // Bulk Epin 1-line stub triggers rich fallback (not stuck at 1-line stub)
+  // Bulk Epin 1-line stub triggers rich fallback; uid_topup displays "Automatic" without "(5–15 mins)"
   const bulkStub = getProductDetails({
     id: "be-topups-pubg-mobile-auto",
     name: "PUBG Mobile (Auto)",
@@ -695,8 +695,28 @@ test("13. Product details never render blank for title-only or Bulk Epin boilerp
     deliveryType: "UID Top-Up",
     description: "PUBG Mobile (Auto) — Automated instant delivery via BirrDrop."
   });
+  assert.equal(bulkStub.deliveryMode, "uid_topup");
+  assert.equal(bulkStub.deliveryTypeLabel, "Automatic");
+  assert.equal(bulkStub.deliveryTime, "Automatic");
   assert.ok(bulkStub.overview.includes("Category: Game Currencies"));
-  assert.ok(bulkStub.overview.includes("Delivery Type: Direct UID Top-Up"));
+  assert.ok(bulkStub.overview.includes("Delivery Type: Automatic"));
+  assert.ok(!bulkStub.overview.includes("5–15 mins"));
+  assert.ok(!bulkStub.overview.includes("Direct UID Top-Up"));
+
+  // Non-UID delivery modes remain unchanged ("Digital Redeem Code (5–15 mins)")
+  const giftCardDetails = getProductDetails({
+    id: "be-giftcards-steam-wallet-global",
+    name: "Steam Wallet (Global)",
+    category: "Gift Cards",
+    region: "Global",
+    deliveryMode: "redeem_code",
+    deliveryType: "Instant Code",
+    requiresId: false,
+    description: "Steam Wallet (Global) — Automated instant delivery via BirrDrop."
+  });
+  assert.equal(giftCardDetails.deliveryTypeLabel, "Digital Redeem Code");
+  assert.equal(giftCardDetails.deliveryTime, "5–15 mins");
+  assert.ok(giftCardDetails.overview.includes("Delivery Type: Digital Redeem Code (5–15 mins)"));
 
   // Explicit day/month/typo warranties detected accurately
   assert.equal(

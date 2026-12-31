@@ -495,18 +495,18 @@ export function isBoilerplateOrEmptyDescription(cleanedText, productName = "") {
 
 function inferDeliveryLabelForTelegram(product = {}, order = {}) {
   const mode = String(product?.deliveryMode || "").trim().toLowerCase();
-  if (mode === "uid_topup") return "Direct UID Top-Up";
+  if (mode === "uid_topup") return "Automatic";
   if (mode === "redeem_code") return "Digital Redeem Code";
   if (mode === "subscription") return "Subscription Activation";
   if (mode === "manual") return "Manual Delivery";
 
   const beKind = String(product?.bulkepinKind || order?.bulkepinKind || "").trim().toLowerCase();
   if (beKind === "giftcards" || beKind === "gamekeys") return "Digital Redeem Code";
-  if (beKind === "topups") return "Direct UID Top-Up";
+  if (beKind === "topups") return "Automatic";
 
   const rawType = String(product?.deliveryType || order?.deliveryType || "").trim().toLowerCase();
   if (rawType.includes("uid") || rawType.includes("top-up") || rawType.includes("topup")) {
-    return "Direct UID Top-Up";
+    return "Automatic";
   }
   if (rawType.includes("subscription") || rawType.includes("activation") || rawType.includes("invite")) {
     return "Subscription Activation";
@@ -518,7 +518,7 @@ function inferDeliveryLabelForTelegram(product = {}, order = {}) {
   if (needsId) {
     return product?.inputType === "email" || product?.category === "Subscriptions"
       ? "Subscription Activation"
-      : "Direct UID Top-Up";
+      : "Automatic";
   }
   return product?.category === "Subscriptions" ? "Subscription Activation" : "Digital Redeem Code";
 }

@@ -118,7 +118,9 @@ test("3. Empty, title-only, and generic 1-line Bulk Epin stub descriptions fall 
   const pubgDetails = resolveOrderProductDetails(pubgProduct, pubgOrder);
   assert.equal(pubgDetails.isFallback, true);
   assert.ok(pubgDetails.text.includes("Category: Game Currencies"));
-  assert.ok(pubgDetails.text.includes("Delivery Type: Direct UID Top-Up"));
+  assert.ok(pubgDetails.text.includes("Delivery Type: Automatic"));
+  assert.ok(!pubgDetails.text.includes("Direct UID Top-Up"));
+  assert.ok(!pubgDetails.text.includes("5–15 mins"));
   assert.ok(pubgDetails.text.includes("Region: Global"));
   assert.ok(pubgDetails.text.includes("Warranty: BirrDrop delivery guarantee"));
 

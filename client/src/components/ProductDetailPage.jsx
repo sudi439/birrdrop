@@ -881,7 +881,9 @@ export default function ProductDetailPage({
                 Delivery
               </span>
               <strong className="pdp-spec-val">
-                {selectedOption?.delivery || details.deliveryTypeLabel}
+                {details.deliveryMode === "uid_topup"
+                  ? details.deliveryTypeLabel
+                  : selectedOption?.delivery || details.deliveryTypeLabel}
               </strong>
             </div>
             <div className="pdp-spec-cell">
