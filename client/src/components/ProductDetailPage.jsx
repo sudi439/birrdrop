@@ -93,7 +93,15 @@ function FormattedDescription({ text, productName }) {
     [text, productName]
   );
 
-  if (!blocks.length) return null;
+  if (!blocks.length) {
+    const fallbackText = String(text || "").trim();
+    if (!fallbackText) return null;
+    return (
+      <div className="pdp-desc" data-testid="pdp-formatted-desc">
+        <p className="pdp-desc-para">{renderTextWithLinks(fallbackText)}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="pdp-desc" data-testid="pdp-formatted-desc">

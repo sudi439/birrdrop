@@ -178,19 +178,37 @@ function inferDefaultHowItWorks(product = {}, mode = "redeem_code", isSdkRedeem 
 
 function inferWarrantyLabel(product = {}) {
   const name = String(product.name || "");
+  const desc = String(product.description || "");
+  const combined = `${name}\n${desc}`;
   if (product.hasWarranty && Number(product.warrantyDurationDays) > 0) {
     return `${product.warrantyDurationDays}-Day Warranty`;
   }
-  if (/\(\s*nw\s*\)|\bnw\b|non[- ]?warr/i.test(name)) {
+  if (/\(\s*nw\s*\)|\bnw\b|non[- ]?warr(?:an|na)t/i.test(name)) {
     return "No Warranty";
   }
-  if (/\(\s*fw\s*\)|\bfw\b|full\s+warr/i.test(name)) {
+  // Match explicit day-count warranties such as "29 Day Warranty", "25DW", "W30D", "25 Days Warrnaty"
+  const explicitDays =
+    name.match(/\b(\d+)\s*[- ]?days?\s+(?:full\s+)?(?:warr(?:an|na)ty|guarantee)\b/i) ||
+    name.match(/\bw(\d+)d\b|\b(\d+)dw\b/i) ||
+    desc.match(/\bwarranty\s*:\s*(\d+)\s*[- ]?days?\b/i) ||
+    desc.match(/\b(\d+)\s*[- ]?days?\s+(?:full\s+)?(?:warr(?:an|na)ty|guarantee)\b/i);
+  if (explicitDays) {
+    const days = explicitDays[1] || explicitDays[2];
+    if (Number(days) > 0) return `${days}-Day Warranty`;
+  }
+  // Match explicit month warranties/guarantees such as "1 month guarantee", "3 Month Warranty"
+  const explicitMonths =
+    name.match(/\b(\d+)\s*[- ]?months?\s+(?:full\s+)?(?:warr(?:an|na)ty|guarantee)\b/i) ||
+    desc.match(/\bwarranty\s*:\s*(?:full\s+)?(\d+)\s*[- ]?months?\b/i) ||
+    desc.match(/\b(\d+)\s*[- ]?months?\s+(?:full\s+)?(?:warr(?:an|na)ty|guarantee)\b/i);
+  if (explicitMonths && Number(explicitMonths[1]) > 0) {
+    return `${explicitMonths[1]}-Month Warranty`;
+  }
+  if (/\(\s*fw\s*\)|\bfw\b|full\s+warr(?:an|na)t/i.test(combined)) {
     return "Full Warranty";
   }
-  const wDays = name.match(/\bw(\d+)d\b|\b(\d+)dw\b/i);
-  if (wDays) {
-    const days = wDays[1] || wDays[2];
-    return `${days}-Day Warranty`;
+  if (/\bno\s+warr(?:an|na)ty\b/i.test(desc)) {
+    return "No Warranty";
   }
   return "BirrDrop delivery guarantee";
 }
@@ -297,10 +315,16 @@ function inferDefaultOverview(
   warranty = "Fulfillment guarantee"
 ) {
   const raw = sanitizeCustomerDescription(String(product.description || ""));
+  const normRaw = raw.toLowerCase();
+  const normName = String(product.name || "").trim().toLowerCase();
   const isGenericBoilerplate =
     !raw ||
+    (Boolean(normName) && normRaw === normName) ||
     /^.+\s+delivered\s+via\s+.+\.?$/i.test(raw) ||
-    /^.+\s+—\s+automated\s+(?:fazercards|birrdrop)\s+delivery/i.test(raw);
+    /^.+\s+[—–-]\s+automated\s+(?:instant\s+)?(?:(?:fazercards|birrdrop|bulk\s*epin)\s+)?delivery(?:\s+via\s+birrdrop)?\.?$/i.test(
+      raw
+    ) ||
+    /^.+\s+[—–-]\s+instant\s+automated\s+digital\s+delivery/i.test(raw);
   if (!isGenericBoilerplate) return raw;
 
   const categoryLine = product.category ? `Category: ${product.category}` : null;
@@ -378,8 +402,12 @@ export function parseDescriptionBlocks(rawText, productName = "") {
     normalizedName &&
     rawLines[start].toLowerCase() === normalizedName
   ) {
-    start++;
-    while (start < rawLines.length && !rawLines[start]) start++;
+    // Only strip a redundant leading title line if actual content follows it
+    let nextNonEmpty = start + 1;
+    while (nextNonEmpty < rawLines.length && !rawLines[nextNonEmpty]) nextNonEmpty++;
+    if (nextNonEmpty < rawLines.length) {
+      start = nextNonEmpty;
+    }
   }
 
   const blocks = [];

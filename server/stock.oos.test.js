@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { computeProductAvailableStock, decorateProductWithStock } from "./stock.js";
 import { buildStorefrontCategorySummaries } from "./storefrontCategories.js";
+import { filterBuyerBulkEpinFields } from "./bulkepin.js";
+import { isTruncatedDescription } from "./cheaptools.js";
 
 test("decorateProductWithStock keeps product-level and package-level manualOutOfStock items visible while marking them outOfStock", () => {
   const manualOosProduct = {
@@ -91,4 +93,36 @@ test("computeProductAvailableStock respects package-level manualOutOfStock even 
   assert.equal(stockInfo.packageStocks.get("pkg-a").stock, 0);
   assert.equal(stockInfo.packageStocks.get("pkg-b").inStock, true);
   assert.equal(stockInfo.packageStocks.get("pkg-b").stock, 2);
+});
+
+test("filterBuyerBulkEpinFields excludes internal card_id/game_id/key_id and never requires buyer input for giftcards/gamekeys", () => {
+  assert.deepEqual(
+    filterBuyerBulkEpinFields(
+      [{ key: "card_id", label: "Card Id" }, { key: "quantity", label: "Qty" }],
+      "giftcards"
+    ),
+    []
+  );
+  assert.deepEqual(
+    filterBuyerBulkEpinFields(
+      [{ key: "key_id", label: "Key Id" }],
+      "gamekeys"
+    ),
+    []
+  );
+  const topupFields = filterBuyerBulkEpinFields(
+    [{ key: "player_id", label: "Player ID" }, { key: "server_id", label: "Zone ID" }, { key: "offer_id", label: "Offer" }],
+    "topups"
+  );
+  assert.deepEqual(
+    topupFields.map((f) => f.key),
+    ["player_id", "server_id"]
+  );
+});
+
+test("isTruncatedDescription flags empty, ellipsis-truncated, and title-only descriptions", () => {
+  assert.equal(isTruncatedDescription("", "Gemini Pro"), true);
+  assert.equal(isTruncatedDescription("Gemini Pro 18M Family Slot NW", "Gemini Pro 18M Family Slot NW"), true);
+  assert.equal(isTruncatedDescription("Enjoy full access...", "Gemini Pro"), true);
+  assert.equal(isTruncatedDescription("Full multi-line description\n- Feature 1", "Gemini Pro"), false);
 });

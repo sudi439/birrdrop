@@ -665,3 +665,63 @@ test("12. Manual Out of Stock products & individual packages stay visible on sto
     ["pubg-mobile-topup", "chatgpt-ai"]
   );
 });
+
+test("13. Product details never render blank for title-only or Bulk Epin boilerplate descriptions, detect day/month warranties, and keep Free Fire squareImage valid", async () => {
+  const { getProductDetails, parseDescriptionBlocks } = await import("./productDetails.js");
+  const { brandFor } = await import("./brand.js");
+
+  // Title-only description must trigger rich fallback and produce > 0 blocks
+  const titleOnly = getProductDetails({
+    id: "gemini-pro-18m-family-slot-nw",
+    name: "Gemini Pro 18M Family Slot NW",
+    category: "Subscriptions",
+    region: "Global",
+    deliveryMode: "subscription",
+    description: "Gemini Pro 18M Family Slot NW"
+  });
+  const titleOnlyParsed = parseDescriptionBlocks(titleOnly.overview, "Gemini Pro 18M Family Slot NW");
+  assert.ok(titleOnlyParsed.blocks.length >= 2);
+  assert.equal(titleOnly.warranty, "No Warranty");
+
+  // parseDescriptionBlocks itself never drops the only line when equal to productName
+  assert.equal(parseDescriptionBlocks("Exact Title", "Exact Title").blocks.length, 1);
+
+  // Bulk Epin 1-line stub triggers rich fallback (not stuck at 1-line stub)
+  const bulkStub = getProductDetails({
+    id: "be-topups-pubg-mobile-auto",
+    name: "PUBG Mobile (Auto)",
+    category: "Game Currencies",
+    region: "Global",
+    deliveryType: "UID Top-Up",
+    description: "PUBG Mobile (Auto) — Automated instant delivery via BirrDrop."
+  });
+  assert.ok(bulkStub.overview.includes("Category: Game Currencies"));
+  assert.ok(bulkStub.overview.includes("Delivery Type: Direct UID Top-Up"));
+
+  // Explicit day/month/typo warranties detected accurately
+  assert.equal(
+    getProductDetails({
+      name: "[LINK] Netflix Premium 4K UHD 1 Month (29 Day Warranty )Shared account",
+      description: "Shared account"
+    }).warranty,
+    "29-Day Warranty"
+  );
+  assert.equal(
+    getProductDetails({
+      name: "Figma Pro Education Plan 2 year",
+      description: "1 month guarantee.\nFormat, email:password"
+    }).warranty,
+    "1-Month Warranty"
+  );
+  assert.equal(
+    getProductDetails({
+      name: "SurfShark 2 Month Private Account Full Warrnaty-Unlimited Devices",
+      description: "Private account"
+    }).warranty,
+    "Full Warranty"
+  );
+
+  // Free Fire squareImage points to real existing file (not missing -square.webp)
+  const ffBrand = brandFor({ id: "be-topups-free-fire-mena", name: "Free Fire (MENA)" });
+  assert.equal(ffBrand.squareImage, "/images/games/banners/free-fire.webp?v=2");
+});

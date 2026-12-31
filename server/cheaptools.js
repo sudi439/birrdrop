@@ -315,11 +315,13 @@ export function sanitizeSupplierDescription(raw) {
   return text;
 }
 
-export function isTruncatedDescription(text) {
+export function isTruncatedDescription(text, productName = "") {
   const clean = String(text || "").trim();
   if (!clean) return true;
   const withoutWarranty = clean.replace(/\n•\s*Warranty:[^\n]*$/i, "").trim();
   if (!withoutWarranty) return true;
+  const normName = String(productName || "").trim().toLowerCase();
+  if (normName && withoutWarranty.toLowerCase() === normName) return true;
   if (/(?:\.{3}|…)\s*$/.test(withoutWarranty)) return true;
   // Also catch any mid-sentence truncation ending a line with "..." or "…"
   return withoutWarranty.split("\n").some((line) => /[A-Za-z0-9](?:\.{3}|…)\s*$/.test(line.trim()));
@@ -1680,7 +1682,7 @@ export async function syncImportedCheapToolsStockAndPrices({
     if (prod.fulfillmentType !== "auto_cheaptools" && !prod.cheaptoolsVariantId) continue;
     const live = matchLiveCheapToolsProduct(prod, ctMaps);
     if (!live?.slug) continue;
-    if (refreshDescriptions || isTruncatedDescription(prod.description)) {
+    if (refreshDescriptions || isTruncatedDescription(prod.description, prod.name)) {
       slugsToFetch.add(live.slug);
     }
   }
@@ -1845,7 +1847,7 @@ export async function syncImportedCheapToolsStockAndPrices({
       if (
         !prod.manualDescriptionLock &&
         fetchedFull &&
-        (refreshDescriptions || isTruncatedDescription(prod.description))
+        (refreshDescriptions || isTruncatedDescription(prod.description, prod.name))
       ) {
         const warrantyLine =
           live.has_warranty && live.warranty_duration_days > 0 && !/warranty/i.test(fetchedFull)
@@ -1930,7 +1932,7 @@ export async function syncImportedCheapToolsStockAndPrices({
         p &&
         !p.manualDescriptionLock &&
         (p.fulfillmentType === "auto_cheaptools" || Number(p.cheaptoolsVariantId) > 0) &&
-        isTruncatedDescription(p.description)
+        isTruncatedDescription(p.description, p.name)
     ).length;
 
     return {
@@ -2004,7 +2006,7 @@ export async function bulkImportAvailableCheapToolsProducts({
   const importSlugs = [
     ...new Set(
       targetItems
-        .filter((item) => item?.slug && isTruncatedDescription(item.description))
+        .filter((item) => item?.slug && isTruncatedDescription(item.description, item.title))
         .map((item) => item.slug)
     )
   ];
@@ -2085,7 +2087,7 @@ export async function bulkImportAvailableCheapToolsProducts({
         if (
           !existing.manualDescriptionLock &&
           fetchedFullForExisting &&
-          isTruncatedDescription(existing.description)
+          isTruncatedDescription(existing.description, existing.name)
         ) {
           const warrantyLine =
             item.has_warranty &&

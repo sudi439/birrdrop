@@ -355,6 +355,32 @@ export function computeBulkEpinEtbPrice(priceUsd, config = {}) {
   });
 }
 
+const INTERNAL_BULKEPIN_PARAM_KEYS = new Set([
+  "quantity",
+  "months",
+  "currency",
+  "amount",
+  "offer_id",
+  "category_id",
+  "card_id",
+  "game_id",
+  "key_id"
+]);
+
+const CODE_ONLY_BULKEPIN_KINDS = new Set(["giftcards", "gamekeys"]);
+
+export function filterBuyerBulkEpinFields(fields = [], kind = "topups") {
+  const normKind = normalizeBulkEpinKind(kind);
+  const filtered = (Array.isArray(fields) ? fields : []).filter((f) => {
+    const k = String(f?.key || f?.name || "").trim().toLowerCase();
+    return Boolean(k) && !INTERNAL_BULKEPIN_PARAM_KEYS.has(k);
+  });
+  if (CODE_ONLY_BULKEPIN_KINDS.has(normKind)) {
+    return [];
+  }
+  return filtered;
+}
+
 export async function getOffers(kind = "topups", id = "", { retries = 1, retryDelayMs = null } = {}) {
   const normKind = normalizeBulkEpinKind(kind);
   const params = new URLSearchParams();
@@ -385,13 +411,12 @@ export async function getOffers(kind = "topups", id = "", { retries = 1, retryDe
     ? res.data.fields
     : [];
 
-  let fields = normalizeBulkEpinRequiredFields(rawRootFields);
-  if (fields.length === 0 && Array.isArray(res.data?.required_params)) {
-    const excludeKeys = new Set(["quantity", "months", "currency", "amount", "offer_id", "category_id"]);
+  let fields = filterBuyerBulkEpinFields(normalizeBulkEpinRequiredFields(rawRootFields), normKind);
+  if (fields.length === 0 && !CODE_ONLY_BULKEPIN_KINDS.has(normKind) && Array.isArray(res.data?.required_params)) {
     const userParams = res.data.required_params.filter(
-      (p) => p && !excludeKeys.has(String(p.name || p.key || "").trim())
+      (p) => p && !INTERNAL_BULKEPIN_PARAM_KEYS.has(String(p.name || p.key || "").trim().toLowerCase())
     );
-    fields = normalizeBulkEpinRequiredFields(userParams);
+    fields = filterBuyerBulkEpinFields(normalizeBulkEpinRequiredFields(userParams), normKind);
   }
 
   // Direct-offer kind: telegram-stars (priced per star)
@@ -450,7 +475,9 @@ export async function getOffers(kind = "topups", id = "", { retries = 1, retryDe
         : Array.isArray(o.fields) && o.fields.length > 0
         ? o.fields
         : null;
-    const offerFields = offerRawFields ? normalizeBulkEpinRequiredFields(offerRawFields) : fields;
+    const offerFields = offerRawFields
+      ? filterBuyerBulkEpinFields(normalizeBulkEpinRequiredFields(offerRawFields), normKind)
+      : fields;
     return {
       offer_id: offerId,
       name: String(o.name ?? o.title ?? defaultName).trim(),
@@ -1749,16 +1776,37 @@ export async function syncImportedBulkEpinStockAndPrices({
       let anyInStock = false;
       let totalStock = 0;
 
-      if (prodOffersRes && Array.isArray(prodOffersRes.fields) && prodOffersRes.fields.length > 0) {
-        prod.requiredFields = prodOffersRes.fields;
-        if (prodOffersRes.fields[0]?.key) {
-          prod.bulkepinFieldKey = prodOffersRes.fields[0].key;
+      const isCodeOnlyKind = CODE_ONLY_BULKEPIN_KINDS.has(prodKind);
+      if (isCodeOnlyKind) {
+        const hadBadFields =
+          Array.isArray(prod.requiredFields) &&
+          prod.requiredFields.some((f) =>
+            INTERNAL_BULKEPIN_PARAM_KEYS.has(String(f?.key || "").trim().toLowerCase())
+          );
+        if (hadBadFields || prod.requiresId === true) {
+          prod.requiredFields = [];
+          prod.requiresId = false;
+          prod.inputType = "none";
+          prod.inputLabel = null;
+          prod.inputPlaceholder = null;
+          if (!prod.deliveryMode || prod.deliveryMode === "uid_topup") {
+            prod.deliveryMode = "redeem_code";
+          }
+          touchedProd = true;
         }
-        if (prodOffersRes.fields[1]?.key) {
-          prod.bulkepinExtraFieldKey = prodOffersRes.fields[1].key;
+      } else if (prodOffersRes && Array.isArray(prodOffersRes.fields) && prodOffersRes.fields.length > 0) {
+        const cleanRootFields = filterBuyerBulkEpinFields(prodOffersRes.fields, prodKind);
+        if (cleanRootFields.length > 0) {
+          prod.requiredFields = cleanRootFields;
+          if (cleanRootFields[0]?.key) {
+            prod.bulkepinFieldKey = cleanRootFields[0].key;
+          }
+          if (cleanRootFields[1]?.key) {
+            prod.bulkepinExtraFieldKey = cleanRootFields[1].key;
+          }
+          prod.requiresId = true;
+          touchedProd = true;
         }
-        prod.requiresId = true;
-        touchedProd = true;
       }
 
       for (const pkg of prod.packages || []) {
@@ -1809,10 +1857,21 @@ export async function syncImportedBulkEpinStockAndPrices({
             : 0;
         pkg.inStock = nextInStock;
         pkg.stock = nextStock;
-        if (Array.isArray(matched.fields) && matched.fields.length > 0) {
-          pkg.requiredFields = matched.fields;
-        } else if (Array.isArray(res.fields) && res.fields.length > 0) {
-          pkg.requiredFields = res.fields;
+        if (!String(pkg.tag || "").trim()) {
+          pkg.tag = "Standard";
+        }
+        if (CODE_ONLY_BULKEPIN_KINDS.has(pkKind)) {
+          if (Array.isArray(pkg.requiredFields) && pkg.requiredFields.length > 0) {
+            delete pkg.requiredFields;
+          }
+        } else {
+          const cleanPkgFields = filterBuyerBulkEpinFields(
+            Array.isArray(matched.fields) && matched.fields.length > 0 ? matched.fields : res.fields,
+            pkKind
+          );
+          if (cleanPkgFields.length > 0) {
+            pkg.requiredFields = cleanPkgFields;
+          }
         }
 
         if (matched.price_usd > 0) {
@@ -1911,10 +1970,14 @@ export async function importBulkEpinProduct(body = {}) {
       profitMarginPct: body.profitMarginPct
     });
 
-    const rootFields = normalizeBulkEpinRequiredFields(
-      Array.isArray(body.requiredFields) && body.requiredFields.length > 0
-        ? body.requiredFields
-        : offersRes.fields
+    const isCodeOnlyKind = CODE_ONLY_BULKEPIN_KINDS.has(kind);
+    const rootFields = filterBuyerBulkEpinFields(
+      normalizeBulkEpinRequiredFields(
+        Array.isArray(body.requiredFields) && body.requiredFields.length > 0
+          ? body.requiredFields
+          : offersRes.fields
+      ),
+      kind
     );
     const deliveryType =
       kind === "topups"
@@ -1922,11 +1985,19 @@ export async function importBulkEpinProduct(body = {}) {
         : kind === "telegram-stars" || kind === "telegram-premium"
         ? "Direct Delivery"
         : "Instant Code";
-    const needsId = rootFields.length > 0 || kind === "topups" || kind.startsWith("telegram-");
+    const deliveryMode =
+      kind === "topups"
+        ? "uid_topup"
+        : isCodeOnlyKind
+        ? "redeem_code"
+        : "manual";
+    const needsId = !isCodeOnlyKind && (rootFields.length > 0 || kind === "topups" || kind.startsWith("telegram-"));
 
     const builtPackages = chosenOffers.map((o, idx) => {
-      const pkgFields =
-        Array.isArray(o.fields) && o.fields.length > 0 ? o.fields : rootFields;
+      const pkgFields = filterBuyerBulkEpinFields(
+        Array.isArray(o.fields) && o.fields.length > 0 ? o.fields : rootFields,
+        kind
+      );
       const priceEtb = computeBulkEpinEtbPrice(o.price_usd, pricingCfg);
       const safeId = `be-${productKey}-${o.offer_id}`
         .toLowerCase()
@@ -1938,6 +2009,7 @@ export async function importBulkEpinProduct(body = {}) {
         id: safeId || `be-pkg-${idx + 1}`,
         label: o.name || o.offer_id,
         priceEtb: priceEtb > 0 ? priceEtb : 100,
+        tag: "Standard",
         baseCostUsd: o.price_usd,
         wholesaleUsd: o.price_usd,
         stock,
@@ -1947,7 +2019,7 @@ export async function importBulkEpinProduct(body = {}) {
         bulkepinKind: kind,
         bulkepinProductKey: productKey,
         bulkepinOfferId: o.offer_id,
-        bulkepinFieldKey: pkgFields[0]?.key || "player_id",
+        bulkepinFieldKey: pkgFields[0]?.key || (isCodeOnlyKind ? "card_id" : "player_id"),
         ...(pkgFields[1]?.key ? { bulkepinExtraFieldKey: pkgFields[1].key } : {}),
         ...(pkgFields.length > 0 ? { requiredFields: pkgFields } : {})
       };
@@ -1962,11 +2034,18 @@ export async function importBulkEpinProduct(body = {}) {
       existing.fulfillmentType = "auto_bulkepin";
       existing.bulkepinKind = kind;
       existing.bulkepinProductKey = productKey;
-      existing.bulkepinFieldKey = rootFields[0]?.key || existing.bulkepinFieldKey || "player_id";
+      existing.bulkepinFieldKey =
+        rootFields[0]?.key || (isCodeOnlyKind ? "card_id" : existing.bulkepinFieldKey || "player_id");
       if (rootFields[1]?.key) existing.bulkepinExtraFieldKey = rootFields[1].key;
-      if (rootFields.length > 0) existing.requiredFields = rootFields;
+      existing.requiredFields = rootFields;
       existing.requiresId = needsId;
+      existing.inputType = needsId ? "uid" : "none";
+      if (!needsId) {
+        existing.inputLabel = null;
+        existing.inputPlaceholder = null;
+      }
       existing.deliveryType = deliveryType;
+      existing.deliveryMode = deliveryMode;
       existing.packages = builtPackages;
       const totalStock = builtPackages.reduce((s, p) => s + (p.inStock ? p.stock : 0), 0);
       existing.stock = totalStock;
@@ -1994,13 +2073,14 @@ export async function importBulkEpinProduct(body = {}) {
       supplier: "bulkepin",
       fulfillmentType: "auto_bulkepin",
       deliveryType,
+      deliveryMode,
       requiresId: needsId,
       inputType: needsId ? "uid" : "none",
-      inputLabel: rootFields[0]?.label || (kind.startsWith("telegram-") ? "Telegram Username" : "Player ID"),
-      inputPlaceholder: rootFields[0]?.placeholder || "Enter account ID",
+      inputLabel: needsId ? rootFields[0]?.label || (kind.startsWith("telegram-") ? "Telegram Username" : "Player ID") : null,
+      inputPlaceholder: needsId ? rootFields[0]?.placeholder || "Enter account ID" : null,
       bulkepinKind: kind,
       bulkepinProductKey: productKey,
-      bulkepinFieldKey: rootFields[0]?.key || "player_id",
+      bulkepinFieldKey: rootFields[0]?.key || (isCodeOnlyKind ? "card_id" : "player_id"),
       ...(rootFields[1]?.key ? { bulkepinExtraFieldKey: rootFields[1].key } : {}),
       requiredFields: rootFields,
       packages: builtPackages,
@@ -2009,7 +2089,7 @@ export async function importBulkEpinProduct(body = {}) {
       inStock: totalStock > 0,
       supplierInStock: totalStock > 0,
       visible: true,
-      description: String(body.description || `${displayName} — Automated instant delivery via BirrDrop.`),
+      description: String(body.description || `${displayName} — Automated delivery via BirrDrop.`),
       createdAt: already?.createdAt || nowIso,
       updatedAt: nowIso
     };

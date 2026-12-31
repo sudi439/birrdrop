@@ -3758,6 +3758,21 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
       } else if (priceChanged || prevPkg?.manualPriceLock === true) {
         pkgObj.manualPriceLock = true;
       }
+      // Preserve optional package metadata (OOS timestamp, promo compare price, custom package notes)
+      const pkgOosSince = rawPkg.outOfStockSince ?? prevPkg?.outOfStockSince;
+      if (pkgOosSince) pkgObj.outOfStockSince = pkgOosSince;
+      const pkgCompare = rawPkg.compareAtPriceEtb ?? prevPkg?.compareAtPriceEtb;
+      if (Number.isFinite(Number(pkgCompare)) && Number(pkgCompare) > 0) {
+        pkgObj.compareAtPriceEtb = Math.round(Number(pkgCompare));
+      }
+      const pkgDiscount = rawPkg.discountPct ?? prevPkg?.discountPct;
+      if (Number.isFinite(Number(pkgDiscount)) && Number(pkgDiscount) > 0) {
+        pkgObj.discountPct = Number(pkgDiscount);
+      }
+      const pkgDesc = rawPkg.description ?? prevPkg?.description;
+      if (typeof pkgDesc === "string" && pkgDesc.trim()) pkgObj.description = pkgDesc.trim();
+      const pkgInstr = rawPkg.instructions ?? prevPkg?.instructions;
+      if (typeof pkgInstr === "string" && pkgInstr.trim()) pkgObj.instructions = pkgInstr.trim();
       packages.push(pkgObj);
     }
   } else if (body.priceEtb !== undefined) {
@@ -5059,7 +5074,7 @@ export async function ensureFreshSupplierStock({
           }
           const live = matchLiveCheapToolsProduct(prod, ctMaps);
           const slug = String(live?.slug || prod.cheaptoolsSlug || "").trim();
-          if (slug && isTruncatedDescription(prod.description)) {
+          if (slug && isTruncatedDescription(prod.description, prod.name)) {
             truncatedSlugs.add(slug);
           }
         }
@@ -5122,7 +5137,7 @@ export async function ensureFreshSupplierStock({
             }
             const healSlug = String(live?.slug || prod.cheaptoolsSlug || "").trim();
             const healedFull = healSlug ? healedDescBySlug.get(healSlug) : null;
-            if (!prod.manualDescriptionLock && healedFull && isTruncatedDescription(prod.description)) {
+            if (!prod.manualDescriptionLock && healedFull && isTruncatedDescription(prod.description, prod.name)) {
               const warrantyLine =
                 live?.has_warranty &&
                 Number(live?.warranty_duration_days) > 0 &&

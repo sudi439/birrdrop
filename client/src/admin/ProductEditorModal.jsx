@@ -117,7 +117,8 @@ export default function ProductEditorModal({
   const [fazercardsFieldKey, setFazercardsFieldKey] = useState(
     product?.fazercardsFieldKey || "player_id"
   );
-  const [stock, setStock] = useState(String(product?.stock ?? 10));
+  const initialStockValue = String(product?.stock ?? 10);
+  const [stock, setStock] = useState(initialStockValue);
   const [visible, setVisible] = useState(product?.visible !== false);
   const [featured, setFeatured] = useState(Boolean(product?.featured));
   const [sortOrder, setSortOrder] = useState(
@@ -162,6 +163,13 @@ export default function ProductEditorModal({
           tag: String(pkg.tag || "Standard"),
           popular: Boolean(pkg.popular || /popular/i.test(String(pkg.tag || ""))),
           active: pkg.active !== false,
+          stock:
+            pkg.stock !== undefined && pkg.stock !== null && pkg.stock !== ""
+              ? Math.max(0, Math.floor(Number(pkg.stock)))
+              : null,
+          inStock: typeof pkg.inStock === "boolean" ? pkg.inStock : undefined,
+          manualOutOfStock: pkg.manualOutOfStock === true,
+          outOfStockSince: pkg.outOfStockSince ?? null,
           fazercardsCardId: pkg.fazercardsCardId || pkg.fazercardsOfferId || "",
           wholesaleUsd:
             pkg.wholesaleUsd != null
@@ -178,6 +186,10 @@ export default function ProductEditorModal({
             tag: "Popular",
             popular: true,
             active: true,
+            stock: null,
+            inStock: undefined,
+            manualOutOfStock: false,
+            outOfStockSince: null,
             fazercardsCardId: "",
             wholesaleUsd: ""
           }
@@ -362,6 +374,9 @@ export default function ProductEditorModal({
       return;
     }
 
+    const stockWasEdited = String(numericStock) !== String(initialStockValue).trim();
+    const preservePkgStocks = isEdit && !stockWasEdited;
+
     const cleanedPackages = [];
     for (let i = 0; i < packages.length; i++) {
       const row = packages[i];
@@ -386,6 +401,12 @@ export default function ProductEditorModal({
         tag: row.tag.trim() || (row.popular ? "Popular" : "Standard"),
         popular: Boolean(row.popular),
         active: row.active !== false,
+        ...(preservePkgStocks && row.stock !== null && row.stock !== undefined
+          ? { stock: row.stock }
+          : {}),
+        ...(preservePkgStocks && typeof row.inStock === "boolean" ? { inStock: row.inStock } : {}),
+        ...(row.manualOutOfStock ? { manualOutOfStock: true } : {}),
+        ...(row.outOfStockSince ? { outOfStockSince: row.outOfStockSince } : {}),
         ...(Number.isFinite(usdVal) && usdVal > 0 ? { wholesaleUsd: usdVal } : {}),
         ...(fulfillmentType === "auto_fazercards"
           ? {
