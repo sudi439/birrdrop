@@ -1422,6 +1422,18 @@ app.post(
       const preProduct = (preCatalog.products || []).find((p) => p.id === productId);
       const prePkg = preProduct?.packages?.find((item) => item.id === packageId);
       if (preProduct && prePkg) {
+        if (preProduct.visible === false || prePkg.active === false) {
+          metric("orders.created", 1, { outcome: "rejected" });
+          return res.status(400).json({ error: "This item is currently unavailable." });
+        }
+        if (preProduct.manualOutOfStock === true) {
+          metric("orders.created", 1, { outcome: "out_of_stock" });
+          return res.status(400).json({ error: "This item is currently out of stock." });
+        }
+        if (prePkg.manualOutOfStock === true) {
+          metric("orders.created", 1, { outcome: "out_of_stock" });
+          return res.status(400).json({ error: "Selected package is currently out of stock." });
+        }
         const fazercardsEnabled = isFazerCardsEnabledInDb(preCatalog);
         const preBeMap = resolveBulkEpinMapping(preProduct, prePkg);
         const preFcMap = resolveFazerCardsMapping(preProduct, prePkg);

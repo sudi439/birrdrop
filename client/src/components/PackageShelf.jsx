@@ -36,7 +36,7 @@ const GroupedProductCard = memo(function GroupedProductCard({ group, priority, o
         >
           {outOfStock ? (
             <span className="oos-stamp" data-testid="card-oos-pill">
-              Out of stock
+              Out of Stock
             </span>
           ) : showLowStock ? (
             <span className="pkg-stock-pill low" data-testid="card-stock-pill">
@@ -100,7 +100,7 @@ const SinglePackageCard = memo(function SinglePackageCard({ product, pkg, priori
         >
           {stockState.outOfStock ? (
             <span className="oos-stamp" data-testid="card-oos-pill">
-              Out of stock
+              Out of Stock
             </span>
           ) : stockState.showLowStock ? (
             <span className="pkg-stock-pill low" data-testid="card-stock-pill">

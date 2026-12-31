@@ -196,12 +196,16 @@ export function computeProductAvailableStock(product, db = null) {
   // 1. Inline code-pool products (product.codePool / product.codes)
   const inlinePoolCount = getInlineCodePoolStock(product);
   if (inlinePoolCount !== null) {
-    const availableStock = Math.max(0, inlinePoolCount);
+    const poolStock = Math.max(0, inlinePoolCount);
+    let anyActivePkgInStock = packages.length === 0 ? poolStock > 0 : false;
     for (const pkg of packages) {
       if (!pkg) continue;
-      const s = pkg.active === false ? 0 : availableStock;
+      const blocked = pkg.active === false || isPkgMarkedOos(pkg);
+      const s = blocked ? 0 : poolStock;
+      if (s > 0) anyActivePkgInStock = true;
       packageStocks.set(pkg.id, { stock: s, inStock: s > 0 });
     }
+    const availableStock = anyActivePkgInStock ? poolStock : 0;
     return {
       availableStock,
       inStock: availableStock > 0,
@@ -212,14 +216,18 @@ export function computeProductAvailableStock(product, db = null) {
 
   // 2. Local Gemini CDK pool product (backed by db.reseller_cdks)
   if (isLocalGeminiPoolProduct(product)) {
-    const availableStock = db
+    const poolStock = db
       ? getGeminiCdkPoolStock(db)
       : Math.max(0, Math.floor(Number(product.stock) || 0));
+    let anyActivePkgInStock = packages.length === 0 ? poolStock > 0 : false;
     for (const pkg of packages) {
       if (!pkg) continue;
-      const s = pkg.active === false ? 0 : availableStock;
+      const blocked = pkg.active === false || isPkgMarkedOos(pkg);
+      const s = blocked ? 0 : poolStock;
+      if (s > 0) anyActivePkgInStock = true;
       packageStocks.set(pkg.id, { stock: s, inStock: s > 0 });
     }
+    const availableStock = anyActivePkgInStock ? poolStock : 0;
     return {
       availableStock,
       inStock: availableStock > 0,
@@ -245,9 +253,10 @@ export function computeProductAvailableStock(product, db = null) {
   // 3. Single-stock products (no packages array)
   if (packages.length === 0) {
     const base = Math.max(0, Math.floor(Number(product.stock) || 0));
+    const isInStock = base > 0 && product.inStock !== false;
     return {
-      availableStock: base,
-      inStock: base > 0,
+      availableStock: isInStock ? base : 0,
+      inStock: isInStock,
       stockSource: "single",
       packageStocks
     };
@@ -338,6 +347,7 @@ export function decorateProductWithStock(
       ...pkg,
       stock: meta.stock,
       inStock: meta.inStock,
+      outOfStock: !meta.inStock,
       outOfStockSince: pkgGrace.outOfStockSince,
       autoHidden: false,
       oosHoursRemaining: null

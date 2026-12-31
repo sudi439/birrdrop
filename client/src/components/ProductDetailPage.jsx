@@ -51,7 +51,14 @@ function getPackageStock(pkg, fallbackStock) {
 function isPackageOutOfStock(pkg, productOutOfStock, fallbackStock = 0) {
   if (productOutOfStock) return true;
   if (!pkg) return true;
-  if (pkg.active === false || pkg.inStock === false) return true;
+  if (
+    pkg.active === false ||
+    pkg.manualOutOfStock === true ||
+    pkg.outOfStock === true ||
+    pkg.inStock === false
+  ) {
+    return true;
+  }
   if (getPackageStock(pkg, fallbackStock) <= 0) return true;
   return /^out\s+of\s+stock$/i.test(String(pkg.tag || "").trim());
 }
@@ -187,7 +194,11 @@ export default function ProductDetailPage({
       Math.floor(Number(baseProduct?.availableStock ?? baseProduct?.stock ?? 0) || 0)
     );
     const pOos =
-      pStock <= 0 || baseProduct?.inStock === false || baseProduct?.supplierInStock === false;
+      baseProduct?.manualOutOfStock === true ||
+      baseProduct?.outOfStock === true ||
+      pStock <= 0 ||
+      baseProduct?.inStock === false ||
+      baseProduct?.supplierInStock === false;
     const basePackages = Array.isArray(baseProduct?.packages) ? baseProduct.packages : [];
     return [...basePackages]
       .filter((k) => k && k.active !== false)
@@ -899,11 +910,15 @@ export default function ProductDetailPage({
 
         {/* 3. Option Selector & Smart Requirement Input */}
         <form className="pdp-card" onSubmit={handleCheckout} id="pdp-buy-form">
-          {allOptionsOutOfStock && (
+          {allOptionsOutOfStock ? (
             <p className="note warn">
               <strong>Out of Stock.</strong> All options for this service are currently unavailable — check back soon.
             </p>
-          )}
+          ) : outOfStock ? (
+            <p className="note warn">
+              <strong>Out of Stock.</strong> This option is currently unavailable — select another available option below.
+            </p>
+          ) : null}
 
           <div className="pdp-section-head">
             <h2>Select option</h2>

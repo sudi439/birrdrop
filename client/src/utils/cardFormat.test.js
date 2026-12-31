@@ -4,6 +4,7 @@ import {
   formatCardDisplay,
   formatOrderDisplayName,
   getCardStockState,
+  isCardOutOfStock,
   isRecentlyAdded,
   sortOutOfStockLast
 } from "./cardFormat.js";
@@ -98,8 +99,19 @@ test("2. Order display name normalizer fixes CapCut, ChatGPT, ExpressVPN, Warrna
   assert.equal(formatOrderDisplayName("EXPRESS VPN 1 MONTH"), "ExpressVPN 1 MONTH");
 });
 
-test("3. Stock badge rule: show only 1..10, hide > 10, always show Out of stock for 0", () => {
-  assert.equal(getCardStockState({ availableStock: 0 }).badgeText, "Out of stock");
+test("3. Stock badge rule: show only 1..10, hide > 10, always show Out of Stock for 0 or manualOutOfStock", () => {
+  assert.equal(getCardStockState({ availableStock: 0 }).badgeText, "Out of Stock");
+  assert.equal(
+    getCardStockState({ availableStock: 25, inStock: true, manualOutOfStock: true }).badgeText,
+    "Out of Stock"
+  );
+  assert.equal(
+    isCardOutOfStock(
+      { availableStock: 25, inStock: true },
+      { id: "pkg-1", stock: 20, inStock: true, manualOutOfStock: true }
+    ),
+    true
+  );
   assert.equal(getCardStockState({ availableStock: 5 }).badgeText, "5 left");
   assert.equal(getCardStockState({ availableStock: 10 }).badgeText, "10 left");
   assert.equal(getCardStockState({ availableStock: 11 }).badgeText, null);
@@ -223,10 +235,11 @@ test("5. Grouped catalog maps all 7 categories, preserves underlying SKUs, compu
   const val = groups.find((g) => g.groupKey === "valorant-gift-card");
   assert.equal(val.options[0].label, "1000 VP · Gift Card Code · Bahrain");
 
-  // Popular shelf only contains IN-STOCK groups and caps at 8
+  // Popular shelf caps at 8, keeps OOS products visible (instead of filtering them out), and sorts OOS last
   const popular = buildPopularGroupedShelf(groups, 8);
   assert.ok(popular.length <= 8);
-  assert.ok(popular.every((g) => !g.allOutOfStock));
+  assert.ok(popular.some((g) => g.groupKey === "blood-strike-topup" && g.allOutOfStock));
+  assert.equal(popular[popular.length - 1].groupKey, "blood-strike-topup");
 
   // Category rows sort sold-out Blood Strike AFTER in-stock PUBG Mobile
   const rows = buildCategoryRows(groups);
@@ -580,4 +593,75 @@ test("11. Product Details sanitizer strips HTML & supplier names, fixes punctuat
   assert.ok(fallback.overview.includes("Region: Global"));
   assert.ok(fallback.overview.includes("Delivery Type:"));
   assert.ok(fallback.overview.includes("Warranty:"));
+});
+
+test("12. Manual Out of Stock products & individual packages stay visible on storefront (including Popular), while hidden/inactive items stay hidden", () => {
+  const products = [
+    {
+      id: "pubg-bulkepin",
+      name: "PUBG Mobile",
+      category: "Game Currencies",
+      deliveryType: "UID Top-Up",
+      region: "Global",
+      visible: true,
+      availableStock: 99,
+      inStock: true,
+      packages: [
+        { id: "uc-60", label: "60 UC", priceEtb: 220, stock: 50, inStock: true, active: true },
+        { id: "uc-325", label: "325 UC", priceEtb: 1100, stock: 50, inStock: true, manualOutOfStock: true, active: true },
+        { id: "uc-hidden", label: "660 UC", priceEtb: 2200, stock: 50, inStock: true, active: false }
+      ]
+    },
+    {
+      id: "chatgpt-manual-oos",
+      name: "ChatGPT Plus 1M",
+      category: "Subscriptions",
+      deliveryType: "Instant Code",
+      region: "Global",
+      visible: true,
+      featured: true,
+      manualOutOfStock: true,
+      availableStock: 20,
+      inStock: true,
+      packages: [{ id: "cg-1", label: "1 Month", priceEtb: 1200, stock: 20, inStock: true, active: true }]
+    },
+    {
+      id: "hidden-netflix",
+      name: "Netflix 1M",
+      category: "Subscriptions",
+      deliveryType: "Instant Code",
+      region: "Global",
+      visible: false,
+      availableStock: 10,
+      inStock: true,
+      packages: [{ id: "nf-1", label: "1 Month", priceEtb: 500, stock: 10, inStock: true, active: true }]
+    }
+  ];
+
+  const groups = buildGroupedCatalog(products);
+  // Explicitly hidden product stays hidden
+  assert.equal(groups.find((g) => g.groupKey === "netflix-sub"), undefined);
+
+  // PUBG Mobile keeps both 60 UC (in stock) and 325 UC (manual OOS), while active:false 660 UC is hidden
+  const pubg = groups.find((g) => g.groupKey === "pubg-mobile-topup");
+  assert.ok(pubg);
+  assert.equal(pubg.allOutOfStock, false);
+  assert.equal(pubg.options.length, 2);
+  assert.equal(pubg.options[0].packageId, "uc-60");
+  assert.equal(pubg.options[0].outOfStock, false);
+  assert.equal(pubg.options[1].packageId, "uc-325");
+  assert.equal(pubg.options[1].outOfStock, true);
+
+  // Product-level manualOutOfStock stays visible on storefront & Popular shelf, sorted after in-stock
+  const chatgpt = groups.find((g) => g.groupKey === "chatgpt-ai");
+  assert.ok(chatgpt);
+  assert.equal(chatgpt.allOutOfStock, true);
+  assert.equal(chatgpt.totalStock, 0);
+  assert.equal(chatgpt.options[0].outOfStock, true);
+
+  const popular = buildPopularGroupedShelf(groups, 8);
+  assert.deepEqual(
+    popular.map((g) => g.groupKey),
+    ["pubg-mobile-topup", "chatgpt-ai"]
+  );
 });

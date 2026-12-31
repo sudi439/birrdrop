@@ -369,7 +369,7 @@ export function buildShelves(products) {
       (p) =>
         (spec.slug && String(p.fazercardsCategoryId || "").toLowerCase() === spec.slug) ||
         (spec.productId && p.id === spec.productId) ||
-        (spec.nameMatch && (p.stock ?? 0) > 0 && spec.nameMatch.test(String(p.name || "")))
+        (spec.nameMatch && spec.nameMatch.test(String(p.name || "")))
     );
     if (!prod || !prod.packages?.length) continue;
     const pkg =
@@ -381,12 +381,12 @@ export function buildShelves(products) {
     }
   }
 
-  // Diverse "Under 600 ETB" shelf — at most 1 item per product so it showcases many brands
+  // Diverse "Under 600 ETB" shelf — at most 1 item per product so it showcases many brands (in-stock first, OOS still visible)
   const seenBudgetProd = new Set();
   const budget = [];
-  for (const x of flat
-    .filter((item) => item.pkg.priceEtb <= BUDGET_LIMIT_ETB && (item.product.stock ?? 0) > 0)
-    .sort((a, b) => a.pkg.priceEtb - b.pkg.priceEtb)) {
+  for (const x of sortRowItems(
+    flat.filter((item) => item.pkg.priceEtb <= BUDGET_LIMIT_ETB)
+  )) {
     if (seenBudgetProd.has(x.product.id)) continue;
     seenBudgetProd.add(x.product.id);
     budget.push(x);
@@ -597,7 +597,7 @@ export function matchStorefrontFilterProducts(products, filter, categoriesList =
     if (flag === "popular") {
       autoMatched = products.filter((p) => matchesPopularProduct(p));
     } else if (flag === "in_stock") {
-      autoMatched = products.filter((p) => (p.stock ?? 0) > 0 && p.supplierInStock !== false);
+      autoMatched = products.filter((p) => !isCardOutOfStock(p));
     } else if (flag === "auto_delivery") {
       autoMatched = products.filter(
         (p) =>
@@ -700,12 +700,11 @@ export function buildFilterShelfItems(products, filter, categoriesList = [], { c
         (item) =>
           !excludeSet.has(item.product.id) &&
           !seenPkg.has(item.pkg.id) &&
-          Number(item.pkg.priceEtb) <= cap &&
-          (!compact || (item.product.stock ?? 0) > 0)
+          Number(item.pkg.priceEtb) <= cap
       )
       .sort((a, b) => {
-        const aIn = (a.product.stock ?? 0) > 0 && a.product.supplierInStock !== false ? 0 : 1;
-        const bIn = (b.product.stock ?? 0) > 0 && b.product.supplierInStock !== false ? 0 : 1;
+        const aIn = isCardOutOfStock(a.product, a.pkg) ? 1 : 0;
+        const bIn = isCardOutOfStock(b.product, b.pkg) ? 1 : 0;
         if (aIn !== bIn) return aIn - bIn;
         return (a.pkg.priceEtb || 0) - (b.pkg.priceEtb || 0);
       });
@@ -750,7 +749,7 @@ export function buildFilterShelfItems(products, filter, categoriesList = [], { c
         (p) =>
           (spec.slug && String(p.fazercardsCategoryId || "").toLowerCase() === spec.slug) ||
           (spec.productId && p.id === spec.productId) ||
-          (spec.nameMatch && (p.stock ?? 0) > 0 && spec.nameMatch.test(String(p.name || "")))
+          (spec.nameMatch && spec.nameMatch.test(String(p.name || "")))
       );
       if (!prod || excludeSet.has(prod.id) || seenProd.has(prod.id) || !prod.packages?.length) continue;
       const pkg =

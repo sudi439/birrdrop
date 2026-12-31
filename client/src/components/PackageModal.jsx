@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Loader2, X } from "lucide-react";
 import { lookupAccount } from "../utils/api.js";
+import { isCardOutOfStock } from "../utils/cardFormat.js";
 import { formatEtb } from "../utils/telegram.js";
 import Art from "./Art.jsx";
 
@@ -27,9 +28,15 @@ export default function PackageModal({
   onBuy,
   onOpenWallet
 }) {
-  const [selectedPkgId, setSelectedPkgId] = useState(
-    product.packages.find((p) => p.id === initialPackageId)?.id || product.packages[0]?.id || ""
-  );
+  const activePackages = (product.packages || []).filter((p) => p && p.active !== false);
+  const [selectedPkgId, setSelectedPkgId] = useState(() => {
+    const preferred = activePackages.find(
+      (p) => p.id === initialPackageId && !isCardOutOfStock(product, p)
+    );
+    if (preferred) return preferred.id;
+    const firstAvail = activePackages.find((p) => !isCardOutOfStock(product, p));
+    return (firstAvail || activePackages[0])?.id || "";
+  });
   const [targetAccount, setTargetAccount] = useState("");
   const [localError, setLocalError] = useState("");
 
@@ -39,9 +46,22 @@ export default function PackageModal({
   const lookupSeqRef = useRef(0);
 
   const selectedPkg =
-    product.packages.find((pkg) => pkg.id === selectedPkgId) || product.packages[0];
-  const stock = product.stock ?? 0;
-  const outOfStock = stock <= 0;
+    activePackages.find((pkg) => pkg.id === selectedPkgId) || activePackages[0] || null;
+  const allOutOfStock =
+    activePackages.length === 0 || activePackages.every((pkg) => isCardOutOfStock(product, pkg));
+  const outOfStock = !selectedPkg || isCardOutOfStock(product, selectedPkg);
+  const stock = outOfStock
+    ? 0
+    : Math.max(
+        0,
+        Math.floor(
+          Number(
+            selectedPkg?.stock !== undefined && selectedPkg?.stock !== null
+              ? selectedPkg.stock
+              : product.availableStock ?? product.stock ?? 0
+          ) || 0
+        )
+      );
   const needsId = Boolean(product.requiresId ?? product.inputType !== "none");
   const insufficient = selectedPkg ? walletBalance < selectedPkg.priceEtb : false;
   const isVerified =
@@ -136,25 +156,31 @@ export default function PackageModal({
         </div>
 
         <form onSubmit={handleSubmit}>
-          {outOfStock && (
+          {allOutOfStock ? (
             <p className="note warn">
               <strong>Out of Stock.</strong> This item is currently unavailable—check back soon.
             </p>
-          )}
+          ) : outOfStock ? (
+            <p className="note warn">
+              <strong>Out of Stock.</strong> This package is currently unavailable—choose another option below.
+            </p>
+          ) : null}
 
           <div className="label">Choose an amount</div>
           <div className="packages" role="radiogroup" aria-label="Packages">
-            {product.packages.map((pkg) => {
-              const on = pkg.id === selectedPkg?.id;
+            {activePackages.map((pkg) => {
+              const pkgOos = isCardOutOfStock(product, pkg);
+              const on = !pkgOos && pkg.id === selectedPkg?.id;
               return (
                 <button
                   key={pkg.id}
                   type="button"
                   role="radio"
                   aria-checked={on}
-                  disabled={outOfStock}
-                  className={`package ${on ? "on" : ""}`}
+                  disabled={pkgOos}
+                  className={`package ${on ? "on" : ""} ${pkgOos ? "is-oos" : ""}`}
                   onClick={() => {
+                    if (pkgOos) return;
                     setSelectedPkgId(pkg.id);
                     setLocalError("");
                   }}
@@ -162,7 +188,11 @@ export default function PackageModal({
                   <span className="radio" aria-hidden="true" />
                   <span className="package-main">
                     <span className="package-name">{pkg.label}</span>
-                    <span className="package-tag">{pkg.tag}</span>
+                    {pkgOos ? (
+                      <span className="pdp-pkg-badge oos">Out of Stock</span>
+                    ) : (
+                      pkg.tag && <span className="package-tag">{pkg.tag}</span>
+                    )}
                   </span>
                   <span className="package-price">{formatEtb(pkg.priceEtb)}</span>
                 </button>
@@ -235,7 +265,7 @@ export default function PackageModal({
             <div>
               <dt>Availability</dt>
               <dd className={outOfStock ? "text-bad" : ""}>
-                {outOfStock ? "Out of stock" : `${stock} in stock`}
+                {outOfStock ? "Out of Stock" : `${stock} in stock`}
               </dd>
             </div>
             <div>

@@ -475,9 +475,12 @@ export function formatCardDisplay(product = {}, pkg = null) {
 }
 
 /**
- * Determine whether a product/package is out of stock.
+ * Determine whether a product/package is out of stock (including manual OOS overrides).
  */
 export function isCardOutOfStock(product = {}, pkg = null) {
+  if (product?.manualOutOfStock === true || product?.outOfStock === true) {
+    return true;
+  }
   const stock = Math.max(
     0,
     Math.floor(Number(product?.availableStock ?? product?.stock ?? 0) || 0)
@@ -486,26 +489,52 @@ export function isCardOutOfStock(product = {}, pkg = null) {
     return true;
   }
   if (pkg) {
-    if (pkg.inStock === false) return true;
-    if (typeof pkg.stock === "number" && pkg.stock <= 0) return true;
+    if (
+      pkg.active === false ||
+      pkg.manualOutOfStock === true ||
+      pkg.outOfStock === true ||
+      pkg.inStock === false
+    ) {
+      return true;
+    }
+    if (
+      pkg.stock !== undefined &&
+      pkg.stock !== null &&
+      pkg.stock !== "" &&
+      Number.isFinite(Number(pkg.stock)) &&
+      Number(pkg.stock) <= 0
+    ) {
+      return true;
+    }
+    if (/^out\s+of\s+stock$/i.test(String(pkg.tag || "").trim())) {
+      return true;
+    }
   }
   return false;
 }
 
 /**
  * Stock badge rule:
- * - Out of stock when availableStock === 0
+ * - Out of Stock when availableStock === 0 or manualOutOfStock === true
  * - Low stock pill ("X left") ONLY when availableStock > 0 && availableStock <= 10
  * - Hidden (null) when stock > 10
  */
 export function getCardStockState(product = {}, pkg = null) {
+  const pkgHasExplicitStock =
+    pkg &&
+    pkg.stock !== undefined &&
+    pkg.stock !== null &&
+    pkg.stock !== "" &&
+    Number.isFinite(Number(pkg.stock));
   const stock = Math.max(
     0,
-    Math.floor(Number(product?.availableStock ?? product?.stock ?? 0) || 0)
+    Math.floor(
+      Number(pkgHasExplicitStock ? pkg.stock : product?.availableStock ?? product?.stock ?? 0) || 0
+    )
   );
   const outOfStock = isCardOutOfStock(product, pkg);
   if (outOfStock) {
-    return { outOfStock: true, stock: 0, badgeText: "Out of stock", showLowStock: false };
+    return { outOfStock: true, stock: 0, badgeText: "Out of Stock", showLowStock: false };
   }
   if (stock > 0 && stock <= 10) {
     return {

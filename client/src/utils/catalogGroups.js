@@ -30,7 +30,7 @@ export const HIDDEN_STOREFRONT_GROUP_KEYS = new Set([
   "mobile-legends-gift-card"
 ]);
 
-// Curated mixed Popular shelf priority (max 8 in-stock grouped cards across categories)
+// Curated mixed Popular shelf priority (keeps OOS items visible, sorted after in-stock)
 const POPULAR_GROUP_PRIORITY = [
   "pubg-mobile-topup",
   "gemini-ai",
@@ -711,7 +711,13 @@ export function buildGroupedCatalog(products = [], nowMs = Date.now()) {
         0,
         Math.floor(Number(member.availableStock ?? member.stock ?? 0) || 0)
       );
-      if (mStock > 0 && member.inStock !== false && member.supplierInStock !== false) {
+      if (
+        mStock > 0 &&
+        member.manualOutOfStock !== true &&
+        member.outOfStock !== true &&
+        member.inStock !== false &&
+        member.supplierInStock !== false
+      ) {
         totalStock += mStock;
       }
     }
@@ -765,23 +771,24 @@ export function sortGroupsOutOfStockLast(groups = []) {
 }
 
 /**
- * Build the Popular shelf: max 8 IN-STOCK grouped cards mixed across categories.
+ * Build the Popular shelf: up to `limit` grouped cards mixed across categories.
+ * Out-of-stock products (including manualOutOfStock) stay visible on the storefront
+ * instead of being filtered out, sorted after in-stock items.
  */
 export function buildPopularGroupedShelf(groups = [], limit = 8) {
-  const inStockByKey = new Map();
-  const allInStock = [];
+  const byKey = new Map();
   for (const g of groups) {
-    if (!g.allOutOfStock) {
-      inStockByKey.set(g.groupKey, g);
-      allInStock.push(g);
+    if (g && g.groupKey) {
+      byKey.set(g.groupKey, g);
     }
   }
 
+  const orderedAll = sortGroupsOutOfStockLast(groups);
   const picked = [];
   const seen = new Set();
 
-  // 1. Admin-featured in-stock groups first
-  for (const g of allInStock) {
+  // 1. Admin-featured groups first (in-stock first, OOS featured kept visible)
+  for (const g of orderedAll) {
     if (picked.length >= limit) break;
     if (g.members.some((m) => m.featured) && !seen.has(g.groupKey)) {
       seen.add(g.groupKey);
@@ -789,18 +796,18 @@ export function buildPopularGroupedShelf(groups = [], limit = 8) {
     }
   }
 
-  // 2. Curated mixed priority across categories
+  // 2. Curated mixed priority across categories (includes OOS flagship items so they stay visible)
   for (const key of POPULAR_GROUP_PRIORITY) {
     if (picked.length >= limit) break;
-    const g = inStockByKey.get(key);
+    const g = byKey.get(key);
     if (g && !seen.has(g.groupKey)) {
       seen.add(g.groupKey);
       picked.push(g);
     }
   }
 
-  // 3. Fill any remaining slots up to limit with other in-stock groups
-  for (const g of allInStock) {
+  // 3. Fill any remaining slots up to limit with other visible groups (in-stock first, then OOS)
+  for (const g of orderedAll) {
     if (picked.length >= limit) break;
     if (!seen.has(g.groupKey)) {
       seen.add(g.groupKey);
@@ -808,7 +815,7 @@ export function buildPopularGroupedShelf(groups = [], limit = 8) {
     }
   }
 
-  return picked.slice(0, limit);
+  return sortGroupsOutOfStockLast(picked.slice(0, limit));
 }
 
 /**

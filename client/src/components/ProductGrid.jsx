@@ -46,7 +46,7 @@ export default function ProductGrid({ products, loading, onSelectProduct }) {
               >
                 {stockState.outOfStock ? (
                   <span className="oos-stamp" data-testid="card-oos-pill">
-                    Out of stock
+                    Out of Stock
                   </span>
                 ) : stockState.showLowStock ? (
                   <span className="pkg-stock-pill low" data-testid="card-stock-pill">
@@ -72,7 +72,7 @@ export default function ProductGrid({ products, loading, onSelectProduct }) {
                     from <b>{minPrice.toLocaleString("en-US")}</b> ETB
                   </span>
                   <span className="card-cta" aria-hidden="true">
-                    {stockState.outOfStock ? "Sold out" : <ArrowRight size={14} strokeWidth={2.5} />}
+                    {stockState.outOfStock ? "Out of Stock" : <ArrowRight size={14} strokeWidth={2.5} />}
                   </span>
                 </span>
               </span>

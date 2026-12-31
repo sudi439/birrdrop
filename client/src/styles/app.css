@@ -3572,7 +3572,7 @@ a.me-row-link:active {
 }
 
 .pdp-card .package.is-oos {
-  opacity: 0.52;
+  opacity: 0.68;
   cursor: not-allowed;
   background: var(--paper);
   border-color: var(--line);
@@ -8440,8 +8440,8 @@ input[type="search"]::-ms-reveal {
     padding: 3px 8px;
     border-radius: 6px;
     background: #1d202a;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    color: rgba(255, 255, 255, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #f4f4f6;
     font-size: 10.5px;
     font-weight: 700;
     letter-spacing: 0.04em;
