@@ -3595,7 +3595,14 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
         .map((c) => String(typeof c === "string" ? c : c?.name || "").trim().toLowerCase())
         .filter(Boolean)
     );
-    if (validNames.size > 0 && !validNames.has(category.toLowerCase())) {
+    const unchangedExistingCategory =
+      Boolean(existing?.category) &&
+      category.toLowerCase() === String(existing.category).trim().toLowerCase();
+    if (
+      validNames.size > 0 &&
+      !unchangedExistingCategory &&
+      !validNames.has(category.toLowerCase())
+    ) {
       return { error: `Unknown category "${category}". Select an existing category.` };
     }
   }
