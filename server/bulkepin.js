@@ -2163,7 +2163,13 @@ export async function importBulkEpinProduct(body = {}) {
     body.productKey || body.id || (DIRECT_OFFER_KINDS.has(kind) ? kind : "")
   ).trim();
   const displayName = String(body.name || productKey).trim();
-  const category = String(body.category || (kind === "topups" ? "Game Currencies" : "Subscriptions")).trim();
+  const defaultBulkCategory =
+    kind === "topups"
+      ? "Game Top-Ups"
+      : kind === "telegram-stars" || kind === "telegram-premium"
+      ? "Social"
+      : "Gift Cards";
+  const category = String(body.category || defaultBulkCategory).trim();
   const existingProductId = String(body.existingProductId || body.targetProductId || "").trim();
   const selectedOfferIds = Array.isArray(body.offerIds)
     ? new Set(body.offerIds.map((x) => String(x || "").trim()).filter(Boolean))

@@ -52,6 +52,7 @@ const KEYWORD_BRANDS = [
 
   // AI Models & Platforms — crisp full-color SVGs in /images/brands/
   { match: /\b(gemini|google\s*ai|google\s*one|veo\s*3|veo3)\b/i, mark: "Gm", badge: "GEMINI", bg: "#161820", fg: "#ffffff", image: "/images/brands/gemini.svg", isBrandLogo: true },
+  { match: /\blovable\b/i, mark: "LV", badge: "LOVABLE", bg: "#1c141d", fg: "#ffffff" },
   { match: /\bgithub\s*copilot\b|\bcopilot\b/i, mark: "CP", badge: "COPILOT", bg: "#18181b", fg: "#ffffff", image: "/images/brands/github-copilot.svg", isBrandLogo: true },
   { match: /\bcodex\b/i, mark: ">_", badge: "OPENAI", bg: "#151b19", fg: "#ffffff", image: "/images/brands/openai.svg", isBrandLogo: true },
   { match: /\b(chat\s*gpt|openai|sora|gpt[\s-]?[345o])\b/i, mark: "GP", badge: "OPENAI", bg: "#151b19", fg: "#ffffff", image: "/images/brands/openai.svg", isBrandLogo: true },
@@ -273,7 +274,16 @@ export const HERO_SLIDES = [
   }
 ];
 
-export const STORE_CATEGORIES = ["All", "Games & Passes", "Subscriptions"];
+export const STORE_CATEGORIES = [
+  "All",
+  "Game Top-Ups",
+  "Gift Cards",
+  "AI Tools",
+  "Streaming & Music",
+  "Design & Video",
+  "Social",
+  "VPN & Software"
+];
 
 // Curated TOP 10 Ethiopia demand order (Games & Passes ONLY)
 const GAME_GROUPS = [
@@ -335,7 +345,12 @@ const POPULAR_PICKS = [
 const BUDGET_LIMIT_ETB = 600;
 
 function isGameCategory(category) {
-  return category === "Game Currencies" || category === "Game Passes";
+  return (
+    category === "Game Top-Ups" ||
+    category === "Gift Cards" ||
+    category === "Game Currencies" ||
+    category === "Game Passes"
+  );
 }
 
 function sortRowItems(items) {
@@ -602,8 +617,10 @@ export function matchStorefrontFilterProducts(products, filter, categoriesList =
       autoMatched = products.filter(
         (p) =>
           p.fulfillmentType === "auto_cheaptools" ||
+          p.fulfillmentType === "auto_bulkepin" ||
           p.fulfillmentType === "auto_fazercards" ||
           p.deliveryType === "Instant Code" ||
+          p.deliveryType === "UID Top-Up" ||
           p.deliveryType === "Automated Activation" ||
           /\b(auto|instant)\b/i.test(String(p.badge || ""))
       );

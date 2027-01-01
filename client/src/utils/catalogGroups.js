@@ -14,14 +14,21 @@ import {
 import { resolveCustomerSellingPrice } from "./pricing.js";
 
 export const STOREFRONT_CATEGORIES = [
-  { id: "game-topups", label: "Game Top-Ups", shortLabel: "Game Top-Ups" },
-  { id: "gift-cards", label: "Gift Cards", shortLabel: "Gift Cards" },
-  { id: "ai-tools", label: "AI Tools", shortLabel: "AI Tools" },
-  { id: "streaming-music", label: "Streaming & Music", shortLabel: "Streaming" },
-  { id: "design-video", label: "Design & Video", shortLabel: "Design & Video" },
-  { id: "social", label: "Social", shortLabel: "Social" },
-  { id: "vpn-software", label: "VPN & Software", shortLabel: "VPN & Software" }
+  { id: "game-topups", slug: "game-topups", name: "Game Top-Ups", label: "Game Top-Ups", shortLabel: "Game Top-Ups", icon: "gamepad" },
+  { id: "gift-cards", slug: "gift-cards", name: "Gift Cards", label: "Gift Cards", shortLabel: "Gift Cards", icon: "gift" },
+  { id: "ai-tools", slug: "ai-tools", name: "AI Tools", label: "AI Tools", shortLabel: "AI Tools", icon: "sparkles" },
+  { id: "streaming-music", slug: "streaming-music", name: "Streaming & Music", label: "Streaming & Music", shortLabel: "Streaming", icon: "tv" },
+  { id: "design-video", slug: "design-video", name: "Design & Video", label: "Design & Video", shortLabel: "Design & Video", icon: "palette" },
+  { id: "social", slug: "social", name: "Social", label: "Social", shortLabel: "Social", icon: "users" },
+  { id: "vpn-software", slug: "vpn-software", name: "VPN & Software", label: "VPN & Software", shortLabel: "VPN & Software", icon: "shield" }
 ];
+
+function slugifyCat(val) {
+  return String(val || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
+}
 
 // Redundant game gift cards hidden on the storefront UI (these 3 games already support direct UID top-ups)
 export const HIDDEN_STOREFRONT_GROUP_KEYS = new Set([
@@ -101,6 +108,27 @@ export function classifyProductGroup(product = {}) {
   if (/\bgenshin\b/i.test(name) || id.includes("genshin")) {
     return { categoryId: "game-topups", groupKey: "genshin-impact-topup", title: "Genshin Impact" };
   }
+  if (/\bhonkai\b/i.test(name) || id.includes("honkai")) {
+    return { categoryId: "game-topups", groupKey: "honkai-star-rail-topup", title: "Honkai: Star Rail" };
+  }
+  if (/\bmarvel\s*rivals\b/i.test(name) || id.includes("marvel-rivals")) {
+    return { categoryId: "game-topups", groupKey: "marvel-rivals-topup", title: "Marvel Rivals" };
+  }
+  if (/\bwuthering\s*waves\b/i.test(name) || id.includes("wuthering-waves")) {
+    return { categoryId: "game-topups", groupKey: "wuthering-waves-topup", title: "Wuthering Waves" };
+  }
+  if (/\bzenless\s*zone\s*zero\b/i.test(name) || id.includes("zenless")) {
+    return { categoryId: "game-topups", groupKey: "zenless-zone-zero-topup", title: "Zenless Zone Zero" };
+  }
+  if (/\bfarlight\s*84\b/i.test(name) || id.includes("farlight")) {
+    return { categoryId: "game-topups", groupKey: "farlight-84-topup", title: "Farlight 84" };
+  }
+  if (/\bnikke\b/i.test(name) || id.includes("nikke")) {
+    return { categoryId: "game-topups", groupKey: "nikke-topup", title: "NIKKE" };
+  }
+  if (/\bmagic\s*chess\b/i.test(name) || id.includes("magic-chess")) {
+    return { categoryId: "game-topups", groupKey: "magic-chess-topup", title: "Magic Chess: Go Go" };
+  }
   if (/\b8\s*ball\s*pool\b/i.test(name) || id.includes("8-ball-pool")) {
     return { categoryId: "game-topups", groupKey: "8-ball-pool-topup", title: "8 Ball Pool" };
   }
@@ -164,6 +192,9 @@ export function classifyProductGroup(product = {}) {
   }
 
   // 3. AI Tools
+  if (/\blovable\b/i.test(name) || id.includes("lovable")) {
+    return { categoryId: "ai-tools", groupKey: "lovable-ai", title: "Lovable" };
+  }
   if (/\bcodex\b/i.test(name)) {
     return { categoryId: "ai-tools", groupKey: "openai-codex-api", title: "OpenAI Codex API" };
   }
@@ -197,11 +228,15 @@ export function classifyProductGroup(product = {}) {
   if (/\bmidjourney\b/i.test(name)) {
     return { categoryId: "ai-tools", groupKey: "midjourney-ai", title: "Midjourney" };
   }
-  if (/\b(manus|heygen|github\s*copilot|copilot)\b/i.test(name)) {
+  if (
+    /\b(manus|heygen|github\s*copilot|copilot|bolt|v0|replit|windsurf|suno|kling|kimi|qwen|minimax|wispr|granola|meta\s*ai|arize)\b/i.test(
+      name
+    )
+  ) {
     const clean = normalizeDisplayTitle(name).split(/\s+/)[0] || "AI Tool";
     return {
       categoryId: "ai-tools",
-      groupKey: `ai-${clean.toLowerCase()}`,
+      groupKey: `ai-${slugifyCat(clean)}`,
       title: clean
     };
   }
@@ -291,15 +326,47 @@ export function classifyProductGroup(product = {}) {
 
   // Fallback for any other product
   const cleanTitle = normalizeDisplayTitle(name) || name || "Product";
+  const catLower = String(product?.category || "").trim().toLowerCase();
   const isGame =
-    product?.category === "Game Currencies" ||
-    product?.category === "Game Passes" ||
-    product?.category === "Games & Passes";
+    catLower === "game top-ups" ||
+    catLower === "gift cards" ||
+    catLower === "game currencies" ||
+    catLower === "game passes" ||
+    catLower === "games & passes";
   return {
-    categoryId: isGame ? (isGiftCode ? "gift-cards" : "game-topups") : "vpn-software",
+    categoryId: isGame ? (isGiftCode || catLower === "gift cards" ? "gift-cards" : "game-topups") : "vpn-software",
     groupKey: `other-${product.id || cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
     title: cleanTitle
   };
+}
+
+/**
+ * Resolve a product's authoritative storefront category slug from live `categoryRecords`
+ * (saved in `birrdrop:catalog`), falling back to `classifyProductGroup` only when
+ * `product.category` is blank/legacy or no live category list is available.
+ */
+export function resolveProductCategorySlug(product = {}, categoryRecords = null) {
+  const rawCat = String(product?.category || "").trim();
+  const rawLower = rawCat.toLowerCase();
+  const rawSlug = slugifyCat(rawCat);
+
+  if (Array.isArray(categoryRecords) && categoryRecords.length > 0 && rawCat) {
+    const matched = categoryRecords.find((c) => {
+      if (!c) return false;
+      const cName = String(c.name || c.label || "").trim().toLowerCase();
+      const cSlug = String(c.slug || c.id || "").trim().toLowerCase();
+      const cId = String(c.id || "").trim().toLowerCase();
+      return (
+        (cName && cName === rawLower) ||
+        (cSlug && (cSlug === rawLower || cSlug === rawSlug)) ||
+        (cId && cId === rawLower)
+      );
+    });
+    if (matched) {
+      return String(matched.slug || matched.id || slugifyCat(matched.name || matched.label));
+    }
+  }
+  return classifyProductGroup(product).categoryId;
 }
 
 function expandRegionLabel(regionRaw, productName = "") {
@@ -624,10 +691,13 @@ function getEffectivePkgStock(product, pkg) {
 /**
  * Group an array of raw active products into clean GroupedCard objects
  * (one card per game or service) with all options mapped back to original SKUs.
+ * When live `categoryRecords` are provided, each product's explicit `product.category`
+ * is the single source of truth for its `categoryId`.
  * Out-of-stock products always remain visible with an "Out of Stock" badge.
  */
-export function buildGroupedCatalog(products = [], nowMs = Date.now()) {
+export function buildGroupedCatalog(products = [], nowMs = Date.now(), categoryRecords = null) {
   const byKey = new Map();
+  const seenBaseKeys = new Map();
 
   for (const product of products || []) {
     if (!product || product.visible === false) continue;
@@ -637,24 +707,31 @@ export function buildGroupedCatalog(products = [], nowMs = Date.now()) {
       : [];
     if (!pkgs.length) continue;
 
-    const { categoryId, groupKey, title } = classifyProductGroup(product);
-    if (HIDDEN_STOREFRONT_GROUP_KEYS.has(groupKey)) continue;
-    if (!byKey.has(groupKey)) {
-      byKey.set(groupKey, {
-        groupKey,
+    const base = classifyProductGroup(product);
+    if (HIDDEN_STOREFRONT_GROUP_KEYS.has(base.groupKey)) continue;
+    const categoryId = resolveProductCategorySlug(product, categoryRecords);
+    const mapKey = `${categoryId}::${base.groupKey}`;
+
+    if (!byKey.has(mapKey)) {
+      const priorCat = seenBaseKeys.get(base.groupKey);
+      const uniqueGroupKey =
+        priorCat && priorCat !== categoryId ? `${categoryId}--${base.groupKey}` : base.groupKey;
+      if (!priorCat) seenBaseKeys.set(base.groupKey, categoryId);
+      byKey.set(mapKey, {
+        groupKey: uniqueGroupKey,
         categoryId,
-        title,
+        title: base.title,
         members: [],
         options: []
       });
     }
-    const group = byKey.get(groupKey);
+    const group = byKey.get(mapKey);
     group.members.push(product);
 
     for (const pkg of pkgs) {
       const outOfStock = isCardOutOfStock(product, pkg);
       const stock = outOfStock ? 0 : getEffectivePkgStock(product, pkg);
-      const formatted = formatGroupedOptionLabel(product, pkg, title);
+      const formatted = formatGroupedOptionLabel(product, pkg, base.title);
       const resolvedPrice = resolveCustomerSellingPrice(product, pkg);
       group.options.push({
         optionKey: `${product.id}::${pkg.id}`,
@@ -819,17 +896,171 @@ export function buildPopularGroupedShelf(groups = [], limit = 8) {
 }
 
 /**
- * Build one horizontal row per category (only non-empty categories), OOS sorted last.
+ * Build grouped shelf cards for ANY Admin-configured storefront filter or homepage shelf
+ * (`manual`, `max_price`, `flag`, or `category`), honoring pinned items (`includeProductIds`),
+ * excluded items (`excludeProductIds`), and exact Admin manual/pinned ordering.
  */
-export function buildCategoryRows(groups = []) {
+export function buildGroupedShelfForFilter(
+  groups = [],
+  filter = null,
+  categoryRecords = null,
+  { limit = 12 } = {}
+) {
+  if (!filter || !Array.isArray(groups) || groups.length === 0) return [];
+  const cfg = filter.config || {};
+
+  // Index groups by each underlying product ID so Admin's product-level pins/exclusions map 1-to-1
+  const groupByProductId = new Map();
+  for (const g of groups) {
+    if (!g) continue;
+    for (const m of g.members || []) {
+      if (m?.id && !groupByProductId.has(String(m.id))) {
+        groupByProductId.set(String(m.id), g);
+      }
+    }
+  }
+
+  if (filter.type === "manual") {
+    const ids = Array.isArray(cfg.productIds) ? cfg.productIds : [];
+    const picked = [];
+    const seen = new Set();
+    for (const rawId of ids) {
+      const g = groupByProductId.get(String(rawId || "").trim());
+      if (g && !seen.has(g.groupKey)) {
+        seen.add(g.groupKey);
+        picked.push(g);
+      }
+    }
+    return Number.isFinite(limit) ? picked.slice(0, limit) : picked;
+  }
+
+  const includeIds = Array.isArray(cfg.includeProductIds)
+    ? [...new Set(cfg.includeProductIds.map((x) => String(x || "").trim()).filter(Boolean))]
+    : [];
+  const excludeSet = new Set(
+    Array.isArray(cfg.excludeProductIds)
+      ? cfg.excludeProductIds.map((x) => String(x || "").trim()).filter(Boolean)
+      : []
+  );
+
+  // Exclude any group containing an excluded product (unless explicitly pinned)
+  const includeSet = new Set(includeIds);
+  const isGroupExcluded = (g) => {
+    const members = g?.members || [];
+    if (members.some((m) => includeSet.has(String(m?.id || "")))) return false;
+    return members.some((m) => excludeSet.has(String(m?.id || "")));
+  };
+
+  // 1. Pinned items first in exact Admin order
+  const pinned = [];
+  const seen = new Set();
+  for (const id of includeIds) {
+    const g = groupByProductId.get(id);
+    if (g && !seen.has(g.groupKey)) {
+      seen.add(g.groupKey);
+      pinned.push(g);
+    }
+  }
+
+  const eligible = groups.filter((g) => g && !seen.has(g.groupKey) && !isGroupExcluded(g));
+  let autoMatched = [];
+
+  if (filter.type === "max_price") {
+    const cap = Number(cfg.maxPrice || 0);
+    if (Number.isFinite(cap) && cap > 0) {
+      autoMatched = eligible
+        .filter(
+          (g) =>
+            (Number(g.fromPriceEtb) > 0 && Number(g.fromPriceEtb) <= cap) ||
+            (g.options || []).some((o) => Number(o.priceEtb) > 0 && Number(o.priceEtb) <= cap)
+        )
+        .sort((a, b) => {
+          if (a.allOutOfStock !== b.allOutOfStock) return a.allOutOfStock ? 1 : -1;
+          return (Number(a.fromPriceEtb) || 0) - (Number(b.fromPriceEtb) || 0);
+        });
+    }
+  } else if (filter.type === "flag") {
+    const flag = String(cfg.flag || "popular").toLowerCase();
+    if (flag === "popular") {
+      const remainingLimit = Number.isFinite(limit) ? Math.max(0, limit - pinned.length) : eligible.length;
+      autoMatched = buildPopularGroupedShelf(eligible, remainingLimit);
+    } else if (flag === "in_stock") {
+      autoMatched = eligible.filter((g) => !g.allOutOfStock);
+    } else if (flag === "auto_delivery") {
+      autoMatched = sortGroupsOutOfStockLast(
+        eligible.filter((g) =>
+          (g.members || []).some(
+            (p) =>
+              p.fulfillmentType === "auto_cheaptools" ||
+              p.fulfillmentType === "auto_bulkepin" ||
+              p.fulfillmentType === "auto_fazercards" ||
+              p.deliveryType === "Instant Code" ||
+              p.deliveryType === "UID Top-Up" ||
+              p.deliveryType === "Automated Activation" ||
+              /\b(auto|instant)\b/i.test(String(p.badge || ""))
+          )
+        )
+      );
+    } else if (flag === "new") {
+      autoMatched = sortGroupsOutOfStockLast(
+        eligible.filter(
+          (g) =>
+            g.isNew ||
+            (g.members || []).some(
+              (p) => p.isNew === true || /\bnew\b/i.test(String(p.badge || ""))
+            )
+        )
+      );
+    }
+  } else if (filter.type === "category") {
+    const targetSlug = slugifyCat(cfg.categorySlug || cfg.categoryName || "");
+    const matchedCat = Array.isArray(categoryRecords)
+      ? categoryRecords.find(
+          (c) =>
+            slugifyCat(c.slug || c.id) === targetSlug ||
+            slugifyCat(c.name || c.label) === targetSlug
+        )
+      : null;
+    const resolvedSlug = matchedCat
+      ? String(matchedCat.slug || matchedCat.id)
+      : targetSlug;
+    autoMatched = sortGroupsOutOfStockLast(
+      eligible.filter((g) => slugifyCat(g.categoryId) === slugifyCat(resolvedSlug))
+    );
+  }
+
+  const combined = [...pinned, ...autoMatched];
+  return Number.isFinite(limit) ? combined.slice(0, limit) : combined;
+}
+
+/**
+ * Build one horizontal row per visible category in exact Admin `sortOrder`
+ * (only non-empty categories), OOS sorted last. Falls back to `STOREFRONT_CATEGORIES`
+ * only when `categoryRecords` is empty or omitted.
+ */
+export function buildCategoryRows(groups = [], categoryRecords = null) {
+  const sourceCategories =
+    Array.isArray(categoryRecords) && categoryRecords.length > 0
+      ? [...categoryRecords]
+          .filter((c) => c && c.visible !== false)
+          .sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0))
+          .map((c) => ({
+            id: String(c.slug || c.id || slugifyCat(c.name || c.label)),
+            label: String(c.name || c.label || "").trim(),
+            shortLabel: String(c.shortLabel || c.name || c.label || "").trim(),
+            description: String(c.description || "").trim()
+          }))
+      : STOREFRONT_CATEGORIES;
+
   const rows = [];
-  for (const cat of STOREFRONT_CATEGORIES) {
+  for (const cat of sourceCategories) {
     const items = sortGroupsOutOfStockLast(groups.filter((g) => g.categoryId === cat.id));
     if (items.length > 0) {
       rows.push({
         id: cat.id,
         title: cat.label,
-        shortLabel: cat.shortLabel,
+        shortLabel: cat.shortLabel || cat.label,
+        description: cat.description || "",
         items
       });
     }

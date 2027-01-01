@@ -877,7 +877,7 @@ export default function StorefrontFiltersPanel({
               </span>
             </div>
             <p className="adm-panel-sub">
-              Manage top bar tabs (Games &amp; Passes, Subscriptions) and homepage shelves below (Popular, Under 600 ETB, UID Top-Ups, New Items) — click Edit Items to add, remove, or reorder products in any section.
+              Manage top bar filter pills and homepage shelves (Popular, Under 600 ETB, and custom collections) — click Edit Items to pin, remove, or reorder products in any section.
             </p>
           </div>
           <button
@@ -974,8 +974,8 @@ export default function StorefrontFiltersPanel({
                       </td>
                       <td>
                         <div className="adm-cell-main">
-                          <span className="strong">{f.label}</span>
-                          <small className="mono">{f.slug}</small>
+                          <span className="adm-cell-title strong">{f.label}</span>
+                          <small className="adm-cell-slug mono">{f.slug}</small>
                         </div>
                       </td>
                       <td>

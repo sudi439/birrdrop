@@ -311,6 +311,7 @@ export async function lookupAccount(product, inputOrAccountId) {
     }
   } else {
     const isGameUid =
+      product.category === "Game Top-Ups" ||
       product.category === "Game Currencies" ||
       /uid|player\s*id|character\s*id|user\s*id/i.test(product.inputLabel || "");
     if (isGameUid) {

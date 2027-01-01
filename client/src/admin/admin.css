@@ -3357,6 +3357,35 @@
   word-break: break-word;
 }
 
+.adm-shell .adm-cell-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+  white-space: normal;
+}
+
+.adm-shell .adm-cell-main .adm-cell-title,
+.adm-shell .adm-cell-main .strong {
+  display: block;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.adm-shell .adm-cell-main .adm-cell-slug,
+.adm-shell .adm-cell-main small.mono {
+  display: block;
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--muted);
+  opacity: 0.85;
+  word-break: break-all;
+}
+
 .adm-shell .adm-thumb {
   width: 36px;
   height: 36px;
@@ -3670,7 +3699,7 @@
 
 .adm-cat-create-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
 }
 
@@ -3772,7 +3801,7 @@
 
 .adm-cat-edit-grid {
   display: grid;
-  grid-template-columns: 1fr 0.85fr 1.2fr auto;
+  grid-template-columns: 1fr 0.8fr 1.1fr 0.85fr auto;
   gap: 8px;
   align-items: center;
 }

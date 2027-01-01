@@ -4,7 +4,15 @@ import Art from "../components/Art.jsx";
 import { detectAutoRedeemUrl, inferDeliveryMode } from "../utils/productDetails.js";
 import { adminApi } from "./adminApi.js";
 
-const DEFAULT_CATEGORIES = ["Games & Passes", "Game Currencies", "Game Passes", "Subscriptions"];
+const DEFAULT_CATEGORIES = [
+  "Game Top-Ups",
+  "Gift Cards",
+  "AI Tools",
+  "Streaming & Music",
+  "Design & Video",
+  "Social",
+  "VPN & Software"
+];
 const DELIVERY_TYPE_OPTIONS = [
   { value: "uid_topup", label: "Direct UID Top-Up (uid_topup)" },
   { value: "redeem_code", label: "Digital Redeem Code (redeem_code)" },
@@ -107,7 +115,7 @@ export default function ProductEditorModal({
   })();
 
   const [name, setName] = useState(product?.name || "");
-  const [category, setCategory] = useState(product?.category || categoryOptions[0] || "Game Currencies");
+  const [category, setCategory] = useState(product?.category || categoryOptions[0] || "Game Top-Ups");
   const [badge, setBadge] = useState(product?.badge || "");
   const [deliveryType, setDeliveryType] = useState(() =>
     product ? inferDeliveryMode(product) : "uid_topup"
@@ -387,12 +395,16 @@ export default function ProductEditorModal({
     if (!checked) {
       if (deliveryType === "uid_topup") setDeliveryType("redeem_code");
     } else {
-      const nextType = category === "Subscriptions" ? "email" : "uid";
+      const isGameUidCat =
+        category === "Game Top-Ups" ||
+        category === "Game Currencies" ||
+        category === "Games & Passes";
+      const nextType = isGameUidCat ? "uid" : "email";
       setInputType(nextType);
       setInputLabel(nextType === "email" ? "Account Email" : "Player ID (UID)");
       setInputPlaceholder(nextType === "email" ? "you@example.com" : "e.g. 5123456789");
       if (deliveryType === "redeem_code") {
-        setDeliveryType(category === "Subscriptions" ? "subscription" : "uid_topup");
+        setDeliveryType(isGameUidCat ? "uid_topup" : "subscription");
       }
     }
   };

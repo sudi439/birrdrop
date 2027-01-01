@@ -1,23 +1,118 @@
-// Lightweight server-side storefront category classifier & summary builder.
-// Mirrors client/src/utils/catalogGroups.js so GET /api/categories returns
-// exact grouped item counts and GET /api/products?categoryId=<slug> fetches
-// only the selected category's packages on demand.
+// Canonical server-side storefront category definitions, legacy migration,
+// and product-to-category resolver. Uses saved `birrdrop:catalog` categories
+// (`settings.categories`) and each product's explicit `product.category` as the
+// single source of truth, with deterministic fallback only for legacy/unmigrated records.
 
 export const STOREFRONT_CATEGORY_DEFS = [
-  { id: "game-topups", name: "Game Top-Ups", shortLabel: "Game Top-Ups", icon: "gamepad" },
-  { id: "gift-cards", name: "Gift Cards", shortLabel: "Gift Cards", icon: "gift" },
-  { id: "ai-tools", name: "AI Tools", shortLabel: "AI Tools", icon: "sparkles" },
-  { id: "streaming-music", name: "Streaming & Music", shortLabel: "Streaming", icon: "tv" },
-  { id: "design-video", name: "Design & Video", shortLabel: "Design & Video", icon: "palette" },
-  { id: "social", name: "Social", shortLabel: "Social", icon: "users" },
-  { id: "vpn-software", name: "VPN & Software", shortLabel: "VPN & Software", icon: "shield" }
+  {
+    id: "cat-game-topups",
+    slug: "game-topups",
+    name: "Game Top-Ups",
+    shortLabel: "Game Top-Ups",
+    icon: "gamepad",
+    description: "Direct UID top-ups and in-game currencies",
+    sortOrder: 0,
+    visible: true,
+    featured: true
+  },
+  {
+    id: "cat-gift-cards",
+    slug: "gift-cards",
+    name: "Gift Cards",
+    shortLabel: "Gift Cards",
+    icon: "gift",
+    description: "Digital gift cards, store wallets, and game keys",
+    sortOrder: 1,
+    visible: true,
+    featured: true
+  },
+  {
+    id: "cat-ai-tools",
+    slug: "ai-tools",
+    name: "AI Tools",
+    shortLabel: "AI Tools",
+    icon: "sparkles",
+    description: "AI assistants, coding tools, and creative models",
+    sortOrder: 2,
+    visible: true,
+    featured: true
+  },
+  {
+    id: "cat-streaming-music",
+    slug: "streaming-music",
+    name: "Streaming & Music",
+    shortLabel: "Streaming",
+    icon: "tv",
+    description: "Movies, series, video, and music subscriptions",
+    sortOrder: 3,
+    visible: true,
+    featured: true
+  },
+  {
+    id: "cat-design-video",
+    slug: "design-video",
+    name: "Design & Video",
+    shortLabel: "Design & Video",
+    icon: "palette",
+    description: "Design suites, video editors, and creative apps",
+    sortOrder: 4,
+    visible: true,
+    featured: false
+  },
+  {
+    id: "cat-social",
+    slug: "social",
+    name: "Social",
+    shortLabel: "Social",
+    icon: "users",
+    description: "Social, messaging, and career memberships",
+    sortOrder: 5,
+    visible: true,
+    featured: false
+  },
+  {
+    id: "cat-vpn-software",
+    slug: "vpn-software",
+    name: "VPN & Software",
+    shortLabel: "VPN & Software",
+    icon: "shield",
+    description: "VPNs, productivity software, and learning platforms",
+    sortOrder: 6,
+    visible: true,
+    featured: false
+  }
 ];
+
+export const LEGACY_CATEGORY_SLUGS = new Set([
+  "games-passes",
+  "subscriptions",
+  "game-currencies",
+  "game-passes"
+]);
+
+export const LEGACY_CATEGORY_NAMES_LOWER = new Set([
+  "games & passes",
+  "subscriptions",
+  "game currencies",
+  "game passes"
+]);
+
+const DEFAULT_CATEGORY_BY_SLUG = new Map(
+  STOREFRONT_CATEGORY_DEFS.map((def) => [def.slug, def])
+);
 
 const HIDDEN_GROUP_KEYS = new Set([
   "pubg-mobile-gift-card",
   "free-fire-gift-card",
   "mobile-legends-gift-card"
 ]);
+
+function slugifyStr(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
+}
 
 function isCodeLikeGame(product) {
   const name = String(product?.name || "");
@@ -64,6 +159,27 @@ export function classifyStorefrontProduct(product = {}) {
   }
   if (/\bgenshin\b/i.test(name) || id.includes("genshin")) {
     return { categoryId: "game-topups", groupKey: "genshin-impact-topup" };
+  }
+  if (/\bhonkai\b/i.test(name) || id.includes("honkai")) {
+    return { categoryId: "game-topups", groupKey: "honkai-star-rail-topup" };
+  }
+  if (/\bmarvel\s*rivals\b/i.test(name) || id.includes("marvel-rivals")) {
+    return { categoryId: "game-topups", groupKey: "marvel-rivals-topup" };
+  }
+  if (/\bwuthering\s*waves\b/i.test(name) || id.includes("wuthering-waves")) {
+    return { categoryId: "game-topups", groupKey: "wuthering-waves-topup" };
+  }
+  if (/\bzenless\s*zone\s*zero\b/i.test(name) || id.includes("zenless")) {
+    return { categoryId: "game-topups", groupKey: "zenless-zone-zero-topup" };
+  }
+  if (/\bfarlight\s*84\b/i.test(name) || id.includes("farlight")) {
+    return { categoryId: "game-topups", groupKey: "farlight-84-topup" };
+  }
+  if (/\bnikke\b/i.test(name) || id.includes("nikke")) {
+    return { categoryId: "game-topups", groupKey: "nikke-topup" };
+  }
+  if (/\bmagic\s*chess\b/i.test(name) || id.includes("magic-chess")) {
+    return { categoryId: "game-topups", groupKey: "magic-chess-topup" };
   }
   if (/\b8\s*ball\s*pool\b/i.test(name) || id.includes("8-ball-pool")) {
     return { categoryId: "game-topups", groupKey: "8-ball-pool-topup" };
@@ -116,6 +232,9 @@ export function classifyStorefrontProduct(product = {}) {
   }
 
   // 3. AI Tools
+  if (/\blovable\b/i.test(name) || id.includes("lovable")) {
+    return { categoryId: "ai-tools", groupKey: "lovable-ai" };
+  }
   if (/\bcodex\b/i.test(name)) return { categoryId: "ai-tools", groupKey: "openai-codex-api" };
   if (/\b(gemini|google\s*ai|google\s*one|veo\s*3|veo3)\b/i.test(name)) return { categoryId: "ai-tools", groupKey: "gemini-ai" };
   if (/\b(chat\s*gpt|openai|sora)\b/i.test(name)) return { categoryId: "ai-tools", groupKey: "chatgpt-ai" };
@@ -127,9 +246,13 @@ export function classifyStorefrontProduct(product = {}) {
   if (/\b(grok|supergrok|xai)\b/i.test(name)) return { categoryId: "ai-tools", groupKey: "grok-ai" };
   if (/\bcursor\b/i.test(name)) return { categoryId: "ai-tools", groupKey: "cursor-ai" };
   if (/\bmidjourney\b/i.test(name)) return { categoryId: "ai-tools", groupKey: "midjourney-ai" };
-  if (/\b(manus|heygen|github\s*copilot|copilot)\b/i.test(name)) {
+  if (
+    /\b(manus|heygen|github\s*copilot|copilot|bolt|v0|replit|windsurf|suno|kling|kimi|qwen|minimax|wispr|granola|meta\s*ai|arize)\b/i.test(
+      name
+    )
+  ) {
     const first = name.trim().split(/\s+/)[0] || "ai";
-    return { categoryId: "ai-tools", groupKey: `ai-${first.toLowerCase()}` };
+    return { categoryId: "ai-tools", groupKey: `ai-${slugifyStr(first)}` };
   }
 
   // 4. Streaming & Music
@@ -167,51 +290,294 @@ export function classifyStorefrontProduct(product = {}) {
   if (/\bcoursera\b/i.test(name)) return { categoryId: "vpn-software", groupKey: "coursera-soft" };
   if (/\bedx\b/i.test(name)) return { categoryId: "vpn-software", groupKey: "edx-soft" };
 
+  const catLower = String(product?.category || "").trim().toLowerCase();
   const isGame =
-    product?.category === "Game Currencies" ||
-    product?.category === "Game Passes" ||
-    product?.category === "Games & Passes";
+    catLower === "game currencies" ||
+    catLower === "game passes" ||
+    catLower === "games & passes" ||
+    catLower === "game top-ups" ||
+    catLower === "gift cards" ||
+    String(product?.bulkepinKind || "").toLowerCase() === "topups";
   return {
-    categoryId: isGame ? (isGiftCode ? "gift-cards" : "game-topups") : "vpn-software",
-    groupKey: `other-${id || name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`
+    categoryId: isGame ? (isGiftCode || catLower === "gift cards" ? "gift-cards" : "game-topups") : "vpn-software",
+    groupKey: `other-${id || slugifyStr(name) || "product"}`
   };
 }
 
-export function buildStorefrontCategorySummaries(visibleProducts = []) {
+export function getCanonicalCategoryNameForProduct(product = {}) {
+  const { categoryId } = classifyStorefrontProduct(product);
+  return DEFAULT_CATEGORY_BY_SLUG.get(categoryId)?.name || "VPN & Software";
+}
+
+/**
+ * Resolve a product's storefront category slug using the saved `categoryRecords`
+ * from `birrdrop:catalog` as the single source of truth, falling back to the
+ * classifier only for legacy/unassigned records.
+ */
+export function resolveStorefrontProductCategory(product = {}, categoryRecords = null) {
+  const base = classifyStorefrontProduct(product);
+  const rawCat = String(product?.category || "").trim();
+  const rawCatLower = rawCat.toLowerCase();
+  const rawCatSlug = slugifyStr(rawCat);
+
+  if (Array.isArray(categoryRecords) && categoryRecords.length > 0 && rawCat) {
+    const matched = categoryRecords.find((c) => {
+      if (!c) return false;
+      const cName = String(c.name || "").trim().toLowerCase();
+      const cSlug = String(c.slug || "").trim().toLowerCase();
+      const cId = String(c.id || "").trim().toLowerCase();
+      return (
+        (cName && cName === rawCatLower) ||
+        (cSlug && (cSlug === rawCatLower || cSlug === rawCatSlug)) ||
+        (cId && cId === rawCatLower)
+      );
+    });
+    if (matched) {
+      return {
+        categoryId: String(matched.slug || slugifyStr(matched.name)),
+        categoryName: String(matched.name || rawCat),
+        groupKey: base.groupKey,
+        explicit: true
+      };
+    }
+  }
+
+  return {
+    categoryId: base.categoryId,
+    categoryName: DEFAULT_CATEGORY_BY_SLUG.get(base.categoryId)?.name || rawCat || "VPN & Software",
+    groupKey: base.groupKey,
+    explicit: false
+  };
+}
+
+/**
+ * Idempotent one-time migration from the legacy 4 categories (`Games & Passes`,
+ * `Subscriptions`, `Game Currencies`, `Game Passes`) to the 7 live storefront
+ * categories in `birrdrop:catalog`.
+ *
+ * - Safe to call inside `normalizeDb()` / `loadCatalogOnly()` (in-memory on reads,
+ *   persisted automatically on the next `mutateCatalog()` write).
+ * - Preserves any custom non-legacy categories Admin already created.
+ * - Re-maps every product with a legacy/empty category (and moves `Lovable Pro`
+ *   to `AI Tools`) so zero products disappear.
+ * - Once `settings.storefrontCategoriesMigratedV2 === true`, Admin owns 100% of
+ *   category edits and this function is a strict no-op.
+ */
+export function migrateStorefrontCategoriesAndProducts(catalog) {
+  if (!catalog || typeof catalog !== "object") return false;
+  if (!catalog.settings || typeof catalog.settings !== "object" || Array.isArray(catalog.settings)) {
+    catalog.settings = {};
+  }
+  if (catalog.settings.storefrontCategoriesMigratedV2 === true) {
+    return false;
+  }
+
+  const existingCats = Array.isArray(catalog.settings.categories)
+    ? catalog.settings.categories
+    : Array.isArray(catalog.categories)
+    ? catalog.categories
+    : [];
+
+  const existingBySlug = new Map();
+  const customCategories = [];
+  for (const cat of existingCats) {
+    if (!cat || typeof cat !== "object") continue;
+    const name = String(cat.name || "").trim();
+    const slug = slugifyStr(cat.slug || name);
+    if (!name && !slug) continue;
+    const isLegacy =
+      LEGACY_CATEGORY_SLUGS.has(slug) || LEGACY_CATEGORY_NAMES_LOWER.has(name.toLowerCase());
+    if (isLegacy) continue;
+    if (DEFAULT_CATEGORY_BY_SLUG.has(slug)) {
+      existingBySlug.set(slug, cat);
+    } else {
+      customCategories.push({ ...cat, slug, name: name || slug });
+    }
+  }
+
+  // Build the 7 canonical categories in exact order 0..6, preserving any matching
+  // non-legacy metadata already customized on those slugs, then append custom categories.
+  const nextCategories = STOREFRONT_CATEGORY_DEFS.map((def, idx) => {
+    const prev = existingBySlug.get(def.slug);
+    if (!prev) return { ...def, sortOrder: idx };
+    return {
+      ...def,
+      id: String(prev.id || def.id),
+      name: String(prev.name || def.name).trim() || def.name,
+      shortLabel: String(prev.shortLabel || def.shortLabel || def.name).trim(),
+      icon: String(prev.icon || def.icon || "folder").trim(),
+      description:
+        prev.description !== undefined ? String(prev.description || "").trim() : def.description,
+      visible: prev.visible !== false,
+      featured: prev.featured !== undefined ? Boolean(prev.featured) : def.featured,
+      sortOrder: idx
+    };
+  });
+
+  const knownSlugSet = new Set(nextCategories.map((c) => c.slug));
+  const knownNameByLower = new Map(nextCategories.map((c) => [c.name.toLowerCase(), c.name]));
+
+  for (const custom of customCategories) {
+    if (knownSlugSet.has(custom.slug) || knownNameByLower.has(custom.name.toLowerCase())) continue;
+    const sortOrder = nextCategories.length;
+    nextCategories.push({
+      id: String(custom.id || `cat-${custom.slug}`),
+      slug: custom.slug,
+      name: custom.name,
+      shortLabel: String(custom.shortLabel || custom.name).trim(),
+      icon: String(custom.icon || "folder").trim(),
+      description: String(custom.description || "").trim(),
+      sortOrder,
+      visible: custom.visible !== false,
+      featured: Boolean(custom.featured)
+    });
+    knownSlugSet.add(custom.slug);
+    knownNameByLower.set(custom.name.toLowerCase(), custom.name);
+  }
+
+  // Map every product with a legacy/empty/unmatched category (and ensure Lovable Pro -> AI Tools)
+  if (Array.isArray(catalog.products)) {
+    for (const p of catalog.products) {
+      if (!p || typeof p !== "object") continue;
+      const rawCat = String(p.category || "").trim();
+      const rawLower = rawCat.toLowerCase();
+      const rawSlug = slugifyStr(rawCat);
+      const isLovable = /\blovable\b/i.test(`${p.name || ""} ${p.id || ""}`);
+
+      if (isLovable) {
+        p.category = "AI Tools";
+        continue;
+      }
+
+      if (
+        !rawCat ||
+        rawLower === "uncategorized" ||
+        LEGACY_CATEGORY_NAMES_LOWER.has(rawLower) ||
+        LEGACY_CATEGORY_SLUGS.has(rawSlug)
+      ) {
+        p.category = getCanonicalCategoryNameForProduct(p);
+        continue;
+      }
+
+      if (knownNameByLower.has(rawLower)) {
+        p.category = knownNameByLower.get(rawLower);
+        continue;
+      }
+
+      const bySlug = nextCategories.find((c) => c.slug === rawSlug);
+      if (bySlug) {
+        p.category = bySlug.name;
+        continue;
+      }
+
+      // Unknown orphan category string: classify cleanly so zero products disappear
+      p.category = getCanonicalCategoryNameForProduct(p);
+    }
+  }
+
+  // Remap any legacy category filter references cleanly
+  if (Array.isArray(catalog.settings.storefrontFilters)) {
+    for (const f of catalog.settings.storefrontFilters) {
+      if (!f || f.type !== "category" || !f.config) continue;
+      const targetSlug = slugifyStr(f.config.categorySlug || f.config.categoryName || "");
+      if (targetSlug === "games-passes" || targetSlug === "game-currencies" || targetSlug === "game-passes") {
+        f.config.categorySlug = "game-topups";
+        f.config.categoryName = "Game Top-Ups";
+      } else if (targetSlug === "subscriptions") {
+        f.config.categorySlug = "ai-tools";
+        f.config.categoryName = "AI Tools";
+      }
+    }
+  }
+
+  catalog.settings.categories = nextCategories;
+  catalog.settings.storefrontCategoriesMigratedV2 = true;
+  if ("categories" in catalog) delete catalog.categories;
+  return true;
+}
+
+export function buildStorefrontCategorySummaries(visibleProducts = [], categoryRecords = null) {
+  const sourceCategories =
+    Array.isArray(categoryRecords) && categoryRecords.length > 0
+      ? categoryRecords
+          .filter((c) => c && c.visible !== false)
+          .map((c, idx) => ({
+            id: String(c.slug || slugifyStr(c.name)),
+            categoryId: String(c.id || `cat-${slugifyStr(c.name)}`),
+            slug: String(c.slug || slugifyStr(c.name)),
+            name: String(c.name || "").trim() || "Category",
+            shortLabel: String(c.shortLabel || c.name || "").trim(),
+            description: String(c.description || "").trim(),
+            icon: String(c.icon || DEFAULT_CATEGORY_BY_SLUG.get(c.slug)?.icon || "folder").trim(),
+            sortOrder: Number.isFinite(Number(c.sortOrder)) ? Number(c.sortOrder) : idx,
+            visible: c.visible !== false,
+            featured: Boolean(c.featured)
+          }))
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+      : STOREFRONT_CATEGORY_DEFS.map((def) => ({
+          id: def.slug,
+          categoryId: def.id,
+          slug: def.slug,
+          name: def.name,
+          shortLabel: def.shortLabel,
+          description: def.description,
+          icon: def.icon,
+          sortOrder: def.sortOrder,
+          visible: true,
+          featured: Boolean(def.featured)
+        }));
+
   const groupsByCat = new Map();
   const packagesByCat = new Map();
+  const productsByCat = new Map();
 
-  for (const def of STOREFRONT_CATEGORY_DEFS) {
-    groupsByCat.set(def.id, new Set());
-    packagesByCat.set(def.id, 0);
+  for (const def of sourceCategories) {
+    groupsByCat.set(def.slug, new Set());
+    packagesByCat.set(def.slug, 0);
+    productsByCat.set(def.slug, 0);
   }
 
   for (const product of visibleProducts) {
     const activePkgs = (product.packages || []).filter((p) => p && p.active !== false);
     if (activePkgs.length === 0) continue;
-    const { categoryId, groupKey } = classifyStorefrontProduct(product);
+    const { categoryId, groupKey } = resolveStorefrontProductCategory(product, sourceCategories);
     if (HIDDEN_GROUP_KEYS.has(groupKey)) continue;
     if (!groupsByCat.has(categoryId)) continue;
     groupsByCat.get(categoryId).add(groupKey);
     packagesByCat.set(categoryId, (packagesByCat.get(categoryId) || 0) + activePkgs.length);
+    productsByCat.set(categoryId, (productsByCat.get(categoryId) || 0) + 1);
   }
 
-  return STOREFRONT_CATEGORY_DEFS.map((def) => ({
-    id: def.id,
+  return sourceCategories.map((def) => ({
+    id: def.slug,
+    categoryId: def.categoryId,
+    slug: def.slug,
     name: def.name,
-    shortLabel: def.shortLabel,
-    icon: def.icon,
-    itemCount: groupsByCat.get(def.id)?.size || 0,
-    packageCount: packagesByCat.get(def.id) || 0
+    shortLabel: def.shortLabel || def.name,
+    description: def.description || "",
+    icon: def.icon || "folder",
+    sortOrder: def.sortOrder,
+    visible: def.visible !== false,
+    featured: Boolean(def.featured),
+    itemCount: groupsByCat.get(def.slug)?.size || 0,
+    packageCount: packagesByCat.get(def.slug) || 0,
+    productCount: productsByCat.get(def.slug) || 0
   }));
 }
 
-export function filterProductsByStorefrontCategory(visibleProducts = [], categoryId = "") {
+export function filterProductsByStorefrontCategory(
+  visibleProducts = [],
+  categoryId = "",
+  categoryRecords = null
+) {
   const target = String(categoryId || "").trim().toLowerCase();
   if (!target || target === "all") return visibleProducts;
   return visibleProducts.filter((product) => {
-    const { categoryId: mapped, groupKey } = classifyStorefrontProduct(product);
+    const { categoryId: mapped, groupKey } = resolveStorefrontProductCategory(
+      product,
+      categoryRecords
+    );
     if (HIDDEN_GROUP_KEYS.has(groupKey)) return false;
-    return mapped === target;
+    return mapped.toLowerCase() === target;
   });
 }

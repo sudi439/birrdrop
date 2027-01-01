@@ -42,6 +42,7 @@ import {
   withRedisLocks
 } from "./db.js";
 import {
+  STOREFRONT_CATEGORY_DEFS,
   buildStorefrontCategorySummaries,
   filterProductsByStorefrontCategory
 } from "./storefrontCategories.js";
@@ -355,7 +356,7 @@ function isStrictPositiveFiniteNumber(val, { max = 10_000_000 } = {}) {
   return Number.isFinite(num) && num > 0 && num <= max;
 }
 
-const CATEGORIES = ["All", "Game Currencies", "Game Passes", "Subscriptions"];
+const CATEGORIES = ["All", ...STOREFRONT_CATEGORY_DEFS.map((c) => c.name)];
 const isOpenOrderStatus = (status) =>
   status === "pending_approval" ||
   status === "approved_failed" ||
@@ -983,7 +984,11 @@ function getStorefrontVisibleProducts(db) {
   const fazercardsEnabled = isFazerCardsEnabledInDb(db);
   const allCategories = getCategoriesFromDb(db);
   const visibleCategories = allCategories.filter((c) => c.visible);
-  const catByLower = new Map(allCategories.map((c) => [c.name.toLowerCase(), c]));
+  const catByLower = new Map();
+  for (const c of allCategories) {
+    if (c.name) catByLower.set(c.name.toLowerCase(), c);
+    if (c.slug) catByLower.set(c.slug.toLowerCase(), c);
+  }
   const gamesPassesVisible = catByLower.get("games & passes")?.visible !== false;
 
   let hiddenRegionalCount = 0;
@@ -993,7 +998,8 @@ function getStorefrontVisibleProducts(db) {
     if (isProductHiddenBySupplierKillSwitch(p, supplierVisibility, fazercardsEnabled)) continue;
 
     const catKey = String(p.category || "").trim().toLowerCase();
-    const catRec = catByLower.get(catKey);
+    const catSlug = slugify(catKey);
+    const catRec = catByLower.get(catKey) || catByLower.get(catSlug);
     const isLegacyGameCat = catKey === "game currencies" || catKey === "game passes";
     if (catRec && !catRec.visible && !(isLegacyGameCat && gamesPassesVisible)) {
       continue;
@@ -1124,29 +1130,36 @@ app.get(
 
     if (!forceRefresh) {
       const cached = await getRedisJsonCache(CATEGORIES_CACHE_KEY);
-      if (cached && Array.isArray(cached.categories) && Number(cached.totalItems || 0) > 0) {
+      if (cached && Array.isArray(cached.categories) && cached.categories.length > 0) {
         res.removeHeader("Pragma");
         res.removeHeader("Expires");
-        res.setHeader("Cache-Control", "public, max-age=0, s-maxage=5, stale-while-revalidate=10");
+        res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
         res.setHeader("X-BirrDrop-Cache", "HIT");
         return res.json(cached);
       }
     }
 
-    const catalogDb = await loadCatalogOnly();
-    const { products: visibleStoreProducts } = getStorefrontVisibleProducts(catalogDb);
-    const categories = buildStorefrontCategorySummaries(visibleStoreProducts);
+    const catalogDb = await loadCatalogOnly({ bypassCache: forceRefresh });
+    const {
+      products: visibleStoreProducts,
+      visibleCategories
+    } = getStorefrontVisibleProducts(catalogDb);
+    const categories = buildStorefrontCategorySummaries(visibleStoreProducts, visibleCategories);
+    const storefrontFilters = getStorefrontFiltersFromDb(catalogDb).filter(
+      (f) => f.visible !== false
+    );
     const payload = {
       categories,
+      storefrontFilters,
       totalItems: categories.reduce((sum, c) => sum + c.itemCount, 0),
       totalPackages: categories.reduce((sum, c) => sum + c.packageCount, 0),
       cachedAt: new Date().toISOString()
     };
 
-    if (payload.totalItems > 0) {
+    if (payload.categories.length > 0 && payload.totalItems > 0) {
       res.removeHeader("Pragma");
       res.removeHeader("Expires");
-      res.setHeader("Cache-Control", "public, max-age=0, s-maxage=5, stale-while-revalidate=10");
+      res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
       await setRedisJsonCache(CATEGORIES_CACHE_KEY, payload, 900);
       res.setHeader("X-BirrDrop-Cache", "MISS");
     } else {
@@ -1197,7 +1210,7 @@ app.get(
       if (cached && Array.isArray(cached.products) && cached.products.length > 0) {
         res.removeHeader("Pragma");
         res.removeHeader("Expires");
-        res.setHeader("Cache-Control", "public, max-age=0, s-maxage=5, stale-while-revalidate=10");
+        res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
         res.setHeader("X-BirrDrop-Cache", "HIT");
         return res.json(cached);
       }
@@ -1231,7 +1244,7 @@ app.get(
       .map((x) => x.p);
 
     if (cleanCatId && cleanCatId !== "all") {
-      products = filterProductsByStorefrontCategory(products, cleanCatId);
+      products = filterProductsByStorefrontCategory(products, cleanCatId, visibleCategories);
     }
 
     if (cleanLegacyCat && cleanLegacyCat !== "All") {
@@ -1279,7 +1292,7 @@ app.get(
     if (isCacheablePublicRead && productCacheKey && payload.products.length > 0) {
       res.removeHeader("Pragma");
       res.removeHeader("Expires");
-      res.setHeader("Cache-Control", "public, max-age=0, s-maxage=5, stale-while-revalidate=10");
+      res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
       await setRedisJsonCache(productCacheKey, payload, 600);
       res.setHeader("X-BirrDrop-Cache", "MISS");
     } else {
@@ -3700,7 +3713,7 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
   const name = String(body.name ?? existing?.name ?? "").trim();
   if (!name) return { error: "Product title is required." };
 
-  const category = String(body.category ?? existing?.category ?? "Game Currencies").trim();
+  const category = String(body.category ?? existing?.category ?? "Game Top-Ups").trim();
   if (!category || category.toLowerCase() === "all" || category.length > 60) {
     return { error: "Enter a valid category name (1–60 characters)." };
   }
@@ -3733,7 +3746,11 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
       ? body.requiresId
       : Boolean(existing?.requiresId ?? existing?.inputType !== "none");
 
-  const defaultInputType = category === "Subscriptions" ? "email" : "uid";
+  const isGameUidCategory =
+    category === "Game Top-Ups" ||
+    category === "Game Currencies" ||
+    category === "Games & Passes";
+  const defaultInputType = isGameUidCategory ? "uid" : "email";
   const requestedInputType = String(body.inputType ?? existing?.inputType ?? defaultInputType).trim();
   const inputType = requiresId
     ? requestedInputType === "email"
@@ -4092,14 +4109,14 @@ function normalizeProductPayload(body, existing = null, allowedCategories = null
 }
 
 /* ------------------------------------------------------------------ */
-/* Admin Categories CRUD                                               */
+/* Admin Categories CRUD (strictly birrdrop:catalog via mutateCatalog) */
 /* ------------------------------------------------------------------ */
 app.get(
   "/api/admin/categories",
   requireAdmin,
   wrap(async (_req, res) => {
-    const db = await loadDb({ bypassCache: true });
-    res.json({ categories: getCategoriesFromDb(db) });
+    const catalog = await loadCatalogOnly({ bypassCache: true });
+    res.json({ categories: getCategoriesFromDb(catalog) });
   })
 );
 
@@ -4107,15 +4124,24 @@ app.post(
   "/api/admin/categories",
   requireAdmin,
   wrap(async (req, res) => {
-    const { name: rawName, slug: rawSlug, description = "", visible = true, featured = false } =
-      req.body || {};
+    const {
+      name: rawName,
+      slug: rawSlug,
+      shortLabel: rawShortLabel,
+      icon: rawIcon,
+      description = "",
+      visible = true,
+      featured = false
+    } = req.body || {};
     const name = String(rawName || "").trim();
     if (!name || name.toLowerCase() === "all" || name.length > 60) {
       return res.status(400).json({ error: "Enter a valid category name (1–60 characters)." });
     }
     const slug = slugify(String(rawSlug || "").trim() || name);
+    const shortLabel = String(rawShortLabel || "").trim().slice(0, 40) || name;
+    const icon = String(rawIcon || "").trim().toLowerCase().slice(0, 32) || "folder";
 
-    const result = await mutateDb((db) => {
+    const result = await mutateCatalog((db) => {
       const list = getCategoriesFromDb(db);
       if (list.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
         return { save: false, status: 409, error: `Category "${name}" already exists.` };
@@ -4128,6 +4154,8 @@ app.post(
         id: `cat-${slug}-${crypto.randomInt(10, 99)}`,
         slug,
         name,
+        shortLabel,
+        icon,
         description: String(description || "").trim(),
         sortOrder: nextOrder,
         visible: visible !== false,
@@ -4138,6 +4166,7 @@ app.post(
     });
 
     if (result.error) return res.status(result.status).json({ error: result.error });
+    await invalidateCatalogCaches();
     metric("admin.categories_created", 1);
     return res.status(201).json({ category: result.category, categories: result.categories });
   })
@@ -4154,7 +4183,7 @@ app.put(
       return res.status(400).json({ error: "orderedIds array is required." });
     }
 
-    const result = await mutateDb((db) => {
+    const result = await mutateCatalog((db) => {
       const list = getCategoriesFromDb(db);
       const rank = new Map(orderedIds.map((id, i) => [id, i]));
       const reordered = list
@@ -4168,6 +4197,7 @@ app.put(
       return { save: true, categories: reordered };
     });
 
+    await invalidateCatalogCaches();
     return res.json({ ok: true, categories: result.categories });
   })
 );
@@ -4177,10 +4207,18 @@ app.put(
   requireAdmin,
   wrap(async (req, res) => {
     const catId = String(req.params.id || "").trim();
-    const { name: rawName, slug: rawSlug, description, visible, featured, sortOrder } =
-      req.body || {};
+    const {
+      name: rawName,
+      slug: rawSlug,
+      shortLabel: rawShortLabel,
+      icon: rawIcon,
+      description,
+      visible,
+      featured,
+      sortOrder
+    } = req.body || {};
 
-    const result = await mutateDb((db) => {
+    const result = await mutateCatalog((db) => {
       const list = getCategoriesFromDb(db);
       const idx = list.findIndex((c) => c.id === catId);
       if (idx === -1) return { save: false, status: 404, error: "Category not found." };
@@ -4192,6 +4230,16 @@ app.put(
       }
       const nextSlug =
         rawSlug !== undefined ? slugify(String(rawSlug || "").trim() || nextName) : existing.slug;
+      const nextShortLabel =
+        rawShortLabel !== undefined
+          ? String(rawShortLabel || "").trim().slice(0, 40) || nextName
+          : existing.shortLabel && existing.shortLabel !== existing.name
+          ? existing.shortLabel
+          : nextName;
+      const nextIcon =
+        rawIcon !== undefined
+          ? String(rawIcon || "").trim().toLowerCase().slice(0, 32) || existing.icon || "folder"
+          : existing.icon || "folder";
 
       if (list.some((c, i) => i !== idx && c.name.toLowerCase() === nextName.toLowerCase())) {
         return { save: false, status: 409, error: `Category "${nextName}" already exists.` };
@@ -4204,6 +4252,8 @@ app.put(
         ...existing,
         name: nextName,
         slug: nextSlug,
+        shortLabel: nextShortLabel,
+        icon: nextIcon,
         description:
           description !== undefined
             ? String(description || "").trim()
@@ -4216,13 +4266,27 @@ app.put(
             : existing.sortOrder
       };
 
-      // Cascade rename to products assigned to the previous category name
+      // Cascade rename to products assigned to the previous category name or slug
       let renamedProducts = 0;
-      if (nextName !== existing.name) {
+      if (nextName !== existing.name || nextSlug !== existing.slug) {
+        const oldNameLower = existing.name.toLowerCase();
+        const oldSlugLower = existing.slug.toLowerCase();
         for (const p of db.products) {
-          if (p.category === existing.name) {
+          const pCatLower = String(p.category || "").trim().toLowerCase();
+          if (pCatLower === oldNameLower || pCatLower === oldSlugLower) {
             p.category = nextName;
             renamedProducts++;
+          }
+        }
+        // Cascade slug/name updates to any category-type storefront filters
+        if (Array.isArray(db.settings?.storefrontFilters)) {
+          for (const f of db.settings.storefrontFilters) {
+            if (!f || f.type !== "category" || !f.config) continue;
+            const fSlug = slugify(f.config.categorySlug || f.config.categoryName || "");
+            if (fSlug === oldSlugLower || String(f.config.categoryName || "").toLowerCase() === oldNameLower) {
+              f.config.categorySlug = nextSlug;
+              f.config.categoryName = nextName;
+            }
           }
         }
       }
@@ -4238,6 +4302,7 @@ app.put(
     });
 
     if (result.error) return res.status(result.status).json({ error: result.error });
+    await invalidateCatalogCaches();
     return res.json({
       category: result.category,
       categories: result.categories,
@@ -4251,16 +4316,30 @@ app.delete(
   requireAdmin,
   wrap(async (req, res) => {
     const catId = String(req.params.id || "").trim();
-    const result = await mutateDb((db) => {
+    const reassignToRaw = String(req.body?.reassignTo || req.query?.reassignTo || "").trim();
+    const result = await mutateCatalog((db) => {
       const list = getCategoriesFromDb(db);
       const idx = list.findIndex((c) => c.id === catId);
       if (idx === -1) return { save: false, status: 404, error: "Category not found." };
 
       const [removed] = list.splice(idx, 1);
+      const fallbackTarget =
+        (reassignToRaw &&
+          list.find(
+            (c) =>
+              c.id === reassignToRaw ||
+              c.slug.toLowerCase() === reassignToRaw.toLowerCase() ||
+              c.name.toLowerCase() === reassignToRaw.toLowerCase()
+          )?.name) ||
+        "Uncategorized";
+
       let reassignedCount = 0;
+      const remNameLower = removed.name.toLowerCase();
+      const remSlugLower = removed.slug.toLowerCase();
       for (const p of db.products) {
-        if (p.category === removed.name) {
-          p.category = "Uncategorized";
+        const pCatLower = String(p.category || "").trim().toLowerCase();
+        if (pCatLower === remNameLower || pCatLower === remSlugLower) {
+          p.category = fallbackTarget;
           reassignedCount++;
         }
       }
@@ -4269,15 +4348,18 @@ app.delete(
         save: true,
         deletedId: removed.id,
         reassignedCount,
+        reassignedTo: fallbackTarget,
         categories: getCategoriesFromDb(db)
       };
     });
 
     if (result.error) return res.status(result.status).json({ error: result.error });
+    await invalidateCatalogCaches();
     return res.json({
       ok: true,
       deletedId: result.deletedId,
       reassignedCount: result.reassignedCount,
+      reassignedTo: result.reassignedTo,
       categories: result.categories
     });
   })
@@ -4396,8 +4478,8 @@ app.get(
   "/api/admin/storefront-filters",
   requireAdmin,
   wrap(async (_req, res) => {
-    const db = await loadDb({ bypassCache: true });
-    res.json({ storefrontFilters: getStorefrontFiltersFromDb(db) });
+    const catalog = await loadCatalogOnly({ bypassCache: true });
+    res.json({ storefrontFilters: getStorefrontFiltersFromDb(catalog) });
   })
 );
 
@@ -4408,7 +4490,7 @@ app.post(
     const parsed = validateStorefrontFilterBody(req.body || {});
     if (parsed.error) return res.status(400).json({ error: parsed.error });
 
-    const result = await mutateDb((db) => {
+    const result = await mutateCatalog((db) => {
       if (!db.settings || typeof db.settings !== "object") db.settings = {};
       const list = getStorefrontFiltersFromDb(db);
       let slug = parsed.data.slug;
@@ -4430,6 +4512,7 @@ app.post(
       return { save: true, filter: created, storefrontFilters: getStorefrontFiltersFromDb(db) };
     });
 
+    await invalidateCatalogCaches();
     metric("admin.storefront_filters_created", 1);
     return res.status(201).json({
       filter: result.filter,
@@ -4449,7 +4532,7 @@ app.put(
       return res.status(400).json({ error: "orderedIds array is required." });
     }
 
-    const result = await mutateDb((db) => {
+    const result = await mutateCatalog((db) => {
       if (!db.settings || typeof db.settings !== "object") db.settings = {};
       const list = getStorefrontFiltersFromDb(db);
       const rank = new Map(orderedIds.map((id, i) => [id, i]));
@@ -4464,6 +4547,7 @@ app.put(
       return { save: true, storefrontFilters: reordered };
     });
 
+    await invalidateCatalogCaches();
     return res.json({ ok: true, storefrontFilters: result.storefrontFilters });
   })
 );
@@ -4473,7 +4557,7 @@ app.put(
   requireAdmin,
   wrap(async (req, res) => {
     const filterId = String(req.params.id || "").trim();
-    const result = await mutateDb((db) => {
+    const result = await mutateCatalog((db) => {
       if (!db.settings || typeof db.settings !== "object") db.settings = {};
       const list = getStorefrontFiltersFromDb(db);
       const idx = list.findIndex((f) => f.id === filterId);
@@ -4506,6 +4590,7 @@ app.put(
     });
 
     if (result.error) return res.status(result.status).json({ error: result.error });
+    await invalidateCatalogCaches();
     return res.json({ filter: result.filter, storefrontFilters: result.storefrontFilters });
   })
 );
@@ -4515,7 +4600,7 @@ app.delete(
   requireAdmin,
   wrap(async (req, res) => {
     const filterId = String(req.params.id || "").trim();
-    const result = await mutateDb((db) => {
+    const result = await mutateCatalog((db) => {
       if (!db.settings || typeof db.settings !== "object") db.settings = {};
       const list = getStorefrontFiltersFromDb(db);
       const idx = list.findIndex((f) => f.id === filterId);
@@ -4531,6 +4616,7 @@ app.delete(
     });
 
     if (result.error) return res.status(result.status).json({ error: result.error });
+    await invalidateCatalogCaches();
     metric("admin.storefront_filters_deleted", 1);
     return res.json({
       ok: true,

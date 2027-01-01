@@ -2,7 +2,9 @@ import crypto from "crypto";
 import {
   getCategoriesFromDb,
   getStorefrontFiltersFromDb,
+  invalidateCatalogCaches,
   loadDb,
+  mutateCatalog,
   mutateDb,
   normalizeStorefrontFilter
 } from "./db.js";
@@ -758,7 +760,7 @@ export async function executeConfirmedAgentAction({ pendingAction, signingSecret
   }
 
   if (pendingAction.toolName === "propose_filter_pill") {
-    const result = await mutateDb((db) => {
+    const result = await mutateCatalog((db) => {
       if (!db.settings || typeof db.settings !== "object") db.settings = {};
       const list = getStorefrontFiltersFromDb(db);
 
@@ -807,6 +809,7 @@ export async function executeConfirmedAgentAction({ pendingAction, signingSecret
     });
 
     if (result.error) return { ok: false, status: result.status || 400, error: result.error };
+    await invalidateCatalogCaches();
     return {
       ok: true,
       summary: pendingAction.summary || `Saved filter pill "${result.filter.label}"`,

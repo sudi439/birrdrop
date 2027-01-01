@@ -39,8 +39,9 @@ import { useTelegram } from "./context/TelegramContext.jsx";
 import {
   buildCategoryRows,
   buildGroupedCatalog,
-  buildPopularGroupedShelf,
+  buildGroupedShelfForFilter,
   classifyProductGroup,
+  resolveProductCategorySlug,
   sortGroupsOutOfStockLast,
   STOREFRONT_CATEGORIES
 } from "./utils/catalogGroups.js";
@@ -142,14 +143,24 @@ export default function App() {
   const loadedCategoriesRef = useRef(new Set());
   const fullCatalogLoadedRef = useRef(false);
 
-  // Instant-hydrate category metadata from localStorage so returning users see
-  // category cards/counts immediately while /api/categories refreshes in background.
+  // Instant-hydrate live category records & storefront shelves from localStorage
+  // so returning users see the exact saved layout at 0ms while refreshing silently.
   const [categorySummaries, setCategorySummaries] = useState(() => {
     try {
-      const raw = window.localStorage.getItem("birrdrop_categories_cache_v1");
+      const raw = window.localStorage.getItem("birrdrop_categories_cache_v2");
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed?.categories) ? parsed.categories : null;
+    } catch {
+      return null;
+    }
+  });
+  const [storefrontFilters, setStorefrontFilters] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem("birrdrop_storefront_filters_cache_v2");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed?.filters) ? parsed.filters : null;
     } catch {
       return null;
     }
@@ -544,22 +555,35 @@ export default function App() {
     };
   }, [hasActiveGeminiOrders, tgUser]);
 
-  // Lightweight cached category summary fetch on mount (Edge + Upstash Redis cached).
+  // Lightweight cached category summary & storefront shelf fetch on mount (Upstash Redis cached).
   useEffect(() => {
     let cancelled = false;
     fetchCategories()
       .then((res) => {
-        if (cancelled || !Array.isArray(res?.categories)) return;
-        setCategorySummaries(res.categories);
-        setLoadingCategories(false);
-        try {
-          window.localStorage.setItem(
-            "birrdrop_categories_cache_v1",
-            JSON.stringify({ categories: res.categories, cachedAt: Date.now() })
-          );
-        } catch {
-          // Ignore storage quota / private-mode restrictions
+        if (cancelled) return;
+        if (Array.isArray(res?.categories)) {
+          setCategorySummaries(res.categories);
+          try {
+            window.localStorage.setItem(
+              "birrdrop_categories_cache_v2",
+              JSON.stringify({ categories: res.categories, cachedAt: Date.now() })
+            );
+          } catch {
+            // Ignore storage quota / private-mode restrictions
+          }
         }
+        if (Array.isArray(res?.storefrontFilters)) {
+          setStorefrontFilters(res.storefrontFilters);
+          try {
+            window.localStorage.setItem(
+              "birrdrop_storefront_filters_cache_v2",
+              JSON.stringify({ filters: res.storefrontFilters, cachedAt: Date.now() })
+            );
+          } catch {
+            // Ignore storage quota / private-mode restrictions
+          }
+        }
+        setLoadingCategories(false);
       })
       .catch(() => {
         if (!cancelled) setLoadingCategories(false);
@@ -571,7 +595,7 @@ export default function App() {
 
   const loadCategoryProducts = useCallback(async (catId) => {
     const cleanId = String(catId || "").trim().toLowerCase();
-    if (!cleanId || cleanId === "all") return;
+    if (!cleanId || cleanId === "all" || cleanId.startsWith("filter:")) return;
     if (fullCatalogLoadedRef.current || loadedCategoriesRef.current.has(cleanId)) return;
 
     setLoadingCategoryId(cleanId);
@@ -613,6 +637,34 @@ export default function App() {
       });
       fullCatalogLoadedRef.current = true;
       setAllProducts(hydrated);
+      if (Array.isArray(data.categoryRecords)) {
+        const normalizedCats = data.categoryRecords.map((c) => ({
+          ...c,
+          id: String(c.slug || c.id || ""),
+          categoryId: String(c.id || "")
+        }));
+        setCategorySummaries(normalizedCats);
+        setLoadingCategories(false);
+        try {
+          window.localStorage.setItem(
+            "birrdrop_categories_cache_v2",
+            JSON.stringify({ categories: normalizedCats, cachedAt: Date.now() })
+          );
+        } catch {
+          // Ignore storage quota / private-mode restrictions
+        }
+      }
+      if (Array.isArray(data.storefrontFilters)) {
+        setStorefrontFilters(data.storefrontFilters);
+        try {
+          window.localStorage.setItem(
+            "birrdrop_storefront_filters_cache_v2",
+            JSON.stringify({ filters: data.storefrontFilters, cachedAt: Date.now() })
+          );
+        } catch {
+          // Ignore storage quota / private-mode restrictions
+        }
+      }
       try {
         window.localStorage.setItem(
           "birrdrop_catalog_cache_v1",
@@ -939,21 +991,105 @@ export default function App() {
     await syncAccount({ manual: true });
   };
 
-  const groupedCatalog = useMemo(() => buildGroupedCatalog(allProducts), [allProducts]);
+  // Single source of truth: visible categories saved in birrdrop:catalog (exact Admin order).
+  // Falls back to STOREFRONT_CATEGORIES only when catalog has not hydrated yet.
+  const activeCategories = useMemo(() => {
+    if (Array.isArray(categorySummaries)) {
+      if (categorySummaries.length > 0) {
+        return [...categorySummaries]
+          .filter((c) => c && c.visible !== false)
+          .sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0))
+          .map((c) => ({
+            ...c,
+            id: String(c.slug || c.id || ""),
+            slug: String(c.slug || c.id || ""),
+            name: String(c.name || c.label || "").trim(),
+            label: String(c.name || c.label || "").trim(),
+            shortLabel: String(c.shortLabel || c.name || c.label || "").trim(),
+            icon: String(c.icon || c.slug || c.id || "folder").trim()
+          }));
+      }
+      if (fullCatalogLoadedRef.current) return [];
+    }
+    return STOREFRONT_CATEGORIES;
+  }, [categorySummaries]);
 
-  const popularGroups = useMemo(
-    () => buildPopularGroupedShelf(groupedCatalog, 12),
-    [groupedCatalog]
+  const groupedCatalog = useMemo(
+    () => buildGroupedCatalog(allProducts, Date.now(), activeCategories),
+    [allProducts, activeCategories]
   );
 
+  // Visible storefront filter pills & homepage shelves from birrdrop:catalog (exact Admin order).
+  const activeStorefrontFilters = useMemo(() => {
+    if (Array.isArray(storefrontFilters)) {
+      return [...storefrontFilters]
+        .filter((f) => f && f.visible !== false)
+        .sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
+    }
+    // Safe initial cold-load fallback before first API response arrives
+    return [
+      {
+        id: "filter-popular",
+        label: "Popular",
+        slug: "popular",
+        type: "flag",
+        placement: "home_shelf",
+        config: { flag: "popular" },
+        sortOrder: 0,
+        visible: true
+      }
+    ];
+  }, [storefrontFilters]);
+
+  const topBarFilters = useMemo(
+    () =>
+      activeStorefrontFilters.filter(
+        (f) => (f.placement || (f.type === "category" ? "top_bar" : "home_shelf")) === "top_bar"
+      ),
+    [activeStorefrontFilters]
+  );
+
+  const homeShelves = useMemo(() => {
+    const shelfFilters = activeStorefrontFilters.filter(
+      (f) => (f.placement || (f.type === "category" ? "top_bar" : "home_shelf")) === "home_shelf"
+    );
+    return shelfFilters
+      .map((filter) => {
+        const allMatches = buildGroupedShelfForFilter(
+          groupedCatalog,
+          filter,
+          activeCategories,
+          { limit: Infinity }
+        );
+        const items = allMatches.slice(0, 12);
+        return {
+          id: `filter:${filter.slug}`,
+          slug: filter.slug,
+          filter,
+          title: filter.label,
+          items,
+          totalCount: allMatches.length
+        };
+      })
+      .filter((s) => s.items.length > 0);
+  }, [activeStorefrontFilters, groupedCatalog, activeCategories]);
+
   const categoryRows = useMemo(
-    () => buildCategoryRows(groupedCatalog),
-    [groupedCatalog]
+    () => buildCategoryRows(groupedCatalog, activeCategories),
+    [groupedCatalog, activeCategories]
   );
 
   const categoryCounts = useMemo(() => {
     const map = {};
-    for (const cat of STOREFRONT_CATEGORIES) map[cat.id] = 0;
+    for (const cat of activeCategories) map[cat.id] = 0;
+    for (const f of topBarFilters) {
+      map[`filter:${f.slug}`] = buildGroupedShelfForFilter(
+        groupedCatalog,
+        f,
+        activeCategories,
+        { limit: Infinity }
+      ).length;
+    }
     if (groupedCatalog.length > 0 && fullCatalogLoadedRef.current) {
       for (const g of groupedCatalog) {
         map[g.categoryId] = (map[g.categoryId] || 0) + 1;
@@ -962,15 +1098,16 @@ export default function App() {
     }
     if (Array.isArray(categorySummaries) && categorySummaries.length > 0) {
       for (const c of categorySummaries) {
-        if (c && c.id) map[c.id] = Number(c.itemCount || 0);
+        const key = String(c?.slug || c?.id || "");
+        if (key && c.itemCount !== undefined) map[key] = Number(c.itemCount || 0);
       }
-      return map;
+      if (Object.values(map).some((v) => v > 0)) return map;
     }
     for (const g of groupedCatalog) {
       map[g.categoryId] = (map[g.categoryId] || 0) + 1;
     }
     return map;
-  }, [groupedCatalog, categorySummaries]);
+  }, [groupedCatalog, categorySummaries, activeCategories, topBarFilters]);
 
   const openGroup = useCallback((group, packageId = null) => {
     if (!group) return;
@@ -984,13 +1121,17 @@ export default function App() {
     (product, packageId = null) => {
       if (!product) return;
       const { groupKey } = classifyProductGroup(product);
-      const matchingGroup = groupedCatalog.find((g) => g.groupKey === groupKey) || null;
+      const resolvedCat = resolveProductCategorySlug(product, activeCategories);
+      const matchingGroup =
+        groupedCatalog.find((g) => (g.members || []).some((m) => String(m.id) === String(product.id))) ||
+        groupedCatalog.find((g) => g.groupKey === `${resolvedCat}--${groupKey}` || g.groupKey === groupKey) ||
+        null;
       setSelectedGroupKey(matchingGroup ? matchingGroup.groupKey : null);
       setSelectedProduct(product);
       setSelectedPackageId(packageId);
       window.scrollTo({ top: 0 });
     },
-    [groupedCatalog]
+    [groupedCatalog, activeCategories]
   );
 
   const closeProduct = useCallback(() => {
@@ -1084,16 +1225,32 @@ export default function App() {
   const activeCategoryGrid = useMemo(() => {
     const targetId = expandedCategoryId || (activeCategoryId !== "all" ? activeCategoryId : null);
     if (!targetId) return null;
-    const meta = STOREFRONT_CATEGORIES.find((c) => c.id === targetId);
+    if (String(targetId).startsWith("filter:")) {
+      const slug = String(targetId).slice("filter:".length);
+      const matchedFilter = activeStorefrontFilters.find((f) => f.slug === slug);
+      if (!matchedFilter) return null;
+      const items = buildGroupedShelfForFilter(
+        groupedCatalog,
+        matchedFilter,
+        activeCategories,
+        { limit: Infinity }
+      );
+      return {
+        id: targetId,
+        title: matchedFilter.label,
+        items
+      };
+    }
+    const meta = activeCategories.find((c) => c.id === targetId || c.slug === targetId);
     const items = sortGroupsOutOfStockLast(
       groupedCatalog.filter((g) => g.categoryId === targetId)
     );
     return {
       id: targetId,
-      title: meta?.label || targetId,
+      title: meta?.label || meta?.name || targetId,
       items
     };
-  }, [expandedCategoryId, activeCategoryId, groupedCatalog]);
+  }, [expandedCategoryId, activeCategoryId, groupedCatalog, activeCategories, activeStorefrontFilters]);
 
   const isSearching = Boolean(searchQuery.trim());
   const showHomeShelves = !activeCategoryGrid && !isSearching && !loadingProducts;
@@ -1328,6 +1485,8 @@ export default function App() {
               {/* 2. Sticky single-row Category Chips (direct child of .main so sticky persists across entire scroll) */}
               <div ref={catalogRef} className="catalog-anchor" aria-hidden="true" />
               <CategoryGrid
+                categories={activeCategories}
+                topBarFilters={topBarFilters}
                 activeCategoryId={expandedCategoryId || activeCategoryId}
                 counts={categoryCounts}
                 loading={loadingCategories && loadingProducts}
@@ -1409,24 +1568,39 @@ export default function App() {
                 )
               ) : showHomeShelves ? (
                 <>
-                  {/* 3. Popular Shelf (max 8 in-stock items, mixed across categories) */}
-                  {popularGroups.length > 0 && (
+                  {/* 3. Dynamic Admin-configured Homepage Shelves (Popular, Under 600 ETB, custom shelves) in exact Admin order */}
+                  {homeShelves.map((shelf, shelfIdx) => (
                     <PackageShelf
+                      key={shelf.id}
                       layout="carousel"
-                      title="Popular"
-                      eagerCount={6}
-                      items={popularGroups}
+                      title={shelf.title}
+                      eagerCount={shelfIdx === 0 ? 6 : 0}
+                      actionLabel={
+                        shelf.totalCount > shelf.items.length || shelf.filter.type !== "manual"
+                          ? "See all"
+                          : undefined
+                      }
+                      onAction={
+                        shelf.totalCount > shelf.items.length || shelf.filter.type !== "manual"
+                          ? () => {
+                              setExpandedCategoryId(shelf.id);
+                              setActiveCategoryId(shelf.id);
+                              window.scrollTo({ top: 0, behavior: "smooth" });
+                            }
+                          : undefined
+                      }
+                      items={shelf.items}
                       onSelect={openGroup}
                     />
-                  )}
+                  ))}
 
-                  {/* 4. One horizontal row per category */}
+                  {/* 4. One horizontal row per visible category in exact Admin order */}
                   {categoryRows.map((row, rowIdx) => (
                     <PackageShelf
                       key={row.id}
                       layout="carousel"
                       title={row.title}
-                      eagerCount={popularGroups.length === 0 && rowIdx === 0 ? 6 : 0}
+                      eagerCount={homeShelves.length === 0 && rowIdx === 0 ? 6 : 0}
                       actionLabel="See all"
                       onAction={() => {
                         setExpandedCategoryId(row.id);

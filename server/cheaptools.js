@@ -6,6 +6,7 @@ import { evaluateRegionCompatibility } from "./regionFilter.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
 import { restoreProductStockOnRefund, syncOutOfStockTimestamps } from "./stock.js";
 import { calculateNiceEtbPrice } from "./pricing.js";
+import { getCanonicalCategoryNameForProduct } from "./storefrontCategories.js";
 import {
   buildOrderDeliveredHtml,
   lookupProductForOrder,
@@ -2562,7 +2563,11 @@ export async function bulkImportAvailableCheapToolsProducts({
       const created = {
         id,
         name: title,
-        category: "Subscriptions",
+        category: getCanonicalCategoryNameForProduct({
+          id,
+          name: title,
+          deliveryType: "Instant Code"
+        }),
         region: item.region || "Global",
         productType: null,
         fulfillmentType: "auto_cheaptools",

@@ -13,6 +13,21 @@ import {
 } from "lucide-react";
 import { adminApi } from "./adminApi.js";
 
+const ICON_OPTIONS = [
+  { value: "gamepad", label: "Gamepad (Games)" },
+  { value: "gift", label: "Gift (Gift Cards)" },
+  { value: "sparkles", label: "Sparkles (AI Tools)" },
+  { value: "tv", label: "TV (Streaming & Music)" },
+  { value: "palette", label: "Palette (Design & Video)" },
+  { value: "users", label: "Users (Social)" },
+  { value: "shield", label: "Shield (VPN & Software)" },
+  { value: "tag", label: "Tag (Deals)" },
+  { value: "star", label: "Star (Featured)" },
+  { value: "zap", label: "Zap (Fast / Utility)" },
+  { value: "globe", label: "Globe (Services)" },
+  { value: "folder", label: "Folder (Default)" }
+];
+
 function toSlug(val) {
   return String(val || "")
     .toLowerCase()
@@ -32,6 +47,7 @@ export default function CategoriesPanel({
   const [newSlug, setNewSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
   const [newDesc, setNewDesc] = useState("");
+  const [newIcon, setNewIcon] = useState("folder");
   const [newVisible, setNewVisible] = useState(true);
   const [creating, setCreating] = useState(false);
   const [busyId, setBusyId] = useState(null);
@@ -43,6 +59,7 @@ export default function CategoriesPanel({
     name: "",
     slug: "",
     description: "",
+    icon: "folder",
     visible: true,
     featured: false
   });
@@ -52,26 +69,26 @@ export default function CategoriesPanel({
     onFlash?.(text, !ok);
   };
 
-  // Count how many products belong to each category name (case-insensitive)
+  // Count how many products belong to each category (matching by exact name or slug, case-insensitive)
   const productCounts = useMemo(() => {
-    const map = new Map();
+    const byName = new Map();
+    const bySlug = new Map();
     for (const p of products) {
-      const k = String(p.category || "").trim().toLowerCase();
-      map.set(k, (map.get(k) || 0) + 1);
+      const raw = String(p.category || "").trim();
+      const lower = raw.toLowerCase();
+      const slug = toSlug(raw);
+      if (lower) byName.set(lower, (byName.get(lower) || 0) + 1);
+      if (slug) bySlug.set(slug, (bySlug.get(slug) || 0) + 1);
     }
-    return map;
+    return { byName, bySlug };
   }, [products]);
 
   const countFor = (cat) => {
-    const k = String(cat.name || "").trim().toLowerCase();
-    if (k === "games & passes") {
-      return (
-        (productCounts.get("games & passes") || 0) +
-        (productCounts.get("game currencies") || 0) +
-        (productCounts.get("game passes") || 0)
-      );
-    }
-    return productCounts.get(k) || 0;
+    const nameKey = String(cat.name || "").trim().toLowerCase();
+    const slugKey = String(cat.slug || "").trim().toLowerCase();
+    const direct = productCounts.byName.get(nameKey);
+    if (direct !== undefined) return direct;
+    return productCounts.bySlug.get(slugKey) || 0;
   };
 
   const handleCreate = async (e) => {
@@ -87,12 +104,14 @@ export default function CategoriesPanel({
         name,
         slug: newSlug.trim() || toSlug(name),
         description: newDesc.trim(),
+        icon: newIcon || "folder",
         visible: newVisible
       });
       setNewName("");
       setNewSlug("");
       setSlugTouched(false);
       setNewDesc("");
+      setNewIcon("folder");
       setNewVisible(true);
       setShowAddForm(false);
       showStatus(`Category "${res.category?.name || name}" created.`, true);
@@ -112,6 +131,7 @@ export default function CategoriesPanel({
       name: cat.name || "",
       slug: cat.slug || "",
       description: cat.description || "",
+      icon: cat.icon || "folder",
       visible: cat.visible !== false,
       featured: Boolean(cat.featured)
     });
@@ -128,6 +148,7 @@ export default function CategoriesPanel({
         name: editDraft.name.trim(),
         slug: editDraft.slug.trim() || toSlug(editDraft.name),
         description: editDraft.description.trim(),
+        icon: editDraft.icon || "folder",
         visible: editDraft.visible,
         featured: editDraft.featured
       });
@@ -218,7 +239,7 @@ export default function CategoriesPanel({
               </span>
             </div>
             <p className="adm-panel-sub">
-              Homepage product sections — e.g., Games &amp; Passes, AI &amp; Subscriptions — and the Product Editor category dropdown.
+              Single source of truth for the top category bar, homepage section order/visibility, and the Product Editor category dropdown.
             </p>
           </div>
           <button
@@ -292,6 +313,21 @@ export default function CategoriesPanel({
                   data-testid="cat-new-desc"
                 />
               </label>
+              <label className="adm-pay-field">
+                <span>Icon</span>
+                <select
+                  className="adm-cat-select"
+                  value={newIcon}
+                  onChange={(e) => setNewIcon(e.target.value)}
+                  data-testid="cat-new-icon"
+                >
+                  {ICON_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
             <div className="adm-cat-create-foot">
               <label className="adm-check-inline">
@@ -337,8 +373,7 @@ export default function CategoriesPanel({
                   const busy = busyId === cat.id;
                   const confirming = confirmDeleteId === cat.id;
                   const count = countFor(cat);
-                  const directCount =
-                    productCounts.get(String(cat.name || "").trim().toLowerCase()) || 0;
+                  const directCount = count;
 
                   if (isEditing) {
                     return (
@@ -376,6 +411,20 @@ export default function CategoriesPanel({
                               placeholder="Description"
                               aria-label="Edit category description"
                             />
+                            <select
+                              className="adm-inline-input"
+                              value={editDraft.icon}
+                              onChange={(e) =>
+                                setEditDraft((prev) => ({ ...prev, icon: e.target.value }))
+                              }
+                              aria-label="Edit category icon"
+                            >
+                              {ICON_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
                             <div className="adm-cat-edit-checks">
                               <label className="adm-check-inline">
                                 <input

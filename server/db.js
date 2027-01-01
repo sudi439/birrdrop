@@ -3,6 +3,10 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
+import {
+  STOREFRONT_CATEGORY_DEFS,
+  migrateStorefrontCategoriesAndProducts
+} from "./storefrontCategories.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Automatic product seeding/importing is strictly disabled.
@@ -256,44 +260,10 @@ export function setAutomationSettingsInDb(db, updates = {}) {
 }
 
 export function getDefaultCategories() {
-  return [
-    {
-      id: "cat-games-passes",
-      slug: "games-passes",
-      name: "Games & Passes",
-      description: "Game top-ups, currencies, and passes",
-      sortOrder: 0,
-      visible: true,
-      featured: true
-    },
-    {
-      id: "cat-subscriptions",
-      slug: "subscriptions",
-      name: "Subscriptions",
-      description: "AI tools, streaming, and digital subscriptions",
-      sortOrder: 1,
-      visible: true,
-      featured: true
-    },
-    {
-      id: "cat-game-currencies",
-      slug: "game-currencies",
-      name: "Game Currencies",
-      description: "Direct UID top-ups and game credits",
-      sortOrder: 2,
-      visible: false,
-      featured: false
-    },
-    {
-      id: "cat-game-passes",
-      slug: "game-passes",
-      name: "Game Passes",
-      description: "Memberships and game passes",
-      sortOrder: 3,
-      visible: false,
-      featured: false
-    }
-  ];
+  return STOREFRONT_CATEGORY_DEFS.map((def, idx) => ({
+    ...def,
+    sortOrder: idx
+  }));
 }
 
 function slugifyCategory(name) {
@@ -305,6 +275,13 @@ function slugifyCategory(name) {
   );
 }
 
+const DEFAULT_CATEGORY_ICON_BY_SLUG = new Map(
+  STOREFRONT_CATEGORY_DEFS.map((def) => [def.slug, def.icon])
+);
+const DEFAULT_CATEGORY_SHORT_BY_SLUG = new Map(
+  STOREFRONT_CATEGORY_DEFS.map((def) => [def.slug, def.shortLabel])
+);
+
 export function getCategoriesFromDb(db) {
   const saved = Array.isArray(db?.settings?.categories) && db.settings.categories.length > 0
     ? db.settings.categories
@@ -312,15 +289,25 @@ export function getCategoriesFromDb(db) {
     ? db.categories
     : getDefaultCategories();
   return [...saved]
-    .map((c, idx) => ({
-      id: String(c.id || `cat-${slugifyCategory(c.name)}`),
-      slug: String(c.slug || slugifyCategory(c.name)),
-      name: String(c.name || "").trim() || "Uncategorized",
-      description: String(c.description || "").trim(),
-      sortOrder: Number.isFinite(Number(c.sortOrder)) ? Number(c.sortOrder) : idx,
-      visible: c.visible !== false,
-      featured: Boolean(c.featured)
-    }))
+    .map((c, idx) => {
+      const name = String(c.name || "").trim() || "Uncategorized";
+      const slug = String(c.slug || slugifyCategory(name));
+      return {
+        id: String(c.id || `cat-${slug}`),
+        slug,
+        name,
+        shortLabel: String(
+          c.shortLabel || DEFAULT_CATEGORY_SHORT_BY_SLUG.get(slug) || name
+        ).trim(),
+        icon: String(
+          c.icon || DEFAULT_CATEGORY_ICON_BY_SLUG.get(slug) || "folder"
+        ).trim(),
+        description: String(c.description || "").trim(),
+        sortOrder: Number.isFinite(Number(c.sortOrder)) ? Number(c.sortOrder) : idx,
+        visible: c.visible !== false,
+        featured: Boolean(c.featured)
+      };
+    })
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
@@ -503,30 +490,8 @@ function normalizeDb(db) {
     }
   }
   // Migrate legacy top-level db.categories strictly into db.settings.categories
-  if (!Array.isArray(db.settings.categories) || db.settings.categories.length === 0) {
-    if (Array.isArray(db.categories) && db.categories.length > 0) {
-      db.settings.categories = db.categories;
-    } else {
-      const seeded = getDefaultCategories();
-      const seenNames = new Set(seeded.map((c) => c.name.toLowerCase()));
-      let nextOrder = seeded.length;
-      for (const p of Array.isArray(db.products) ? db.products : []) {
-        const catName = String(p?.category || "").trim();
-        if (!catName || seenNames.has(catName.toLowerCase())) continue;
-        seenNames.add(catName.toLowerCase());
-        const slug = slugifyCategory(catName);
-        seeded.push({
-          id: `cat-${slug}`,
-          slug,
-          name: catName,
-          description: "",
-          sortOrder: nextOrder++,
-          visible: true,
-          featured: false
-        });
-      }
-      db.settings.categories = seeded;
-    }
+  // and run the idempotent V2 single-source-of-truth 7-category migration.
+  if (migrateStorefrontCategoriesAndProducts(db)) {
     migrated = true;
   }
   if ("categories" in db) {
@@ -1128,6 +1093,7 @@ export async function loadCatalogOnly({ bypassCache = false } = {}) {
           typeof json.result === "string" ? JSON.parse(json.result) : json.result;
         const slice = extractCatalogSlice(parsed);
         lastSavedCatalogJson = JSON.stringify(slice);
+        migrateStorefrontCategoriesAndProducts(slice);
         updateCatalogMemCache(slice);
         return structuredClone(slice);
       }
@@ -1363,7 +1329,9 @@ export async function saveDb(
   }
 
   writeLocalDb(db);
+  localJsonCache.clear();
   updateMemCache(db);
+  updateCatalogMemCache(extractCatalogSlice(db));
   memCacheState = structuredClone(extractStateSlice(db));
   memCacheStateExpiresAt = Date.now() + STATE_CACHE_TTL_MS;
   return { stateWritten: true, catalogWritten: true };
@@ -1527,16 +1495,16 @@ export function mutateCatalog(mutator) {
       redemptions: [],
       productViews: {}
     });
+    const rawBeforeCatalogJson = JSON.stringify(extractCatalogSlice(catalogDraft));
     normalizeDb(catalogDraft);
-    const beforeCatalogJson = JSON.stringify(extractCatalogSlice(catalogDraft));
 
     const out = await mutator(catalogDraft);
     if (out?.save !== false) {
       const afterCatalogJson = JSON.stringify(extractCatalogSlice(catalogDraft));
-      if (afterCatalogJson !== beforeCatalogJson) {
+      if (afterCatalogJson !== rawBeforeCatalogJson) {
         await writeUpstashDb(upstash, catalogDraft, {
           allowShrink: Boolean(out?.allowShrink),
-          previousCatalogJson: beforeCatalogJson,
+          previousCatalogJson: rawBeforeCatalogJson,
           catalogOnly: true
         });
       }

@@ -64,7 +64,12 @@ export const CURATED_GAME_MAP = new Map(
 );
 
 export function isGameCategory(category) {
-  return category === "Game Currencies" || category === "Game Passes";
+  return (
+    category === "Game Top-Ups" ||
+    category === "Gift Cards" ||
+    category === "Game Currencies" ||
+    category === "Game Passes"
+  );
 }
 
 export function isBlockedLoginSku(product) {

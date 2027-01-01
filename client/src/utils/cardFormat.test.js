@@ -11,9 +11,11 @@ import {
 import {
   buildCategoryRows,
   buildGroupedCatalog,
+  buildGroupedShelfForFilter,
   buildPopularGroupedShelf,
   classifyProductGroup,
   groupPdpOptions,
+  resolveProductCategorySlug,
   STOREFRONT_CATEGORIES
 } from "./catalogGroups.js";
 import {
@@ -744,4 +746,115 @@ test("13. Product details never render blank for title-only or Bulk Epin boilerp
   // Free Fire squareImage points to real existing file (not missing -square.webp)
   const ffBrand = brandFor({ id: "be-topups-free-fire-mena", name: "Free Fire (MENA)" });
   assert.equal(ffBrand.squareImage, "/images/games/banners/free-fire.webp?v=2");
+});
+
+test("14. Live storefront single source of truth: Lovable Pro in AI Tools, Admin category order/visibility, custom categories, and shelf pinning/exclusion/Under 600 ETB", () => {
+  // Lovable Pro classifies into AI Tools (not VPN & Software)
+  assert.equal(classifyProductGroup({ id: "lovable-pro-3m-nw", name: "Lovable Pro 3m NW" }).categoryId, "ai-tools");
+  assert.equal(classifyProductGroup({ id: "lovable-pro-3m-nw", name: "Lovable Pro 3m NW" }).title, "Lovable");
+
+  const liveCategories = [
+    { id: "cat-ai-tools", slug: "ai-tools", name: "AI Tools", sortOrder: 0, visible: true },
+    { id: "cat-game-topups", slug: "game-topups", name: "Game Top-Ups", sortOrder: 1, visible: true },
+    { id: "cat-bundles", slug: "bundles", name: "Bundles", sortOrder: 2, visible: true },
+    { id: "cat-vpn-software", slug: "vpn-software", name: "VPN & Software", sortOrder: 3, visible: false }
+  ];
+
+  const sample = [
+    {
+      id: "lovable-pro-3m-nw",
+      name: "Lovable Pro 3m NW",
+      category: "AI Tools",
+      deliveryType: "Subscription Activation",
+      availableStock: 10,
+      packages: [{ id: "lv-1", label: "Lovable Pro 3m", priceEtb: 550, stock: 10 }]
+    },
+    {
+      id: "canva-pro-2-years",
+      name: "Canva Pro 2 Years",
+      category: "Bundles", // Admin explicitly moved Canva into custom category "Bundles"
+      deliveryType: "Instant Code",
+      availableStock: 10,
+      packages: [{ id: "cv-1", label: "Canva Pro 2 Years", priceEtb: 400, stock: 10 }]
+    },
+    {
+      id: "be-topups-pubg-mobile-auto",
+      name: "PUBG Mobile (Auto)",
+      category: "Game Top-Ups",
+      deliveryType: "UID Top-Up",
+      availableStock: 20,
+      packages: [{ id: "pg-1", label: "60 UC", priceEtb: 220, stock: 20 }]
+    },
+    {
+      id: "surfshark-2m",
+      name: "SurfShark 2 Month",
+      category: "VPN & Software",
+      deliveryType: "Instant Code",
+      availableStock: 5,
+      packages: [{ id: "ss-1", label: "SurfShark 2M", priceEtb: 900, stock: 5 }]
+    }
+  ];
+
+  // Explicit product.category resolves against liveCategories (including custom "Bundles")
+  assert.equal(resolveProductCategorySlug(sample[1], liveCategories), "bundles");
+
+  const groups = buildGroupedCatalog(sample, Date.now(), liveCategories);
+  const canvaGroup = groups.find((g) => g.members.some((m) => m.id === "canva-pro-2-years"));
+  assert.equal(canvaGroup.categoryId, "bundles");
+
+  // Category rows follow Admin's exact sortOrder and omit hidden categories
+  const rows = buildCategoryRows(groups, liveCategories);
+  assert.deepEqual(rows.map((r) => r.id), ["ai-tools", "game-topups", "bundles"]);
+  assert.ok(!rows.some((r) => r.id === "vpn-software"));
+
+  // Popular shelf honors Admin's pinned includeProductIds order + excludeProductIds removal
+  const popularFilter = {
+    id: "filter-popular",
+    label: "Popular",
+    slug: "popular",
+    type: "flag",
+    placement: "home_shelf",
+    config: {
+      flag: "popular",
+      includeProductIds: ["canva-pro-2-years", "lovable-pro-3m-nw"],
+      excludeProductIds: ["be-topups-pubg-mobile-auto"]
+    },
+    visible: true
+  };
+  const popShelf = buildGroupedShelfForFilter(groups, popularFilter, liveCategories, { limit: 12 });
+  assert.equal(popShelf[0].members[0].id, "canva-pro-2-years");
+  assert.equal(popShelf[1].members[0].id, "lovable-pro-3m-nw");
+  assert.ok(!popShelf.some((g) => g.members.some((m) => m.id === "be-topups-pubg-mobile-auto")));
+
+  // Under 600 ETB shelf matches only <= 600 ETB (excludes 900 ETB SurfShark), sorted by price
+  const under600Filter = {
+    id: "filter-under-600",
+    label: "Under 600 ETB",
+    slug: "under-600-etb",
+    type: "max_price",
+    placement: "home_shelf",
+    config: { maxPrice: 600, includeProductIds: [], excludeProductIds: [] },
+    visible: true
+  };
+  const budgetShelf = buildGroupedShelfForFilter(groups, under600Filter, liveCategories, { limit: 12 });
+  assert.deepEqual(
+    budgetShelf.map((g) => g.members[0].id),
+    ["be-topups-pubg-mobile-auto", "canva-pro-2-years", "lovable-pro-3m-nw"]
+  );
+
+  // Manual shelf strictly preserves Admin's exact productIds order
+  const manualFilter = {
+    id: "filter-manual",
+    label: "Staff Picks",
+    slug: "staff-picks",
+    type: "manual",
+    placement: "home_shelf",
+    config: { productIds: ["lovable-pro-3m-nw", "be-topups-pubg-mobile-auto"] },
+    visible: true
+  };
+  const manualShelf = buildGroupedShelfForFilter(groups, manualFilter, liveCategories, { limit: 12 });
+  assert.deepEqual(
+    manualShelf.map((g) => g.members[0].id),
+    ["lovable-pro-3m-nw", "be-topups-pubg-mobile-auto"]
+  );
 });
