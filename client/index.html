@@ -37,15 +37,32 @@
   <div id="root"></div>
   <script type="module" src="/src/main.jsx"></script>
   <script>
-    if (
-      "serviceWorker" in navigator &&
-      !window.Capacitor?.isNativePlatform?.() &&
-      !(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData)
-    ) {
-      window.addEventListener("load", () => {
-        navigator.serviceWorker.register("/sw.js").catch(() => {});
-      });
-    }
+    (function () {
+      if (!("serviceWorker" in navigator)) return;
+      var tg = window.Telegram && window.Telegram.WebApp;
+      var inTelegram = Boolean(
+        tg &&
+          ((typeof tg.initData === "string" && tg.initData.trim().length > 0) ||
+            (typeof tg.platform === "string" && tg.platform.trim() && tg.platform !== "unknown"))
+      );
+      if (inTelegram) {
+        // Unregister any previously cached SW inside Telegram WebView so Android/iOS always load fresh builds
+        navigator.serviceWorker
+          .getRegistrations()
+          .then(function (regs) {
+            regs.forEach(function (r) {
+              r.unregister().catch(function () {});
+            });
+          })
+          .catch(function () {});
+        return;
+      }
+      if (!window.Capacitor?.isNativePlatform?.()) {
+        window.addEventListener("load", function () {
+          navigator.serviceWorker.register("/sw.js").catch(function () {});
+        });
+      }
+    })();
   </script>
 </body>
 

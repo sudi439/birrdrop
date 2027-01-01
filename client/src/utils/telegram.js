@@ -12,11 +12,10 @@ const THEME_CHROME = {
 };
 
 /**
- * Detect whether the app is actually running inside a Telegram Mini App WebView
- * (as opposed to a standalone mobile or desktop web browser).
+ * Check whether a Telegram WebApp object represents a real Telegram Mini App runtime
+ * (either non-empty initData OR a known Telegram platform like "android", "ios", "tdesktop").
  */
-export function isTelegramMiniApp(win = typeof window !== "undefined" ? window : null) {
-  const tg = win?.Telegram?.WebApp;
+export function isTelegramWebAppObject(tg) {
   if (!tg) return false;
   if (typeof tg.initData === "string" && tg.initData.trim().length > 0) return true;
   if (typeof tg.platform === "string" && tg.platform.trim() && tg.platform !== "unknown") {
@@ -26,13 +25,19 @@ export function isTelegramMiniApp(win = typeof window !== "undefined" ? window :
 }
 
 /**
- * Strict check for whether Telegram's native BackButton API is available inside an
- * active Telegram Mini App session (requires non-empty initData and Bot API >= 6.1).
+ * Detect whether the app is actually running inside a Telegram Mini App WebView
+ * (as opposed to a standalone mobile or desktop web browser).
+ */
+export function isTelegramMiniApp(win = typeof window !== "undefined" ? window : null) {
+  return isTelegramWebAppObject(win?.Telegram?.WebApp);
+}
+
+/**
+ * Check whether Telegram's native BackButton API is available inside a real
+ * Telegram Mini App WebView (accepts non-empty initData OR known Telegram platform).
  */
 export function hasTelegramBackButton(tg = typeof window !== "undefined" ? window.Telegram?.WebApp : null) {
-  if (!tg) return false;
-  const hasInitData = typeof tg.initData === "string" && tg.initData.trim().length > 0;
-  if (!hasInitData) return false;
+  if (!isTelegramWebAppObject(tg)) return false;
   if (!tg.BackButton || typeof tg.BackButton.show !== "function") return false;
   if (typeof tg.isVersionAtLeast === "function" && !tg.isVersionAtLeast("6.1")) return false;
   return true;
@@ -72,7 +77,7 @@ export function syncTelegramSafeArea(
   doc = typeof document !== "undefined" ? document : null
 ) {
   if (!doc) return { top: 0, bottom: 0, isFullscreen: false };
-  const inTg = Boolean(tg && typeof tg.initData === "string" && tg.initData.trim().length > 0);
+  const inTg = isTelegramWebAppObject(tg);
   const metrics = inTg ? computeTelegramSafeArea(tg) : { top: 0, bottom: 0, isFullscreen: false };
 
   doc.documentElement.style.setProperty("--tg-safe-top", `${metrics.top}px`);
@@ -85,7 +90,7 @@ export function syncTelegramSafeArea(
 }
 
 /**
- * Initialize modern Telegram Mini App shell: ready, expand, safe fullscreen (8.0+),
+ * Initialize modern Telegram Mini App shell: ready, expand, direct safe requestFullscreen,
  * disableVerticalSwipes, theme chrome sync, and reactive safe-area inset listeners.
  * Returns a cleanup callback to detach event listeners cleanly on unmount.
  */
@@ -95,7 +100,7 @@ export function setupTelegramMiniAppShell(
 ) {
   if (!tg) return () => {};
 
-  const hasInitData = typeof tg.initData === "string" && tg.initData.trim().length > 0;
+  const inTg = isTelegramWebAppObject(tg);
 
   try {
     if (typeof tg.ready === "function") tg.ready();
@@ -104,22 +109,22 @@ export function setupTelegramMiniAppShell(
     // Ignore outside strict Telegram containers
   }
 
-  if (!hasInitData) {
+  if (!inTg) {
     syncTelegramSafeArea(null);
     return () => {};
   }
 
-  try {
-    if (
-      typeof tg.requestFullscreen === "function" &&
-      typeof tg.isVersionAtLeast === "function" &&
-      tg.isVersionAtLeast("8.0")
-    ) {
-      tg.requestFullscreen();
+  const tryRequestFullscreen = () => {
+    try {
+      if (typeof tg.requestFullscreen === "function" && !tg.isFullscreen) {
+        tg.requestFullscreen();
+      }
+    } catch {
+      // Gracefully fall back to expand() on older/unsupported Telegram clients
     }
-  } catch {
-    // Gracefully fall back to expand() on older/unsupported Telegram clients
-  }
+  };
+
+  tryRequestFullscreen();
 
   try {
     if (typeof tg.disableVerticalSwipes === "function") {
@@ -132,12 +137,22 @@ export function setupTelegramMiniAppShell(
   applyAppTheme(theme);
   syncTelegramSafeArea(tg);
 
+  // Android WebView can ignore an early fullscreen request or emit insets a tick after mount
+  const retryTimer =
+    typeof window !== "undefined"
+      ? window.setTimeout(() => {
+          tryRequestFullscreen();
+          syncTelegramSafeArea(tg);
+        }, 180)
+      : null;
+
   const onInsetChange = () => {
     syncTelegramSafeArea(tg);
   };
 
   const events = [
     "fullscreenChanged",
+    "fullscreenFailed",
     "safeAreaChanged",
     "contentSafeAreaChanged",
     "viewportChanged"
@@ -154,6 +169,9 @@ export function setupTelegramMiniAppShell(
   }
 
   return () => {
+    if (retryTimer !== null && typeof window !== "undefined") {
+      window.clearTimeout(retryTimer);
+    }
     if (typeof tg.offEvent === "function") {
       for (const ev of events) {
         try {
@@ -180,7 +198,7 @@ export function applyAppTheme(theme = "light") {
   }
 
   const tg = typeof window !== "undefined" ? window.Telegram?.WebApp : null;
-  if (tg && (tg.initData || tg.initDataUnsafe?.user)) {
+  if (isTelegramWebAppObject(tg) || tg?.initDataUnsafe?.user) {
     try {
       if (typeof tg.setHeaderColor === "function") tg.setHeaderColor(palette.header);
       if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor(palette.background);

@@ -570,12 +570,15 @@ test("10. isTelegramMiniApp detects real Telegram WebView vs standalone web brow
   assert.equal(isTelegramMiniApp({ Telegram: { WebApp: { initData: "", platform: "ios" } } }), true);
   assert.equal(isTelegramMiniApp({ Telegram: { WebApp: { initData: "", platform: "android" } } }), true);
 
-  // Native BackButton requires real initData + BackButton API + Bot API >= 6.1
+  // Native BackButton works inside Telegram WebView (initData OR known platform like android/ios)
+  // and stays false in standalone browsers (empty initData + unknown/missing platform)
   assert.equal(hasTelegramBackButton(null), false);
-  assert.equal(hasTelegramBackButton({ initData: "", BackButton: { show() {} } }), false);
+  assert.equal(hasTelegramBackButton({ initData: "", platform: "unknown", BackButton: { show() {} } }), false);
+  assert.equal(hasTelegramBackButton({ initData: "", platform: "android", BackButton: { show() {} } }), true);
   assert.equal(
     hasTelegramBackButton({
       initData: "user=1&hash=abc",
+      platform: "android",
       BackButton: { show() {} },
       isVersionAtLeast: (v) => Number(v) <= 6.0
     }),
@@ -584,6 +587,7 @@ test("10. isTelegramMiniApp detects real Telegram WebView vs standalone web brow
   assert.equal(
     hasTelegramBackButton({
       initData: "user=1&hash=abc",
+      platform: "android",
       BackButton: { show() {} },
       isVersionAtLeast: (v) => Number(v) <= 8.0
     }),

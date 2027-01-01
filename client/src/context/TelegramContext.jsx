@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo } from "react";
-import { hasTelegramBackButton, setupTelegramMiniAppShell } from "../utils/telegram.js";
+import { hasTelegramBackButton, isTelegramWebAppObject, setupTelegramMiniAppShell } from "../utils/telegram.js";
 
 export const FALLBACK_MOCK_USER = {
   id: 1001,
@@ -68,7 +68,7 @@ function readTelegramSession() {
   const unsafeUser = normalizeUser(tg?.initDataUnsafe?.user);
   const parsedUser = unsafeUser || parseUserFromInitData(initData);
 
-  if (tg && (parsedUser || initData)) {
+  if (tg && (parsedUser || initData || isTelegramWebAppObject(tg))) {
     return {
       tg,
       isTelegram: true,

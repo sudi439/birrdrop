@@ -45,7 +45,7 @@ import {
   sortGroupsOutOfStockLast,
   STOREFRONT_CATEGORIES
 } from "./utils/catalogGroups.js";
-import { applyAppTheme, isTelegramMiniApp } from "./utils/telegram.js";
+import { applyAppTheme, hasTelegramBackButton, isTelegramMiniApp } from "./utils/telegram.js";
 import { useAutoSync } from "./utils/useAutoSync.js";
 
 const AUTH_ERROR_MESSAGES = {
@@ -1303,9 +1303,13 @@ export default function App() {
   const pdpOpen = Boolean(activeGroup || activeProduct);
 
   // Only hide the in-app header Back button when running inside a real Telegram Mini App
-  // session (Boolean(tg?.initData)) whose native BackButton is supported. Standalone web/PWA
-  // sessions ALWAYS keep the visible in-app Back button on inner pages.
-  const hasNativeBackButton = Boolean(telegram.hasNativeBackButton);
+  // WebView (initData or known platform like "android"/"ios") whose native BackButton is supported.
+  // Standalone web/PWA sessions ALWAYS keep the visible in-app Back button on inner pages.
+  const telegramWebApp =
+    telegram.tg || (typeof window !== "undefined" ? window.Telegram?.WebApp || null : null);
+  const hasNativeBackButton = Boolean(
+    telegram.hasNativeBackButton || hasTelegramBackButton(telegramWebApp)
+  );
 
   // Show header Back button in standalone browser mode on any sub-page (never on root Storefront)
   const isOnSubPage = Boolean(
@@ -1385,70 +1389,76 @@ export default function App() {
   // Unified Telegram Native BackButton across every non-root view or overlay:
   // SignInModal -> PDP -> Deposit flow (from PDP / Top-Up) -> Order Details -> Search -> See all / Category
   // Hidden on root bottom-nav screens (Store, Wallet, Orders, Account) so Telegram shows "X Close".
-  useEffect(() => {
-    const backBtn = hasNativeBackButton ? telegram.tg?.BackButton : null;
-    if (!backBtn) return undefined;
-
-    const canGoBack =
-      signInModalOpen ||
+  const canGoBackInTelegram = Boolean(
+    signInModalOpen ||
       pdpOpen ||
       (activeTab === "wallet" && Boolean(returnFromDeposit)) ||
       (activeTab === "orders" && Boolean(selectedOrderId)) ||
-      (activeTab === "store" && Boolean(searchOpen || isSearching || expandedCategoryId || activeCategoryId !== "all"));
+      (activeTab === "store" &&
+        Boolean(searchOpen || isSearching || expandedCategoryId || activeCategoryId !== "all"))
+  );
 
-    if (canGoBack) {
-      const onNativeBack = () => {
-        if (signInModalOpen) {
-          setSignInModalOpen(false);
-          return;
-        }
-        if (pdpOpen) {
-          closeProduct();
-          return;
-        }
-        if (activeTab === "wallet" && returnFromDeposit) {
-          restoreFromDepositFlow();
-          return;
-        }
-        if (activeTab === "orders" && selectedOrderId) {
-          setSelectedOrderId(null);
-          return;
-        }
-        if (activeTab === "store" && (searchOpen || isSearching)) {
-          setSearchQuery("");
-          setSearchOpen(false);
-          return;
-        }
-        if (expandedCategoryId || activeCategoryId !== "all") {
-          handleBackFromExpanded();
-        }
-      };
-      backBtn.show();
-      backBtn.onClick(onNativeBack);
-      return () => {
-        backBtn.offClick(onNativeBack);
-        backBtn.hide();
-      };
+  const nativeBackHandlerRef = useRef(null);
+  nativeBackHandlerRef.current = () => {
+    if (signInModalOpen) {
+      setSignInModalOpen(false);
+      return;
     }
+    if (pdpOpen) {
+      closeProduct();
+      return;
+    }
+    if (activeTab === "wallet" && returnFromDeposit) {
+      restoreFromDepositFlow();
+      return;
+    }
+    if (activeTab === "orders" && selectedOrderId) {
+      setSelectedOrderId(null);
+      return;
+    }
+    if (activeTab === "store" && (searchOpen || isSearching)) {
+      setSearchQuery("");
+      setSearchOpen(false);
+      return;
+    }
+    if (expandedCategoryId || activeCategoryId !== "all") {
+      handleBackFromExpanded();
+    }
+  };
 
-    backBtn.hide();
-    return undefined;
-  }, [
-    signInModalOpen,
-    pdpOpen,
-    closeProduct,
-    activeTab,
-    returnFromDeposit,
-    restoreFromDepositFlow,
-    selectedOrderId,
-    searchOpen,
-    isSearching,
-    expandedCategoryId,
-    activeCategoryId,
-    handleBackFromExpanded,
-    hasNativeBackButton,
-    telegram.tg
-  ]);
+  // Single stable BackButton click listener (never hides/flickers when state updates while canGoBack stays true)
+  useEffect(() => {
+    const backBtn = hasNativeBackButton ? telegramWebApp?.BackButton : null;
+    if (!backBtn) return undefined;
+
+    const stableHandler = () => {
+      nativeBackHandlerRef.current?.();
+    };
+    backBtn.onClick(stableHandler);
+    return () => {
+      try {
+        backBtn.offClick(stableHandler);
+        backBtn.hide();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+  }, [hasNativeBackButton, telegramWebApp]);
+
+  // Toggle native BackButton visibility strictly when canGoBack transitions
+  useEffect(() => {
+    const backBtn = hasNativeBackButton ? telegramWebApp?.BackButton : null;
+    if (!backBtn) return;
+    try {
+      if (canGoBackInTelegram) {
+        backBtn.show();
+      } else {
+        backBtn.hide();
+      }
+    } catch {
+      // Ignore outside strict Telegram clients
+    }
+  }, [hasNativeBackButton, telegramWebApp, canGoBackInTelegram]);
 
   const goToTab = (tab) => {
     setReturnFromDeposit(null);

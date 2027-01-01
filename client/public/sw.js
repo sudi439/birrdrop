@@ -1,7 +1,7 @@
 // Safe network-first Service Worker for BirrDrop Android TWA & PWA installability.
 // Strictly bypasses /api/*, auth redirects, and non-GET requests so live prices,
 // stock, wallet balances, orders, and OAuth flows are always fresh from the network.
-const CACHE_NAME = "birrdrop-shell-v2";
+const CACHE_NAME = "birrdrop-shell-v3";
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -26,11 +26,17 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/.well-known/")) return;
 
-  // Network-first for navigations & same-origin static assets; cache only as offline fallback.
+  const isNavigation =
+    request.mode === "navigate" ||
+    url.pathname === "/" ||
+    url.pathname.endsWith(".html");
+
+  // Network-first (no-store for HTML navigations so users never stay stuck on an older index.html);
+  // cache is used strictly as an offline fallback.
   event.respondWith(
-    fetch(request)
+    fetch(isNavigation ? new Request(request, { cache: "no-store" }) : request)
       .then((response) => {
-        if (response && response.ok && response.type === "basic") {
+        if (response && response.ok && response.type === "basic" && !isNavigation) {
           const clone = response.clone();
           caches
             .open(CACHE_NAME)
