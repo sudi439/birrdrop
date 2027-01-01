@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { metric } from "@vercel/functions";
-import { loadDb, mutateDb, withRedisLock } from "./db.js";
+import { loadCatalogOnly, loadDb, mutateCatalog, mutateDb, withRedisLock } from "./db.js";
 import { enqueueJob, sendTelegramMessageDirect } from "./queue.js";
 import { evaluateRegionCompatibility } from "./regionFilter.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
@@ -11,7 +11,12 @@ import {
   lookupProductForOrder,
   notifyOrderCompleted
 } from "./telegramNotify.js";
-import { FULFILLMENT_STATES, runIdempotentOrderDispatch } from "./orderDispatch.js";
+import {
+  FULFILLMENT_STATES,
+  HOLD_REASONS,
+  isInsufficientSupplierBalanceError,
+  runIdempotentOrderDispatch
+} from "./orderDispatch.js";
 
 const DEFAULT_CHEAPTOOLS_BASE = "https://www.cheaptools.shop/api/v1";
 
@@ -1086,6 +1091,43 @@ export function interpretCheapToolsResponse(apiRes) {
   const normalizedCode = normalizeCheapToolsErrorCode(apiRes.status, rawErr, rawMsg);
   const httpStatus = Number(apiRes.status || 0);
 
+  // Explicit pre-creation insufficient supplier balance -> HOLD order (no auto-refund, release claim for manual top-up retry)
+  const isInsufficientBalanceHold =
+    !orderId &&
+    !apiRes.sandboxBlocked &&
+    httpStatus > 0 &&
+    httpStatus < 500 &&
+    httpStatus !== 429 &&
+    httpStatus !== 401 &&
+    (normalizedCode === "insufficient_balance" ||
+      isInsufficientSupplierBalanceError({
+        status: httpStatus,
+        code: normalizedCode,
+        error: rawErr,
+        message: rawMsg,
+        supplierOrderId: orderId
+      }));
+
+  if (isInsufficientBalanceHold) {
+    return {
+      outcome: "held",
+      holdReason: HOLD_REASONS.INSUFFICIENT_SUPPLIER_BALANCE,
+      explicitTerminalFailure: false,
+      preCreationRejected: true,
+      transient: false,
+      orderId: null,
+      supplierStatus: "held_insufficient_balance",
+      deliveredCode: null,
+      deliveries: [],
+      costUsd,
+      sandbox: isSandboxOrder,
+      rawResponse,
+      error: "insufficient_balance",
+      message: rawMsg || "Insufficient supplier balance",
+      httpStatus: httpStatus || 402
+    };
+  }
+
   const isTransientOrNonTerminal =
     Boolean(apiRes.sandboxBlocked) ||
     !httpStatus ||
@@ -1187,13 +1229,15 @@ export function applyCheapToolsResultToOrder(
     status:
       effectiveOutcome === "delivered"
         ? "completed"
+        : effectiveOutcome === "held"
+        ? "held_insufficient_balance"
         : effectiveOutcome === "pending"
         ? interpreted.supplierStatus === "pending"
           ? "pending"
           : "processing"
         : "failed",
     sandbox: Boolean(interpreted.sandbox || order.cheaptools?.sandbox),
-    deliveredCode: cleanDeliveredCode || (effectiveOutcome === "pending" ? null : existingValidCode),
+    deliveredCode: cleanDeliveredCode || (effectiveOutcome === "pending" || effectiveOutcome === "held" ? null : existingValidCode),
     error: interpreted.error || null,
     message: interpreted.message || null,
     httpStatus: interpreted.httpStatus || null,
@@ -1203,9 +1247,32 @@ export function applyCheapToolsResultToOrder(
     updatedAt: nowIso
   };
 
+  if (
+    effectiveOutcome === "held" ||
+    interpreted.holdReason === HOLD_REASONS.INSUFFICIENT_SUPPLIER_BALANCE
+  ) {
+    order.status = "Processing";
+    order.fulfillmentState = FULFILLMENT_STATES.PENDING;
+    order.holdReason = HOLD_REASONS.INSUFFICIENT_SUPPLIER_BALANCE;
+    order.dispatchFailedPreCreation = true;
+    order.processingAt = order.processingAt || nowIso;
+    order.autoBuyFailed = true;
+    order.autoBuyError = "Insufficient supplier balance";
+    if (isRawSupplierJson(order.voucherCode)) order.voucherCode = null;
+    if (isRawSupplierJson(order.sdkCode)) order.sdkCode = null;
+    order.note = "Order confirmed — preparing your digital item.";
+    return {
+      refunded: false,
+      held: true,
+      holdReason: HOLD_REASONS.INSUFFICIENT_SUPPLIER_BALANCE,
+      walletBalance: null
+    };
+  }
+
   if (effectiveOutcome === "delivered" && cleanDeliveredCode) {
     order.status = "Delivered";
     order.fulfillmentState = FULFILLMENT_STATES.COMPLETED;
+    order.holdReason = null;
     order.dispatchFailedPreCreation = false;
     order.fulfilledAt = order.fulfilledAt || nowIso;
     order.autoBuyFailed = false;
@@ -1228,6 +1295,7 @@ export function applyCheapToolsResultToOrder(
   if (effectiveOutcome === "pending") {
     order.status = "Processing";
     order.fulfillmentState = FULFILLMENT_STATES.PROCESSING;
+    order.holdReason = null;
     order.dispatchFailedPreCreation = false;
     order.processingAt = order.processingAt || nowIso;
     order.autoBuyFailed = false;
@@ -1247,12 +1315,13 @@ export function applyCheapToolsResultToOrder(
   const isPreCreationReject = Boolean(
     interpreted.explicitTerminalFailure === true &&
       [400, 404, 422].includes(Number(interpreted.httpStatus || 0)) &&
-      !interpreted.supplierOrderId
+      !resolvedOrderId
   );
   order.fulfillmentState =
     interpreted.explicitTerminalFailure === true
       ? FULFILLMENT_STATES.FAILED
       : FULFILLMENT_STATES.PROCESSING;
+  order.holdReason = null;
   order.dispatchFailedPreCreation = isPreCreationReject;
   if (autoBuyMode && interpreted.explicitTerminalFailure === true) {
     order.autoBuyFailed = true;
@@ -1339,6 +1408,11 @@ export async function executeCheapToolsFulfillmentForOrder(
     process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
   const effectiveSandboxOverride = autoBuyMode && isProdEnv ? false : sandboxOverride;
 
+  const effectivePlacePurchase = dispatchDeps.placeCheapToolsPurchase || placeCheapToolsPurchase;
+  const effectiveMutateDb = dispatchDeps.mutateDb || mutateDb;
+  const effectiveLoadDb = dispatchDeps.loadDb || loadDb;
+  const effectiveWithRedisLock = dispatchDeps.withRedisLock || withRedisLock;
+
   const coordinated = await runIdempotentOrderDispatch({
     orderId: birrDropOrderId,
     vendor: "cheaptools",
@@ -1346,6 +1420,7 @@ export async function executeCheapToolsFulfillmentForOrder(
     deps: dispatchDeps,
     onBeforeDispatch: (db, order, nowIso) => {
       order.fulfillmentType = "auto_cheaptools";
+      order.holdReason = null;
       order.autoBuyFailed = false;
       order.autoBuyError = null;
       order.cheaptools = {
@@ -1362,7 +1437,7 @@ export async function executeCheapToolsFulfillmentForOrder(
       return null;
     },
     dispatchFn: async () => {
-      const apiRes = await placeCheapToolsPurchase({
+      const apiRes = await effectivePlacePurchase({
         birrDropOrderId,
         variantId,
         quantity,
@@ -1373,11 +1448,20 @@ export async function executeCheapToolsFulfillmentForOrder(
       const interpreted = interpretCheapToolsResponse(apiRes);
       return { apiRes, interpreted };
     },
-    finalizeFn: async ({ apiRes, interpreted }) => {
+    finalizeFn: async ({ apiRes, interpreted }, { order: preTransitionOrder } = {}) => {
       const applyUpdate = () =>
-        mutateDb((db) => {
-          const target = db.orders.find((o) => o.id === birrDropOrderId);
-          if (!target) return { save: false, order: null, walletBalance: null, refunded: false };
+        effectiveMutateDb((db) => {
+          let target = db.orders.find((o) => o.id === birrDropOrderId);
+          if (!target) {
+            if (!preTransitionOrder) {
+              return { save: false, order: null, walletBalance: null, refunded: false, held: false };
+            }
+            target = structuredClone(preTransitionOrder);
+            db.orders.unshift(target);
+            console.error(
+              `[order-dispatch] RECOVERED_MISSING_ORDER orderId=${birrDropOrderId} vendor=cheaptools supplierOrderId=${interpreted?.orderId || "none"}`
+            );
+          }
           const outcome = applyCheapToolsResultToOrder(target, interpreted, {
             db,
             failureStatus,
@@ -1388,6 +1472,7 @@ export async function executeCheapToolsFulfillmentForOrder(
             save: true,
             order: target,
             refunded: Boolean(outcome?.refunded),
+            held: Boolean(outcome?.held),
             walletBalance: user ? user.walletBalance : outcome?.walletBalance ?? null
           };
         });
@@ -1396,12 +1481,12 @@ export async function executeCheapToolsFulfillmentForOrder(
       if (autoBuyMode && interpreted.outcome === "manual_review" && interpreted.explicitTerminalFailure === true) {
         let targetTgId = telegramId ? String(telegramId) : "";
         if (!targetTgId) {
-          const snap = await loadDb({ bypassCache: true }).catch(() => null);
+          const snap = await effectiveLoadDb({ bypassCache: true }).catch(() => null);
           const found = snap?.orders?.find((o) => o.id === birrDropOrderId);
           if (found) targetTgId = String(found.telegramId || "");
         }
         if (targetTgId) {
-          const lockRes = await withRedisLock(`birrdrop:lock:wallet:${targetTgId}`, 15, applyUpdate);
+          const lockRes = await effectiveWithRedisLock(`birrdrop:lock:wallet:${targetTgId}`, 15, applyUpdate);
           finalized = lockRes.locked ? lockRes.value : await applyUpdate();
         } else {
           finalized = await applyUpdate();
@@ -1410,19 +1495,23 @@ export async function executeCheapToolsFulfillmentForOrder(
         finalized = await applyUpdate();
       }
 
+      const resolvedSupplierOrderId = interpreted.orderId || interpreted.supplierOrderId || null;
       const preCreationRejected = Boolean(
-        interpreted.explicitTerminalFailure === true &&
-          [400, 404, 422].includes(Number(apiRes?.status || 0)) &&
-          !interpreted.supplierOrderId
+        !resolvedSupplierOrderId &&
+          (interpreted.preCreationRejected === true ||
+            interpreted.holdReason === HOLD_REASONS.INSUFFICIENT_SUPPLIER_BALANCE ||
+            (interpreted.explicitTerminalFailure === true &&
+              [400, 404, 422].includes(Number(apiRes?.status || 0))))
       );
 
       return {
         order: finalized.order,
         walletBalance: finalized.walletBalance,
         refunded: Boolean(finalized.refunded),
+        held: Boolean(finalized.held),
         interpreted,
         upstreamStatus: apiRes.status,
-        supplierOrderId: interpreted.supplierOrderId || null,
+        supplierOrderId: resolvedSupplierOrderId,
         preCreationRejected
       };
     }
@@ -1452,6 +1541,8 @@ export async function executeCheapToolsFulfillmentForOrder(
     order: coordinated.order,
     walletBalance: coordinated.walletBalance,
     refunded: Boolean(coordinated.refunded),
+    held: Boolean(coordinated.held || coordinated.interpreted?.outcome === "held"),
+    claimReleased: Boolean(coordinated.claimReleased),
     interpreted: coordinated.interpreted,
     upstreamStatus: coordinated.upstreamStatus
   };
@@ -1982,7 +2073,7 @@ export async function syncImportedCheapToolsStockAndPrices({
   // Pre-fetch full untruncated descriptions ONLY for already-existing products whose
   // stored description is currently truncated with "..." (or when refreshDescriptions=true).
   // Bounded per pass with gentle concurrency so Vercel functions never exceed 30s or get throttled.
-  const preDb = await loadDb({ bypassCache: true });
+  const preDb = await loadCatalogOnly({ bypassCache: true });
   const slugsToFetch = new Set();
   for (const prod of preDb.products || []) {
     if (prod.manualDescriptionLock) continue;
@@ -2012,7 +2103,7 @@ export async function syncImportedCheapToolsStockAndPrices({
     })
   );
 
-  const result = await mutateDb((db) => {
+  const result = await mutateCatalog((db) => {
     const pricing = normalizePricingConfig(db.cheaptoolsConfig || {}, db.fazercardsConfig || {});
     let totalImported = 0;
     let syncedCount = 0;

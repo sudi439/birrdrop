@@ -10,8 +10,12 @@ const {
   CATALOG_BACKUP_REDIS_KEY,
   CATALOG_REDIS_KEY,
   REDIS_BACKUP_KEY,
+  REDIS_VERSION_KEY,
+  STATE_CAS_LUA_SCRIPT,
   invalidateDbCache,
   loadDb,
+  mutateCatalog,
+  mutateDb,
   saveDb,
   writeUpstashDb
 } = await import("./db.js");
@@ -36,9 +40,10 @@ function withMockUpstash(handler, fn) {
   globalThis.fetch = async (url, opts = {}) => {
     const body = opts.body ? JSON.parse(opts.body) : null;
     const isPipeline = String(url).endsWith("/pipeline");
-    const isWrite = isPipeline || (Array.isArray(body) && ["SET", "DEL", "HSET"].includes(body[0]));
-    calls.push({ url: String(url), body, isPipeline, isWrite });
-    return handler({ url: String(url), body, isPipeline, isWrite });
+    const isWrite =
+      isPipeline || (Array.isArray(body) && ["SET", "DEL", "HSET", "EVAL"].includes(body[0]));
+    calls.push({ url: String(url), method: opts.method || "GET", body, isPipeline, isWrite });
+    return handler({ url: String(url), method: opts.method || "GET", body, isPipeline, isWrite });
   };
   return Promise.resolve()
     .then(() => fn(calls))
@@ -127,9 +132,15 @@ test("Guard #3: writeUpstashDb() refuses shrinking users, orders, deposits, or p
   const mgetLiveHandler = ({ isPipeline, body }) => {
     if (!isPipeline && Array.isArray(body) && body[0] === "MGET") {
       return makeJsonResponse(
-        { result: [JSON.stringify(LIVE_STATE), JSON.stringify(LIVE_CATALOG)] },
+        { result: [JSON.stringify(LIVE_STATE), JSON.stringify(LIVE_CATALOG), "5"] },
         200
       );
+    }
+    if (!isPipeline && Array.isArray(body) && body[0] === "EVAL") {
+      return makeJsonResponse({ result: [1, "6"] }, 200);
+    }
+    if (!isPipeline && Array.isArray(body) && (body[0] === "SCAN" || body[0] === "DEL")) {
+      return makeJsonResponse({ result: body[0] === "SCAN" ? ["0", []] : 1 }, 200);
     }
     return makeJsonResponse(body.map(() => ({ result: "OK" })), 200);
   };
@@ -178,8 +189,8 @@ test("Guard #3: writeUpstashDb() refuses shrinking users, orders, deposits, or p
   await withMockUpstash(mgetLiveHandler, async (calls) => {
     const shrunk = { ...structuredClone(LIVE_STATE), ...structuredClone(LIVE_CATALOG), orders: [], deposits: [] };
     await saveDb(shrunk, { allowShrink: true });
-    const pipe = calls.find((c) => c.isPipeline);
-    assert.ok(pipe, "Expected pipeline write when allowShrink: true");
+    const evalCall = calls.find((c) => !c.isPipeline && Array.isArray(c.body) && c.body[0] === "EVAL");
+    assert.ok(evalCall, "Expected atomic EVAL CAS write for state when allowShrink: true");
   });
 });
 
@@ -188,9 +199,15 @@ test("Guard #4: valid non-empty writes save both rolling backup keys (birrdrop:d
     ({ isPipeline, body }) => {
       if (!isPipeline && Array.isArray(body) && body[0] === "MGET") {
         return makeJsonResponse(
-          { result: [JSON.stringify(LIVE_STATE), JSON.stringify(LIVE_CATALOG)] },
+          { result: [JSON.stringify(LIVE_STATE), JSON.stringify(LIVE_CATALOG), "2"] },
           200
         );
+      }
+      if (!isPipeline && Array.isArray(body) && body[0] === "EVAL") {
+        return makeJsonResponse({ result: [1, "3"] }, 200);
+      }
+      if (!isPipeline && Array.isArray(body) && body[0] === "SCAN") {
+        return makeJsonResponse({ result: ["0", []] }, 200);
       }
       if (!isPipeline && Array.isArray(body) && body[0] === "DEL") {
         return makeJsonResponse({ result: 1 }, 200);
@@ -206,11 +223,19 @@ test("Guard #4: valid non-empty writes save both rolling backup keys (birrdrop:d
       };
       await saveDb(grown);
 
+      const evalCall = calls.find((c) => !c.isPipeline && Array.isArray(c.body) && c.body[0] === "EVAL");
+      assert.ok(evalCall, "Expected atomic EVAL POST JSON write for birrdrop:db:v1");
+      assert.equal(evalCall.url, "https://mock-upstash.local", "EVAL must be sent via POST JSON body, never URL path segments");
+      assert.equal(evalCall.method, "POST");
+      assert.equal(evalCall.body[1], STATE_CAS_LUA_SCRIPT);
+      assert.equal(evalCall.body[3], "birrdrop:db:v1");
+      assert.equal(evalCall.body[4], REDIS_BACKUP_KEY);
+      assert.equal(evalCall.body[5], REDIS_VERSION_KEY);
+      assert.equal(evalCall.body[8], "1", "Expected rolling state backup enabled");
+
       const pipe = calls.find((c) => c.isPipeline);
-      assert.ok(pipe, "Expected pipeline write");
+      assert.ok(pipe, "Expected pipeline write for catalog");
       const setKeys = pipe.body.filter((cmd) => cmd[0] === "SET").map((cmd) => cmd[1]);
-      assert.ok(setKeys.includes("birrdrop:db:v1"), "Expected birrdrop:db:v1 SET");
-      assert.ok(setKeys.includes(REDIS_BACKUP_KEY), "Expected birrdrop:db:v1:backup SET");
       assert.ok(setKeys.includes(CATALOG_REDIS_KEY), "Expected birrdrop:catalog SET");
       assert.ok(setKeys.includes(CATALOG_BACKUP_REDIS_KEY), "Expected birrdrop:catalog:backup SET");
       const delCmd = pipe.body.find((cmd) => cmd[0] === "DEL");
@@ -225,9 +250,12 @@ test("Guard #5: catalog price edit or product delete synchronously clears dynami
     ({ isPipeline, body }) => {
       if (!isPipeline && Array.isArray(body) && body[0] === "MGET") {
         return makeJsonResponse(
-          { result: [JSON.stringify(LIVE_STATE), JSON.stringify(LIVE_CATALOG)] },
+          { result: [JSON.stringify(LIVE_STATE), JSON.stringify(LIVE_CATALOG), "2"] },
           200
         );
+      }
+      if (!isPipeline && Array.isArray(body) && body[0] === "EVAL") {
+        return makeJsonResponse({ result: [1, "3"] }, 200);
       }
       if (!isPipeline && Array.isArray(body) && body[0] === "SCAN") {
         return makeJsonResponse(
@@ -274,9 +302,12 @@ test("Guard #6: settings-only paymentAccounts update persists to birrdrop:catalo
     ({ isPipeline, body }) => {
       if (!isPipeline && Array.isArray(body) && body[0] === "MGET") {
         return makeJsonResponse(
-          { result: [JSON.stringify(LIVE_STATE), JSON.stringify(LIVE_CATALOG)] },
+          { result: [JSON.stringify(LIVE_STATE), JSON.stringify(LIVE_CATALOG), "2"] },
           200
         );
+      }
+      if (!isPipeline && Array.isArray(body) && body[0] === "EVAL") {
+        return makeJsonResponse({ result: [1, "3"] }, 200);
       }
       if (!isPipeline && Array.isArray(body) && body[0] === "SCAN") {
         return makeJsonResponse({ result: ["0", []] }, 200);
@@ -312,4 +343,315 @@ test("Guard #6: settings-only paymentAccounts update persists to birrdrop:catalo
       assert.ok(delCmd, "Expected atomic cache DEL in pipeline");
     }
   );
+});
+
+function createStatefulMockRedis(initialStore = {}) {
+  const kv = new Map(Object.entries(initialStore));
+  return ({ isPipeline, body }) => {
+    const execCmd = (cmd) => {
+      const op = String(cmd[0] || "").toUpperCase();
+      if (op === "GET") {
+        return { result: kv.has(cmd[1]) ? kv.get(cmd[1]) : null };
+      }
+      if (op === "MGET") {
+        return { result: cmd.slice(1).map((k) => (kv.has(k) ? kv.get(k) : null)) };
+      }
+      if (op === "SET") {
+        const key = cmd[1];
+        const val = cmd[2];
+        const hasNx = cmd.slice(3).some((x) => String(x).toUpperCase() === "NX");
+        if (hasNx && kv.has(key)) return { result: null };
+        kv.set(key, val);
+        return { result: "OK" };
+      }
+      if (op === "DEL") {
+        let deleted = 0;
+        for (const k of cmd.slice(1)) {
+          if (kv.delete(k)) deleted++;
+        }
+        return { result: deleted };
+      }
+      if (op === "SCAN") {
+        return { result: ["0", []] };
+      }
+      if (op === "EVAL") {
+        const script = String(cmd[1] || "");
+        const numKeys = Number(cmd[2] || 0);
+        const keys = cmd.slice(3, 3 + numKeys);
+        const argv = cmd.slice(3 + numKeys);
+        // Lock release script
+        if (script.includes("redis.call('del', KEYS[1])")) {
+          if (kv.get(keys[0]) === argv[0]) {
+            kv.delete(keys[0]);
+            return { result: 1 };
+          }
+          return { result: 0 };
+        }
+        // State CAS script (matches STATE_CAS_LUA_SCRIPT semantics exactly: nil -> "0")
+        const rawCur = kv.has(keys[2]) ? kv.get(keys[2]) : null;
+        const cur = !rawCur ? "0" : String(rawCur);
+        const expected = String(argv[0]);
+        if (expected !== "*" && cur !== expected) {
+          return { result: [0, cur] };
+        }
+        const nextVer = String((Number(cur) || 0) + 1);
+        kv.set(keys[0], argv[1]);
+        if (argv[2] === "1") kv.set(keys[1], argv[1]);
+        kv.set(keys[2], nextVer);
+        return { result: [1, nextVer] };
+      }
+      return { result: "OK" };
+    };
+
+    if (isPipeline) {
+      return makeJsonResponse(body.map((cmd) => execCmd(cmd)), 200);
+    }
+    return makeJsonResponse(execCmd(body), 200);
+  };
+}
+
+test("Guard #7: Lua CAS treats missing/nil birrdrop:db:v1:ver as '0' on first deploy write and uses POST JSON body", async () => {
+  const initialState = structuredClone(LIVE_STATE);
+  const initialCatalog = structuredClone(LIVE_CATALOG);
+  const store = {
+    "birrdrop:db:v1": JSON.stringify(initialState),
+    [CATALOG_REDIS_KEY]: JSON.stringify(initialCatalog)
+    // Intentionally NO birrdrop:db:v1:ver key (first write after deploy!)
+  };
+  const handler = createStatefulMockRedis(store);
+
+  await withMockUpstash(handler, async (calls) => {
+    const out = await mutateDb((db) => {
+      db.orders.unshift({ id: "ORD-FIRST-DEPLOY" });
+      return { save: true, count: db.orders.length };
+    });
+    assert.equal(out.count, 4);
+
+    const evalCalls = calls.filter(
+      (c) => !c.isPipeline && Array.isArray(c.body) && c.body[0] === "EVAL" && c.body[1] === STATE_CAS_LUA_SCRIPT
+    );
+    assert.equal(evalCalls.length, 1, "Expected exactly one atomic CAS EVAL call");
+    assert.equal(evalCalls[0].url, "https://mock-upstash.local", "Must use POST JSON body, never URL path segments");
+    assert.equal(evalCalls[0].method, "POST");
+    assert.equal(evalCalls[0].body[6], "0", "Missing/nil version must be treated as expected version '0'");
+
+    // Subsequent mutateDb must now pass expected version '1' and bump to '2'
+    await mutateDb((db) => {
+      db.orders.unshift({ id: "ORD-SECOND" });
+      return { save: true };
+    });
+    const secondEval = calls.filter(
+      (c) => !c.isPipeline && Array.isArray(c.body) && c.body[0] === "EVAL" && c.body[1] === STATE_CAS_LUA_SCRIPT
+    )[1];
+    assert.equal(secondEval.body[6], "1", "Second write must pass expected version '1'");
+  });
+});
+
+test("Guard #8: expired-lock stale write is atomically rejected by Lua CAS and mutateDb retries without losing orders or reverting wallets", async () => {
+  const initialState = {
+    ...structuredClone(LIVE_STATE),
+    users: [{ telegramId: "1048065156", walletBalance: 750 }],
+    orders: [{ id: "ORD-EXISTING-1" }]
+  };
+  const store = {
+    "birrdrop:db:v1": JSON.stringify(initialState),
+    [CATALOG_REDIS_KEY]: JSON.stringify(LIVE_CATALOG),
+    [REDIS_VERSION_KEY]: "10"
+  };
+  const baseHandler = createStatefulMockRedis(store);
+  const upstash = { url: "https://mock-upstash.local", token: "mock-token-only" };
+
+  // Part A: Direct stale write simulating a stalled worker whose 25s lock expired after a new order committed
+  let simulatedConcurrentOrderInserted = false;
+  await withMockUpstash(
+    (req) => {
+      // Simulate another worker committing ORD-FA49AB + deducting 500 ETB RIGHT BEFORE our stalled EVAL lands
+      if (
+        !simulatedConcurrentOrderInserted &&
+        !req.isPipeline &&
+        Array.isArray(req.body) &&
+        req.body[0] === "EVAL" &&
+        req.body[1] === STATE_CAS_LUA_SCRIPT
+      ) {
+        simulatedConcurrentOrderInserted = true;
+        baseHandler({
+          isPipeline: false,
+          body: [
+            "EVAL",
+            STATE_CAS_LUA_SCRIPT,
+            "3",
+            "birrdrop:db:v1",
+            REDIS_BACKUP_KEY,
+            REDIS_VERSION_KEY,
+            "10",
+            JSON.stringify({
+              ...initialState,
+              users: [{ telegramId: "1048065156", walletBalance: 250 }],
+              orders: [{ id: "ORD-FA49AB" }, { id: "ORD-EXISTING-1" }]
+            }),
+            "1"
+          ]
+        });
+      }
+      return baseHandler(req);
+    },
+    async () => {
+      // Stale writer still holds ver "10" and old balance 750 -> MUST be rejected with DB_WRITE_CONFLICT
+      const staleSnapshot = {
+        ...structuredClone(initialState),
+        ...structuredClone(LIVE_CATALOG)
+      };
+      await assert.rejects(
+        () =>
+          writeUpstashDb(upstash, staleSnapshot, {
+            allowShrink: true,
+            expectedStateVer: "10"
+          }),
+        (err) => err?.code === "DB_WRITE_CONFLICT"
+      );
+
+      // Verify ORD-FA49AB and the 250 ETB balance were NOT overwritten!
+      const liveAfter = await loadDb({ bypassCache: true });
+      assert.ok(
+        liveAfter.orders.some((o) => o.id === "ORD-FA49AB"),
+        "ORD-FA49AB must survive a stalled writer's expired-lock attempt"
+      );
+      assert.equal(
+        liveAfter.users.find((u) => u.telegramId === "1048065156").walletBalance,
+        250,
+        "Wallet deduction must never be reverted by a stale write"
+      );
+    }
+  );
+
+  // Part B: mutateDb() automatically retries on DB_WRITE_CONFLICT and merges cleanly on fresh state
+  let injectedOnce = false;
+  await withMockUpstash(
+    (req) => {
+      if (
+        !injectedOnce &&
+        !req.isPipeline &&
+        Array.isArray(req.body) &&
+        req.body[0] === "EVAL" &&
+        req.body[1] === STATE_CAS_LUA_SCRIPT
+      ) {
+        injectedOnce = true;
+        // Slip in a concurrent order commit right before the first attempt's EVAL
+        const curState = JSON.parse(
+          baseHandler({ isPipeline: false, body: ["GET", "birrdrop:db:v1"] }).text
+            ? "{}"
+            : "{}"
+        );
+        void curState;
+        baseHandler({
+          isPipeline: false,
+          body: [
+            "EVAL",
+            STATE_CAS_LUA_SCRIPT,
+            "3",
+            "birrdrop:db:v1",
+            REDIS_BACKUP_KEY,
+            REDIS_VERSION_KEY,
+            "11",
+            JSON.stringify({
+              ...initialState,
+              users: [{ telegramId: "1048065156", walletBalance: 250 }],
+              orders: [{ id: "ORD-CONCURRENT-WIN" }, { id: "ORD-FA49AB" }, { id: "ORD-EXISTING-1" }]
+            }),
+            "1"
+          ]
+        });
+      }
+      return baseHandler(req);
+    },
+    async () => {
+      let mutatorRuns = 0;
+      await mutateDb((db) => {
+        mutatorRuns++;
+        db.orders.unshift({ id: "ORD-RETRIED-CLEAN" });
+        return { save: true };
+      });
+      assert.equal(mutatorRuns, 2, "mutateDb must re-run mutator on fresh state after CAS conflict");
+      const finalDb = await loadDb({ bypassCache: true });
+      const ids = finalDb.orders.map((o) => o.id);
+      assert.ok(ids.includes("ORD-CONCURRENT-WIN"), "Concurrent order must be preserved");
+      assert.ok(ids.includes("ORD-RETRIED-CLEAN"), "Retried order must be persisted");
+      assert.ok(ids.includes("ORD-FA49AB"), "Earlier order must still be preserved");
+    }
+  );
+});
+
+test("Guard #9: mutateCatalog() and stockSync updates NEVER write to birrdrop:db:v1, backup, or version keys", async () => {
+  const store = {
+    "birrdrop:db:v1": JSON.stringify(LIVE_STATE),
+    [CATALOG_REDIS_KEY]: JSON.stringify({
+      ...LIVE_CATALOG,
+      cheaptoolsConfig: { exchangeRateEtb: 205, markupMode: "percent", markupValue: 25 },
+      bulkepinConfig: { exchangeRateEtb: 205, markupMode: "percent", markupValue: 20 }
+    }),
+    [REDIS_VERSION_KEY]: "7"
+  };
+  const handler = createStatefulMockRedis(store);
+
+  await withMockUpstash(handler, async (calls) => {
+    await mutateCatalog((db) => {
+      db.products[0].stock = 42;
+      db.settings.stockSync = {
+        lastSyncedAt: "2027-01-01T13:00:00.000Z",
+        suppliers: { cheaptools: { status: "ok", matched: 1, updated: 1 } },
+        warnings: []
+      };
+      return { save: true };
+    });
+
+    const stateCasWrites = calls.filter(
+      (c) => !c.isPipeline && Array.isArray(c.body) && c.body[0] === "EVAL" && c.body[1] === STATE_CAS_LUA_SCRIPT
+    );
+    assert.equal(stateCasWrites.length, 0, "mutateCatalog must NEVER run state CAS EVAL on birrdrop:db:v1");
+
+    const anyStateSet = calls.filter(
+      (c) =>
+        (c.isPipeline &&
+          c.body.some(
+            (cmd) =>
+              cmd[0] === "SET" &&
+              [("birrdrop:db:v1"), REDIS_BACKUP_KEY, REDIS_VERSION_KEY].includes(cmd[1])
+          )) ||
+        (!c.isPipeline &&
+          Array.isArray(c.body) &&
+          c.body[0] === "SET" &&
+          ["birrdrop:db:v1", REDIS_BACKUP_KEY, REDIS_VERSION_KEY].includes(c.body[1]))
+    );
+    assert.equal(anyStateSet.length, 0, "mutateCatalog must NEVER SET birrdrop:db:v1, backup, or version");
+
+    const catalogLockUsed = calls.some(
+      (c) => !c.isPipeline && Array.isArray(c.body) && c.body[0] === "SET" && c.body[1] === "birrdrop:lock:catalog"
+    );
+    assert.ok(catalogLockUsed, "mutateCatalog must use dedicated birrdrop:lock:catalog mutex");
+
+    const dbLockUsed = calls.some(
+      (c) => !c.isPipeline && Array.isArray(c.body) && c.body[0] === "SET" && c.body[1] === "birrdrop:lock:db"
+    );
+    assert.equal(dbLockUsed, false, "mutateCatalog must NOT contend on birrdrop:lock:db");
+
+    const pipe = calls.find((c) => c.isPipeline);
+    assert.ok(pipe, "Expected catalog pipeline write");
+    const catSet = pipe.body.find((cmd) => cmd[0] === "SET" && cmd[1] === CATALOG_REDIS_KEY);
+    assert.ok(catSet, "Expected birrdrop:catalog SET");
+    const savedCat = JSON.parse(catSet[2]);
+    assert.equal(savedCat.products[0].stock, 42);
+    assert.equal(savedCat.settings.stockSync.lastSyncedAt, "2027-01-01T13:00:00.000Z");
+  });
+
+  // Also verify mutateDb() skips writing birrdrop:db:v1 when a mutator only changes catalog fields
+  await withMockUpstash(handler, async (calls) => {
+    await mutateDb((db) => {
+      db.products[0].stock = 99;
+      return { save: true };
+    });
+    const stateCasWrites = calls.filter(
+      (c) => !c.isPipeline && Array.isArray(c.body) && c.body[0] === "EVAL" && c.body[1] === STATE_CAS_LUA_SCRIPT
+    );
+    assert.equal(stateCasWrites.length, 0, "Catalog-only mutateDb must skip birrdrop:db:v1 write completely");
+  });
 });

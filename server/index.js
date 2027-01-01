@@ -13,6 +13,7 @@ import {
   getAutomationSettingsFromDb,
   getCategoriesFromDb,
   getPaymentAccountsFromDb,
+  getRedisDurableJson,
   getRedisJsonCache,
   getStorageStatus,
   getStorefrontFiltersFromDb,
@@ -27,11 +28,13 @@ import {
   loadDb,
   loadReceiptProofRecord,
   loadStateOnly,
+  mutateCatalog,
   mutateDb,
   normalizeStorefrontFilter,
   saveReceiptProofRecord,
   setAutomationSettingsInDb,
   setCategoriesInDb,
+  setRedisDurableJson,
   setRedisJsonCache,
   setSupplierLastSyncedAt,
   setSupplierVisibilityInDb,
@@ -108,7 +111,7 @@ import {
   syncPendingBulkEpinOrders,
   syncSingleBulkEpinOrder
 } from "./bulkepin.js";
-import { FULFILLMENT_STATES, canTransitionToDispatching } from "./orderDispatch.js";
+import { FULFILLMENT_STATES, HOLD_REASONS, canTransitionToDispatching } from "./orderDispatch.js";
 import {
   extractCanonicalReferenceOffline,
   extractReferenceTokens,
@@ -567,6 +570,9 @@ export function sanitizeCustomerOrderNote(rawNote) {
   let s = rawNote.trim();
   if (!s) return "";
 
+  if (/insufficient[\s_-]*(?:supplier[\s_-]*)?(?:balance|funds)/i.test(s)) {
+    return "Order confirmed — preparing your digital item.";
+  }
   if (/auto-?buy\s+failed|dispatch\s+failed|supplier\s+(?:issue|error|api)/i.test(s)) {
     return "Unable to complete automatically — our team is reviewing your order.";
   }
@@ -597,10 +603,18 @@ function sanitizeOrderForCustomer(order, product = null) {
   const {
     cheaptoolsOrderId,
     fazercardsOrderId,
+    bulkepinOrderId,
     wholesaleUsd,
     supplierRedeemUrl,
     autoBuyFailed,
     autoBuyError,
+    holdReason,
+    fulfillmentState,
+    dispatchAttempts,
+    dispatchClaimedAt,
+    dispatchToken,
+    dispatchVendor,
+    dispatchFailedPreCreation,
     cheaptools,
     fazercards,
     bulkepin,
@@ -1157,17 +1171,20 @@ app.get(
       (!cleanLegacyCat || cleanLegacyCat === "All");
 
     // Enqueue TTL-gated supplier stock sync asynchronously via Upstash QStash
-    // (deduplicated per 15-min window; local dev falls back to non-blocking direct call).
-    enqueueJob(
-      "sync-suppliers",
-      { ttlMs: SUPPLIER_SYNC_TTL_MS },
-      {
-        deduplicationId: buildTimeBucketDedupId("sync-suppliers", 900, "global"),
-        retries: 3,
-        fallbackFn: () =>
-          ensureFreshSupplierStock({ ttlMs: SUPPLIER_SYNC_TTL_MS, skipUnconfigured: true })
-      }
-    ).catch(() => {});
+    // ONLY on normal storefront browsing — NEVER on pre-checkout `?fresh=1` stock re-checks
+    // so checkout never triggers a concurrent inline catalog sync on the same serverless instance.
+    if (!isFreshRequest) {
+      enqueueJob(
+        "sync-suppliers",
+        { ttlMs: SUPPLIER_SYNC_TTL_MS },
+        {
+          deduplicationId: buildTimeBucketDedupId("sync-suppliers", 900, "global"),
+          retries: 3,
+          fallbackFn: () =>
+            ensureFreshSupplierStock({ ttlMs: SUPPLIER_SYNC_TTL_MS, skipUnconfigured: true })
+        }
+      ).catch(() => {});
+    }
 
     const productCacheKey = isCacheablePublicRead
       ? cleanCatId && cleanCatId !== "all"
@@ -1427,6 +1444,7 @@ app.post(
 
     // Real-time pre-checkout supplier availability / quote check BEFORE touching wallet or creating an order
     let resolvedSupplierRoute = null;
+    let bulkEpinQuoteInsufficientBalance = false;
     try {
       const preCatalog = await loadCatalogOnly({ bypassCache: true });
       const preProduct = (preCatalog.products || []).find((p) => p.id === productId);
@@ -1477,7 +1495,10 @@ app.post(
 
         if (preBeMap.enabled) {
           const qRes = await tryBulkEpinQuote(preBeMap);
-          if (!qRes.ok || !qRes.canPay) {
+          if (qRes.insufficientBalance && qRes.available !== false) {
+            bulkEpinQuoteInsufficientBalance = true;
+            resolvedSupplierRoute = "bulkepin";
+          } else if (!qRes.ok || !qRes.canPay) {
             metric("orders.created", 1, {
               outcome: qRes.transient ? "bulkepin_transient" : "bulkepin_unavailable"
             });
@@ -1488,14 +1509,18 @@ app.post(
                 ? "Supplier temporarily busy — please try again in a moment."
                 : "Currently unavailable — please try again later."
             });
+          } else {
+            resolvedSupplierRoute = "bulkepin";
           }
-          resolvedSupplierRoute = "bulkepin";
         } else if (preFcMap.enabled) {
           if (!fazercardsEnabled) {
             // FazerCards Shutdown Toggle is OFF: route straight to Bulk Epin if mapped, else block
             if (preBeMap.failoverReady) {
               const qRes = await tryBulkEpinQuote(preBeMap);
-              if (qRes.ok && qRes.canPay) {
+              if (qRes.insufficientBalance && qRes.available !== false) {
+                bulkEpinQuoteInsufficientBalance = true;
+                resolvedSupplierRoute = "bulkepin";
+              } else if (qRes.ok && qRes.canPay) {
                 resolvedSupplierRoute = "bulkepin";
               } else {
                 metric("orders.created", 1, { outcome: "bulkepin_unavailable" });
@@ -1523,7 +1548,10 @@ app.post(
             } else if (preBeMap.failoverReady) {
               // Optional FazerCards -> Bulk Epin failover when FazerCards is OOS or errors
               const qRes = await tryBulkEpinQuote(preBeMap);
-              if (qRes.ok && qRes.canPay) {
+              if (qRes.insufficientBalance && qRes.available !== false) {
+                bulkEpinQuoteInsufficientBalance = true;
+                resolvedSupplierRoute = "bulkepin";
+              } else if (qRes.ok && qRes.canPay) {
                 resolvedSupplierRoute = "bulkepin";
               } else {
                 metric("orders.created", 1, { outcome: "fazercards_unavailable" });
@@ -1554,8 +1582,49 @@ app.post(
       });
     }
 
-    const lockRes = await withRedisLock(`birrdrop:lock:wallet:${resolvedTelegramId}`, 15, () =>
-      mutateDb((db) => {
+    const checkoutRedisKey = checkoutIdempotencyKey
+      ? `birrdrop:checkout:${resolvedTelegramId}:${checkoutIdempotencyKey}`
+      : null;
+
+    const lockRes = await withRedisLock(`birrdrop:lock:wallet:${resolvedTelegramId}`, 15, async () => {
+      // Redis-backed checkout idempotency check (survives transient DB races / retries for 10m)
+      if (checkoutRedisKey) {
+        const priorReceipt = await getRedisDurableJson(checkoutRedisKey).catch(() => null);
+        if (priorReceipt?.orderId) {
+          const snap = await loadDb({ bypassCache: true }).catch(() => null);
+          const existingDup = (snap?.orders || []).find(
+            (o) => o && String(o.id) === String(priorReceipt.orderId)
+          );
+          if (existingDup) {
+            const existingUser = (snap?.users || []).find(
+              (u) => String(u.telegramId) === resolvedTelegramId
+            );
+            const existingProd =
+              (snap?.products || []).find((p) => p.id === existingDup.productId) || null;
+            return {
+              save: false,
+              deduplicated: true,
+              status: 200,
+              fulfillmentType: existingDup.fulfillmentType,
+              autoBuyDispatch: null,
+              productSnapshot: existingProd,
+              body: {
+                deduplicated: true,
+                order: sanitizeOrderForCustomer(existingDup, existingProd),
+                walletBalance: existingUser ? existingUser.walletBalance : null
+              }
+            };
+          }
+          return {
+            save: false,
+            status: 409,
+            code: "DUPLICATE_CHECKOUT",
+            error: "This checkout request was already submitted. Check your Orders tab before retrying."
+          };
+        }
+      }
+
+      const out = await mutateDb((db) => {
         if (getAutomationSettingsFromDb(db).maintenanceMode) {
           metric("orders.created", 1, { outcome: "maintenance" });
           return {
@@ -1716,6 +1785,11 @@ app.post(
         let initialAutoFulfilled = false;
         let autoBuyDispatch = null;
 
+        let initialHoldReason = null;
+        let initialAutoBuyFailed = false;
+        let initialAutoBuyError = null;
+        let initialPreCreationFail = false;
+
         if (autoBuyEnabled) {
           if (isAutoCheapTools) {
             initialStatus = "Processing";
@@ -1728,12 +1802,19 @@ app.post(
           } else if (isAutoBulkEpin) {
             initialStatus = "Processing";
             initialNote = "Order confirmed — preparing your digital item.";
-            autoBuyDispatch = {
-              vendor: "bulkepin",
-              bulkepinMap,
-              fields: hasCleanOrderFields ? cleanOrderFields : null,
-              targetAccount: trimmedTarget
-            };
+            if (bulkEpinQuoteInsufficientBalance) {
+              initialHoldReason = HOLD_REASONS.INSUFFICIENT_SUPPLIER_BALANCE;
+              initialAutoBuyFailed = true;
+              initialAutoBuyError = "Insufficient supplier balance";
+              initialPreCreationFail = true;
+            } else {
+              autoBuyDispatch = {
+                vendor: "bulkepin",
+                bulkepinMap,
+                fields: hasCleanOrderFields ? cleanOrderFields : null,
+                targetAccount: trimmedTarget
+              };
+            }
           } else if (isAutoFazerCards) {
             initialStatus = "Processing";
             initialNote = "Order confirmed — preparing your digital item.";
@@ -1791,14 +1872,15 @@ app.post(
             initialStatus === "Delivered"
               ? FULFILLMENT_STATES.COMPLETED
               : FULFILLMENT_STATES.PENDING,
+          holdReason: initialHoldReason,
           dispatchAttempts: 0,
           dispatchClaimedAt: null,
           dispatchToken: null,
-          dispatchFailedPreCreation: false,
+          dispatchFailedPreCreation: initialPreCreationFail,
           ...(checkoutIdempotencyKey ? { checkoutIdempotencyKey } : {}),
           autoFulfilled: initialAutoFulfilled,
-          autoBuyFailed: false,
-          autoBuyError: null,
+          autoBuyFailed: initialAutoBuyFailed,
+          autoBuyError: initialAutoBuyError,
           voucherCode: initialVoucherCode,
           sdkCode: initialSdkCode,
           redemptionRequired: isSdkActivationProduct,
@@ -1838,11 +1920,15 @@ app.post(
                   ...(hasCleanOrderFields ? { fields: cleanOrderFields } : {}),
                   idempotencyKey: `birrdrop-${orderId}`,
                   orderId: null,
-                  status: autoBuyEnabled ? "pending" : "pending_approval",
+                  status: initialHoldReason
+                    ? "held_insufficient_balance"
+                    : autoBuyEnabled
+                    ? "pending"
+                    : "pending_approval",
                   dispatchedAt: null,
                   codes: null,
                   delivery: null,
-                  error: null,
+                  error: initialAutoBuyError,
                   updatedAt: nowIso
                 }
               }
@@ -1876,16 +1962,29 @@ app.post(
           autoBuyDispatch,
           productSnapshot: product,
           body: {
-            order: {
-              ...order,
-              redeemUrl: resolveRedeemUrl(order, product)
-            },
+            order: sanitizeOrderForCustomer(order, product),
             walletBalance: user.walletBalance,
             productStock: remainingProductStock
           }
         };
-      })
-    );
+      });
+
+      if (checkoutRedisKey && out?.status === 201 && out?.body?.order?.id) {
+        await setRedisDurableJson(
+          checkoutRedisKey,
+          {
+            orderId: out.body.order.id,
+            telegramId: resolvedTelegramId,
+            productId,
+            packageId,
+            createdAt: out.body.order.createdAt || new Date().toISOString()
+          },
+          600
+        ).catch(() => {});
+      }
+
+      return out;
+    });
 
     if (!lockRes.locked) {
       metric("orders.created", 1, { outcome: lockRes.unavailable ? "storage_busy" : "lock_conflict" });
@@ -3012,10 +3111,16 @@ app.post(
           error: fulfilledCt.error
         });
       }
+      if (fulfilledCt.order?.status === "Delivered") {
+        await notifyOrderCompleted({ order: fulfilledCt.order, product: product || null }).catch(() => {});
+      }
+      const ctHeld = fulfilledCt.interpreted?.outcome === "held";
       return res.status(200).json({
-        ok: fulfilledCt.interpreted.outcome !== "manual_review",
+        ok: fulfilledCt.interpreted.outcome !== "manual_review" && !ctHeld,
         vendor: "cheaptools",
         outcome: fulfilledCt.interpreted.outcome,
+        held: ctHeld,
+        holdReason: fulfilledCt.order?.holdReason || null,
         order: sanitizeOrder(fulfilledCt.order),
         error: fulfilledCt.interpreted.message || undefined
       });
@@ -3052,10 +3157,13 @@ app.post(
           error: fulfilledBe.error
         });
       }
+      const beHeld = fulfilledBe.interpreted?.outcome === "held";
       return res.status(200).json({
-        ok: fulfilledBe.interpreted?.outcome !== "failed",
+        ok: fulfilledBe.interpreted?.outcome !== "failed" && !beHeld,
         vendor: "bulkepin",
         outcome: fulfilledBe.interpreted?.outcome || "processing",
+        held: beHeld,
+        holdReason: fulfilledBe.order?.holdReason || null,
         order: sanitizeOrder(fulfilledBe.order),
         walletBalance: fulfilledBe.walletBalance,
         refunded: Boolean(fulfilledBe.refunded),
@@ -5019,7 +5127,7 @@ export async function ensureFreshSupplierStock({
 } = {}) {
   const startedAt = performance.now();
   const nowMs = Date.now();
-  const preDb = await loadDb({ bypassCache: true });
+  const preDb = await loadCatalogOnly({ bypassCache: true });
   const allProducts = Array.isArray(preDb.products) ? preDb.products : [];
   const savedSync = preDb.settings?.stockSync || { lastSyncedAt: null, suppliers: {}, warnings: [] };
 
@@ -5133,7 +5241,7 @@ export async function ensureFreshSupplierStock({
         const ctMaps = buildCheapToolsLookupMaps(ctRes.body.products);
 
         // Heal any existing CheapTools products whose stored description is still truncated ("...")
-        const preSyncSnap = await loadDb({ bypassCache: true });
+        const preSyncSnap = await loadCatalogOnly({ bypassCache: true });
         const truncatedSlugs = new Set();
         for (const prod of preSyncSnap.products || []) {
           if (!prod || prod.manualDescriptionLock) continue;
@@ -5168,7 +5276,7 @@ export async function ensureFreshSupplierStock({
         }
 
         const syncedAt = new Date().toISOString();
-        const res = await mutateDb((db) => {
+        const res = await mutateCatalog((db) => {
           let matched = 0;
           let updated = 0;
           for (const prod of db.products || []) {
@@ -5401,7 +5509,7 @@ export async function ensureFreshSupplierStock({
         }
 
         const syncedAt = new Date().toISOString();
-        const res = await mutateDb((db) => {
+        const res = await mutateCatalog((db) => {
           let matched = 0;
           let updated = 0;
           for (const prod of db.products || []) {
@@ -5628,8 +5736,8 @@ export async function ensureFreshSupplierStock({
     ? new Date().toISOString()
     : savedSync.lastSyncedAt || ctLastTs || fcLastTs || beLastTs || new Date().toISOString();
 
-  // Persist stockSync metadata cleanly in Upstash Redis and flush in-memory cache immediately
-  const finalSnap = await mutateDb((db) => {
+  // Persist stockSync metadata strictly inside birrdrop:catalog (NEVER touching birrdrop:db:v1)
+  const finalSnap = await mutateCatalog((db) => {
     if (!db.settings || typeof db.settings !== "object") db.settings = {};
     db.settings.stockSync = {
       lastSyncedAt,
@@ -5652,7 +5760,7 @@ export async function ensureFreshSupplierStock({
     };
   });
 
-  invalidateDbCache();
+  await invalidateCatalogCaches().catch(() => {});
 
   metric("admin.stock_synced", 1, {
     outcome: warnings.length > 0 ? "partial" : "success"
@@ -6353,10 +6461,13 @@ app.post(
           vendor: "cheaptools"
         });
         metric("orders.duration_ms", performance.now() - startedAt);
+        const ctHeld = fulfilledCt.interpreted?.outcome === "held";
         return res.status(200).json({
-          ok: fulfilledCt.interpreted.outcome !== "manual_review",
+          ok: fulfilledCt.interpreted.outcome !== "manual_review" && !ctHeld,
           vendor: "cheaptools",
           outcome: fulfilledCt.interpreted.outcome,
+          held: ctHeld,
+          holdReason: fulfilledCt.order?.holdReason || null,
           order: sanitizeOrder(fulfilledCt.order),
           walletBalance: fulfilledCt.walletBalance,
           error: fulfilledCt.interpreted.message || undefined
@@ -6397,10 +6508,13 @@ app.post(
         });
         metric("orders.duration_ms", performance.now() - startedAt);
         const failed = fulfilledBe.interpreted?.outcome === "failed";
+        const beHeld = fulfilledBe.interpreted?.outcome === "held";
         return res.status(failed ? 502 : 200).json({
-          ok: !failed,
+          ok: !failed && !beHeld,
           vendor: "bulkepin",
           outcome: fulfilledBe.interpreted?.outcome || "processing",
+          held: beHeld,
+          holdReason: fulfilledBe.order?.holdReason || null,
           order: sanitizeOrder(fulfilledBe.order),
           walletBalance: fulfilledBe.walletBalance,
           refunded: Boolean(fulfilledBe.refunded),
@@ -6577,12 +6691,18 @@ app.post(
 
         const nowIso = new Date().toISOString();
         order.status = "Refunded";
+        order.fulfillmentState = FULFILLMENT_STATES.FAILED;
+        order.holdReason = null;
         order.walletRefunded = true;
         order.rejectedAt = nowIso;
         order.refundedAt = nowIso;
         if (order.cheaptools) {
           order.cheaptools.status = "refunded";
           order.cheaptools.updatedAt = nowIso;
+        }
+        if (order.bulkepin) {
+          order.bulkepin.status = "refunded";
+          order.bulkepin.updatedAt = nowIso;
         }
         const reason = String((req.body || {}).note || (req.body || {}).reason || "").trim();
         order.note = reason ? `Rejected & refunded: ${reason.slice(0, 260)}` : "Order rejected by admin — full ETB balance refunded.";
@@ -6763,8 +6883,18 @@ app.post(
         }
         const refundedAt = new Date().toISOString();
         order.status = "Refunded";
+        order.fulfillmentState = FULFILLMENT_STATES.FAILED;
+        order.holdReason = null;
         order.walletRefunded = true;
         order.refundedAt = refundedAt;
+        if (order.cheaptools) {
+          order.cheaptools.status = "refunded";
+          order.cheaptools.updatedAt = refundedAt;
+        }
+        if (order.bulkepin) {
+          order.bulkepin.status = "refunded";
+          order.bulkepin.updatedAt = refundedAt;
+        }
         if (note) order.note = note.slice(0, 300);
         if (!Array.isArray(user.transactions)) user.transactions = [];
         user.transactions.unshift({

@@ -4,6 +4,7 @@ import {
   loadDb as defaultLoadDb,
   mutateDb as defaultMutateDb,
   releaseRedisIdempotencyKey as defaultReleaseRedisIdempotencyKey,
+  setRedisDurableJson as defaultSetRedisDurableJson,
   withRedisLock as defaultWithRedisLock
 } from "./db.js";
 
@@ -15,8 +16,45 @@ export const FULFILLMENT_STATES = Object.freeze({
   FAILED: "failed"
 });
 
+export const HOLD_REASONS = Object.freeze({
+  INSUFFICIENT_SUPPLIER_BALANCE: "insufficient_supplier_balance"
+});
+
 export const ORDER_DISPATCH_LOCK_TTL_SEC = 60;
 export const ORDER_DISPATCH_CLAIM_TTL_SEC = 7 * 86_400; // 7 days
+
+/**
+ * Classifies an explicit, deterministic pre-creation insufficient/low supplier balance rejection.
+ * Never returns true when a supplier order ID already exists or on transient/5xx/429/401 responses.
+ */
+export function isInsufficientSupplierBalanceError({
+  status = 0,
+  code = "",
+  error = "",
+  message = "",
+  supplierOrderId = null
+} = {}) {
+  if (String(supplierOrderId || "").trim()) return false;
+  const httpStatus = Number(status || 0);
+  if (
+    !Number.isFinite(httpStatus) ||
+    httpStatus <= 0 ||
+    httpStatus >= 500 ||
+    httpStatus === 429 ||
+    httpStatus === 401
+  ) {
+    return false;
+  }
+  if (httpStatus === 402) return true;
+  const combined = `${code || ""} ${error || ""} ${message || ""}`.trim().toLowerCase();
+  if (!combined) return false;
+  if (/\b(?:insufficient_balance|insufficient_funds|low_balance)\b/i.test(combined)) {
+    return true;
+  }
+  return /\b(?:insufficient[\s_-]*(?:supplier[\s_-]*)?(?:balance|funds|credit)|low[\s_-]*(?:supplier[\s_-]*)?balance|not[\s_-]*enough[\s_-]*(?:balance|funds|credit)|balance[\s_-]*(?:is[\s_-]*)?(?:too[\s_-]*low|insufficient|exceeded))\b/i.test(
+    combined
+  );
+}
 
 export function getExistingSupplierOrderId(order) {
   if (!order || typeof order !== "object") return null;
@@ -102,10 +140,22 @@ export function canTransitionToDispatching(
     };
   }
 
+  const isHeldForSupplierBalance =
+    order.holdReason === HOLD_REASONS.INSUFFICIENT_SUPPLIER_BALANCE;
+
+  if (isHeldForSupplierBalance && allowRetryAfterPreCreationFailure !== true) {
+    return {
+      allowed: false,
+      code: "HELD_INSUFFICIENT_BALANCE",
+      reason: "Order is held awaiting supplier balance top-up and manual admin dispatch."
+    };
+  }
+
   const confirmedPreCreationRetryAllowed =
     allowRetryAfterPreCreationFailure === true &&
-    state === FULFILLMENT_STATES.FAILED &&
-    order.dispatchFailedPreCreation === true;
+    order.dispatchFailedPreCreation === true &&
+    (state === FULFILLMENT_STATES.FAILED ||
+      (state === FULFILLMENT_STATES.PENDING && isHeldForSupplierBalance));
 
   if (state === FULFILLMENT_STATES.FAILED && !confirmedPreCreationRetryAllowed) {
     return {
@@ -115,16 +165,14 @@ export function canTransitionToDispatching(
     };
   }
 
-  const hadPriorDispatchAttempt =
-    state !== FULFILLMENT_STATES.PENDING &&
-    Boolean(
-      order.dispatchClaimedAt ||
-        Number(order.dispatchAttempts || 0) > 0 ||
-        order.bulkepin?.dispatchedAt ||
-        order.bulkepin?.submittedAt ||
-        order.fazercards?.dispatchedAt ||
-        order.cheaptools?.dispatchedAt
-    );
+  const hadPriorDispatchAttempt = Boolean(
+    order.dispatchClaimedAt ||
+      Number(order.dispatchAttempts || 0) > 0 ||
+      order.bulkepin?.dispatchedAt ||
+      order.bulkepin?.submittedAt ||
+      order.fazercards?.dispatchedAt ||
+      order.cheaptools?.dispatchedAt
+  );
   if (hadPriorDispatchAttempt && !confirmedPreCreationRetryAllowed) {
     return {
       allowed: false,
@@ -140,6 +188,9 @@ export function resolveNextFulfillmentState(outcome) {
   const norm = String(outcome || "").trim().toLowerCase();
   if (norm === "delivered" || norm === "completed") {
     return FULFILLMENT_STATES.COMPLETED;
+  }
+  if (norm === "held") {
+    return FULFILLMENT_STATES.PENDING;
   }
   if (norm === "failed") {
     return FULFILLMENT_STATES.FAILED;
@@ -185,6 +236,7 @@ export async function runIdempotentOrderDispatch({
   const withRedisLock = deps.withRedisLock || defaultWithRedisLock;
   const claimRedisIdempotencyKey = deps.claimRedisIdempotencyKey || defaultClaimRedisIdempotencyKey;
   const releaseRedisIdempotencyKey = deps.releaseRedisIdempotencyKey || defaultReleaseRedisIdempotencyKey;
+  const setRedisDurableJson = deps.setRedisDurableJson || defaultSetRedisDurableJson;
   const mutateDb = deps.mutateDb || defaultMutateDb;
   const loadDb = deps.loadDb || defaultLoadDb;
 
@@ -259,6 +311,7 @@ export async function runIdempotentOrderDispatch({
         order.dispatchVendor = cleanVendor;
         order.dispatchAttempts = (Number(order.dispatchAttempts) || 0) + 1;
         order.dispatchFailedPreCreation = false;
+        order.holdReason = null;
         order.status = "Processing";
         order.processingAt = order.processingAt || nowIso;
 
@@ -346,6 +399,23 @@ export async function runIdempotentOrderDispatch({
     const supplierOrderId = finalized?.supplierOrderId || getExistingSupplierOrderId(finalized?.order);
     const canReleaseClaim =
       finalized?.preCreationRejected === true && !supplierOrderId;
+
+    if (supplierOrderId) {
+      const receiptKey = `birrdrop:dispatch:result:${safeOrderKey}`;
+      await setRedisDurableJson(
+        receiptKey,
+        {
+          orderId: cleanOrderId,
+          vendor: cleanVendor,
+          supplierOrderId,
+          dispatchToken,
+          status: finalized?.order?.status || null,
+          fulfillmentState: finalized?.order?.fulfillmentState || null,
+          recordedAt: new Date().toISOString()
+        },
+        ORDER_DISPATCH_CLAIM_TTL_SEC
+      ).catch(() => {});
+    }
 
     if (canReleaseClaim) {
       await releaseRedisIdempotencyKey(claimKey, dispatchToken).catch(() => {});

@@ -23,6 +23,15 @@ const isActionableOrder = (status) =>
   status === "approved_failed" ||
   status === "Manual Review";
 
+const isHeldForSupplierBalance = (o) =>
+  Boolean(
+    o &&
+      o.status === "Processing" &&
+      (o.holdReason === "insufficient_supplier_balance" ||
+        o.bulkepin?.status === "held_insufficient_balance" ||
+        o.cheaptools?.status === "held_insufficient_balance")
+  );
+
 const formatTime = (iso) => {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -119,6 +128,9 @@ export default function DashboardHub({
   onApproveDeposit,
   onRejectDeposit,
   onViewProof,
+  onApproveOrder,
+  onRetryAutoBuy,
+  onRejectOrder,
   onFulfillOrder,
   onRefundOrder,
   onOpenLaunchReset
@@ -155,6 +167,11 @@ export default function DashboardHub({
         .filter((o) => isActionableOrder(o.status))
         .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
     [orders]
+  );
+
+  const heldBalanceOrders = useMemo(
+    () => processingOrders.filter(isHeldForSupplierBalance),
+    [processingOrders]
   );
 
   const todayStats = useMemo(() => {
@@ -269,6 +286,29 @@ export default function DashboardHub({
 
   return (
     <div className="ops-hub" data-testid="admin-dashboard-hub">
+      {heldBalanceOrders.length > 0 && (
+        <div className="adm-hold-banner ops-hold-banner" role="alert" data-testid="ops-held-balance-alert">
+          <AlertTriangle size={15} aria-hidden="true" />
+          <div className="ops-hold-banner-copy">
+            <strong>
+              {heldBalanceOrders.length}{" "}
+              {heldBalanceOrders.length === 1 ? "order" : "orders"} waiting for supplier balance top-up.
+            </strong>{" "}
+            <span>
+              Held safely in Processing (no buyer refund). Top up Bulk E-Pin or CheapTools, then click{" "}
+              <b>Approve &amp; Dispatch</b>.
+            </span>
+          </div>
+          <button
+            type="button"
+            className="ops-btn ops-btn-sm"
+            onClick={() => setQueueTab("orders")}
+          >
+            View Queue
+          </button>
+        </div>
+      )}
+
       {/* 1. Actionable KPI Strip (2x2 mobile / 4x1 desktop) */}
       <section className="ops-kpi-grid" aria-label="Operations metrics">
         <button
@@ -427,6 +467,7 @@ export default function DashboardHub({
           <div className="ops-queue-list">
             {processingOrders.map((o) => {
               const isBusy = busyId === o.id;
+              const isHeldBalance = isHeldForSupplierBalance(o);
               const accountValue =
                 o.targetAccount &&
                 o.targetAccount !== "Instant Code" &&
@@ -434,7 +475,11 @@ export default function DashboardHub({
                   ? o.targetAccount
                   : o.customerEmail || "Digital Code";
               return (
-                <article className="ops-queue-item" key={o.id} data-testid={`ops-order-${o.id}`}>
+                <article
+                  className={`ops-queue-item ${isHeldBalance ? "ops-queue-item-held" : ""}`}
+                  key={o.id}
+                  data-testid={`ops-order-${o.id}`}
+                >
                   <div className="ops-queue-main">
                     <div className="ops-queue-top">
                       <strong className="ops-prod-name">{o.productName}</strong>
@@ -442,6 +487,14 @@ export default function DashboardHub({
                       <span className="ops-badge ops-badge-warn">
                         {ORDER_STATUS_LABELS[o.status] || o.status}
                       </span>
+                      {isHeldBalance && (
+                        <span
+                          className="adm-p1-badge held"
+                          data-testid={`ops-held-balance-${o.id}`}
+                        >
+                          Waiting for supplier top-up
+                        </span>
+                      )}
                       <span className="ops-time">{formatTime(o.createdAt)}</span>
                     </div>
                     <div className="ops-queue-meta">
@@ -456,24 +509,58 @@ export default function DashboardHub({
                     </div>
                   </div>
                   <div className="ops-queue-actions">
-                    <button
-                      type="button"
-                      className="ops-btn ops-btn-primary"
-                      disabled={isBusy}
-                      onClick={() => onFulfillOrder?.(o)}
-                      data-testid={`ops-deliver-order-${o.id}`}
-                    >
-                      {isBusy ? "Working…" : "Mark Delivered"}
-                    </button>
-                    <button
-                      type="button"
-                      className="ops-btn ops-btn-ghost-danger"
-                      disabled={isBusy}
-                      onClick={() => onRefundOrder?.(o)}
-                      data-testid={`ops-refund-order-${o.id}`}
-                    >
-                      Refund
-                    </button>
+                    {isHeldBalance ? (
+                      <>
+                        <button
+                          type="button"
+                          className="ops-btn ops-btn-primary ct-approve-btn"
+                          disabled={isBusy}
+                          onClick={() => onApproveOrder?.(o)}
+                          data-testid={`ops-dispatch-held-${o.id}`}
+                        >
+                          {isBusy ? "Working…" : "Approve & Dispatch"}
+                        </button>
+                        <button
+                          type="button"
+                          className="ops-btn ops-btn-sm"
+                          disabled={isBusy}
+                          onClick={() => onRetryAutoBuy?.(o)}
+                          data-testid={`ops-retry-held-${o.id}`}
+                        >
+                          Retry Auto-Buy
+                        </button>
+                        <button
+                          type="button"
+                          className="ops-btn ops-btn-ghost-danger"
+                          disabled={isBusy}
+                          onClick={() => (onRejectOrder || onRefundOrder)?.(o)}
+                          data-testid={`ops-refund-held-${o.id}`}
+                        >
+                          Refund / Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="ops-btn ops-btn-primary"
+                          disabled={isBusy}
+                          onClick={() => onFulfillOrder?.(o)}
+                          data-testid={`ops-deliver-order-${o.id}`}
+                        >
+                          {isBusy ? "Working…" : "Mark Delivered"}
+                        </button>
+                        <button
+                          type="button"
+                          className="ops-btn ops-btn-ghost-danger"
+                          disabled={isBusy}
+                          onClick={() => onRefundOrder?.(o)}
+                          data-testid={`ops-refund-order-${o.id}`}
+                        >
+                          Refund
+                        </button>
+                      </>
+                    )}
                   </div>
                 </article>
               );

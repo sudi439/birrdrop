@@ -2,11 +2,13 @@ import crypto from "crypto";
 import { metric } from "@vercel/functions";
 import {
   getAutomationSettingsFromDb,
+  getRedisDurableJson,
   getSupplierVisibilityFromDb,
   isFazerCardsEnabledInDb,
   loadCatalogOnly,
   loadDb,
   mutateDb,
+  setRedisDurableJson,
   withRedisLock as defaultWithRedisLock
 } from "./db.js";
 import { enqueueJob, sendTelegramMessageDirect } from "./queue.js";
@@ -1423,11 +1425,20 @@ export async function executeFazerCardsFulfillmentForOrder(
       const interpreted = interpretFazerCardsOrderResponse(apiRes);
       return { apiRes, interpreted };
     },
-    finalizeFn: async ({ apiRes, interpreted }) => {
+    finalizeFn: async ({ apiRes, interpreted }, { order: preTransitionOrder } = {}) => {
       const applyUpdate = () =>
         mutateDb((db) => {
-          const order = db.orders.find((o) => o.id === birrDropOrderId);
-          if (!order) return { save: false, order: null, walletBalance: null, refunded: false };
+          let order = db.orders.find((o) => o.id === birrDropOrderId);
+          if (!order) {
+            if (!preTransitionOrder) {
+              return { save: false, order: null, walletBalance: null, refunded: false };
+            }
+            order = structuredClone(preTransitionOrder);
+            db.orders.unshift(order);
+            console.error(
+              `[order-dispatch] RECOVERED_MISSING_ORDER orderId=${birrDropOrderId} vendor=fazercards supplierOrderId=${interpreted?.supplierOrderId || "none"}`
+            );
+          }
           const outcome = applyFazerCardsOutcome(db, order, interpreted, {
             source: "submit",
             autoBuyMode
@@ -2023,8 +2034,18 @@ export async function handleOrderFulfill(
     packageId,
     quantity,
     targetAccount = "",
-    verifiedNickname = ""
+    verifiedNickname = "",
+    idempotencyKey: bodyIdempotencyKey = ""
   } = body;
+
+  const rawCheckoutIdemp = String(
+    (typeof req.get === "function" ? req.get("idempotency-key") : req.headers?.["idempotency-key"]) ||
+      bodyIdempotencyKey ||
+      ""
+  ).trim();
+  const checkoutIdempotencyKey = /^[a-zA-Z0-9._:-]{8,128}$/.test(rawCheckoutIdemp)
+    ? rawCheckoutIdemp
+    : null;
 
   if (quantity !== undefined) {
     const qNum = Number(quantity);
@@ -2052,8 +2073,38 @@ export async function handleOrderFulfill(
     return res.status(400).json({ ok: false, error: "telegramId, productId, and packageId are required." });
   }
 
-  const runCheckout = () =>
-    mutateDb((db) => {
+  const checkoutRedisKey = checkoutIdempotencyKey
+    ? `birrdrop:checkout:${resolvedTelegramId}:${checkoutIdempotencyKey}`
+    : null;
+
+  const runCheckout = async () => {
+    if (checkoutRedisKey) {
+      const priorReceipt = await getRedisDurableJson(checkoutRedisKey).catch(() => null);
+      if (priorReceipt?.orderId) {
+        const snap = await loadDb({ bypassCache: true }).catch(() => null);
+        const existingDup = (snap?.orders || []).find(
+          (o) => o && String(o.id) === String(priorReceipt.orderId)
+        );
+        if (existingDup) {
+          const existingUser = (snap?.users || []).find(
+            (u) => String(u.telegramId) === resolvedTelegramId
+          );
+          return {
+            deduplicated: true,
+            orderId: existingDup.id,
+            order: existingDup,
+            walletBalance: existingUser ? existingUser.walletBalance : null
+          };
+        }
+        return {
+          status: 409,
+          code: "DUPLICATE_CHECKOUT",
+          error: "This checkout request was already submitted. Check your Orders tab before retrying."
+        };
+      }
+    }
+
+    const createdRes = await mutateDb((db) => {
       const automationSettings = getAutomationSettingsFromDb(db);
       if (automationSettings.maintenanceMode) {
         return {
@@ -2081,6 +2132,24 @@ export async function handleOrderFulfill(
           code: "USER_BLOCKED",
           error: "Your account is currently blocked from placing orders. Please contact support."
         };
+      }
+
+      if (checkoutIdempotencyKey) {
+        const existingDup = (db.orders || []).find(
+          (o) =>
+            o &&
+            String(o.telegramId) === resolvedTelegramId &&
+            o.checkoutIdempotencyKey === checkoutIdempotencyKey
+        );
+        if (existingDup) {
+          return {
+            save: false,
+            deduplicated: true,
+            orderId: existingDup.id,
+            order: existingDup,
+            walletBalance: user.walletBalance
+          };
+        }
       }
 
       const product = db.products.find((p) => p.id === productId);
@@ -2197,6 +2266,7 @@ export async function handleOrderFulfill(
         dispatchClaimedAt: null,
         dispatchToken: null,
         dispatchFailedPreCreation: false,
+        ...(checkoutIdempotencyKey ? { checkoutIdempotencyKey } : {}),
         autoFulfilled: false,
         autoBuyFailed: false,
         autoBuyError: null,
@@ -2258,6 +2328,23 @@ export async function handleOrderFulfill(
       };
     });
 
+    if (checkoutRedisKey && !createdRes?.error && !createdRes?.deduplicated && createdRes?.orderId) {
+      await setRedisDurableJson(
+        checkoutRedisKey,
+        {
+          orderId: createdRes.orderId,
+          telegramId: resolvedTelegramId,
+          productId,
+          packageId,
+          createdAt: createdRes.order?.createdAt || new Date().toISOString()
+        },
+        600
+      ).catch(() => {});
+    }
+
+    return createdRes;
+  };
+
   let created;
   if (withRedisLock) {
     const lockRes = await withRedisLock(`birrdrop:lock:wallet:${resolvedTelegramId}`, 15, runCheckout);
@@ -2283,6 +2370,15 @@ export async function handleOrderFulfill(
       ok: false,
       error: created.error,
       ...(created.code ? { code: created.code } : {})
+    });
+  }
+
+  if (created.deduplicated) {
+    return res.status(200).json({
+      ok: true,
+      deduplicated: true,
+      order: sanitizeOrder(created.order),
+      walletBalance: created.walletBalance
     });
   }
 

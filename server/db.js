@@ -13,11 +13,50 @@ const DB_PATH = process.env.VERCEL
   ? path.join(os.tmpdir(), "birrdrop-db.json")
   : path.join(__dirname, "db.json");
 const REDIS_KEY = "birrdrop:db:v1";
+export const REDIS_VERSION_KEY = "birrdrop:db:v1:ver";
 export const REDIS_BACKUP_KEY = "birrdrop:db:v1:backup";
 export const CATALOG_REDIS_KEY = "birrdrop:catalog";
 export const CATALOG_BACKUP_REDIS_KEY = "birrdrop:catalog:backup";
 export const VIEWS_REDIS_KEY = "birrdrop:views";
-const CATALOG_FIELDS = ["products", "settings", "geminiConfig", "fazercardsConfig"];
+const CATALOG_FIELDS = [
+  "products",
+  "settings",
+  "geminiConfig",
+  "fazercardsConfig",
+  "cheaptoolsConfig",
+  "bulkepinConfig"
+];
+const UPSTASH_READ_TIMEOUT_MS = 8_000;
+const UPSTASH_WRITE_TIMEOUT_MS = 10_000;
+const DB_LOCK_TTL_SECONDS = 25;
+const CATALOG_LOCK_TTL_SECONDS = 25;
+const MAX_CAS_CONFLICT_RETRIES = 4;
+
+/**
+ * Atomic Compare-And-Swap (CAS) Lua script for `birrdrop:db:v1`.
+ * Always executed via Upstash REST POST JSON body (`["EVAL", ...]`, never URL path segments).
+ *
+ * KEYS[1] = birrdrop:db:v1
+ * KEYS[2] = birrdrop:db:v1:backup
+ * KEYS[3] = birrdrop:db:v1:ver
+ * ARGV[1] = expected version string (or "*" for unversioned direct saveDb calls)
+ * ARGV[2] = serialized state JSON payload
+ * ARGV[3] = "1" to also update rolling backup key KEYS[2], "0" otherwise
+ *
+ * Missing / nil `birrdrop:db:v1:ver` is treated as "0" so the first write after deploy succeeds cleanly.
+ */
+export const STATE_CAS_LUA_SCRIPT = [
+  "local cur = redis.call('GET', KEYS[3])",
+  "if (not cur) or (cur == '') then cur = '0' end",
+  "local expected = ARGV[1]",
+  "if expected ~= '*' and tostring(cur) ~= tostring(expected) then return {0, tostring(cur)} end",
+  "local nextVer = tonumber(cur) or 0",
+  "nextVer = nextVer + 1",
+  "redis.call('SET', KEYS[1], ARGV[2])",
+  "if ARGV[3] == '1' then redis.call('SET', KEYS[2], ARGV[2]) end",
+  "redis.call('SET', KEYS[3], tostring(nextVer))",
+  "return {1, tostring(nextVer)}"
+].join("\n");
 
 let memCacheCatalog = null;
 let memCacheCatalogExpiresAt = 0;
@@ -604,13 +643,20 @@ function writeLocalDb(db) {
 }
 
 function extractCatalogSlice(db) {
-  return {
+  const slice = {
     products: Array.isArray(db?.products) ? db.products : [],
     settings: db?.settings && typeof db.settings === "object" ? db.settings : {},
     geminiConfig: db?.geminiConfig && typeof db.geminiConfig === "object" ? db.geminiConfig : {},
     fazercardsConfig:
       db?.fazercardsConfig && typeof db.fazercardsConfig === "object" ? db.fazercardsConfig : {}
   };
+  if (db?.cheaptoolsConfig && typeof db.cheaptoolsConfig === "object") {
+    slice.cheaptoolsConfig = db.cheaptoolsConfig;
+  }
+  if (db?.bulkepinConfig && typeof db.bulkepinConfig === "object") {
+    slice.bulkepinConfig = db.bulkepinConfig;
+  }
+  return slice;
 }
 
 function extractStateSlice(db) {
@@ -658,15 +704,47 @@ function parseStrictRedisJson(raw, label) {
   }
 }
 
+function normalizeStateVersion(rawVer) {
+  if (rawVer == null) return "0";
+  const str = String(rawVer).trim();
+  return str || "0";
+}
+
+async function fetchUpstashPost(upstash, body, { endpointSuffix = "", timeoutMs = UPSTASH_READ_TIMEOUT_MS } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(`${upstash.url}${endpointSuffix}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${upstash.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+  } catch (err) {
+    const isAbort = err?.name === "AbortError";
+    throw makeDbGuardError(
+      endpointSuffix === "/pipeline" || (Array.isArray(body) && body[0] === "EVAL")
+        ? "UPSTASH_WRITE_ERROR"
+        : "UPSTASH_READ_ERROR",
+      isAbort
+        ? `Upstash Redis request timed out after ${timeoutMs}ms.`
+        : `Upstash Redis network error: ${err?.message || err}`,
+      503
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchUpstashMgetRaw(upstash) {
-  const res = await fetch(upstash.url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${upstash.token}`,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify(["MGET", REDIS_KEY, CATALOG_REDIS_KEY])
-  });
+  const res = await fetchUpstashPost(
+    upstash,
+    ["MGET", REDIS_KEY, CATALOG_REDIS_KEY, REDIS_VERSION_KEY],
+    { timeoutMs: UPSTASH_READ_TIMEOUT_MS }
+  );
 
   const rawText = await res.text();
   let json;
@@ -688,7 +766,7 @@ async function fetchUpstashMgetRaw(upstash) {
     );
   }
 
-  if (!Array.isArray(json.result) || json.result.length !== 2) {
+  if (!Array.isArray(json.result) || json.result.length < 2 || json.result.length > 3) {
     throw makeDbGuardError(
       "UPSTASH_READ_ERROR",
       "Upstash Redis MGET returned malformed result array.",
@@ -696,7 +774,35 @@ async function fetchUpstashMgetRaw(upstash) {
     );
   }
 
-  return json.result;
+  const [rawState, rawCatalog, rawStateVer = null] = json.result;
+  return [rawState, rawCatalog, normalizeStateVersion(rawStateVer)];
+}
+
+async function fetchUpstashCatalogRaw(upstash) {
+  const res = await fetchUpstashPost(
+    upstash,
+    ["GET", CATALOG_REDIS_KEY],
+    { timeoutMs: UPSTASH_READ_TIMEOUT_MS }
+  );
+  const rawText = await res.text();
+  let json;
+  try {
+    json = JSON.parse(rawText);
+  } catch (err) {
+    throw makeDbGuardError(
+      "UPSTASH_READ_ERROR",
+      `Upstash Redis GET ${CATALOG_REDIS_KEY} returned non-JSON response (HTTP ${res.status}): ${err?.message || err}`,
+      503
+    );
+  }
+  if (!res.ok || !json || typeof json !== "object" || json.error) {
+    throw makeDbGuardError(
+      "UPSTASH_READ_ERROR",
+      `Upstash Redis GET ${CATALOG_REDIS_KEY} failed: ${json?.error || `HTTP ${res.status}`}`,
+      503
+    );
+  }
+  return json.result ?? null;
 }
 
 /**
@@ -704,7 +810,7 @@ async function fetchUpstashMgetRaw(upstash) {
  * Never swallows parse/network errors as `[null, null]` and never writes back to Redis.
  */
 async function readUpstashDb(upstash) {
-  const [rawState, rawCatalog] = await fetchUpstashMgetRaw(upstash);
+  const [rawState, rawCatalog, stateVer] = await fetchUpstashMgetRaw(upstash);
   if (rawState == null && rawCatalog == null) return null;
 
   const stateObj = rawState == null ? {} : parseStrictRedisJson(rawState, REDIS_KEY);
@@ -712,12 +818,28 @@ async function readUpstashDb(upstash) {
 
   if (catalogObj != null) {
     const cleanCatalog = extractCatalogSlice(catalogObj);
+    // Seamlessly inherit legacy supplier configs from birrdrop:db:v1 until birrdrop:catalog carries them
+    if (
+      !cleanCatalog.cheaptoolsConfig &&
+      stateObj?.cheaptoolsConfig &&
+      typeof stateObj.cheaptoolsConfig === "object"
+    ) {
+      cleanCatalog.cheaptoolsConfig = stateObj.cheaptoolsConfig;
+    }
+    if (
+      !cleanCatalog.bulkepinConfig &&
+      stateObj?.bulkepinConfig &&
+      typeof stateObj.bulkepinConfig === "object"
+    ) {
+      cleanCatalog.bulkepinConfig = stateObj.bulkepinConfig;
+    }
     lastSavedCatalogJson = JSON.stringify(cleanCatalog);
     updateCatalogMemCache(cleanCatalog);
     return {
       db: { ...stateObj, ...cleanCatalog },
       hasState: rawState != null,
-      hasCatalog: true
+      hasCatalog: true,
+      stateVer
     };
   }
 
@@ -729,102 +851,212 @@ async function readUpstashDb(upstash) {
   return {
     db: stateObj,
     hasState: rawState != null,
-    hasCatalog: false
+    hasCatalog: false,
+    stateVer
   };
 }
 
 /**
  * Protected Upstash Redis writer with:
+ * - Atomic Redis Lua CAS (`birrdrop:db:v1:ver`) via POST JSON `EVAL` so a stale/expired-lock
+ *   writer can NEVER overwrite a newer `birrdrop:db:v1` snapshot or revert wallet balances/orders.
+ * - Strict state/catalog write separation: catalog-only updates (`catalogOnly: true` or unchanged
+ *   `stateJson`) NEVER write `birrdrop:db:v1`, `birrdrop:db:v1:backup`, or `birrdrop:db:v1:ver`.
  * - Guard #3: Pre-write anti-shrink check against live Redis counts (users, orders, deposits, products)
  *   unless `{ allowShrink: true }` is explicitly passed by an admin delete/reset route.
  * - Guard #4: Rolling backup keys (`birrdrop:db:v1:backup` and `birrdrop:catalog:backup`) written
- *   in the same pipeline whenever valid non-empty state/catalog is saved.
+ *   atomically whenever valid non-empty state/catalog is saved.
  */
-export async function writeUpstashDb(upstash, db, { allowShrink = false } = {}) {
+export async function writeUpstashDb(
+  upstash,
+  db,
+  {
+    allowShrink = false,
+    expectedStateVer = null,
+    previousStateJson = null,
+    previousCatalogJson = null,
+    catalogOnly = false
+  } = {}
+) {
   const catalogSlice = extractCatalogSlice(db);
   const stateSlice = extractStateSlice(db);
   const catalogJson = JSON.stringify(catalogSlice);
   const stateJson = JSON.stringify(stateSlice);
-  const catalogChanged = catalogJson !== lastSavedCatalogJson;
+
+  const stateChanged =
+    !catalogOnly && (previousStateJson === null ? true : stateJson !== previousStateJson);
+  const catalogChanged = catalogOnly
+    ? true
+    : previousCatalogJson !== null
+    ? catalogJson !== previousCatalogJson
+    : catalogJson !== lastSavedCatalogJson;
+
+  if (!stateChanged && !catalogChanged) {
+    return { stateWritten: false, catalogWritten: false };
+  }
 
   const nextUsers = Array.isArray(stateSlice.users) ? stateSlice.users.length : 0;
   const nextOrders = Array.isArray(stateSlice.orders) ? stateSlice.orders.length : 0;
   const nextDeposits = Array.isArray(stateSlice.deposits) ? stateSlice.deposits.length : 0;
   const nextProducts = Array.isArray(catalogSlice.products) ? catalogSlice.products.length : 0;
 
+  let observedLiveVer = null;
+
   // Guard #3: Always verify live Upstash counts before overwriting unless explicitly authorized.
   if (!allowShrink) {
-    const [liveRawState, liveRawCatalog] = await fetchUpstashMgetRaw(upstash);
-    const liveState = liveRawState == null ? null : parseStrictRedisJson(liveRawState, REDIS_KEY);
-    const liveCatalog =
-      liveRawCatalog == null ? null : parseStrictRedisJson(liveRawCatalog, CATALOG_REDIS_KEY);
+    if (catalogOnly) {
+      const liveRawCatalog = await fetchUpstashCatalogRaw(upstash);
+      const liveCatalog =
+        liveRawCatalog == null ? null : parseStrictRedisJson(liveRawCatalog, CATALOG_REDIS_KEY);
+      const liveProducts = Array.isArray(liveCatalog?.products) ? liveCatalog.products.length : 0;
+      if (liveProducts > 0 && nextProducts < liveProducts) {
+        throw makeDbGuardError(
+          "REFUSED_DESTRUCTIVE_CATALOG_WRITE",
+          `Refused destructive write to ${CATALOG_REDIS_KEY}: would shrink products (${liveProducts}->${nextProducts}) without allowShrink: true.`,
+          409
+        );
+      }
+    } else {
+      const [liveRawState, liveRawCatalog, liveVer] = await fetchUpstashMgetRaw(upstash);
+      observedLiveVer = liveVer;
 
-    const liveUsers = Array.isArray(liveState?.users) ? liveState.users.length : 0;
-    const liveOrders = Array.isArray(liveState?.orders) ? liveState.orders.length : 0;
-    const liveDeposits = Array.isArray(liveState?.deposits) ? liveState.deposits.length : 0;
-    const liveProducts = Array.isArray(liveCatalog?.products) ? liveCatalog.products.length : 0;
+      if (stateChanged && expectedStateVer !== null && String(expectedStateVer) !== liveVer) {
+        throw makeDbGuardError(
+          "DB_WRITE_CONFLICT",
+          `Concurrent write conflict on ${REDIS_KEY}: expected ver ${expectedStateVer}, live ver ${liveVer}.`,
+          409
+        );
+      }
 
-    if (nextUsers < liveUsers || nextOrders < liveOrders || nextDeposits < liveDeposits) {
-      throw makeDbGuardError(
-        "REFUSED_DESTRUCTIVE_DB_WRITE",
-        `Refused destructive write to ${REDIS_KEY}: would shrink state (users ${liveUsers}->${nextUsers}, orders ${liveOrders}->${nextOrders}, deposits ${liveDeposits}->${nextDeposits}) without allowShrink: true.`,
-        409
-      );
-    }
+      const liveState = liveRawState == null ? null : parseStrictRedisJson(liveRawState, REDIS_KEY);
+      const liveCatalog =
+        liveRawCatalog == null ? null : parseStrictRedisJson(liveRawCatalog, CATALOG_REDIS_KEY);
 
-    if (catalogChanged && liveProducts > 0 && nextProducts < liveProducts) {
-      throw makeDbGuardError(
-        "REFUSED_DESTRUCTIVE_CATALOG_WRITE",
-        `Refused destructive write to ${CATALOG_REDIS_KEY}: would shrink products (${liveProducts}->${nextProducts}) without allowShrink: true.`,
-        409
-      );
+      const liveUsers = Array.isArray(liveState?.users) ? liveState.users.length : 0;
+      const liveOrders = Array.isArray(liveState?.orders) ? liveState.orders.length : 0;
+      const liveDeposits = Array.isArray(liveState?.deposits) ? liveState.deposits.length : 0;
+      const liveProducts = Array.isArray(liveCatalog?.products) ? liveCatalog.products.length : 0;
+
+      if (stateChanged && (nextUsers < liveUsers || nextOrders < liveOrders || nextDeposits < liveDeposits)) {
+        throw makeDbGuardError(
+          "REFUSED_DESTRUCTIVE_DB_WRITE",
+          `Refused destructive write to ${REDIS_KEY}: would shrink state (users ${liveUsers}->${nextUsers}, orders ${liveOrders}->${nextOrders}, deposits ${liveDeposits}->${nextDeposits}) without allowShrink: true.`,
+          409
+        );
+      }
+
+      if (catalogChanged && liveProducts > 0 && nextProducts < liveProducts) {
+        throw makeDbGuardError(
+          "REFUSED_DESTRUCTIVE_CATALOG_WRITE",
+          `Refused destructive write to ${CATALOG_REDIS_KEY}: would shrink products (${liveProducts}->${nextProducts}) without allowShrink: true.`,
+          409
+        );
+      }
     }
   }
 
-  // Guard #4: Build single atomic pipeline with rolling backup keys for non-empty state & catalog
-  const commands = [["SET", REDIS_KEY, stateJson]];
-  if (nextUsers > 0 || nextOrders > 0 || nextDeposits > 0) {
-    commands.push(["SET", REDIS_BACKUP_KEY, stateJson]);
+  let nextStateVer = null;
+
+  // Step 1: Atomic Redis Lua CAS write for birrdrop:db:v1 + rolling backup + version bump
+  // Sent strictly via Upstash REST POST JSON body (never URL path segments).
+  if (stateChanged) {
+    const casExpectedVer =
+      expectedStateVer !== null
+        ? normalizeStateVersion(expectedStateVer)
+        : observedLiveVer !== null
+        ? normalizeStateVersion(observedLiveVer)
+        : "*";
+    const writeBackupFlag = nextUsers > 0 || nextOrders > 0 || nextDeposits > 0 ? "1" : "0";
+
+    const evalRes = await fetchUpstashPost(
+      upstash,
+      [
+        "EVAL",
+        STATE_CAS_LUA_SCRIPT,
+        "3",
+        REDIS_KEY,
+        REDIS_BACKUP_KEY,
+        REDIS_VERSION_KEY,
+        casExpectedVer,
+        stateJson,
+        writeBackupFlag
+      ],
+      { timeoutMs: UPSTASH_WRITE_TIMEOUT_MS }
+    );
+    const evalRawText = await evalRes.text();
+    let evalJson;
+    try {
+      evalJson = JSON.parse(evalRawText);
+    } catch (err) {
+      throw makeDbGuardError(
+        "UPSTASH_WRITE_ERROR",
+        `Upstash Redis EVAL CAS returned non-JSON response (HTTP ${evalRes.status}): ${err?.message || err}`,
+        503
+      );
+    }
+    if (!evalRes.ok || !evalJson || typeof evalJson !== "object" || evalJson.error) {
+      throw makeDbGuardError(
+        "UPSTASH_WRITE_ERROR",
+        `Upstash Redis EVAL CAS failed: ${evalJson?.error || `HTTP ${evalRes.status}`}`,
+        503
+      );
+    }
+    if (!Array.isArray(evalJson.result) || evalJson.result.length < 2) {
+      throw makeDbGuardError(
+        "UPSTASH_WRITE_ERROR",
+        `Upstash Redis EVAL CAS returned unexpected result: ${JSON.stringify(evalJson.result)}`,
+        503
+      );
+    }
+    const [okFlag, verOut] = evalJson.result;
+    if (Number(okFlag) !== 1) {
+      throw makeDbGuardError(
+        "DB_WRITE_CONFLICT",
+        `Concurrent write conflict on ${REDIS_KEY}: expected ver ${casExpectedVer}, live ver ${verOut}.`,
+        409
+      );
+    }
+    nextStateVer = normalizeStateVersion(verOut);
   }
+
+  // Step 2: Catalog write via Upstash /pipeline POST JSON body (ONLY when catalog changed)
   if (catalogChanged) {
-    commands.push(["SET", CATALOG_REDIS_KEY, catalogJson]);
+    const commands = [["SET", CATALOG_REDIS_KEY, catalogJson]];
     if (nextProducts > 0) {
       commands.push(["SET", CATALOG_BACKUP_REDIS_KEY, catalogJson]);
     }
     commands.push(["DEL", CATEGORIES_CACHE_KEY, ...KNOWN_PRODUCT_CACHE_KEYS]);
-  }
 
-  const res = await fetch(`${upstash.url}/pipeline`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${upstash.token}`,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify(commands)
-  });
-  const rawText = await res.text();
-  let json;
-  try {
-    json = JSON.parse(rawText);
-  } catch (err) {
-    throw makeDbGuardError(
-      "UPSTASH_WRITE_ERROR",
-      `Upstash Redis pipeline returned non-JSON response (HTTP ${res.status}): ${err?.message || err}`,
-      503
-    );
-  }
-  if (!res.ok || !Array.isArray(json) || json.some((item) => item?.error)) {
-    const errMsg = Array.isArray(json)
-      ? json.find((item) => item?.error)?.error || `HTTP ${res.status}`
-      : `HTTP ${res.status}`;
-    throw makeDbGuardError("UPSTASH_WRITE_ERROR", `Upstash Redis pipeline SET failed: ${errMsg}`, 503);
-  }
+    const res = await fetchUpstashPost(upstash, commands, {
+      endpointSuffix: "/pipeline",
+      timeoutMs: UPSTASH_WRITE_TIMEOUT_MS
+    });
+    const rawText = await res.text();
+    let json;
+    try {
+      json = JSON.parse(rawText);
+    } catch (err) {
+      throw makeDbGuardError(
+        "UPSTASH_WRITE_ERROR",
+        `Upstash Redis pipeline returned non-JSON response (HTTP ${res.status}): ${err?.message || err}`,
+        503
+      );
+    }
+    if (!res.ok || !Array.isArray(json) || json.some((item) => item?.error)) {
+      const errMsg = Array.isArray(json)
+        ? json.find((item) => item?.error)?.error || `HTTP ${res.status}`
+        : `HTTP ${res.status}`;
+      throw makeDbGuardError("UPSTASH_WRITE_ERROR", `Upstash Redis pipeline SET failed: ${errMsg}`, 503);
+    }
 
-  updateCatalogMemCache(catalogSlice);
-  if (catalogChanged) {
+    updateCatalogMemCache(catalogSlice);
     lastSavedCatalogJson = catalogJson;
     await invalidateCatalogCaches().catch(() => {});
+  } else {
+    updateCatalogMemCache(catalogSlice);
   }
+
+  return { stateWritten: stateChanged, catalogWritten: catalogChanged, nextStateVer };
 }
 
 /**
@@ -840,13 +1072,8 @@ export async function loadStateOnly({ bypassCache = false } = {}) {
   const upstash = getUpstashConfig();
   if (upstash) {
     try {
-      const res = await fetch(upstash.url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${upstash.token}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(["GET", REDIS_KEY])
+      const res = await fetchUpstashPost(upstash, ["GET", REDIS_KEY], {
+        timeoutMs: UPSTASH_READ_TIMEOUT_MS
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && !json?.error && json.result != null) {
@@ -892,13 +1119,8 @@ export async function loadCatalogOnly({ bypassCache = false } = {}) {
   const upstash = getUpstashConfig();
   if (upstash) {
     try {
-      const res = await fetch(upstash.url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${upstash.token}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(["GET", CATALOG_REDIS_KEY])
+      const res = await fetchUpstashPost(upstash, ["GET", CATALOG_REDIS_KEY], {
+        timeoutMs: UPSTASH_READ_TIMEOUT_MS
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && !json?.error && json.result != null) {
@@ -1071,32 +1293,106 @@ export function invalidateDbCache() {
   invalidateCatalogCaches().catch(() => {});
 }
 
+async function loadUpstashDbWithMeta(upstash) {
+  const remote = await readUpstashDb(upstash);
+  if (remote) {
+    normalizeDb(remote.db);
+    if (remote.hasState && remote.hasCatalog) {
+      updateMemCache(remote.db);
+    }
+    const cloned = structuredClone(remote.db);
+    return {
+      db: cloned,
+      stateVer: remote.stateVer,
+      stateJson: JSON.stringify(extractStateSlice(cloned)),
+      catalogJson: JSON.stringify(extractCatalogSlice(cloned))
+    };
+  }
+
+  if (String(process.env.ALLOW_EMPTY_DB_SEED || "").trim().toLowerCase() === "true") {
+    const seeded = structuredClone(SEED_DATA);
+    await writeUpstashDb(upstash, seeded, { allowShrink: true, expectedStateVer: "0" });
+    updateMemCache(seeded);
+    const cloned = structuredClone(seeded);
+    return {
+      db: cloned,
+      stateVer: "1",
+      stateJson: JSON.stringify(extractStateSlice(cloned)),
+      catalogJson: JSON.stringify(extractCatalogSlice(cloned))
+    };
+  }
+
+  throw makeDbGuardError(
+    "STORAGE_EMPTY_OR_UNAVAILABLE",
+    "Upstash Redis database keys are empty or missing. Refusing to auto-seed over production storage.",
+    503
+  );
+}
+
 /**
  * Persist JSON database to Upstash Redis (or local disk in local dev).
  * Updates in-memory caches only AFTER the write succeeds.
  */
-export async function saveDb(db, { allowShrink = false } = {}) {
+export async function saveDb(
+  db,
+  {
+    allowShrink = false,
+    expectedStateVer = null,
+    previousStateJson = null,
+    previousCatalogJson = null,
+    catalogOnly = false
+  } = {}
+) {
   const upstash = getUpstashConfig();
   if (upstash) {
-    await writeUpstashDb(upstash, db, { allowShrink });
-    updateMemCache(db);
-    memCacheState = structuredClone(extractStateSlice(db));
-    memCacheStateExpiresAt = Date.now() + STATE_CACHE_TTL_MS;
-    return;
+    const writeRes = await writeUpstashDb(upstash, db, {
+      allowShrink,
+      expectedStateVer,
+      previousStateJson,
+      previousCatalogJson,
+      catalogOnly
+    });
+    if (!catalogOnly) {
+      updateMemCache(db);
+      if (writeRes.stateWritten) {
+        memCacheState = structuredClone(extractStateSlice(db));
+        memCacheStateExpiresAt = Date.now() + STATE_CACHE_TTL_MS;
+      }
+    }
+    return writeRes;
   }
 
   writeLocalDb(db);
   updateMemCache(db);
   memCacheState = structuredClone(extractStateSlice(db));
   memCacheStateExpiresAt = Date.now() + STATE_CACHE_TTL_MS;
+  return { stateWritten: true, catalogWritten: true };
 }
 
 /**
  * Serialize database read-modify-write mutations within the current server instance,
- * and across Vercel serverless instances via a short global Upstash Redis lock (`birrdrop:lock:db`).
+ * and across Vercel serverless instances via Upstash Redis lock (`birrdrop:lock:db`)
+ * PLUS atomic Redis Lua CAS (`birrdrop:db:v1:ver`) with bounded conflict retries.
+ *
+ * If the mutator only changes catalog fields (`products`, `settings`, `stockSync`, supplier configs),
+ * `birrdrop:db:v1` is NOT touched at all.
  */
 export function mutateDb(mutator) {
   const runLocal = async () => {
+    const upstash = getUpstashConfig();
+    if (upstash) {
+      const loaded = await loadUpstashDbWithMeta(upstash);
+      const out = await mutator(loaded.db);
+      if (out?.save !== false) {
+        await saveDb(loaded.db, {
+          allowShrink: Boolean(out?.allowShrink),
+          expectedStateVer: loaded.stateVer,
+          previousStateJson: loaded.stateJson,
+          previousCatalogJson: loaded.catalogJson
+        });
+      }
+      return out;
+    }
     const db = await loadDb({ bypassCache: true });
     const out = await mutator(db);
     if (out?.save !== false) {
@@ -1111,11 +1407,29 @@ export function mutateDb(mutator) {
       return runLocal();
     }
 
-    const deadline = Date.now() + 9000;
+    const deadline = Date.now() + 12_000;
     let attempt = 0;
     let unavailableRetries = 0;
+    let conflictRetries = 0;
     while (true) {
-      const lockRes = await withRedisLock("birrdrop:lock:db", 8, runLocal);
+      let lockRes;
+      try {
+        lockRes = await withRedisLock("birrdrop:lock:db", DB_LOCK_TTL_SECONDS, runLocal);
+      } catch (err) {
+        if (err?.code === "DB_WRITE_CONFLICT") {
+          conflictRetries++;
+          console.warn(
+            `[db] Atomic CAS conflict retry ${conflictRetries}/${MAX_CAS_CONFLICT_RETRIES}: ${err.message}`
+          );
+          if (conflictRetries >= MAX_CAS_CONFLICT_RETRIES || Date.now() >= deadline) {
+            throw err;
+          }
+          const backoffMs = Math.min(350, 50 * conflictRetries + crypto.randomInt(0, 60));
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          continue;
+        }
+        throw err;
+      }
       if (lockRes.locked) {
         return lockRes.value;
       }
@@ -1144,6 +1458,126 @@ export function mutateDb(mutator) {
   };
   const next = writeChain.then(run, run);
   writeChain = next.catch(() => {});
+  return next;
+}
+
+let catalogWriteChain = Promise.resolve();
+
+/**
+ * Strictly catalog-only read-modify-write helper (`birrdrop:catalog` + `birrdrop:catalog:backup`).
+ * Uses a dedicated lock (`birrdrop:lock:catalog`) and NEVER reads/writes `birrdrop:db:v1`,
+ * so background supplier stock/price syncs and `stockSync` metadata writes can NEVER
+ * contend with or overwrite transactional buyer wallets, orders, or deposits.
+ * Falls back cleanly to `mutateDb()` when Upstash is not configured (local dev / tests).
+ */
+export function mutateCatalog(mutator) {
+  const upstash = getUpstashConfig();
+  if (!upstash) {
+    return mutateDb(mutator);
+  }
+
+  const runCatalogLocal = async () => {
+    const rawCatalog = await fetchUpstashCatalogRaw(upstash);
+    let catalogObj = rawCatalog == null ? null : parseStrictRedisJson(rawCatalog, CATALOG_REDIS_KEY);
+    let cleanCatalog;
+
+    if (catalogObj != null) {
+      cleanCatalog = extractCatalogSlice(catalogObj);
+      // One-time read-only inheritance of legacy supplier configs if not yet copied to birrdrop:catalog
+      if (!cleanCatalog.cheaptoolsConfig || !cleanCatalog.bulkepinConfig) {
+        try {
+          const [rawState] = await fetchUpstashMgetRaw(upstash);
+          const legacyState = rawState == null ? null : parseStrictRedisJson(rawState, REDIS_KEY);
+          if (
+            !cleanCatalog.cheaptoolsConfig &&
+            legacyState?.cheaptoolsConfig &&
+            typeof legacyState.cheaptoolsConfig === "object"
+          ) {
+            cleanCatalog.cheaptoolsConfig = legacyState.cheaptoolsConfig;
+          }
+          if (
+            !cleanCatalog.bulkepinConfig &&
+            legacyState?.bulkepinConfig &&
+            typeof legacyState.bulkepinConfig === "object"
+          ) {
+            cleanCatalog.bulkepinConfig = legacyState.bulkepinConfig;
+          }
+        } catch {
+          // Non-fatal: continue with existing catalog slice
+        }
+      }
+    } else {
+      const remote = await readUpstashDb(upstash);
+      if (!remote) {
+        throw makeDbGuardError(
+          "STORAGE_EMPTY_OR_UNAVAILABLE",
+          "Upstash Redis catalog key is empty or missing.",
+          503
+        );
+      }
+      cleanCatalog = extractCatalogSlice(remote.db);
+    }
+
+    const catalogDraft = structuredClone({
+      ...cleanCatalog,
+      users: [],
+      orders: [],
+      deposits: [],
+      reseller_cdks: [],
+      redemptions: [],
+      productViews: {}
+    });
+    normalizeDb(catalogDraft);
+    const beforeCatalogJson = JSON.stringify(extractCatalogSlice(catalogDraft));
+
+    const out = await mutator(catalogDraft);
+    if (out?.save !== false) {
+      const afterCatalogJson = JSON.stringify(extractCatalogSlice(catalogDraft));
+      if (afterCatalogJson !== beforeCatalogJson) {
+        await writeUpstashDb(upstash, catalogDraft, {
+          allowShrink: Boolean(out?.allowShrink),
+          previousCatalogJson: beforeCatalogJson,
+          catalogOnly: true
+        });
+      }
+    }
+    return out;
+  };
+
+  const run = async () => {
+    const deadline = Date.now() + 12_000;
+    let attempt = 0;
+    let unavailableRetries = 0;
+    while (true) {
+      const lockRes = await withRedisLock("birrdrop:lock:catalog", CATALOG_LOCK_TTL_SECONDS, runCatalogLocal);
+      if (lockRes.locked) {
+        return lockRes.value;
+      }
+      if (lockRes.unavailable) {
+        unavailableRetries++;
+        if (unavailableRetries >= 3 || Date.now() >= deadline) {
+          const err = new Error("Catalog storage temporarily busy, please retry.");
+          err.status = 503;
+          err.code = "STORAGE_BUSY";
+          throw err;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 150 * unavailableRetries));
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        const err = new Error("Catalog storage temporarily busy, please retry.");
+        err.status = 503;
+        err.code = "STORAGE_BUSY";
+        throw err;
+      }
+      attempt++;
+      const delayMs = Math.min(200, 40 + attempt * 15 + crypto.randomInt(0, 30));
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  };
+
+  const next = catalogWriteChain.then(run, run);
+  catalogWriteChain = next.catch(() => {});
   return next;
 }
 
@@ -1570,6 +2004,92 @@ export async function releaseRedisIdempotencyKey(key, token) {
 
 export function resetLocalIdempotencyKeysForTests() {
   localStrictIdempKeys.clear();
+  localDurableKvJson.clear();
+}
+
+const localDurableKvJson = new Map();
+
+/**
+ * Persist a durable JSON receipt in Upstash Redis (POST JSON body) with a long TTL (up to 7 days),
+ * used for supplier dispatch audit receipts (`birrdrop:dispatch:result:<orderId>`) and checkout
+ * idempotency receipts (`birrdrop:checkout:<tgId>:<key>`).
+ */
+export async function setRedisDurableJson(key, value, ttlSeconds = 604_800) {
+  const cleanKey = String(key || "").trim();
+  if (!cleanKey || value === undefined) return false;
+  const ttl = Math.max(60, Math.min(30 * 86_400, Math.floor(Number(ttlSeconds) || 604_800)));
+
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 4500);
+    try {
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["SET", cleanKey, JSON.stringify(value), "EX", String(ttl)]),
+        signal: ac.signal
+      });
+      const json = await res.json().catch(() => ({}));
+      return Boolean(res.ok && !json?.error && json?.result === "OK");
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  localDurableKvJson.set(cleanKey, {
+    value: structuredClone(value),
+    expiresAt: Date.now() + ttl * 1000
+  });
+  if (localDurableKvJson.size > 4000) {
+    const now = Date.now();
+    for (const [k, v] of localDurableKvJson.entries()) {
+      if (v.expiresAt <= now) localDurableKvJson.delete(k);
+    }
+  }
+  return true;
+}
+
+export async function getRedisDurableJson(key) {
+  const cleanKey = String(key || "").trim();
+  if (!cleanKey) return null;
+
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 4500);
+    try {
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["GET", cleanKey]),
+        signal: ac.signal
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json?.error || json?.result == null) return null;
+      return typeof json.result === "string" ? JSON.parse(json.result) : json.result;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const entry = localDurableKvJson.get(cleanKey);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    localDurableKvJson.delete(cleanKey);
+    return null;
+  }
+  return structuredClone(entry.value);
 }
 
 /**

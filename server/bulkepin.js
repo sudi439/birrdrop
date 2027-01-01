@@ -5,6 +5,7 @@ import {
   invalidateCatalogCaches,
   loadDb,
   loadStateOnly,
+  mutateCatalog,
   mutateDb,
   withRedisLock as defaultWithRedisLock
 } from "./db.js";
@@ -14,6 +15,8 @@ import { restoreProductStockOnRefund } from "./stock.js";
 import { buildOrderDeliveredHtml, lookupProductForOrder } from "./telegramNotify.js";
 import {
   FULFILLMENT_STATES,
+  HOLD_REASONS,
+  isInsufficientSupplierBalanceError,
   runIdempotentOrderDispatch
 } from "./orderDispatch.js";
 
@@ -689,11 +692,20 @@ export async function quoteOrder(payload) {
     retries: 1
   });
   if (!res.ok) {
+    const insufficientBalance = isInsufficientSupplierBalanceError({
+      status: res.status,
+      code: res.data?.code || res.data?.error_code || "",
+      error: res.data?.error || "",
+      message: res.data?.message || ""
+    });
     return {
       ok: false,
       status: res.status,
       transient: Boolean(res.transient || res.status === 503),
       canPay: false,
+      supplierCanPay: false,
+      insufficientBalance,
+      available: insufficientBalance ? true : false,
       totalUsd: null,
       error: res.data?.error || res.data?.message || `Bulk Epin quote failed (HTTP ${res.status})`
     };
@@ -704,7 +716,7 @@ export async function quoteOrder(payload) {
       : res.data?.data && typeof res.data.data === "object"
       ? res.data.data
       : res.data || {};
-  const canPay =
+  const supplierCanPay =
     qObj.can_pay !== undefined
       ? Boolean(qObj.can_pay)
       : res.data?.can_pay !== undefined
@@ -720,12 +732,15 @@ export async function quoteOrder(payload) {
       : res.data?.available !== undefined
       ? Boolean(res.data.available)
       : true;
+  const insufficientBalance = Boolean(available && !supplierCanPay);
 
   return {
     ok: true,
     status: res.status,
     transient: false,
-    canPay: canPay && available,
+    canPay: supplierCanPay && available,
+    supplierCanPay,
+    insufficientBalance,
     available,
     totalUsd,
     raw: res.data
@@ -833,6 +848,16 @@ export function interpretBulkEpinOrderResponse(apiRes) {
     ? data.codes
     : null;
 
+  const errorCode =
+    String(
+      supplierOrder?.error_code ||
+        supplierOrder?.code ||
+        data.error_code ||
+        data.code ||
+        data.error ||
+        ""
+    ).trim() || "";
+
   const errorMessage =
     String(
       supplierOrder?.failure_reason ||
@@ -845,6 +870,36 @@ export function interpretBulkEpinOrderResponse(apiRes) {
         data.message ||
         ""
     ).trim() || null;
+
+  const httpStatus = Number(apiRes?.status || 0);
+  const isInsufficientBalanceHold =
+    !supplierOrderId &&
+    classified !== "delivered" &&
+    !(apiRes.ok && data.ok !== false && (classified === "submitted" || classified === "processing")) &&
+    isInsufficientSupplierBalanceError({
+      status: httpStatus || (apiRes?.ok ? 200 : 0),
+      code: errorCode,
+      error: supplierOrder?.error || data.error || "",
+      message: errorMessage || "",
+      supplierOrderId
+    });
+
+  if (isInsufficientBalanceHold) {
+    return {
+      outcome: "held",
+      holdReason: HOLD_REASONS.INSUFFICIENT_SUPPLIER_BALANCE,
+      explicitTerminal: false,
+      preCreationRejected: true,
+      transient: false,
+      supplierOrderId: null,
+      supplierStatus: "held_insufficient_balance",
+      deliveredCode: null,
+      codes: null,
+      delivery: null,
+      error: errorMessage || "Insufficient supplier balance",
+      httpStatus: httpStatus || 402
+    };
+  }
 
   if (apiRes.ok && data.ok !== false) {
     if (classified === "delivered") {
@@ -901,7 +956,6 @@ export function interpretBulkEpinOrderResponse(apiRes) {
     };
   }
 
-  const httpStatus = Number(apiRes?.status || 0);
   const isTransientOrAmbiguous =
     apiRes?.transient === true ||
     !httpStatus ||
@@ -1174,10 +1228,42 @@ export function applyBulkEpinOutcome(
     updatedAt: nowIso
   };
 
+  if (
+    interpreted.outcome === "held" ||
+    interpreted.holdReason === HOLD_REASONS.INSUFFICIENT_SUPPLIER_BALANCE
+  ) {
+    order.status = "Processing";
+    order.fulfillmentState = FULFILLMENT_STATES.PENDING;
+    order.holdReason = HOLD_REASONS.INSUFFICIENT_SUPPLIER_BALANCE;
+    order.dispatchFailedPreCreation = true;
+    order.processingAt = order.processingAt || nowIso;
+    order.autoBuyFailed = true;
+    order.autoBuyError = "Insufficient supplier balance";
+    order.note = "Order confirmed — preparing your digital item.";
+    order.bulkepinOrderId = null;
+    order.bulkepin = {
+      ...(order.bulkepin || {}),
+      orderId: null,
+      status: "held_insufficient_balance",
+      error: String(interpreted.error || "Insufficient supplier balance").slice(0, 220),
+      httpStatus: interpreted.httpStatus || order.bulkepin?.httpStatus || null,
+      lastSource: source,
+      updatedAt: nowIso
+    };
+    return {
+      refunded: false,
+      held: true,
+      holdReason: HOLD_REASONS.INSUFFICIENT_SUPPLIER_BALANCE,
+      newlyDelivered: false,
+      walletBalance: null
+    };
+  }
+
   if (interpreted.outcome === "delivered") {
     const newlyDelivered = order.status !== "Delivered";
     order.status = "Delivered";
     order.fulfillmentState = FULFILLMENT_STATES.COMPLETED;
+    order.holdReason = null;
     order.dispatchFailedPreCreation = false;
     order.fulfilledAt = order.fulfilledAt || nowIso;
     order.autoBuyFailed = false;
@@ -1194,6 +1280,7 @@ export function applyBulkEpinOutcome(
   if (interpreted.outcome !== "failed" || interpreted.explicitTerminal !== true) {
     order.status = "Processing";
     order.fulfillmentState = FULFILLMENT_STATES.PROCESSING;
+    order.holdReason = null;
     order.dispatchFailedPreCreation = false;
     order.processingAt = order.processingAt || nowIso;
     order.autoBuyFailed = false;
@@ -1205,6 +1292,7 @@ export function applyBulkEpinOutcome(
 
   // Explicit terminal Failed / Cancelled / Refunded -> idempotent single-credit wallet refund
   order.fulfillmentState = FULFILLMENT_STATES.FAILED;
+  order.holdReason = null;
   order.dispatchFailedPreCreation = Boolean(
     interpreted.preCreationRejected === true && !resolvedSupplierOrderId
   );
@@ -1292,6 +1380,11 @@ export async function executeBulkEpinFulfillmentForOrder(
     birrDropOrderId
   });
 
+  const effectiveCreateOrder = dispatchDeps.createOrder || createOrder;
+  const effectiveMutateDb = dispatchDeps.mutateDb || mutateDb;
+  const effectiveLoadDb = dispatchDeps.loadDb || loadDb;
+  const effectiveWithRedisLock = dispatchDeps.withRedisLock || defaultWithRedisLock;
+
   const coordinated = await runIdempotentOrderDispatch({
     orderId: birrDropOrderId,
     vendor: "bulkepin",
@@ -1299,6 +1392,7 @@ export async function executeBulkEpinFulfillmentForOrder(
     deps: dispatchDeps,
     onBeforeDispatch: (db, order, nowIso) => {
       order.fulfillmentType = "auto_bulkepin";
+      order.holdReason = null;
       order.autoBuyFailed = false;
       order.autoBuyError = null;
       order.bulkepin = {
@@ -1319,15 +1413,24 @@ export async function executeBulkEpinFulfillmentForOrder(
       return null;
     },
     dispatchFn: async () => {
-      const apiRes = await createOrder(payload);
+      const apiRes = await effectiveCreateOrder(payload);
       const interpreted = interpretBulkEpinOrderResponse(apiRes);
       return { apiRes, interpreted };
     },
-    finalizeFn: async ({ apiRes, interpreted }) => {
+    finalizeFn: async ({ apiRes, interpreted }, { order: preTransitionOrder } = {}) => {
       const applyUpdate = () =>
-        mutateDb((db) => {
-          const order = db.orders.find((o) => o.id === birrDropOrderId);
-          if (!order) return { save: false, order: null, walletBalance: null, refunded: false, newlyDelivered: false };
+        effectiveMutateDb((db) => {
+          let order = db.orders.find((o) => o.id === birrDropOrderId);
+          if (!order) {
+            if (!preTransitionOrder) {
+              return { save: false, order: null, walletBalance: null, refunded: false, newlyDelivered: false };
+            }
+            order = structuredClone(preTransitionOrder);
+            db.orders.unshift(order);
+            console.error(
+              `[order-dispatch] RECOVERED_MISSING_ORDER orderId=${birrDropOrderId} vendor=bulkepin supplierOrderId=${interpreted?.supplierOrderId || "none"}`
+            );
+          }
           const outcome = applyBulkEpinOutcome(db, order, interpreted, {
             source: "submit",
             autoBuyMode
@@ -1339,6 +1442,7 @@ export async function executeBulkEpinFulfillmentForOrder(
             order,
             product,
             refunded: outcome.refunded,
+            held: Boolean(outcome.held),
             newlyDelivered: outcome.newlyDelivered,
             walletBalance: user ? user.walletBalance : outcome.walletBalance
           };
@@ -1348,12 +1452,12 @@ export async function executeBulkEpinFulfillmentForOrder(
       if (interpreted.outcome === "failed") {
         let targetTgId = telegramId ? String(telegramId) : "";
         if (!targetTgId) {
-          const snap = await loadDb({ bypassCache: true }).catch(() => null);
+          const snap = await effectiveLoadDb({ bypassCache: true }).catch(() => null);
           const found = snap?.orders?.find((o) => o.id === birrDropOrderId);
           if (found) targetTgId = String(found.telegramId || "");
         }
         if (targetTgId) {
-          const lockRes = await defaultWithRedisLock(`birrdrop:lock:wallet:${targetTgId}`, 15, applyUpdate);
+          const lockRes = await effectiveWithRedisLock(`birrdrop:lock:wallet:${targetTgId}`, 15, applyUpdate);
           finalized = lockRes.locked ? lockRes.value : await applyUpdate();
         } else {
           finalized = await applyUpdate();
@@ -1367,6 +1471,7 @@ export async function executeBulkEpinFulfillmentForOrder(
         product: finalized.product,
         walletBalance: finalized.walletBalance,
         refunded: finalized.refunded,
+        held: Boolean(finalized.held),
         newlyDelivered: finalized.newlyDelivered,
         interpreted,
         upstreamStatus: apiRes.status,
@@ -1403,10 +1508,12 @@ export async function executeBulkEpinFulfillmentForOrder(
     };
   }
 
-  if (coordinated.refunded && coordinated.order) {
-    await notifyBulkEpinBuyerTelegram(coordinated.order, "failed", coordinated.order.refundReason).catch(() => {});
-  } else if (coordinated.newlyDelivered && coordinated.order) {
-    await notifyBulkEpinBuyerTelegram(coordinated.order, "delivered", null, coordinated.product).catch(() => {});
+  if (!dispatchDeps.skipNotifications) {
+    if (coordinated.refunded && coordinated.order) {
+      await notifyBulkEpinBuyerTelegram(coordinated.order, "failed", coordinated.order.refundReason).catch(() => {});
+    } else if (coordinated.newlyDelivered && coordinated.order) {
+      await notifyBulkEpinBuyerTelegram(coordinated.order, "delivered", null, coordinated.product).catch(() => {});
+    }
   }
 
   metric("bulkepin.order_fulfilled", 1, {
@@ -1418,6 +1525,8 @@ export async function executeBulkEpinFulfillmentForOrder(
     order: coordinated.order,
     walletBalance: coordinated.walletBalance,
     refunded: coordinated.refunded,
+    held: Boolean(coordinated.held || coordinated.interpreted?.outcome === "held"),
+    claimReleased: Boolean(coordinated.claimReleased),
     interpreted: coordinated.interpreted,
     upstreamStatus: coordinated.upstreamStatus
   };
@@ -1877,7 +1986,7 @@ export async function syncImportedBulkEpinStockAndPrices({
   }
 
   const nowIso = new Date().toISOString();
-  const mutated = await mutateDb((db) => {
+  const mutated = await mutateCatalog((db) => {
     let syncedProducts = 0;
     let updatedPackages = 0;
 

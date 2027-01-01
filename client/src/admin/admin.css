@@ -1772,6 +1772,59 @@
   box-shadow: inset 3px 0 0 #ff3b30;
 }
 
+.adm-row-held-balance {
+  background: #f5f5f6 !important;
+  box-shadow: inset 3px 0 0 #f05232;
+}
+
+:root[data-theme="dark"] .adm-row-held-balance,
+.adm-shell .adm-row-held-balance {
+  background: #1b1b1e !important;
+  box-shadow: inset 3px 0 0 #f05232;
+}
+
+.adm-hold-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  margin: 0 16px 14px;
+  border-radius: 8px;
+  background: #f5f5f6;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid #f05232;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+:root[data-theme="dark"] .adm-hold-banner,
+.adm-shell .adm-hold-banner {
+  background: #1a1a1d;
+  border-color: #2d2d32;
+  border-left: 3px solid #f05232;
+  color: #f2f3f5;
+}
+
+.adm-hold-banner svg {
+  color: #f05232;
+  flex-shrink: 0;
+}
+
+.ops-hold-banner {
+  margin: 0;
+  justify-content: space-between;
+}
+
+.ops-hold-banner-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.ops-queue-item-held {
+  border-left: 3px solid #f05232 !important;
+}
+
 .ct-approve-btn {
   background: #f05232 !important;
   border-color: #f05232 !important;
@@ -3392,6 +3445,20 @@
   background: rgba(255, 77, 46, 0.1);
   border-color: rgba(255, 77, 46, 0.22);
   color: #f2746d;
+}
+
+.adm-p1-badge.held,
+.adm-shell .adm-p1-badge.held {
+  background: #f3f3f5;
+  border-color: #d4d4d8;
+  color: #18181b;
+}
+
+:root[data-theme="dark"] .adm-p1-badge.held,
+.adm-shell .adm-p1-badge.held {
+  background: #232327;
+  border-color: #f05232;
+  color: #f4f4f6;
 }
 
 .adm-shell .adm-flag {

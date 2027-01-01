@@ -581,6 +581,15 @@ const isOpenOrder = (status) =>
   status === "Processing" ||
   status === "Manual Review";
 
+const isHeldForSupplierBalance = (o) =>
+  Boolean(
+    o &&
+      o.status === "Processing" &&
+      (o.holdReason === "insufficient_supplier_balance" ||
+        o.bulkepin?.status === "held_insufficient_balance" ||
+        o.cheaptools?.status === "held_insufficient_balance")
+  );
+
 function AdminWorkspace() {
   const { confirm, ConfirmModal } = useConfirmDialog();
   const [authed, setAuthed] = useState(false);
@@ -1023,13 +1032,15 @@ function AdminWorkspace() {
 
   const approveAndDispatch = async (o) => {
     const isCt = o.fulfillmentType === "auto_cheaptools" || Boolean(o.cheaptools?.variantId);
-    const msg = isCt
-      ? `Approve & dispatch "${o.productName} – ${o.packageLabel}" to CheapTools API for ${o.userLabel} (${etb(o.priceEtb)})?`
+    const isBe = o.fulfillmentType === "auto_bulkepin" || Boolean(o.bulkepin?.productKey);
+    const supplierLabel = isCt ? "CheapTools API" : isBe ? "Bulk E-Pin API" : null;
+    const msg = supplierLabel
+      ? `Approve & dispatch "${o.productName} – ${o.packageLabel}" to ${supplierLabel} for ${o.userLabel} (${etb(o.priceEtb)})?`
       : `Approve "${o.productName} – ${o.packageLabel}" for ${o.userLabel} (${etb(o.priceEtb)})?`;
     const ok = await confirm({
-      title: "Approve order?",
+      title: "Approve & dispatch order?",
       message: msg,
-      confirmLabel: "Approve"
+      confirmLabel: "Approve & Dispatch"
     });
     if (!ok) return;
     act(
@@ -1037,11 +1048,13 @@ function AdminWorkspace() {
       async () => {
         const res = await adminApi.approveOrder(o.id);
         if (res.ok === false && res.error) {
-          throw new Error(`Dispatched but failed: ${res.error}`);
+          throw new Error(`Dispatch failed: ${res.error}`);
         }
       },
       isCt
         ? "Approved & dispatched to CheapTools!"
+        : isBe
+        ? "Approved & dispatched to Bulk E-Pin!"
         : "Order approved."
     );
   };
@@ -1828,6 +1841,11 @@ function AdminWorkspace() {
       delivered: orders.filter((o) => o.status === "Delivered").length,
       refunded: orders.filter((o) => o.status === "Refunded").length
     }),
+    [orders]
+  );
+
+  const heldBalanceOrders = useMemo(
+    () => orders.filter(isHeldForSupplierBalance),
     [orders]
   );
 
@@ -2694,6 +2712,25 @@ function AdminWorkspace() {
                 </button>
               </div>
             </div>
+            {heldBalanceOrders.length > 0 && (
+              <div
+                className="adm-hold-banner"
+                role="alert"
+                data-testid="orders-held-balance-alert"
+              >
+                <AlertTriangle size={15} aria-hidden="true" />
+                <div>
+                  <strong>
+                    {heldBalanceOrders.length}{" "}
+                    {heldBalanceOrders.length === 1 ? "order" : "orders"} waiting for supplier top-up.
+                  </strong>{" "}
+                  <span>
+                    Buyer payment is held safely without refund. Top up your Bulk E-Pin or CheapTools
+                    balance, then click <b>Approve &amp; Dispatch</b> or <b>Retry Auto-Buy</b>.
+                  </span>
+                </div>
+              </div>
+            )}
             <div className="adm-table-wrap">
               {shownOrders.length === 0 ? (
                 <p className="adm-empty">
@@ -2717,17 +2754,20 @@ function AdminWorkspace() {
                       const open = isOpenOrder(o.status);
                       const isPendingApproval = o.status === "pending_approval";
                       const isApprovedFailed = o.status === "approved_failed";
+                      const isHeldBalance = isHeldForSupplierBalance(o);
                       return (
                         <tr
                           key={o.id}
                           className={
-                            isPendingApproval
-                              ? "adm-row-pending-approval"
-                              : isApprovedFailed
-                                ? "adm-row-approved-failed"
-                                : open
-                                  ? "adm-row-hot"
-                                  : ""
+                            isHeldBalance
+                              ? "adm-row-held-balance"
+                              : isPendingApproval
+                                ? "adm-row-pending-approval"
+                                : isApprovedFailed
+                                  ? "adm-row-approved-failed"
+                                  : open
+                                    ? "adm-row-hot"
+                                    : ""
                           }
                         >
                           <td className="adm-cell-when">
@@ -2790,6 +2830,31 @@ function AdminWorkspace() {
                                 )}
                               </>
                             )}
+                            {o.bulkepin && (
+                              <>
+                                <br />
+                                <span className="adm-sub">
+                                  Bulk E-Pin:{" "}
+                                  <strong>
+                                    {o.bulkepin.status === "held_insufficient_balance"
+                                      ? "waiting for top-up"
+                                      : o.bulkepin.status || "processing"}
+                                  </strong>
+                                  {o.bulkepin.orderId ? ` · ${o.bulkepin.orderId}` : ""}
+                                  {o.bulkepin.productKey
+                                    ? ` · ${o.bulkepin.productKey}${o.bulkepin.offerId ? `/${o.bulkepin.offerId}` : ""}`
+                                    : ""}
+                                </span>
+                                {o.bulkepin.error && (
+                                  <>
+                                    <br />
+                                    <span className="adm-vendor-err">
+                                      Supplier note: {o.bulkepin.error}
+                                    </span>
+                                  </>
+                                )}
+                              </>
+                            )}
                             {o.fazercards && (
                               <>
                                 <br />
@@ -2825,20 +2890,58 @@ function AdminWorkspace() {
                                   ? "Delivered (Auto)"
                                   : ORDER_LABEL[o.status] || o.status}
                               </span>
-                              {o.autoBuyFailed && (
+                              {isHeldBalance ? (
+                                <span
+                                  className="adm-p1-badge held"
+                                  data-testid={`held-balance-${o.id}`}
+                                >
+                                  Waiting for supplier top-up
+                                </span>
+                              ) : o.autoBuyFailed ? (
                                 <span
                                   className="adm-p1-badge failed"
                                   data-testid={`autobuy-failed-${o.id}`}
                                 >
                                   Auto-Buy Failed: {o.autoBuyError || "Supplier error"}
                                 </span>
-                              )}
+                              ) : null}
                             </div>
                           </td>
                           <td className="adm-actions">
                             {open ? (
                               <>
-                                {o.autoBuyFailed && o.status === "Processing" && (
+                                {isHeldBalance && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="btn-small adm-btn-approve ct-approve-btn"
+                                      disabled={busyId === o.id}
+                                      onClick={() => approveAndDispatch(o)}
+                                      data-testid={`approve-held-${o.id}`}
+                                    >
+                                      Approve &amp; Dispatch
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn-small adm-btn-approve"
+                                      disabled={busyId === o.id}
+                                      onClick={() => retryAutoBuy(o)}
+                                      data-testid={`retry-autobuy-${o.id}`}
+                                    >
+                                      Retry Auto-Buy
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn-small adm-btn-reject"
+                                      disabled={busyId === o.id}
+                                      onClick={() => rejectAndRefund(o)}
+                                      data-testid={`refund-held-${o.id}`}
+                                    >
+                                      Refund / Cancel
+                                    </button>
+                                  </>
+                                )}
+                                {!isHeldBalance && o.autoBuyFailed && o.status === "Processing" && (
                                   <>
                                     <button
                                       type="button"
@@ -2953,7 +3056,10 @@ function AdminWorkspace() {
                                     Mark delivered
                                   </button>
                                 )}
-                                {!isPendingApproval && !isApprovedFailed && (
+                                {!isPendingApproval &&
+                                  !isApprovedFailed &&
+                                  !isHeldBalance &&
+                                  !(o.autoBuyFailed && o.status === "Processing") && (
                                   <button
                                     type="button"
                                     className="btn-small danger"
@@ -4249,6 +4355,9 @@ function AdminWorkspace() {
             onApproveDeposit={approve}
             onRejectDeposit={reject}
             onViewProof={(d) => setViewingProofDeposit(d)}
+            onApproveOrder={approveAndDispatch}
+            onRetryAutoBuy={retryAutoBuy}
+            onRejectOrder={rejectAndRefund}
             onFulfillOrder={fulfill}
             onRefundOrder={refund}
             onOpenLaunchReset={openLaunchResetModal}
