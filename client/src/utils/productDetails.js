@@ -545,7 +545,6 @@ export const DEFAULT_GEMINI_CDK_REDEEM_URL = "https://redeem.serviceactivation.i
 
 const IGNORED_REDEEM_EXT_RE = /\.(?:png|jpe?g|webp|svg|gif|ico|bmp|avif|tiff?|mp4|webm|mp3|wav|woff2?)$/i;
 const IGNORED_REDEEM_HOSTS = new Set([
-  "birrdrop.vercel.app",
   "birrdrop.com",
   "www.birrdrop.com",
   "birrdrop.app",
@@ -585,7 +584,7 @@ function normalizeAutoRedeemCandidate(raw) {
       IGNORED_REDEEM_HOSTS.has(host) ||
       host.endsWith(".birrdrop.app") ||
       host.endsWith(".birrdrop.com") ||
-      host.endsWith(".birrdrop.vercel.app")
+      host.endsWith(".vercel.app")
     ) {
       return null;
     }

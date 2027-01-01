@@ -1,7 +1,7 @@
 // Safe network-first Service Worker for BirrDrop Android TWA & PWA installability.
 // Strictly bypasses /api/*, auth redirects, and non-GET requests so live prices,
 // stock, wallet balances, orders, and OAuth flows are always fresh from the network.
-const CACHE_NAME = "birrdrop-shell-v1";
+const CACHE_NAME = "birrdrop-shell-v2";
 
 self.addEventListener("install", () => {
   self.skipWaiting();

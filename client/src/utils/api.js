@@ -6,7 +6,7 @@ const isCapacitorNative =
   );
 const API_BASE =
   import.meta.env.VITE_API_BASE ||
-  (isCapacitorNative ? "https://birrdrop.vercel.app/api" : "/api");
+  (isCapacitorNative ? "https://birrdrop.com/api" : "/api");
 const SESSION_STORAGE_KEY = "birrdrop_buyer_session";
 let telegramInitData = "";
 let buyerSessionToken = "";

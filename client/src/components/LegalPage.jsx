@@ -40,7 +40,7 @@ export default function LegalPage({ mode = "privacy" }) {
             </span>
             <h1>{isTerms ? "BirrDrop Terms & Refund Policy" : "BirrDrop Privacy Policy"}</h1>
             <p className="legal-meta">
-              Effective Date: December 2026 · Applies to BirrDrop Web (birrdrop.vercel.app) and
+              Effective Date: December 2026 · Applies to BirrDrop Web (birrdrop.com) and
               the @BirrDropBot Telegram Mini App.
             </p>
           </div>
