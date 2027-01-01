@@ -11,6 +11,7 @@ import {
   lookupProductForOrder,
   notifyOrderCompleted
 } from "./telegramNotify.js";
+import { FULFILLMENT_STATES, runIdempotentOrderDispatch } from "./orderDispatch.js";
 
 const DEFAULT_CHEAPTOOLS_BASE = "https://www.cheaptools.shop/api/v1";
 
@@ -1204,6 +1205,8 @@ export function applyCheapToolsResultToOrder(
 
   if (effectiveOutcome === "delivered" && cleanDeliveredCode) {
     order.status = "Delivered";
+    order.fulfillmentState = FULFILLMENT_STATES.COMPLETED;
+    order.dispatchFailedPreCreation = false;
     order.fulfilledAt = order.fulfilledAt || nowIso;
     order.autoBuyFailed = false;
     order.autoBuyError = null;
@@ -1224,6 +1227,8 @@ export function applyCheapToolsResultToOrder(
 
   if (effectiveOutcome === "pending") {
     order.status = "Processing";
+    order.fulfillmentState = FULFILLMENT_STATES.PROCESSING;
+    order.dispatchFailedPreCreation = false;
     order.processingAt = order.processingAt || nowIso;
     order.autoBuyFailed = false;
     order.autoBuyError = null;
@@ -1239,6 +1244,16 @@ export function applyCheapToolsResultToOrder(
 
   // Explicit terminal supplier rejection in autoBuyMode -> idempotent single-credit wallet refund
   const reasonText = interpreted.message || interpreted.error || "Supplier API error";
+  const isPreCreationReject = Boolean(
+    interpreted.explicitTerminalFailure === true &&
+      [400, 404, 422].includes(Number(interpreted.httpStatus || 0)) &&
+      !interpreted.supplierOrderId
+  );
+  order.fulfillmentState =
+    interpreted.explicitTerminalFailure === true
+      ? FULFILLMENT_STATES.FAILED
+      : FULFILLMENT_STATES.PROCESSING;
+  order.dispatchFailedPreCreation = isPreCreationReject;
   if (autoBuyMode && interpreted.explicitTerminalFailure === true) {
     order.autoBuyFailed = true;
     order.autoBuyError = String(reasonText).slice(0, 220);
@@ -1314,64 +1329,131 @@ export async function executeCheapToolsFulfillmentForOrder(
     sandboxOverride = null,
     failureStatus = "Manual Review",
     autoBuyMode = false,
-    telegramId = null
+    telegramId = null,
+    allowRetryAfterPreCreationFailure = false,
+    onBeforeDispatch = null,
+    dispatchDeps = {}
   } = {}
 ) {
   const isProdEnv =
     process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
   const effectiveSandboxOverride = autoBuyMode && isProdEnv ? false : sandboxOverride;
-  const apiRes = await placeCheapToolsPurchase({
-    birrDropOrderId,
-    variantId,
-    quantity,
-    customerEmail,
-    sandboxScenario: autoBuyMode && isProdEnv ? null : sandboxScenario,
-    sandboxOverride: effectiveSandboxOverride
-  });
-  const interpreted = interpretCheapToolsResponse(apiRes);
 
-  const applyUpdate = () =>
-    mutateDb((db) => {
-      const target = db.orders.find((o) => o.id === birrDropOrderId);
-      if (!target) return { save: false, order: null, walletBalance: null, refunded: false };
-      const outcome = applyCheapToolsResultToOrder(target, interpreted, {
-        db,
-        failureStatus,
-        autoBuyMode
-      });
-      const user = db.users.find((u) => String(u.telegramId) === String(target.telegramId));
-      return {
-        save: true,
-        order: target,
-        refunded: Boolean(outcome?.refunded),
-        walletBalance: user ? user.walletBalance : outcome?.walletBalance ?? null
+  const coordinated = await runIdempotentOrderDispatch({
+    orderId: birrDropOrderId,
+    vendor: "cheaptools",
+    allowRetryAfterPreCreationFailure,
+    deps: dispatchDeps,
+    onBeforeDispatch: (db, order, nowIso) => {
+      order.fulfillmentType = "auto_cheaptools";
+      order.autoBuyFailed = false;
+      order.autoBuyError = null;
+      order.cheaptools = {
+        ...(order.cheaptools || {}),
+        variantId: Number(variantId) || order.cheaptools?.variantId || null,
+        quantity: Number(quantity) || 1,
+        status: "dispatching",
+        dispatchedAt: nowIso,
+        updatedAt: nowIso
       };
-    });
+      if (typeof onBeforeDispatch === "function") {
+        return onBeforeDispatch(db, order, nowIso);
+      }
+      return null;
+    },
+    dispatchFn: async () => {
+      const apiRes = await placeCheapToolsPurchase({
+        birrDropOrderId,
+        variantId,
+        quantity,
+        customerEmail,
+        sandboxScenario: autoBuyMode && isProdEnv ? null : sandboxScenario,
+        sandboxOverride: effectiveSandboxOverride
+      });
+      const interpreted = interpretCheapToolsResponse(apiRes);
+      return { apiRes, interpreted };
+    },
+    finalizeFn: async ({ apiRes, interpreted }) => {
+      const applyUpdate = () =>
+        mutateDb((db) => {
+          const target = db.orders.find((o) => o.id === birrDropOrderId);
+          if (!target) return { save: false, order: null, walletBalance: null, refunded: false };
+          const outcome = applyCheapToolsResultToOrder(target, interpreted, {
+            db,
+            failureStatus,
+            autoBuyMode
+          });
+          const user = db.users.find((u) => String(u.telegramId) === String(target.telegramId));
+          return {
+            save: true,
+            order: target,
+            refunded: Boolean(outcome?.refunded),
+            walletBalance: user ? user.walletBalance : outcome?.walletBalance ?? null
+          };
+        });
 
-  let finalized;
-  if (autoBuyMode && interpreted.outcome === "manual_review" && interpreted.explicitTerminalFailure === true) {
-    let targetTgId = telegramId ? String(telegramId) : "";
-    if (!targetTgId) {
-      const snap = await loadDb({ bypassCache: true }).catch(() => null);
-      const found = snap?.orders?.find((o) => o.id === birrDropOrderId);
-      if (found) targetTgId = String(found.telegramId || "");
+      let finalized;
+      if (autoBuyMode && interpreted.outcome === "manual_review" && interpreted.explicitTerminalFailure === true) {
+        let targetTgId = telegramId ? String(telegramId) : "";
+        if (!targetTgId) {
+          const snap = await loadDb({ bypassCache: true }).catch(() => null);
+          const found = snap?.orders?.find((o) => o.id === birrDropOrderId);
+          if (found) targetTgId = String(found.telegramId || "");
+        }
+        if (targetTgId) {
+          const lockRes = await withRedisLock(`birrdrop:lock:wallet:${targetTgId}`, 15, applyUpdate);
+          finalized = lockRes.locked ? lockRes.value : await applyUpdate();
+        } else {
+          finalized = await applyUpdate();
+        }
+      } else {
+        finalized = await applyUpdate();
+      }
+
+      const preCreationRejected = Boolean(
+        interpreted.explicitTerminalFailure === true &&
+          [400, 404, 422].includes(Number(apiRes?.status || 0)) &&
+          !interpreted.supplierOrderId
+      );
+
+      return {
+        order: finalized.order,
+        walletBalance: finalized.walletBalance,
+        refunded: Boolean(finalized.refunded),
+        interpreted,
+        upstreamStatus: apiRes.status,
+        supplierOrderId: interpreted.supplierOrderId || null,
+        preCreationRejected
+      };
     }
-    if (targetTgId) {
-      const lockRes = await withRedisLock(`birrdrop:lock:wallet:${targetTgId}`, 15, applyUpdate);
-      finalized = lockRes.locked ? lockRes.value : await applyUpdate();
-    } else {
-      finalized = await applyUpdate();
-    }
-  } else {
-    finalized = await applyUpdate();
+  });
+
+  if (coordinated.blocked) {
+    return {
+      order: coordinated.order || null,
+      walletBalance: coordinated.walletBalance ?? null,
+      refunded: false,
+      blocked: true,
+      alreadyDispatched: Boolean(coordinated.alreadyDispatched),
+      unavailable: Boolean(coordinated.unavailable),
+      status: coordinated.status || 409,
+      code: coordinated.code || "DISPATCH_BLOCKED",
+      error: coordinated.error,
+      interpreted: {
+        outcome: "pending",
+        supplierOrderId: coordinated.order?.cheaptoolsOrderId || coordinated.order?.cheaptools?.orderId || null,
+        message: coordinated.error
+      },
+      upstreamStatus: coordinated.status || 409
+    };
   }
 
   return {
-    order: finalized.order,
-    walletBalance: finalized.walletBalance,
-    refunded: Boolean(finalized.refunded),
-    interpreted,
-    upstreamStatus: apiRes.status
+    order: coordinated.order,
+    walletBalance: coordinated.walletBalance,
+    refunded: Boolean(coordinated.refunded),
+    interpreted: coordinated.interpreted,
+    upstreamStatus: coordinated.upstreamStatus
   };
 }
 

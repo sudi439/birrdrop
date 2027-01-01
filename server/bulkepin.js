@@ -12,6 +12,10 @@ import { calculateNiceEtbPrice } from "./pricing.js";
 import { enqueueJob, sendTelegramMessageDirect } from "./queue.js";
 import { restoreProductStockOnRefund } from "./stock.js";
 import { buildOrderDeliveredHtml, lookupProductForOrder } from "./telegramNotify.js";
+import {
+  FULFILLMENT_STATES,
+  runIdempotentOrderDispatch
+} from "./orderDispatch.js";
 
 const DEFAULT_BULK_EPIN_BASE = "https://bulkepin.com/api/public/v1";
 
@@ -41,7 +45,7 @@ function setCache(key, value, ttlMs = 60_000) {
 
 async function callBulkEpinApi(
   endpoint,
-  { method = "GET", body = null, timeoutMs = 10_000, retries = 1, retryDelayMs = null } = {}
+  { method = "GET", headers = null, body = null, timeoutMs = 10_000, retries = undefined, retryDelayMs = null } = {}
 ) {
   const apiKey = getBulkEpinApiKey();
   if (!apiKey) {
@@ -53,8 +57,17 @@ async function callBulkEpinApi(
     };
   }
 
+  const normalizedMethod = String(method || "GET").trim().toUpperCase();
+  // Safety-by-default: only idempotent GET requests default to 1 retry; non-GET mutations default to 0.
+  const effectiveRetries =
+    retries !== undefined
+      ? Math.max(0, Math.floor(Number(retries) || 0))
+      : normalizedMethod === "GET"
+      ? 1
+      : 0;
+
   const url = `${getBulkEpinBaseUrl()}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
-  const maxAttempts = Math.max(1, Math.min(3, Number(retries) + 1));
+  const maxAttempts = Math.max(1, Math.min(3, effectiveRetries + 1));
 
   let lastRes = { ok: false, status: 503, transient: true, data: { error: "Upstream unavailable" } };
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -62,12 +75,13 @@ async function callBulkEpinApi(
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetch(url, {
-        method,
+        method: normalizedMethod,
         headers: {
           Authorization: `Bearer ${apiKey}`,
           Accept: "application/json",
           "User-Agent": "BirrDrop/1.0 (+https://birrdrop.com)",
-          ...(body !== null ? { "Content-Type": "application/json" } : {})
+          ...(body !== null ? { "Content-Type": "application/json" } : {}),
+          ...(headers && typeof headers === "object" ? headers : {})
         },
         ...(body !== null ? { body: JSON.stringify(body) } : {}),
         signal: controller.signal
@@ -719,11 +733,16 @@ export async function quoteOrder(payload) {
 }
 
 export async function createOrder(payload) {
+  // CRITICAL: NEVER auto-retry POST /orders (retries: 0). If a timeout or 5xx occurs after
+  // Bulk Epin accepted the top-up, a retry can credit the customer's UID twice.
+  // Send Idempotency-Key header in addition to body.idempotency_key for defense in depth.
+  const idempotencyHeader = String(payload?.idempotency_key || "").trim();
   const res = await callBulkEpinApi("/orders", {
     method: "POST",
+    headers: idempotencyHeader ? { "Idempotency-Key": idempotencyHeader } : null,
     body: payload,
-    timeoutMs: 12_000,
-    retries: 1
+    timeoutMs: 22_000,
+    retries: 0
   });
   return res;
 }
@@ -912,6 +931,7 @@ export function interpretBulkEpinOrderResponse(apiRes) {
     return {
       outcome: "failed",
       explicitTerminal: true,
+      preCreationRejected: isDeterministicPreCreationReject,
       transient: false,
       supplierOrderId,
       supplierStatus: rawStatus || "failed",
@@ -1135,10 +1155,13 @@ export function applyBulkEpinOutcome(
   const nowIso = new Date().toISOString();
   order.fulfillmentType = "auto_bulkepin";
   const nextSupplierStatus = interpreted.supplierStatus || order.bulkepin?.status || "processing";
+  const resolvedSupplierOrderId = interpreted.supplierOrderId || order.bulkepin?.orderId || order.bulkepinOrderId || null;
+  order.bulkepinOrderId = resolvedSupplierOrderId;
   order.bulkepin = {
     ...(order.bulkepin || {}),
-    orderId: interpreted.supplierOrderId || order.bulkepin?.orderId || null,
+    orderId: resolvedSupplierOrderId,
     status: nextSupplierStatus,
+    dispatchedAt: order.bulkepin?.dispatchedAt || order.dispatchClaimedAt || nowIso,
     submittedAt:
       nextSupplierStatus === "submitted"
         ? order.bulkepin?.submittedAt || nowIso
@@ -1154,6 +1177,8 @@ export function applyBulkEpinOutcome(
   if (interpreted.outcome === "delivered") {
     const newlyDelivered = order.status !== "Delivered";
     order.status = "Delivered";
+    order.fulfillmentState = FULFILLMENT_STATES.COMPLETED;
+    order.dispatchFailedPreCreation = false;
     order.fulfilledAt = order.fulfilledAt || nowIso;
     order.autoBuyFailed = false;
     order.autoBuyError = null;
@@ -1168,6 +1193,8 @@ export function applyBulkEpinOutcome(
 
   if (interpreted.outcome !== "failed" || interpreted.explicitTerminal !== true) {
     order.status = "Processing";
+    order.fulfillmentState = FULFILLMENT_STATES.PROCESSING;
+    order.dispatchFailedPreCreation = false;
     order.processingAt = order.processingAt || nowIso;
     order.autoBuyFailed = false;
     order.autoBuyError = interpreted.transient ? String(interpreted.error || "").slice(0, 220) || null : null;
@@ -1177,6 +1204,10 @@ export function applyBulkEpinOutcome(
   }
 
   // Explicit terminal Failed / Cancelled / Refunded -> idempotent single-credit wallet refund
+  order.fulfillmentState = FULFILLMENT_STATES.FAILED;
+  order.dispatchFailedPreCreation = Boolean(
+    interpreted.preCreationRejected === true && !resolvedSupplierOrderId
+  );
   const rawFailureReason = String(interpreted.error || "Order rejected by supplier").trim().slice(0, 220);
   const buyerFailureReason = sanitizeBulkEpinReasonForBuyer(rawFailureReason);
 
@@ -1245,7 +1276,14 @@ export async function executeBulkEpinFulfillmentForOrder(
   birrDropOrderId,
   mapping,
   targetAccount,
-  { autoBuyMode = false, telegramId = null, fields = null } = {}
+  {
+    autoBuyMode = false,
+    telegramId = null,
+    fields = null,
+    allowRetryAfterPreCreationFailure = false,
+    onBeforeDispatch = null,
+    dispatchDeps = {}
+  } = {}
 ) {
   const payload = buildBulkEpinOrderParams(mapping, {
     targetAccount,
@@ -1253,64 +1291,135 @@ export async function executeBulkEpinFulfillmentForOrder(
     quantity: 1,
     birrDropOrderId
   });
-  const apiRes = await createOrder(payload);
-  const interpreted = interpretBulkEpinOrderResponse(apiRes);
 
-  const applyUpdate = () =>
-    mutateDb((db) => {
-      const order = db.orders.find((o) => o.id === birrDropOrderId);
-      if (!order) return { save: false, order: null, walletBalance: null, refunded: false, newlyDelivered: false };
-      const outcome = applyBulkEpinOutcome(db, order, interpreted, {
-        source: "submit",
-        autoBuyMode
-      });
-      const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
-      const product = (db.products || []).find((p) => p && String(p.id) === String(order.productId)) || null;
-      return {
-        save: true,
-        order,
-        product,
-        refunded: outcome.refunded,
-        newlyDelivered: outcome.newlyDelivered,
-        walletBalance: user ? user.walletBalance : outcome.walletBalance
+  const coordinated = await runIdempotentOrderDispatch({
+    orderId: birrDropOrderId,
+    vendor: "bulkepin",
+    allowRetryAfterPreCreationFailure,
+    deps: dispatchDeps,
+    onBeforeDispatch: (db, order, nowIso) => {
+      order.fulfillmentType = "auto_bulkepin";
+      order.autoBuyFailed = false;
+      order.autoBuyError = null;
+      order.bulkepin = {
+        ...(order.bulkepin || {}),
+        kind: mapping?.kind || order.bulkepin?.kind || "topups",
+        productKey: mapping?.productKey || order.bulkepin?.productKey || "",
+        offerId: mapping?.offerId || order.bulkepin?.offerId || "",
+        fieldKey: mapping?.fieldKey || order.bulkepin?.fieldKey || "player_id",
+        ...(fields ? { fields } : {}),
+        idempotencyKey: payload.idempotency_key || `birrdrop-${order.id}`,
+        status: "dispatching",
+        dispatchedAt: nowIso,
+        updatedAt: nowIso
       };
-    });
+      if (typeof onBeforeDispatch === "function") {
+        return onBeforeDispatch(db, order, nowIso);
+      }
+      return null;
+    },
+    dispatchFn: async () => {
+      const apiRes = await createOrder(payload);
+      const interpreted = interpretBulkEpinOrderResponse(apiRes);
+      return { apiRes, interpreted };
+    },
+    finalizeFn: async ({ apiRes, interpreted }) => {
+      const applyUpdate = () =>
+        mutateDb((db) => {
+          const order = db.orders.find((o) => o.id === birrDropOrderId);
+          if (!order) return { save: false, order: null, walletBalance: null, refunded: false, newlyDelivered: false };
+          const outcome = applyBulkEpinOutcome(db, order, interpreted, {
+            source: "submit",
+            autoBuyMode
+          });
+          const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
+          const product = (db.products || []).find((p) => p && String(p.id) === String(order.productId)) || null;
+          return {
+            save: true,
+            order,
+            product,
+            refunded: outcome.refunded,
+            newlyDelivered: outcome.newlyDelivered,
+            walletBalance: user ? user.walletBalance : outcome.walletBalance
+          };
+        });
 
-  let finalized;
-  if (interpreted.outcome === "failed") {
-    let targetTgId = telegramId ? String(telegramId) : "";
-    if (!targetTgId) {
-      const snap = await loadDb({ bypassCache: true }).catch(() => null);
-      const found = snap?.orders?.find((o) => o.id === birrDropOrderId);
-      if (found) targetTgId = String(found.telegramId || "");
+      let finalized;
+      if (interpreted.outcome === "failed") {
+        let targetTgId = telegramId ? String(telegramId) : "";
+        if (!targetTgId) {
+          const snap = await loadDb({ bypassCache: true }).catch(() => null);
+          const found = snap?.orders?.find((o) => o.id === birrDropOrderId);
+          if (found) targetTgId = String(found.telegramId || "");
+        }
+        if (targetTgId) {
+          const lockRes = await defaultWithRedisLock(`birrdrop:lock:wallet:${targetTgId}`, 15, applyUpdate);
+          finalized = lockRes.locked ? lockRes.value : await applyUpdate();
+        } else {
+          finalized = await applyUpdate();
+        }
+      } else {
+        finalized = await applyUpdate();
+      }
+
+      return {
+        order: finalized.order,
+        product: finalized.product,
+        walletBalance: finalized.walletBalance,
+        refunded: finalized.refunded,
+        newlyDelivered: finalized.newlyDelivered,
+        interpreted,
+        upstreamStatus: apiRes.status,
+        supplierOrderId: interpreted.supplierOrderId || null,
+        preCreationRejected: Boolean(interpreted.preCreationRejected === true && !interpreted.supplierOrderId)
+      };
     }
-    if (targetTgId) {
-      const lockRes = await defaultWithRedisLock(`birrdrop:lock:wallet:${targetTgId}`, 15, applyUpdate);
-      finalized = lockRes.locked ? lockRes.value : await applyUpdate();
-    } else {
-      finalized = await applyUpdate();
-    }
-  } else {
-    finalized = await applyUpdate();
+  });
+
+  if (coordinated.blocked) {
+    metric("bulkepin.order_dispatch_blocked", 1, {
+      code: coordinated.code || "blocked",
+      kind: mapping?.kind || "topups"
+    });
+    return {
+      order: coordinated.order || null,
+      walletBalance: coordinated.walletBalance ?? null,
+      refunded: false,
+      blocked: true,
+      alreadyDispatched: Boolean(coordinated.alreadyDispatched),
+      unavailable: Boolean(coordinated.unavailable),
+      status: coordinated.status || 409,
+      code: coordinated.code || "DISPATCH_BLOCKED",
+      error: coordinated.error,
+      interpreted: {
+        outcome: "processing",
+        explicitTerminal: false,
+        transient: Boolean(coordinated.unavailable),
+        supplierOrderId: coordinated.order?.bulkepin?.orderId || null,
+        supplierStatus: coordinated.order?.bulkepin?.status || "processing",
+        error: coordinated.error
+      },
+      upstreamStatus: coordinated.status || 409
+    };
   }
 
-  if (finalized.refunded && finalized.order) {
-    await notifyBulkEpinBuyerTelegram(finalized.order, "failed", finalized.order.refundReason).catch(() => {});
-  } else if (finalized.newlyDelivered && finalized.order) {
-    await notifyBulkEpinBuyerTelegram(finalized.order, "delivered", null, finalized.product).catch(() => {});
+  if (coordinated.refunded && coordinated.order) {
+    await notifyBulkEpinBuyerTelegram(coordinated.order, "failed", coordinated.order.refundReason).catch(() => {});
+  } else if (coordinated.newlyDelivered && coordinated.order) {
+    await notifyBulkEpinBuyerTelegram(coordinated.order, "delivered", null, coordinated.product).catch(() => {});
   }
 
   metric("bulkepin.order_fulfilled", 1, {
-    outcome: interpreted.outcome === "failed" ? "refunded" : interpreted.outcome,
+    outcome: coordinated.interpreted.outcome === "failed" ? "refunded" : coordinated.interpreted.outcome,
     kind: mapping.kind
   });
 
   return {
-    order: finalized.order,
-    walletBalance: finalized.walletBalance,
-    refunded: finalized.refunded,
-    interpreted,
-    upstreamStatus: apiRes.status
+    order: coordinated.order,
+    walletBalance: coordinated.walletBalance,
+    refunded: coordinated.refunded,
+    interpreted: coordinated.interpreted,
+    upstreamStatus: coordinated.upstreamStatus
   };
 }
 

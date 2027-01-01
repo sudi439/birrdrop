@@ -1346,6 +1346,7 @@ export async function setRedisJsonCache(key, value, ttlSeconds = 900) {
 }
 
 const localDedupKeys = new Map();
+const localStrictIdempKeys = new Map();
 const localRateLimits = new Map();
 
 /**
@@ -1454,6 +1455,121 @@ export async function claimRedisDedupKey(key, ttlSeconds = 86_400) {
     }
   }
   return true;
+}
+
+/**
+ * Fail-closed atomic idempotency claim in Upstash Redis (`SET key token NX EX ttlSeconds`).
+ * Unlike `claimRedisDedupKey`, this NEVER falls back to local in-memory state when Upstash is
+ * configured — if Redis is unreachable or errors, it returns `{ claimed: false, unavailable: true }`
+ * so financial / supplier dispatch code refuses to send a potentially duplicate request.
+ */
+export async function claimRedisIdempotencyKey(key, token, ttlSeconds = 604_800) {
+  const cleanKey = String(key || "").trim();
+  const cleanToken = String(token || "").trim();
+  if (!cleanKey || !cleanToken) {
+    throw new Error("claimRedisIdempotencyKey requires non-empty key and token.");
+  }
+  const ttl = Math.max(60, Math.floor(Number(ttlSeconds) || 604_800));
+  const upstash = getUpstashConfig();
+
+  if (upstash) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 4500);
+    try {
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(["SET", cleanKey, cleanToken, "NX", "EX", String(ttl)]),
+        signal: ac.signal
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json?.error) {
+        console.error("[db] Strict idempotency claim HTTP error:", {
+          key: cleanKey,
+          status: res.status,
+          error: json?.error || null
+        });
+        return { claimed: false, unavailable: true, duplicate: false };
+      }
+      if (json?.result === "OK") {
+        return { claimed: true, unavailable: false, duplicate: false };
+      }
+      return { claimed: false, unavailable: false, duplicate: true };
+    } catch (err) {
+      console.error("[db] Strict idempotency claim error:", err?.message || err);
+      return { claimed: false, unavailable: true, duplicate: false };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Deterministic in-process fallback ONLY when Upstash is not configured (local dev & unit tests)
+  const now = Date.now();
+  const existing = localStrictIdempKeys.get(cleanKey);
+  if (existing && existing.expiresAt > now) {
+    return { claimed: false, unavailable: false, duplicate: true };
+  }
+  localStrictIdempKeys.set(cleanKey, { token: cleanToken, expiresAt: now + ttl * 1000 });
+  if (localStrictIdempKeys.size > 4000) {
+    for (const [k, v] of localStrictIdempKeys.entries()) {
+      if (v.expiresAt <= now) localStrictIdempKeys.delete(k);
+    }
+  }
+  return { claimed: true, unavailable: false, duplicate: false };
+}
+
+/**
+ * Atomically release a strict idempotency claim ONLY if its stored value matches `token`.
+ * Only call this when a dispatch was aborted BEFORE reaching the supplier OR after an
+ * explicit deterministic pre-creation rejection (e.g. HTTP 400/422 with zero supplier order created).
+ */
+export async function releaseRedisIdempotencyKey(key, token) {
+  const cleanKey = String(key || "").trim();
+  const cleanToken = String(token || "").trim();
+  if (!cleanKey || !cleanToken) return false;
+
+  const upstash = getUpstashConfig();
+  if (upstash) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 4500);
+    try {
+      const res = await fetch(upstash.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify([
+          "EVAL",
+          "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+          "1",
+          cleanKey,
+          cleanToken
+        ]),
+        signal: ac.signal
+      });
+      const json = await res.json().catch(() => ({}));
+      return Boolean(res.ok && !json?.error && Number(json?.result) === 1);
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const current = localStrictIdempKeys.get(cleanKey);
+  if (current && current.token === cleanToken) {
+    localStrictIdempKeys.delete(cleanKey);
+    return true;
+  }
+  return false;
+}
+
+export function resetLocalIdempotencyKeysForTests() {
+  localStrictIdempKeys.clear();
 }
 
 /**

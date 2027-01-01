@@ -163,6 +163,7 @@ export default function App() {
   const [orders, setOrders] = useState([]);
   const [deposits, setDeposits] = useState([]);
   const [submittingOrder, setSubmittingOrder] = useState(false);
+  const submittingOrderRef = useRef(false);
   const [cancellingOrderId, setCancellingOrderId] = useState(null);
   const [refreshingSupplierOrderId, setRefreshingSupplierOrderId] = useState(null);
   const [submittingDeposit, setSubmittingDeposit] = useState(false);
@@ -719,7 +720,10 @@ export default function App() {
       showToast("Please sign in to place an order.", true);
       return;
     }
+    if (submittingOrderRef.current) return;
+    submittingOrderRef.current = true;
     setSubmittingOrder(true);
+    const idempotencyKey = `chk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     try {
       // Pre-checkout live stock re-check (bypasses Edge/Redis cache; never lets buyers order OOS items)
       const freshCatalog = await loadCatalog({ silent: true, fresh: true }).catch(() => null);
@@ -751,6 +755,7 @@ export default function App() {
         productId,
         packageId,
         targetAccount,
+        idempotencyKey,
         ...(userId ? { userId } : {}),
         ...(zoneId ? { zoneId } : {}),
         ...(server ? { server } : {}),
@@ -806,6 +811,7 @@ export default function App() {
         Boolean(res.refunded || res.order.status === "Refunded")
       );
     } finally {
+      submittingOrderRef.current = false;
       setSubmittingOrder(false);
     }
   };
@@ -816,6 +822,8 @@ export default function App() {
       showToast("Please sign in to place an order.", true);
       return;
     }
+    if (submittingOrderRef.current) return;
+    submittingOrderRef.current = true;
     setSubmittingOrder(true);
     try {
       const res = await submitGeminiOrder({
@@ -851,6 +859,7 @@ export default function App() {
           : "Gemini Pro activation queued! Track live queue & ETA in Orders."
       );
     } finally {
+      submittingOrderRef.current = false;
       setSubmittingOrder(false);
     }
   };

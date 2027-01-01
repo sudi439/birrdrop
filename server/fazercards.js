@@ -18,6 +18,11 @@ import {
   isGameCategory
 } from "./gamesCurated.js";
 import { executeCheapToolsFulfillmentForOrder, sanitizeSupplierDescription } from "./cheaptools.js";
+import {
+  FULFILLMENT_STATES,
+  canTransitionToDispatching,
+  runIdempotentOrderDispatch
+} from "./orderDispatch.js";
 import { extractSupplierRedeemUrl } from "./redeemUrl.js";
 import { computeProductAvailableStock, restoreProductStockOnRefund, syncOutOfStockTimestamps } from "./stock.js";
 import { calculateNiceEtbPrice, resolveCustomerSellingPrice } from "./pricing.js";
@@ -1266,6 +1271,8 @@ export function applyFazerCardsOutcome(
 
   if (interpreted.outcome === "delivered") {
     order.status = "Delivered";
+    order.fulfillmentState = FULFILLMENT_STATES.COMPLETED;
+    order.dispatchFailedPreCreation = false;
     order.fulfilledAt = order.fulfilledAt || nowIso;
     order.autoBuyFailed = false;
     order.autoBuyError = null;
@@ -1281,6 +1288,8 @@ export function applyFazerCardsOutcome(
 
   if (interpreted.outcome === "processing") {
     order.status = "Processing";
+    order.fulfillmentState = FULFILLMENT_STATES.PROCESSING;
+    order.dispatchFailedPreCreation = false;
     order.processingAt = order.processingAt || nowIso;
     order.autoBuyFailed = false;
     order.autoBuyError = null;
@@ -1293,6 +1302,10 @@ export function applyFazerCardsOutcome(
 
   // Failed / Refunded -> log supplier reason, mark Refunded,
   // and refund ETB wallet atomically ONCE (idempotent via walletRefunded)
+  order.fulfillmentState = FULFILLMENT_STATES.FAILED;
+  order.dispatchFailedPreCreation = Boolean(
+    [400, 404, 422].includes(Number(interpreted.httpStatus || 0)) && !interpreted.supplierOrderId
+  );
   const rawFailureReason = String(interpreted.error || "Order rejected by supplier").trim().slice(0, 220);
   const buyerFailureReason = sanitizeRefundReasonForBuyer(rawFailureReason);
 
@@ -1361,72 +1374,144 @@ export async function executeFazerCardsFulfillmentForOrder(
   birrDropOrderId,
   mapping,
   targetAccount,
-  { autoBuyMode = false, telegramId = null } = {}
+  {
+    autoBuyMode = false,
+    telegramId = null,
+    allowRetryAfterPreCreationFailure = false,
+    onBeforeDispatch = null,
+    dispatchDeps = {}
+  } = {}
 ) {
   await assertFazerCardsEnabled();
-  const apiRes = await placeFazerCardsOrder({
-    birrDropOrderId,
-    kind: mapping.kind,
-    categoryId: mapping.categoryId,
-    cardId: mapping.cardId,
-    targetAccount,
-    fieldKey: mapping.fieldKey,
-    extraFieldKey: mapping.extraFieldKey,
-    quantity: 1
+
+  const coordinated = await runIdempotentOrderDispatch({
+    orderId: birrDropOrderId,
+    vendor: "fazercards",
+    allowRetryAfterPreCreationFailure,
+    deps: dispatchDeps,
+    onBeforeDispatch: (db, order, nowIso) => {
+      order.fulfillmentType = "auto_fazercards";
+      order.autoBuyFailed = false;
+      order.autoBuyError = null;
+      order.fazercards = {
+        ...(order.fazercards || {}),
+        kind: mapping?.kind || order.fazercards?.kind || "topup",
+        categoryId: mapping?.categoryId || order.fazercards?.categoryId || "",
+        cardId: mapping?.cardId || order.fazercards?.cardId || "",
+        fieldKey: mapping?.fieldKey || order.fazercards?.fieldKey || "player_id",
+        idempotencyKey: order.id,
+        status: "dispatching",
+        dispatchedAt: nowIso,
+        updatedAt: nowIso
+      };
+      if (typeof onBeforeDispatch === "function") {
+        return onBeforeDispatch(db, order, nowIso);
+      }
+      return null;
+    },
+    dispatchFn: async () => {
+      const apiRes = await placeFazerCardsOrder({
+        birrDropOrderId,
+        kind: mapping.kind,
+        categoryId: mapping.categoryId,
+        cardId: mapping.cardId,
+        targetAccount,
+        fieldKey: mapping.fieldKey,
+        extraFieldKey: mapping.extraFieldKey,
+        quantity: 1
+      });
+      const interpreted = interpretFazerCardsOrderResponse(apiRes);
+      return { apiRes, interpreted };
+    },
+    finalizeFn: async ({ apiRes, interpreted }) => {
+      const applyUpdate = () =>
+        mutateDb((db) => {
+          const order = db.orders.find((o) => o.id === birrDropOrderId);
+          if (!order) return { save: false, order: null, walletBalance: null, refunded: false };
+          const outcome = applyFazerCardsOutcome(db, order, interpreted, {
+            source: "submit",
+            autoBuyMode
+          });
+          const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
+          return {
+            save: true,
+            order,
+            refunded: outcome.refunded,
+            walletBalance: user ? user.walletBalance : outcome.walletBalance
+          };
+        });
+
+      let finalized;
+      if (interpreted.outcome === "failed") {
+        let targetTgId = telegramId ? String(telegramId) : "";
+        if (!targetTgId) {
+          const snap = await loadDb({ bypassCache: true }).catch(() => null);
+          const found = snap?.orders?.find((o) => o.id === birrDropOrderId);
+          if (found) targetTgId = String(found.telegramId || "");
+        }
+        if (targetTgId) {
+          const lockRes = await defaultWithRedisLock(`birrdrop:lock:wallet:${targetTgId}`, 15, applyUpdate);
+          finalized = lockRes.locked ? lockRes.value : await applyUpdate();
+        } else {
+          finalized = await applyUpdate();
+        }
+      } else {
+        finalized = await applyUpdate();
+      }
+
+      const preCreationRejected = Boolean(
+        interpreted.outcome === "failed" &&
+          [400, 404, 422].includes(Number(apiRes?.status || 0)) &&
+          !interpreted.supplierOrderId
+      );
+
+      return {
+        order: finalized.order,
+        walletBalance: finalized.walletBalance,
+        refunded: finalized.refunded,
+        interpreted,
+        upstreamStatus: apiRes.status,
+        supplierOrderId: interpreted.supplierOrderId || null,
+        preCreationRejected
+      };
+    }
   });
 
-  const interpreted = interpretFazerCardsOrderResponse(apiRes);
-
-  const applyUpdate = () =>
-    mutateDb((db) => {
-      const order = db.orders.find((o) => o.id === birrDropOrderId);
-      if (!order) return { save: false, order: null, walletBalance: null, refunded: false };
-      const outcome = applyFazerCardsOutcome(db, order, interpreted, {
-        source: "submit",
-        autoBuyMode
-      });
-      const user = db.users.find((u) => String(u.telegramId) === String(order.telegramId));
-      return {
-        save: true,
-        order,
-        refunded: outcome.refunded,
-        walletBalance: user ? user.walletBalance : outcome.walletBalance
-      };
-    });
-
-  let finalized;
-  if (interpreted.outcome === "failed") {
-    let targetTgId = telegramId ? String(telegramId) : "";
-    if (!targetTgId) {
-      const snap = await loadDb({ bypassCache: true }).catch(() => null);
-      const found = snap?.orders?.find((o) => o.id === birrDropOrderId);
-      if (found) targetTgId = String(found.telegramId || "");
-    }
-    if (targetTgId) {
-      const lockRes = await defaultWithRedisLock(`birrdrop:lock:wallet:${targetTgId}`, 15, applyUpdate);
-      finalized = lockRes.locked ? lockRes.value : await applyUpdate();
-    } else {
-      finalized = await applyUpdate();
-    }
-  } else {
-    finalized = await applyUpdate();
+  if (coordinated.blocked) {
+    return {
+      order: coordinated.order || null,
+      walletBalance: coordinated.walletBalance ?? null,
+      refunded: false,
+      blocked: true,
+      alreadyDispatched: Boolean(coordinated.alreadyDispatched),
+      unavailable: Boolean(coordinated.unavailable),
+      status: coordinated.status || 409,
+      code: coordinated.code || "DISPATCH_BLOCKED",
+      error: coordinated.error,
+      interpreted: {
+        outcome: "processing",
+        supplierOrderId: coordinated.order?.fazercards?.orderId || null,
+        error: coordinated.error
+      },
+      upstreamStatus: coordinated.status || 409
+    };
   }
 
-  if (finalized.refunded && finalized.order) {
-    await sendTelegramRefundNotification(finalized.order, finalized.order.refundReason).catch(() => {});
+  if (coordinated.refunded && coordinated.order) {
+    await sendTelegramRefundNotification(coordinated.order, coordinated.order.refundReason).catch(() => {});
   }
 
   metric("fazercards.order_fulfilled", 1, {
-    outcome: interpreted.outcome === "failed" ? "refunded" : interpreted.outcome,
+    outcome: coordinated.interpreted.outcome === "failed" ? "refunded" : coordinated.interpreted.outcome,
     kind: mapping.kind
   });
 
   return {
-    order: finalized.order,
-    walletBalance: finalized.walletBalance,
-    refunded: finalized.refunded,
-    interpreted,
-    upstreamStatus: apiRes.status
+    order: coordinated.order,
+    walletBalance: coordinated.walletBalance,
+    refunded: coordinated.refunded,
+    interpreted: coordinated.interpreted,
+    upstreamStatus: coordinated.upstreamStatus
   };
 }
 
@@ -1805,142 +1890,58 @@ export async function handleOrderFulfill(
     }
 
     const orderId = String(body.orderId).trim();
-    const prep = await mutateDb((db) => {
-      const order = db.orders.find((o) => o.id === orderId);
-      if (!order) return { save: false, status: 404, error: "Order not found." };
-      if (order.status === "Delivered") {
-        return { save: false, status: 400, error: "Order is already delivered." };
-      }
-      if (order.status === "Refunded") {
-        return { save: false, status: 400, error: "Order has already been refunded." };
-      }
-      if (order.fazercards?.orderId && order.status === "Processing") {
-        return {
-          save: false,
-          status: 409,
-          error: `Order was already submitted to FazerCards (${order.fazercards.orderId}). Check status instead.`
-        };
-      }
-
-      const product = db.products.find((p) => p.id === order.productId);
-      const pkg = product?.packages?.find((p) => p.id === order.packageId);
-
-      // Multi-vendor parity: support CheapTools fulfillment when product is auto_cheaptools
-      const isCheapTools =
-        (product?.fulfillmentType === "auto_cheaptools" &&
-          Number.isFinite(Number(product?.cheaptoolsVariantId)) &&
-          Number(product.cheaptoolsVariantId) > 0) ||
-        (order.fulfillmentType === "auto_cheaptools" &&
-          Number.isFinite(Number(order.cheaptools?.variantId)) &&
-          Number(order.cheaptools.variantId) > 0);
-      if (isCheapTools) {
-        if (order.cheaptools?.orderId && order.status === "Processing") {
-          return {
-            save: false,
-            status: 409,
-            error: `Order was already submitted to CheapTools (${order.cheaptools.orderId}).`
-          };
-        }
-        const regionCheck = evaluateRegionCompatibility(product || { name: order.productName });
-        if (!regionCheck.allowed) {
-          return { save: false, status: 403, error: regionCheck.reason };
-        }
-        const variantId = Number(
-          body.variant_id || body.variantId || product?.cheaptoolsVariantId || order.cheaptools?.variantId
-        );
-        const nowIso = new Date().toISOString();
-        order.status = "Processing";
-        order.processingAt = order.processingAt || nowIso;
-        order.fulfillmentType = "auto_cheaptools";
-        order.cheaptools = {
-          ...(order.cheaptools || {}),
-          variantId,
-          quantity: 1,
-          status: "processing",
-          updatedAt: nowIso
-        };
-        return {
-          save: true,
-          vendor: "cheaptools",
-          orderId: order.id,
-          cheaptoolsVariantId: variantId,
-          customerEmail: order.targetAccount || "",
-          sandboxScenario: body.sandbox_scenario || body.sandboxScenario || null
-        };
-      }
-
-      const baseMap = resolveFazerCardsMapping(product, pkg);
-
-      const categoryId = String(body.category_id || body.categoryId || baseMap.categoryId || "").trim();
-      const cardId = String(body.card_id || body.cardId || body.offer_id || baseMap.cardId || "").trim();
-      const kind = body.kind === "gift_card" || baseMap.kind === "gift_card" ? "gift_card" : "topup";
-      const fieldKey = String(body.fieldKey || baseMap.fieldKey || "player_id").trim() || "player_id";
-      const extraFieldKey = body.extraFieldKey || baseMap.extraFieldKey || null;
-      const targetAccount = String(body.targetAccount || order.targetAccount || "").trim();
-
-      if (!categoryId || !cardId) {
-        return {
-          save: false,
-          status: 400,
-          error: "This order is not mapped to a FazerCards category_id and card_id yet."
-        };
-      }
-      const regionCheck = evaluateRegionCompatibility({
-        category_id: categoryId,
-        name: product?.name || order.productName,
-        region: product?.region || "",
-        description: product?.description || ""
-      });
-      if (!regionCheck.allowed) {
-        metric("orders.region_blocked", 1, { vendor: "fazercards", region: regionCheck.region });
-        return { save: false, status: 403, error: regionCheck.reason };
-      }
-      if (kind === "topup" && (!targetAccount || targetAccount === "Instant Digital Delivery")) {
-        return {
-          save: false,
-          status: 400,
-          error: "A valid Player UID / target account is required for FazerCards top-up fulfillment."
-        };
-      }
-
-      const nowIso = new Date().toISOString();
-      order.status = "Processing";
-      order.processingAt = order.processingAt || nowIso;
-      order.fulfillmentType = "auto_fazercards";
-      order.fazercards = {
-        ...(order.fazercards || {}),
-        kind,
-        categoryId,
-        cardId,
-        fieldKey,
-        idempotencyKey: order.id,
-        status: "submitting",
-        updatedAt: nowIso
-      };
-
-      return {
-        save: true,
-        vendor: "fazercards",
-        orderId: order.id,
-        mapping: { kind, categoryId, cardId, fieldKey, extraFieldKey },
-        targetAccount
-      };
+    const db = await loadDb({ bypassCache: true });
+    const order = (db.orders || []).find((o) => o.id === orderId);
+    if (!order) {
+      return res.status(404).json({ ok: false, error: "Order not found." });
+    }
+    const transitionCheck = canTransitionToDispatching(order, {
+      allowRetryAfterPreCreationFailure: true
     });
-
-    if (prep.error) {
-      return res.status(prep.status || 400).json({ ok: false, error: prep.error });
+    if (!transitionCheck.allowed) {
+      return res.status(transitionCheck.code === "ORDER_TERMINAL" ? 400 : 409).json({
+        ok: false,
+        code: transitionCheck.code,
+        error: transitionCheck.reason
+      });
     }
 
-    if (prep.vendor === "cheaptools") {
+    const product = (db.products || []).find((p) => p.id === order.productId);
+    const pkg = product?.packages?.find((p) => p.id === order.packageId);
+
+    const isCheapTools =
+      (product?.fulfillmentType === "auto_cheaptools" &&
+        Number.isFinite(Number(product?.cheaptoolsVariantId)) &&
+        Number(product.cheaptoolsVariantId) > 0) ||
+      (order.fulfillmentType === "auto_cheaptools" &&
+        Number.isFinite(Number(order.cheaptools?.variantId)) &&
+        Number(order.cheaptools.variantId) > 0);
+
+    if (isCheapTools) {
+      const regionCheck = evaluateRegionCompatibility(product || { name: order.productName });
+      if (!regionCheck.allowed) {
+        return res.status(403).json({ ok: false, error: regionCheck.reason });
+      }
+      const variantId = Number(
+        body.variant_id || body.variantId || product?.cheaptoolsVariantId || order.cheaptools?.variantId
+      );
       const fulfilledCt = await executeCheapToolsFulfillmentForOrder(
-        prep.orderId,
-        prep.cheaptoolsVariantId,
+        order.id,
+        variantId,
         {
           quantity: 1,
-          customerEmail: prep.customerEmail,
-          sandboxScenario: prep.sandboxScenario
+          customerEmail: order.targetAccount || "",
+          sandboxScenario: body.sandbox_scenario || body.sandboxScenario || null,
+          allowRetryAfterPreCreationFailure: true
         }
       );
+      if (fulfilledCt.blocked) {
+        return res.status(fulfilledCt.status || 409).json({
+          ok: false,
+          code: fulfilledCt.code,
+          error: fulfilledCt.error
+        });
+      }
       return res.status(200).json({
         ok: fulfilledCt.interpreted.outcome !== "manual_review",
         vendor: "cheaptools",
@@ -1951,11 +1952,50 @@ export async function handleOrderFulfill(
       });
     }
 
+    const baseMap = resolveFazerCardsMapping(product, pkg);
+    const categoryId = String(body.category_id || body.categoryId || baseMap.categoryId || "").trim();
+    const cardId = String(body.card_id || body.cardId || body.offer_id || baseMap.cardId || "").trim();
+    const kind = body.kind === "gift_card" || baseMap.kind === "gift_card" ? "gift_card" : "topup";
+    const fieldKey = String(body.fieldKey || baseMap.fieldKey || "player_id").trim() || "player_id";
+    const extraFieldKey = body.extraFieldKey || baseMap.extraFieldKey || null;
+    const targetAccount = String(body.targetAccount || order.targetAccount || "").trim();
+
+    if (!categoryId || !cardId) {
+      return res.status(400).json({
+        ok: false,
+        error: "This order is not mapped to a FazerCards category_id and card_id yet."
+      });
+    }
+    const regionCheck = evaluateRegionCompatibility({
+      category_id: categoryId,
+      name: product?.name || order.productName,
+      region: product?.region || "",
+      description: product?.description || ""
+    });
+    if (!regionCheck.allowed) {
+      metric("orders.region_blocked", 1, { vendor: "fazercards", region: regionCheck.region });
+      return res.status(403).json({ ok: false, error: regionCheck.reason });
+    }
+    if (kind === "topup" && (!targetAccount || targetAccount === "Instant Digital Delivery")) {
+      return res.status(400).json({
+        ok: false,
+        error: "A valid Player UID / target account is required for FazerCards top-up fulfillment."
+      });
+    }
+
     const fulfilled = await executeFazerCardsFulfillmentForOrder(
-      prep.orderId,
-      prep.mapping,
-      prep.targetAccount
+      order.id,
+      { kind, categoryId, cardId, fieldKey, extraFieldKey },
+      targetAccount,
+      { allowRetryAfterPreCreationFailure: true }
     );
+    if (fulfilled.blocked) {
+      return res.status(fulfilled.status || 409).json({
+        ok: false,
+        code: fulfilled.code,
+        error: fulfilled.error
+      });
+    }
 
     return res.status(200).json({
       ok: fulfilled.interpreted.outcome !== "failed",
@@ -2152,6 +2192,11 @@ export async function handleOrderFulfill(
         verifiedNickname:
           !isAutoCheapTools && mapping.kind === "topup" && cleanNick ? cleanNick : null,
         status: autoBuyEnabled ? "Processing" : "pending_approval",
+        fulfillmentState: "pending",
+        dispatchAttempts: 0,
+        dispatchClaimedAt: null,
+        dispatchToken: null,
+        dispatchFailedPreCreation: false,
         autoFulfilled: false,
         autoBuyFailed: false,
         autoBuyError: null,
@@ -2175,7 +2220,7 @@ export async function handleOrderFulfill(
                 deliveredCode: null,
                 error: null,
                 message: null,
-                dispatchedAt: autoBuyEnabled ? nowIso : null,
+                dispatchedAt: null,
                 updatedAt: nowIso
               }
             }
@@ -2187,7 +2232,8 @@ export async function handleOrderFulfill(
                 fieldKey: mapping.fieldKey,
                 idempotencyKey: null,
                 orderId: null,
-                status: autoBuyEnabled ? "submitting" : "pending_approval",
+                status: autoBuyEnabled ? "pending" : "pending_approval",
+                dispatchedAt: null,
                 error: null,
                 updatedAt: nowIso
               }

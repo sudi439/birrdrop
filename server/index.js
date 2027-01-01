@@ -108,6 +108,7 @@ import {
   syncPendingBulkEpinOrders,
   syncSingleBulkEpinOrder
 } from "./bulkepin.js";
+import { FULFILLMENT_STATES, canTransitionToDispatching } from "./orderDispatch.js";
 import {
   extractCanonicalReferenceOffline,
   extractReferenceTokens,
@@ -1369,8 +1370,16 @@ app.post(
       zoneId: bodyZoneId = "",
       server: bodyServer = "",
       fields: rawBodyFields = null,
-      verifiedNickname = ""
+      verifiedNickname = "",
+      idempotencyKey: bodyIdempotencyKey = ""
     } = req.body || {};
+
+    const rawCheckoutIdemp = String(
+      req.get("idempotency-key") || bodyIdempotencyKey || ""
+    ).trim();
+    const checkoutIdempotencyKey = /^[a-zA-Z0-9._:-]{8,128}$/.test(rawCheckoutIdemp)
+      ? rawCheckoutIdemp
+      : null;
 
     if (rawBodyFields !== null && rawBodyFields !== undefined && (typeof rawBodyFields !== "object" || Array.isArray(rawBodyFields))) {
       metric("orders.created", 1, { outcome: "rejected" });
@@ -1574,6 +1583,33 @@ app.post(
           };
         }
 
+        // Client checkout idempotency: if a retry or double-tap submits the exact same checkout
+        // idempotencyKey for this buyer, return the existing order with zero second debit or dispatch.
+        if (checkoutIdempotencyKey) {
+          const existingDup = (db.orders || []).find(
+            (o) =>
+              o &&
+              String(o.telegramId) === resolvedTelegramId &&
+              o.checkoutIdempotencyKey === checkoutIdempotencyKey
+          );
+          if (existingDup) {
+            const existingProd = (db.products || []).find((p) => p.id === existingDup.productId) || null;
+            return {
+              save: false,
+              deduplicated: true,
+              status: 200,
+              fulfillmentType: existingDup.fulfillmentType,
+              autoBuyDispatch: null,
+              productSnapshot: existingProd,
+              body: {
+                deduplicated: true,
+                order: sanitizeOrderForCustomer(existingDup, existingProd),
+                walletBalance: user.walletBalance
+              }
+            };
+          }
+        }
+
         const product = db.products.find((p) => p.id === productId);
         if (!product) {
           return { save: false, status: 404, error: "Product not found." };
@@ -1751,6 +1787,15 @@ app.post(
           customerEmail: requestedEmail,
           verifiedNickname: needsId && cleanNick ? cleanNick : null,
           status: initialStatus,
+          fulfillmentState:
+            initialStatus === "Delivered"
+              ? FULFILLMENT_STATES.COMPLETED
+              : FULFILLMENT_STATES.PENDING,
+          dispatchAttempts: 0,
+          dispatchClaimedAt: null,
+          dispatchToken: null,
+          dispatchFailedPreCreation: false,
+          ...(checkoutIdempotencyKey ? { checkoutIdempotencyKey } : {}),
           autoFulfilled: initialAutoFulfilled,
           autoBuyFailed: false,
           autoBuyError: null,
@@ -1773,12 +1818,12 @@ app.post(
                   productId: product.cheaptoolsProductId ? Number(product.cheaptoolsProductId) : null,
                   quantity: 1,
                   costUsd: wholesaleUsd,
-                  status: autoBuyEnabled ? "processing" : "pending",
+                  status: autoBuyEnabled ? "pending" : "pending",
                   orderId: null,
                   deliveredCode: null,
                   error: null,
                   message: null,
-                  dispatchedAt: autoBuyEnabled ? nowIso : null,
+                  dispatchedAt: null,
                   updatedAt: nowIso
                 }
               }
@@ -1793,7 +1838,8 @@ app.post(
                   ...(hasCleanOrderFields ? { fields: cleanOrderFields } : {}),
                   idempotencyKey: `birrdrop-${orderId}`,
                   orderId: null,
-                  status: autoBuyEnabled ? "processing" : "pending_approval",
+                  status: autoBuyEnabled ? "pending" : "pending_approval",
+                  dispatchedAt: null,
                   codes: null,
                   delivery: null,
                   error: null,
@@ -1810,7 +1856,8 @@ app.post(
                   fieldKey: fazercardsMap.fieldKey,
                   idempotencyKey: null,
                   orderId: null,
-                  status: autoBuyEnabled ? "processing" : "pending_approval",
+                  status: autoBuyEnabled ? "pending" : "pending_approval",
+                  dispatchedAt: null,
                   error: null,
                   updatedAt: nowIso
                 }
@@ -1861,6 +1908,11 @@ app.post(
         error: result.error,
         ...(result.code ? { code: result.code } : {})
       });
+    }
+    if (result.deduplicated) {
+      metric("orders.created", 1, { outcome: "deduplicated" });
+      metric("orders.duration_ms", performance.now() - startedAt);
+      return res.status(200).json(result.body);
     }
 
     // If Auto-Buy is ON and order is linked to CheapTools or FazerCards, submit immediately
@@ -2916,189 +2968,135 @@ app.post(
   requireAdmin,
   wrap(async (req, res) => {
     const orderId = String(req.params.id || "").trim();
-    const dispatchLock = await withRedisLock(`order:dispatch:${orderId}`, 20, async () => {
-      const prep = await mutateDb((db) => {
-        const order = db.orders.find((o) => o.id === orderId);
-        if (!order) return { save: false, status: 404, error: "Order not found." };
-        if (order.status === "Delivered" || order.status === "Refunded") {
-          return { save: false, status: 400, error: `Order is already ${order.status}.` };
-        }
-        if (
-          order.status === "Processing" &&
-          (order.cheaptoolsOrderId ||
-            order.cheaptools?.orderId ||
-            order.fazercards?.orderId ||
-            order.bulkepin?.orderId)
-        ) {
-          return {
-            save: false,
-            status: 409,
-            error: "Order already has an active supplier dispatch in progress."
-          };
-        }
+    const snap = await loadDb({ bypassCache: true });
+    const order = (snap.orders || []).find((o) => o.id === orderId);
+    if (!order) {
+      return res.status(404).json({ ok: false, error: "Order not found." });
+    }
 
-        const product = db.products.find((p) => p.id === order.productId);
-        const pkg = product?.packages?.find((item) => item.id === order.packageId) || null;
-        const nowIso = new Date().toISOString();
-
-        const ctVariantId = Number(order.cheaptools?.variantId ?? product?.cheaptoolsVariantId ?? 0);
-        if (
-          (order.fulfillmentType === "auto_cheaptools" || product?.fulfillmentType === "auto_cheaptools") &&
-          Number.isFinite(ctVariantId) &&
-          ctVariantId > 0
-        ) {
-          order.autoBuyFailed = false;
-          order.autoBuyError = null;
-          order.status = "Processing";
-          order.processingAt = order.processingAt || nowIso;
-          return {
-            save: true,
-            mode: "cheaptools",
-            orderId: order.id,
-            variantId: ctVariantId,
-            customerEmail: order.customerEmail || order.targetAccount || ""
-          };
-        }
-
-        const beMap = product && pkg ? resolveBulkEpinMapping(product, pkg) : { enabled: false };
-        if (
-          order.fulfillmentType === "auto_bulkepin" ||
-          product?.fulfillmentType === "auto_bulkepin" ||
-          product?.supplier === "bulkepin" ||
-          beMap.enabled
-        ) {
-          if (!beMap.enabled || !isBulkEpinConfigured()) {
-            return {
-              save: false,
-              status: 503,
-              error: "Bulk Epin fulfillment is not configured or offer mapping is missing for this product."
-            };
-          }
-          order.autoBuyFailed = false;
-          order.autoBuyError = null;
-          order.status = "Processing";
-          order.processingAt = order.processingAt || nowIso;
-          return {
-            save: true,
-            mode: "bulkepin",
-            orderId: order.id,
-            bulkepinMap: beMap,
-            targetAccount: order.targetAccount || "",
-            telegramId: order.telegramId || "",
-            fields: order.bulkepin?.fields || order.checkoutFields || null
-          };
-        }
-
-        const fcMap = product && pkg ? resolveFazerCardsMapping(product, pkg) : { enabled: false };
-        if (order.fulfillmentType === "auto_fazercards" || fcMap.enabled) {
-          if (!isFazerCardsEnabledInDb(db)) {
-            return {
-              save: false,
-              status: 503,
-              error: "FazerCards is currently disabled by the admin kill switch."
-            };
-          }
-          order.autoBuyFailed = false;
-          order.autoBuyError = null;
-          order.status = "Processing";
-          order.processingAt = order.processingAt || nowIso;
-          return {
-            save: true,
-            mode: "fazercards",
-            orderId: order.id,
-            fazercardsMap: fcMap,
-            targetAccount: order.targetAccount || ""
-          };
-        }
-
-        return {
-          save: false,
-          status: 400,
-          error: "This order is not linked to an automated supplier (Bulk Epin, FazerCards, or CheapTools)."
-        };
-      });
-
-      if (prep.error) {
-        return { status: prep.status || 400, body: { ok: false, error: prep.error } };
-      }
-
-      if (prep.mode === "cheaptools") {
-        const fulfilledCt = await executeCheapToolsFulfillmentForOrder(
-          prep.orderId,
-          prep.variantId,
-          {
-            quantity: 1,
-            customerEmail: prep.customerEmail,
-            failureStatus: "Processing",
-            autoBuyMode: true
-          }
-        );
-        return {
-          status: 200,
-          body: {
-            ok: fulfilledCt.interpreted.outcome !== "manual_review",
-            vendor: "cheaptools",
-            outcome: fulfilledCt.interpreted.outcome,
-            order: sanitizeOrder(fulfilledCt.order),
-            error: fulfilledCt.interpreted.message || undefined
-          }
-        };
-      }
-
-      if (prep.mode === "bulkepin") {
-        const fulfilledBe = await executeBulkEpinFulfillmentForOrder(
-          prep.orderId,
-          prep.bulkepinMap,
-          prep.targetAccount,
-          {
-            autoBuyMode: true,
-            telegramId: prep.telegramId,
-            fields: prep.fields
-          }
-        );
-        return {
-          status: 200,
-          body: {
-            ok: fulfilledBe.interpreted?.outcome !== "failed",
-            vendor: "bulkepin",
-            outcome: fulfilledBe.interpreted?.outcome || "processing",
-            order: sanitizeOrder(fulfilledBe.order),
-            walletBalance: fulfilledBe.walletBalance,
-            refunded: Boolean(fulfilledBe.refunded),
-            error: fulfilledBe.interpreted?.error || undefined
-          }
-        };
-      }
-
-      const fulfilledFc = await executeFazerCardsFulfillmentForOrder(
-        prep.orderId,
-        prep.fazercardsMap,
-        prep.targetAccount,
-        { autoBuyMode: true }
-      );
-      return {
-        status: 200,
-        body: {
-          ok: fulfilledFc.interpreted.outcome !== "failed",
-          vendor: "fazercards",
-          outcome: fulfilledFc.interpreted.outcome,
-          order: sanitizeOrder(fulfilledFc.order),
-          error: fulfilledFc.interpreted.error || undefined
-        }
-      };
+    const transitionCheck = canTransitionToDispatching(order, {
+      allowRetryAfterPreCreationFailure: true
     });
-
-    if (!dispatchLock.locked) {
-      if (dispatchLock.unavailable) {
-        return res.status(503).json({ ok: false, error: "Storage temporarily busy, please retry." });
-      }
-      return res.status(409).json({
+    if (!transitionCheck.allowed) {
+      return res.status(transitionCheck.code === "ORDER_TERMINAL" ? 400 : 409).json({
         ok: false,
-        error: "Order dispatch is already in progress. Please wait."
+        code: transitionCheck.code,
+        error: transitionCheck.reason
       });
     }
 
-    return res.status(dispatchLock.value.status || 200).json(dispatchLock.value.body);
+    const product = (snap.products || []).find((p) => p.id === order.productId);
+    const pkg = product?.packages?.find((item) => item.id === order.packageId) || null;
+
+    const ctVariantId = Number(order.cheaptools?.variantId ?? product?.cheaptoolsVariantId ?? 0);
+    if (
+      (order.fulfillmentType === "auto_cheaptools" || product?.fulfillmentType === "auto_cheaptools") &&
+      Number.isFinite(ctVariantId) &&
+      ctVariantId > 0
+    ) {
+      const fulfilledCt = await executeCheapToolsFulfillmentForOrder(
+        order.id,
+        ctVariantId,
+        {
+          quantity: 1,
+          customerEmail: order.customerEmail || order.targetAccount || "",
+          failureStatus: "Processing",
+          autoBuyMode: true,
+          allowRetryAfterPreCreationFailure: true
+        }
+      );
+      if (fulfilledCt.blocked) {
+        return res.status(fulfilledCt.status || 409).json({
+          ok: false,
+          code: fulfilledCt.code,
+          error: fulfilledCt.error
+        });
+      }
+      return res.status(200).json({
+        ok: fulfilledCt.interpreted.outcome !== "manual_review",
+        vendor: "cheaptools",
+        outcome: fulfilledCt.interpreted.outcome,
+        order: sanitizeOrder(fulfilledCt.order),
+        error: fulfilledCt.interpreted.message || undefined
+      });
+    }
+
+    const beMap = product && pkg ? resolveBulkEpinMapping(product, pkg) : { enabled: false };
+    if (
+      order.fulfillmentType === "auto_bulkepin" ||
+      product?.fulfillmentType === "auto_bulkepin" ||
+      product?.supplier === "bulkepin" ||
+      beMap.enabled
+    ) {
+      if (!beMap.enabled || !isBulkEpinConfigured()) {
+        return res.status(503).json({
+          ok: false,
+          error: "Bulk Epin fulfillment is not configured or offer mapping is missing for this product."
+        });
+      }
+      const fulfilledBe = await executeBulkEpinFulfillmentForOrder(
+        order.id,
+        beMap,
+        order.targetAccount || "",
+        {
+          autoBuyMode: true,
+          telegramId: order.telegramId || "",
+          fields: order.bulkepin?.fields || order.checkoutFields || null,
+          allowRetryAfterPreCreationFailure: true
+        }
+      );
+      if (fulfilledBe.blocked) {
+        return res.status(fulfilledBe.status || 409).json({
+          ok: false,
+          code: fulfilledBe.code,
+          error: fulfilledBe.error
+        });
+      }
+      return res.status(200).json({
+        ok: fulfilledBe.interpreted?.outcome !== "failed",
+        vendor: "bulkepin",
+        outcome: fulfilledBe.interpreted?.outcome || "processing",
+        order: sanitizeOrder(fulfilledBe.order),
+        walletBalance: fulfilledBe.walletBalance,
+        refunded: Boolean(fulfilledBe.refunded),
+        error: fulfilledBe.interpreted?.error || undefined
+      });
+    }
+
+    const fcMap = product && pkg ? resolveFazerCardsMapping(product, pkg) : { enabled: false };
+    if (order.fulfillmentType === "auto_fazercards" || fcMap.enabled) {
+      if (!isFazerCardsEnabledInDb(snap)) {
+        return res.status(503).json({
+          ok: false,
+          error: "FazerCards is currently disabled by the admin kill switch."
+        });
+      }
+      const fulfilledFc = await executeFazerCardsFulfillmentForOrder(
+        order.id,
+        fcMap,
+        order.targetAccount || "",
+        { autoBuyMode: true, allowRetryAfterPreCreationFailure: true }
+      );
+      if (fulfilledFc.blocked) {
+        return res.status(fulfilledFc.status || 409).json({
+          ok: false,
+          code: fulfilledFc.code,
+          error: fulfilledFc.error
+        });
+      }
+      return res.status(200).json({
+        ok: fulfilledFc.interpreted.outcome !== "failed",
+        vendor: "fazercards",
+        outcome: fulfilledFc.interpreted.outcome,
+        order: sanitizeOrder(fulfilledFc.order),
+        error: fulfilledFc.interpreted.error || undefined
+      });
+    }
+
+    return res.status(400).json({
+      ok: false,
+      error: "This order is not linked to an automated supplier (Bulk Epin, FazerCards, or CheapTools)."
+    });
   })
 );
 
@@ -6280,129 +6278,198 @@ app.post(
   wrap(async (req, res) => {
     const startedAt = performance.now();
     const orderId = String(req.params.id || "").trim();
-    const dispatchLock = await withRedisLock(`order:dispatch:${orderId}`, 20, async () => {
+
+    const preDb = await loadDb({ bypassCache: true });
+    const preOrder = (preDb.orders || []).find((o) => o.id === orderId);
+    if (!preOrder) {
+      return res.status(404).json({ ok: false, error: "Order not found." });
+    }
+    const preProduct = (preDb.products || []).find((p) => p.id === preOrder.productId);
+    const prePkg = preProduct?.packages?.find((item) => item.id === preOrder.packageId) || null;
+
+    const ctVariantId = Number(preOrder.cheaptools?.variantId ?? preProduct?.cheaptoolsVariantId ?? 0);
+    const isCheapTools =
+      (preOrder.fulfillmentType === "auto_cheaptools" || preProduct?.fulfillmentType === "auto_cheaptools") &&
+      Number.isFinite(ctVariantId) &&
+      ctVariantId > 0;
+    const beMap = preProduct && prePkg ? resolveBulkEpinMapping(preProduct, prePkg) : { enabled: false };
+    const isBulkEpin =
+      !isCheapTools &&
+      (preOrder.fulfillmentType === "auto_bulkepin" ||
+        preProduct?.fulfillmentType === "auto_bulkepin" ||
+        preProduct?.supplier === "bulkepin" ||
+        beMap.enabled);
+    const fcMap = preProduct && prePkg ? resolveFazerCardsMapping(preProduct, prePkg) : { enabled: false };
+    const isFazerCards =
+      !isCheapTools && !isBulkEpin && (preOrder.fulfillmentType === "auto_fazercards" || fcMap.enabled);
+
+    // Automated supplier paths delegate straight into runIdempotentOrderDispatch (which owns the
+    // canonical Redis execution lock, 7-day SET NX EX claim key, and pending -> dispatching DB transition).
+    if (isCheapTools || isBulkEpin || isFazerCards) {
+      const transitionCheck = canTransitionToDispatching(preOrder, {
+        allowRetryAfterPreCreationFailure: true
+      });
+      if (!transitionCheck.allowed) {
+        return res.status(transitionCheck.code === "ORDER_TERMINAL" ? 400 : 409).json({
+          ok: false,
+          code: transitionCheck.code,
+          error: transitionCheck.reason
+        });
+      }
+
+      if (isCheapTools) {
+        const sandboxScenario = req.body?.sandbox_scenario || req.body?.sandboxScenario || null;
+        const fulfilledCt = await executeCheapToolsFulfillmentForOrder(
+          preOrder.id,
+          ctVariantId,
+          {
+            quantity: 1,
+            customerEmail: preOrder.customerEmail || preOrder.targetAccount || "",
+            sandboxScenario,
+            failureStatus: "approved_failed",
+            allowRetryAfterPreCreationFailure: true,
+            onBeforeDispatch: (_db, ord, nowIso) => {
+              ord.approvedAt = ord.approvedAt || nowIso;
+              ord.cheaptools = {
+                ...(ord.cheaptools || {}),
+                productId: ord.cheaptools?.productId ?? preProduct?.cheaptoolsProductId ?? null,
+                costUsd: ord.cheaptools?.costUsd ?? ord.wholesaleUsd ?? prePkg?.wholesaleUsd ?? null
+              };
+            }
+          }
+        );
+        if (fulfilledCt.blocked) {
+          return res.status(fulfilledCt.status || 409).json({
+            ok: false,
+            code: fulfilledCt.code,
+            error: fulfilledCt.error
+          });
+        }
+        if (fulfilledCt.order?.status === "Delivered") {
+          await notifyOrderCompleted({ order: fulfilledCt.order }).catch(() => {});
+        }
+        metric("orders.status_changed", 1, {
+          status: fulfilledCt.order?.status || "approved_failed",
+          vendor: "cheaptools"
+        });
+        metric("orders.duration_ms", performance.now() - startedAt);
+        return res.status(200).json({
+          ok: fulfilledCt.interpreted.outcome !== "manual_review",
+          vendor: "cheaptools",
+          outcome: fulfilledCt.interpreted.outcome,
+          order: sanitizeOrder(fulfilledCt.order),
+          walletBalance: fulfilledCt.walletBalance,
+          error: fulfilledCt.interpreted.message || undefined
+        });
+      }
+
+      if (isBulkEpin) {
+        if (!beMap.enabled || !isBulkEpinConfigured()) {
+          return res.status(503).json({
+            ok: false,
+            error: "Bulk Epin fulfillment is not configured or offer mapping is missing for this order."
+          });
+        }
+        const fulfilledBe = await executeBulkEpinFulfillmentForOrder(
+          preOrder.id,
+          beMap,
+          preOrder.targetAccount || "",
+          {
+            autoBuyMode: false,
+            telegramId: preOrder.telegramId || "",
+            fields: preOrder.bulkepin?.fields || preOrder.checkoutFields || null,
+            allowRetryAfterPreCreationFailure: true,
+            onBeforeDispatch: (_db, ord, nowIso) => {
+              ord.approvedAt = ord.approvedAt || nowIso;
+            }
+          }
+        );
+        if (fulfilledBe.blocked) {
+          return res.status(fulfilledBe.status || 409).json({
+            ok: false,
+            code: fulfilledBe.code,
+            error: fulfilledBe.error
+          });
+        }
+        metric("orders.status_changed", 1, {
+          status: fulfilledBe.order?.status || "Processing",
+          vendor: "bulkepin"
+        });
+        metric("orders.duration_ms", performance.now() - startedAt);
+        const failed = fulfilledBe.interpreted?.outcome === "failed";
+        return res.status(failed ? 502 : 200).json({
+          ok: !failed,
+          vendor: "bulkepin",
+          outcome: fulfilledBe.interpreted?.outcome || "processing",
+          order: sanitizeOrder(fulfilledBe.order),
+          walletBalance: fulfilledBe.walletBalance,
+          refunded: Boolean(fulfilledBe.refunded),
+          error: fulfilledBe.interpreted?.error || undefined
+        });
+      }
+
+      if (!isFazerCardsEnabledInDb(preDb)) {
+        return res.status(503).json({
+          ok: false,
+          error: "FazerCards is currently disabled by the admin kill switch."
+        });
+      }
+      if (!fcMap.enabled) {
+        return res.status(400).json({
+          ok: false,
+          error: "FazerCards offer mapping is missing for this order."
+        });
+      }
+      const fulfilledFc = await executeFazerCardsFulfillmentForOrder(
+        preOrder.id,
+        fcMap,
+        preOrder.targetAccount || "",
+        {
+          allowRetryAfterPreCreationFailure: true,
+          onBeforeDispatch: (_db, ord, nowIso) => {
+            ord.approvedAt = ord.approvedAt || nowIso;
+          }
+        }
+      );
+      if (fulfilledFc.blocked) {
+        return res.status(fulfilledFc.status || 409).json({
+          ok: false,
+          code: fulfilledFc.code,
+          error: fulfilledFc.error
+        });
+      }
+      if (fulfilledFc.order?.status === "Delivered") {
+        await notifyOrderCompleted({ order: fulfilledFc.order }).catch(() => {});
+      }
+      metric("orders.status_changed", 1, {
+        status: fulfilledFc.order?.status || "Processing",
+        vendor: "fazercards"
+      });
+      metric("orders.duration_ms", performance.now() - startedAt);
+      return res.status(200).json({
+        ok: fulfilledFc.interpreted.outcome !== "failed",
+        vendor: "fazercards",
+        outcome: fulfilledFc.interpreted.outcome,
+        order: sanitizeOrder(fulfilledFc.order),
+        walletBalance: fulfilledFc.walletBalance,
+        refunded: Boolean(fulfilledFc.refunded)
+      });
+    }
+
+    // Non-automated orders (SDK code, local instant code, manual fulfillment)
+    const dispatchLock = await withRedisLock(`birrdrop:lock:order-dispatch:${orderId}`, 20, async () => {
       const prep = await mutateDb((db) => {
         const order = db.orders.find((o) => o.id === orderId);
         if (!order) return { save: false, status: 404, error: "Order not found." };
         if (order.status === "Delivered" || order.status === "Refunded") {
           return { save: false, status: 400, error: `Order is already ${order.status}.` };
         }
-        if (
-          order.status === "Processing" &&
-          (order.cheaptoolsOrderId ||
-            order.cheaptools?.orderId ||
-            order.fazercards?.orderId ||
-            order.bulkepin?.orderId)
-        ) {
-          const existingRef =
-            order.cheaptoolsOrderId ||
-            order.cheaptools?.orderId ||
-            order.fazercards?.orderId ||
-            order.bulkepin?.orderId;
-          return {
-            save: false,
-            status: 409,
-            error: `Order was already dispatched to supplier (${existingRef}).`
-          };
-        }
-
         const product = db.products.find((p) => p.id === order.productId);
-        const pkg = product?.packages?.find((item) => item.id === order.packageId) || null;
         const nowIso = new Date().toISOString();
         order.approvedAt = order.approvedAt || nowIso;
 
-        // 1. CheapTools-linked product -> dispatch after saving approval timestamp
-        const ctVariantId = Number(order.cheaptools?.variantId ?? product?.cheaptoolsVariantId ?? 0);
-        if (
-          (order.fulfillmentType === "auto_cheaptools" || product?.fulfillmentType === "auto_cheaptools") &&
-          Number.isFinite(ctVariantId) &&
-          ctVariantId > 0
-        ) {
-          order.fulfillmentType = "auto_cheaptools";
-          order.status = "Processing";
-          order.processingAt = order.processingAt || nowIso;
-          order.cheaptools = {
-            ...(order.cheaptools || {}),
-            variantId: ctVariantId,
-            productId: order.cheaptools?.productId ?? product?.cheaptoolsProductId ?? null,
-            costUsd: order.cheaptools?.costUsd ?? order.wholesaleUsd ?? pkg?.wholesaleUsd ?? null,
-            quantity: 1,
-            status: "processing",
-            dispatchedAt: order.cheaptools?.dispatchedAt || nowIso,
-            updatedAt: nowIso
-          };
-          return {
-            save: true,
-            mode: "cheaptools",
-            orderId: order.id,
-            variantId: ctVariantId,
-            customerEmail: order.customerEmail || order.targetAccount || ""
-          };
-        }
-
-        // 2. Bulk Epin-linked product -> dispatch via executeBulkEpinFulfillmentForOrder (NEVER fall through to Instant Code)
-        const beMap = product && pkg ? resolveBulkEpinMapping(product, pkg) : { enabled: false };
-        if (
-          order.fulfillmentType === "auto_bulkepin" ||
-          product?.fulfillmentType === "auto_bulkepin" ||
-          product?.supplier === "bulkepin" ||
-          beMap.enabled
-        ) {
-          if (!beMap.enabled || !isBulkEpinConfigured()) {
-            return {
-              save: false,
-              status: 503,
-              error: "Bulk Epin fulfillment is not configured or offer mapping is missing for this order."
-            };
-          }
-          order.fulfillmentType = "auto_bulkepin";
-          order.status = "Processing";
-          order.processingAt = order.processingAt || nowIso;
-          return {
-            save: true,
-            mode: "bulkepin",
-            orderId: order.id,
-            bulkepinMap: beMap,
-            targetAccount: order.targetAccount || "",
-            telegramId: order.telegramId || "",
-            fields: order.bulkepin?.fields || order.checkoutFields || null
-          };
-        }
-
-        // 3. FazerCards-linked product -> dispatch via existing FazerCards fulfillment helper
-        const fcMap = product && pkg ? resolveFazerCardsMapping(product, pkg) : { enabled: false };
-        if (order.fulfillmentType === "auto_fazercards" || fcMap.enabled) {
-          if (!isFazerCardsEnabledInDb(db)) {
-            return {
-              save: false,
-              status: 503,
-              error: "FazerCards is currently disabled by the admin kill switch."
-            };
-          }
-          if (!fcMap.enabled) {
-            return {
-              save: false,
-              status: 400,
-              error: "FazerCards offer mapping is missing for this order."
-            };
-          }
-          order.fulfillmentType = "auto_fazercards";
-          order.status = "Processing";
-          order.processingAt = order.processingAt || nowIso;
-          return {
-            save: true,
-            mode: "fazercards",
-            orderId: order.id,
-            fazercardsMap: fcMap,
-            targetAccount: order.targetAccount || ""
-          };
-        }
-
         // Reject unrecognized automated fulfillment modes rather than falling through to Instant Code
-        if (
-          order.fulfillmentType &&
-          String(order.fulfillmentType).startsWith("auto_")
-        ) {
+        if (order.fulfillmentType && String(order.fulfillmentType).startsWith("auto_")) {
           return {
             save: false,
             status: 400,
@@ -6419,6 +6486,7 @@ app.post(
         if (isSdkOrder) {
           const sdkCode = order.sdkCode || order.voucherCode || generateVoucherCode("BDSDK");
           order.status = "Delivered";
+          order.fulfillmentState = FULFILLMENT_STATES.COMPLETED;
           order.fulfilledAt = nowIso;
           order.sdkCode = sdkCode;
           order.voucherCode = sdkCode;
@@ -6431,6 +6499,7 @@ app.post(
         // 5. Instant local code product -> generate code & deliver upon approval
         if (order.deliveryType === "Instant Code") {
           order.status = "Delivered";
+          order.fulfillmentState = FULFILLMENT_STATES.COMPLETED;
           order.fulfilledAt = nowIso;
           order.voucherCode = order.voucherCode || generateVoucherCode(product?.voucherPrefix || "DROP");
           order.note = "Approved by admin — instant code delivered.";
@@ -6439,6 +6508,7 @@ app.post(
 
         // 6. Manual fulfillment product -> move to Processing for admin completion
         order.status = "Processing";
+        order.fulfillmentState = FULFILLMENT_STATES.PROCESSING;
         order.processingAt = nowIso;
         order.note = String((req.body || {}).note || "").trim().slice(0, 300) || "Approved by admin — fulfillment in progress.";
         return { save: true, mode: "manual", order, product: product || null };
@@ -6446,97 +6516,6 @@ app.post(
 
       if (prep.error) {
         return { status: prep.status || 400, body: { ok: false, error: prep.error } };
-      }
-
-      if (prep.mode === "cheaptools") {
-        const sandboxScenario = req.body?.sandbox_scenario || req.body?.sandboxScenario || null;
-        const fulfilledCt = await executeCheapToolsFulfillmentForOrder(
-          prep.orderId,
-          prep.variantId,
-          {
-            quantity: 1,
-            customerEmail: prep.customerEmail,
-            sandboxScenario,
-            failureStatus: "approved_failed"
-          }
-        );
-        if (fulfilledCt.order?.status === "Delivered") {
-          await notifyOrderCompleted({ order: fulfilledCt.order }).catch(() => {});
-        }
-        metric("orders.status_changed", 1, {
-          status: fulfilledCt.order?.status || "approved_failed",
-          vendor: "cheaptools"
-        });
-        metric("orders.duration_ms", performance.now() - startedAt);
-        return {
-          status: 200,
-          body: {
-            ok: fulfilledCt.interpreted.outcome !== "manual_review",
-            vendor: "cheaptools",
-            outcome: fulfilledCt.interpreted.outcome,
-            order: sanitizeOrder(fulfilledCt.order),
-            walletBalance: fulfilledCt.walletBalance,
-            error: fulfilledCt.interpreted.message || undefined
-          }
-        };
-      }
-
-      if (prep.mode === "bulkepin") {
-        const fulfilledBe = await executeBulkEpinFulfillmentForOrder(
-          prep.orderId,
-          prep.bulkepinMap,
-          prep.targetAccount,
-          {
-            autoBuyMode: false,
-            telegramId: prep.telegramId,
-            fields: prep.fields
-          }
-        );
-        metric("orders.status_changed", 1, {
-          status: fulfilledBe.order?.status || "Processing",
-          vendor: "bulkepin"
-        });
-        metric("orders.duration_ms", performance.now() - startedAt);
-        const failed = fulfilledBe.interpreted?.outcome === "failed";
-        return {
-          status: failed ? 502 : 200,
-          body: {
-            ok: !failed,
-            vendor: "bulkepin",
-            outcome: fulfilledBe.interpreted?.outcome || "processing",
-            order: sanitizeOrder(fulfilledBe.order),
-            walletBalance: fulfilledBe.walletBalance,
-            refunded: Boolean(fulfilledBe.refunded),
-            error: fulfilledBe.interpreted?.error || undefined
-          }
-        };
-      }
-
-      if (prep.mode === "fazercards" && prep.fazercardsMap?.enabled) {
-        const fulfilledFc = await executeFazerCardsFulfillmentForOrder(
-          prep.orderId,
-          prep.fazercardsMap,
-          prep.targetAccount
-        );
-        if (fulfilledFc.order?.status === "Delivered") {
-          await notifyOrderCompleted({ order: fulfilledFc.order }).catch(() => {});
-        }
-        metric("orders.status_changed", 1, {
-          status: fulfilledFc.order?.status || "Processing",
-          vendor: "fazercards"
-        });
-        metric("orders.duration_ms", performance.now() - startedAt);
-        return {
-          status: 200,
-          body: {
-            ok: fulfilledFc.interpreted.outcome !== "failed",
-            vendor: "fazercards",
-            outcome: fulfilledFc.interpreted.outcome,
-            order: sanitizeOrder(fulfilledFc.order),
-            walletBalance: fulfilledFc.walletBalance,
-            refunded: Boolean(fulfilledFc.refunded)
-          }
-        };
       }
 
       if (prep.order?.status === "Delivered") {
