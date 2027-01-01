@@ -245,6 +245,7 @@ export function classifyStorefrontProduct(product = {}) {
   if (/\bdeepseek\b/i.test(name)) return { categoryId: "ai-tools", groupKey: "deepseek-ai" };
   if (/\b(grok|supergrok|xai)\b/i.test(name)) return { categoryId: "ai-tools", groupKey: "grok-ai" };
   if (/\bcursor\b/i.test(name)) return { categoryId: "ai-tools", groupKey: "cursor-ai" };
+  if (/\breplit\b/i.test(name) || id.includes("replit")) return { categoryId: "ai-tools", groupKey: "replit-ai" };
   if (/\bmidjourney\b/i.test(name)) return { categoryId: "ai-tools", groupKey: "midjourney-ai" };
   if (
     /\b(manus|heygen|github\s*copilot|copilot|bolt|v0|replit|windsurf|suno|kling|kimi|qwen|minimax|wispr|granola|meta\s*ai|arize)\b/i.test(

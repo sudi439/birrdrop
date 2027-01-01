@@ -748,10 +748,18 @@ test("13. Product details never render blank for title-only or Bulk Epin boilerp
   assert.equal(ffBrand.squareImage, "/images/games/banners/free-fire.webp?v=2");
 });
 
-test("14. Live storefront single source of truth: Lovable Pro in AI Tools, Admin category order/visibility, custom categories, and shelf pinning/exclusion/Under 600 ETB", () => {
-  // Lovable Pro classifies into AI Tools (not VPN & Software)
+test("14. Live storefront single source of truth: Lovable Pro in AI Tools, Admin category order/visibility, custom categories, and shelf pinning/exclusion/Under 600 ETB", async () => {
+  const { brandFor } = await import("./brand.js");
+  // Lovable Pro & Replit Core classify into AI Tools (not VPN & Software)
   assert.equal(classifyProductGroup({ id: "lovable-pro-3m-nw", name: "Lovable Pro 3m NW" }).categoryId, "ai-tools");
   assert.equal(classifyProductGroup({ id: "lovable-pro-3m-nw", name: "Lovable Pro 3m NW" }).title, "Lovable");
+  assert.equal(classifyProductGroup({ id: "replit-core-3m-nw", name: "Replit Core 3m NW" }).categoryId, "ai-tools");
+  assert.equal(classifyProductGroup({ id: "replit-core-3m-nw", name: "Replit Core 3m NW" }).groupKey, "replit-ai");
+  assert.equal(classifyProductGroup({ id: "replit-core-3m-nw", name: "Replit Core 3m NW" }).title, "Replit");
+  const replitBrand = brandFor({ id: "replit-core-3m-nw", name: "Replit Core 3m NW" });
+  assert.equal(replitBrand.image, "/images/brands/replit.svg");
+  assert.equal(replitBrand.isBrandLogo, true);
+  assert.equal(replitBrand.badge, "REPLIT");
 
   const liveCategories = [
     { id: "cat-ai-tools", slug: "ai-tools", name: "AI Tools", sortOrder: 0, visible: true },

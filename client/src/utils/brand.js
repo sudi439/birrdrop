@@ -61,6 +61,7 @@ const KEYWORD_BRANDS = [
   { match: /\bdeepseek\b/i, mark: "DS", badge: "DEEPSEEK", bg: "#151822", fg: "#ffffff", image: "/images/brands/deepseek.svg", isBrandLogo: true },
   { match: /\b(grok|supergrok|xai)\b/i, mark: "GK", badge: "GROK", bg: "#18181b", fg: "#ffffff", image: "/images/brands/grok.svg", isBrandLogo: true },
   { match: /\bcursor\b/i, mark: "CR", badge: "CURSOR", bg: "#18181b", fg: "#ffffff", image: "/images/brands/cursor.svg", isBrandLogo: true },
+  { match: /\breplit\b/i, mark: "RP", badge: "REPLIT", bg: "#1c1614", fg: "#ffffff", image: "/images/brands/replit.svg", isBrandLogo: true },
   { match: /\bmidjourney\b/i, mark: "MJ", badge: "MIDJOURNEY", bg: "#161922", fg: "#ffffff", image: "/images/brands/midjourney.svg", isBrandLogo: true },
   { match: /\b(eleven\s*labs|elevenreader)\b/i, mark: "11", badge: "ELEVENLABS", bg: "#18181b", fg: "#ffffff", image: "/images/brands/elevenlabs.svg", isBrandLogo: true },
   { match: /\bmanus\b/i, mark: "MN", badge: "MANUS", bg: "#18181b", fg: "#ffffff", image: "/images/brands/manus.svg", isBrandLogo: true },

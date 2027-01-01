@@ -225,6 +225,9 @@ export function classifyProductGroup(product = {}) {
   if (/\bcursor\b/i.test(name)) {
     return { categoryId: "ai-tools", groupKey: "cursor-ai", title: "Cursor" };
   }
+  if (/\breplit\b/i.test(name) || id.includes("replit")) {
+    return { categoryId: "ai-tools", groupKey: "replit-ai", title: "Replit" };
+  }
   if (/\bmidjourney\b/i.test(name)) {
     return { categoryId: "ai-tools", groupKey: "midjourney-ai", title: "Midjourney" };
   }
