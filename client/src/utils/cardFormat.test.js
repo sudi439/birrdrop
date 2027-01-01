@@ -753,6 +753,10 @@ test("14. Live storefront single source of truth: Lovable Pro in AI Tools, Admin
   // Lovable Pro & Replit Core classify into AI Tools (not VPN & Software)
   assert.equal(classifyProductGroup({ id: "lovable-pro-3m-nw", name: "Lovable Pro 3m NW" }).categoryId, "ai-tools");
   assert.equal(classifyProductGroup({ id: "lovable-pro-3m-nw", name: "Lovable Pro 3m NW" }).title, "Lovable");
+  const lovableBrand = brandFor({ id: "lovable-pro-3m-nw", name: "Lovable Pro 3m NW" });
+  assert.equal(lovableBrand.image, "/images/brands/lovable.svg");
+  assert.equal(lovableBrand.isBrandLogo, true);
+  assert.equal(lovableBrand.badge, "LOVABLE");
   assert.equal(classifyProductGroup({ id: "replit-core-3m-nw", name: "Replit Core 3m NW" }).categoryId, "ai-tools");
   assert.equal(classifyProductGroup({ id: "replit-core-3m-nw", name: "Replit Core 3m NW" }).groupKey, "replit-ai");
   assert.equal(classifyProductGroup({ id: "replit-core-3m-nw", name: "Replit Core 3m NW" }).title, "Replit");

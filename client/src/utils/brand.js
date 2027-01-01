@@ -52,7 +52,7 @@ const KEYWORD_BRANDS = [
 
   // AI Models & Platforms — crisp full-color SVGs in /images/brands/
   { match: /\b(gemini|google\s*ai|google\s*one|veo\s*3|veo3)\b/i, mark: "Gm", badge: "GEMINI", bg: "#161820", fg: "#ffffff", image: "/images/brands/gemini.svg", isBrandLogo: true },
-  { match: /\blovable\b/i, mark: "LV", badge: "LOVABLE", bg: "#1c141d", fg: "#ffffff" },
+  { match: /\blovable\b/i, mark: "LV", badge: "LOVABLE", bg: "#1a141d", fg: "#ffffff", image: "/images/brands/lovable.svg", isBrandLogo: true },
   { match: /\bgithub\s*copilot\b|\bcopilot\b/i, mark: "CP", badge: "COPILOT", bg: "#18181b", fg: "#ffffff", image: "/images/brands/github-copilot.svg", isBrandLogo: true },
   { match: /\bcodex\b/i, mark: ">_", badge: "OPENAI", bg: "#151b19", fg: "#ffffff", image: "/images/brands/openai.svg", isBrandLogo: true },
   { match: /\b(chat\s*gpt|openai|sora|gpt[\s-]?[345o])\b/i, mark: "GP", badge: "OPENAI", bg: "#151b19", fg: "#ffffff", image: "/images/brands/openai.svg", isBrandLogo: true },
