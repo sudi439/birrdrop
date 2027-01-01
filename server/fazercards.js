@@ -7,6 +7,7 @@ import {
   isFazerCardsEnabledInDb,
   loadCatalogOnly,
   loadDb,
+  loadStateOnly,
   mutateDb,
   setRedisDurableJson,
   withRedisLock as defaultWithRedisLock
@@ -1680,8 +1681,13 @@ export async function syncPendingFazerCardsOrders({
   timeoutMs = 5000,
   source = "auto_poll"
 } = {}) {
-  if (!getFazerCardsApiKey()) return { checked: 0, delivered: 0, failed: 0 };
-  const db = await loadDb({ bypassCache: true });
+  if (
+    !getFazerCardsApiKey() ||
+    String(process.env.FAZERCARDS_ENABLED || "").trim().toLowerCase() === "false"
+  ) {
+    return { checked: 0, delivered: 0, failed: 0, skipped: true };
+  }
+  const db = await loadStateOnly({ bypassCache: true });
   const now = Date.now();
   const candidates = (db.orders || []).filter((o) => {
     if (!o || o.status !== "Processing") return false;
@@ -1960,6 +1966,14 @@ export async function handleOrderFulfill(
         order: sanitizeOrder(fulfilledCt.order),
         walletBalance: fulfilledCt.walletBalance,
         error: fulfilledCt.interpreted.message || undefined
+      });
+    }
+
+    if (!isFazerCardsEnabledInDb(db)) {
+      return res.status(503).json({
+        ok: false,
+        code: "FAZERCARDS_DISABLED",
+        error: "FazerCards is currently disabled by the admin kill switch."
       });
     }
 

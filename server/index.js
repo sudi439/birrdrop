@@ -3516,18 +3516,17 @@ app.get(
   requireAdmin,
   wrap(async (_req, res) => {
     const db = await loadDb({ bypassCache: true });
-    const hasOpenSupplierOrders = (db.orders || []).some(
-      (o) =>
-        o &&
-        o.status === "Processing" &&
-        Boolean(
-          o.bulkepin?.orderId ||
-            o.bulkepinOrderId ||
-            o.fazercards?.orderId ||
-            o.cheaptoolsOrderId ||
-            o.cheaptools?.orderId
-        )
+    const openProcessingOrders = (db.orders || []).filter(
+      (o) => o && o.status === "Processing"
     );
+    const hasBe = openProcessingOrders.some((o) =>
+      Boolean(o.bulkepin?.orderId || o.bulkepinOrderId)
+    );
+    const hasFc = openProcessingOrders.some((o) => Boolean(o.fazercards?.orderId));
+    const hasCt = openProcessingOrders.some((o) =>
+      Boolean(o.cheaptoolsOrderId || o.cheaptools?.orderId)
+    );
+    const hasOpenSupplierOrders = hasBe || hasFc || hasCt;
     // Only enqueue pending supplier order reconciliation when there are actually Processing orders
     if (hasOpenSupplierOrders) {
       enqueueJob(
@@ -3543,22 +3542,28 @@ app.get(
           retries: 3,
           fallbackFn: () =>
             Promise.all([
-              syncPendingBulkEpinOrders({
-                maxOrders: 5,
-                minIntervalMs: 30_000,
-                timeoutMs: 4500,
-                source: "admin_auto_poll"
-              }).catch(() => {}),
-              syncPendingFazerCardsOrders({
-                maxOrders: 5,
-                minIntervalMs: 30_000,
-                timeoutMs: 4500,
-                source: "admin_auto_poll"
-              }).catch(() => {}),
-              syncPendingCheapToolsOrders({
-                maxOrders: 5,
-                minIntervalMs: 30_000
-              }).catch(() => {})
+              hasBe
+                ? syncPendingBulkEpinOrders({
+                    maxOrders: 5,
+                    minIntervalMs: 30_000,
+                    timeoutMs: 4500,
+                    source: "admin_auto_poll"
+                  }).catch(() => {})
+                : Promise.resolve(),
+              hasFc
+                ? syncPendingFazerCardsOrders({
+                    maxOrders: 5,
+                    minIntervalMs: 30_000,
+                    timeoutMs: 4500,
+                    source: "admin_auto_poll"
+                  }).catch(() => {})
+                : Promise.resolve(),
+              hasCt
+                ? syncPendingCheapToolsOrders({
+                    maxOrders: 5,
+                    minIntervalMs: 30_000
+                  }).catch(() => {})
+                : Promise.resolve()
             ])
         }
       ).catch(() => {});
@@ -5146,9 +5151,13 @@ export async function ensureFreshSupplierStock({
         (Array.isArray(p.packages) && p.packages.some((k) => Boolean(k?.bulkepinOfferId))))
   );
 
+  const fcEnabled = isFazerCardsEnabledInDb(preDb);
+
   const [ctStoredTs, fcStoredTs, beStoredTs] = await Promise.all([
     getSupplierLastSyncedAt("cheaptools"),
-    getSupplierLastSyncedAt("fazercards"),
+    fcEnabled && fcProducts.length > 0
+      ? getSupplierLastSyncedAt("fazercards")
+      : Promise.resolve(null),
     getSupplierLastSyncedAt("bulkepin")
   ]);
   const ctLastTs = ctStoredTs || savedSync?.suppliers?.cheaptools?.lastSyncedAt || null;
@@ -5166,7 +5175,6 @@ export async function ensureFreshSupplierStock({
     !force && (isTimestampFresh(beLastTs, ttlMs, nowMs) || isTimestampFresh(beAttemptTs, ttlMs, nowMs));
 
   const ctHasKey = Boolean(getCheapToolsApiKey());
-  const fcEnabled = isFazerCardsEnabledInDb(preDb);
   const fcHasKey = fcEnabled && Boolean(getFazerCardsApiKey());
   const beHasKey = isBulkEpinConfigured();
   const metaFresh = !force && isTimestampFresh(savedSync.lastSyncedAt, ttlMs, nowMs);
@@ -5865,26 +5873,43 @@ app.post(
       const timeoutMs = Number(payload.timeoutMs) > 0 ? Number(payload.timeoutMs) : 5000;
       const source = String(payload.source || "qstash_worker");
 
+      const stateSnap = await loadStateOnly({ bypassCache: true });
+      const openProcessing = (stateSnap.orders || []).filter(
+        (o) =>
+          o &&
+          o.status === "Processing" &&
+          (telegramId === null || String(o.telegramId) === String(telegramId))
+      );
+      const hasBe = openProcessing.some((o) => Boolean(o.bulkepin?.orderId || o.bulkepinOrderId));
+      const hasFc = openProcessing.some((o) => Boolean(o.fazercards?.orderId));
+      const hasCt = openProcessing.some((o) => Boolean(o.cheaptoolsOrderId || o.cheaptools?.orderId));
+
       const [bulkepin, fazercards, cheaptools] = await Promise.all([
-        syncPendingBulkEpinOrders({
-          telegramId,
-          maxOrders,
-          minIntervalMs,
-          timeoutMs,
-          source
-        }).catch((err) => ({ error: err?.message || "bulkepin_poll_failed" })),
-        syncPendingFazerCardsOrders({
-          telegramId,
-          maxOrders,
-          minIntervalMs,
-          timeoutMs,
-          source
-        }).catch((err) => ({ error: err?.message || "fazercards_poll_failed" })),
-        syncPendingCheapToolsOrders({
-          telegramId,
-          maxOrders,
-          minIntervalMs
-        }).catch((err) => ({ error: err?.message || "cheaptools_poll_failed" }))
+        hasBe
+          ? syncPendingBulkEpinOrders({
+              telegramId,
+              maxOrders,
+              minIntervalMs,
+              timeoutMs,
+              source
+            }).catch((err) => ({ error: err?.message || "bulkepin_poll_failed" }))
+          : Promise.resolve({ checked: 0, delivered: 0, failed: 0, skipped: true }),
+        hasFc
+          ? syncPendingFazerCardsOrders({
+              telegramId,
+              maxOrders,
+              minIntervalMs,
+              timeoutMs,
+              source
+            }).catch((err) => ({ error: err?.message || "fazercards_poll_failed" }))
+          : Promise.resolve({ checked: 0, delivered: 0, failed: 0, skipped: true }),
+        hasCt
+          ? syncPendingCheapToolsOrders({
+              telegramId,
+              maxOrders,
+              minIntervalMs
+            }).catch((err) => ({ error: err?.message || "cheaptools_poll_failed" }))
+          : Promise.resolve({ checked: 0, delivered: 0, skipped: true })
       ]);
       return res.json({ ok: true, type: jobType, bulkepin, fazercards, cheaptools });
     }

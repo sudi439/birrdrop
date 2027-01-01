@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -54,7 +54,7 @@ import StorefrontFiltersPanel from "./StorefrontFiltersPanel.jsx";
 import AdminAgentDrawer from "./AdminAgentDrawer.jsx";
 import GeminiCdkPanel from "./GeminiCdkPanel.jsx";
 import CheapToolsCatalogPanel from "./CheapToolsCatalogPanel.jsx";
-import FazerCardsPanel from "./FazerCardsPanel.jsx";
+const FazerCardsPanel = lazy(() => import("./FazerCardsPanel.jsx"));
 import BulkEpinPanel from "./BulkEpinPanel.jsx";
 import { useConfirmDialog } from "./ConfirmDialog.jsx";
 import AdminErrorBoundary from "./AdminErrorBoundary.jsx";
@@ -4419,21 +4419,29 @@ function AdminWorkspace() {
         )}
 
         {tab === "fazercards" && (
-          <FazerCardsPanel
-            products={products}
-            supplierHidden={supplierVisibility.hideFazerCards}
-            supplierProductCount={supplierCounts.fazercards}
-            togglingSupplier={togglingSupplier}
-            onToggleSupplierHidden={() =>
-              handleToggleSupplierVisibility({
-                fazercards: !supplierVisibility.hideFazerCards
-              })
+          <Suspense
+            fallback={
+              <div style={{ padding: 32, textAlign: "center", color: "#93a3b0" }}>
+                Loading FazerCards…
+              </div>
             }
-            onImportProduct={(draft) => setEditingProduct(draft)}
-            onProductsChanged={load}
-            onFlash={flash}
-            onUnauthorized={signOut}
-          />
+          >
+            <FazerCardsPanel
+              products={products}
+              supplierHidden={supplierVisibility.hideFazerCards}
+              supplierProductCount={supplierCounts.fazercards}
+              togglingSupplier={togglingSupplier}
+              onToggleSupplierHidden={() =>
+                handleToggleSupplierVisibility({
+                  fazercards: !supplierVisibility.hideFazerCards
+                })
+              }
+              onImportProduct={(draft) => setEditingProduct(draft)}
+              onProductsChanged={load}
+              onFlash={flash}
+              onUnauthorized={signOut}
+            />
+          </Suspense>
         )}
 
         {tab === "gemini" && (
