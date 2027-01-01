@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo } from "react";
-import { applyAppTheme } from "../utils/telegram.js";
+import { hasTelegramBackButton, setupTelegramMiniAppShell } from "../utils/telegram.js";
 
 export const FALLBACK_MOCK_USER = {
   id: 1001,
@@ -12,6 +12,7 @@ export const FALLBACK_MOCK_USER = {
 const TelegramContext = createContext({
   tg: null,
   isTelegram: false,
+  hasNativeBackButton: false,
   isMockUser: true,
   initData: "",
   user: FALLBACK_MOCK_USER
@@ -67,10 +68,11 @@ function readTelegramSession() {
   const unsafeUser = normalizeUser(tg?.initDataUnsafe?.user);
   const parsedUser = unsafeUser || parseUserFromInitData(initData);
 
-  if (tg && parsedUser) {
+  if (tg && (parsedUser || initData)) {
     return {
       tg,
       isTelegram: true,
+      hasNativeBackButton: hasTelegramBackButton(tg),
       isMockUser: false,
       initData,
       user: parsedUser
@@ -86,6 +88,7 @@ function readTelegramSession() {
   return {
     tg: null,
     isTelegram: false,
+    hasNativeBackButton: false,
     isMockUser: allowDevMock,
     initData: "",
     user: allowDevMock ? resolveBrowserPreviewUser() : null
@@ -97,21 +100,14 @@ export function TelegramProvider({ children }) {
 
   useEffect(() => {
     const webApp = session.tg || (typeof window !== "undefined" ? window.Telegram?.WebApp : null);
-    if (!webApp) return;
+    if (!webApp) return undefined;
 
-    try {
-      if (typeof webApp.ready === "function") webApp.ready();
-      if (typeof webApp.expand === "function") webApp.expand();
-      if (session.isTelegram) {
-        const savedTheme =
-          typeof window !== "undefined" && window.localStorage?.getItem("birrdrop_theme") === "light"
-            ? "light"
-            : "dark";
-        applyAppTheme(savedTheme);
-      }
-    } catch {
-      // Ignore WebApp styling errors outside strict Telegram clients
-    }
+    const savedTheme =
+      typeof window !== "undefined" && window.localStorage?.getItem("birrdrop_theme") === "light"
+        ? "light"
+        : "dark";
+
+    return setupTelegramMiniAppShell(webApp, savedTheme);
   }, [session]);
 
   return <TelegramContext.Provider value={session}>{children}</TelegramContext.Provider>;

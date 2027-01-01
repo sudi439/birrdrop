@@ -8,7 +8,7 @@ const DEV_USER = {
 
 const THEME_CHROME = {
   light: { header: "#FFFFFF", background: "#F4F6F8", bottomBar: "#FFFFFF" },
-  dark: { header: "#16171D", background: "#121216", bottomBar: "#16171D" }
+  dark: { header: "#14151B", background: "#121216", bottomBar: "#14151B" }
 };
 
 /**
@@ -23,6 +23,147 @@ export function isTelegramMiniApp(win = typeof window !== "undefined" ? window :
     return true;
   }
   return false;
+}
+
+/**
+ * Strict check for whether Telegram's native BackButton API is available inside an
+ * active Telegram Mini App session (requires non-empty initData and Bot API >= 6.1).
+ */
+export function hasTelegramBackButton(tg = typeof window !== "undefined" ? window.Telegram?.WebApp : null) {
+  if (!tg) return false;
+  const hasInitData = typeof tg.initData === "string" && tg.initData.trim().length > 0;
+  if (!hasInitData) return false;
+  if (!tg.BackButton || typeof tg.BackButton.show !== "function") return false;
+  if (typeof tg.isVersionAtLeast === "function" && !tg.isVersionAtLeast("6.1")) return false;
+  return true;
+}
+
+/**
+ * Compute Telegram Mini App top/bottom safe-area pixel offsets from
+ * tg.safeAreaInset and tg.contentSafeAreaInset.
+ */
+export function computeTelegramSafeArea(tg) {
+  if (!tg) {
+    return { top: 0, bottom: 0, isFullscreen: false };
+  }
+  const safeTop = Number(tg.safeAreaInset?.top || 0);
+  const contentTop = Number(tg.contentSafeAreaInset?.top || 0);
+  const safeBottom = Number(tg.safeAreaInset?.bottom || 0);
+  const contentBottom = Number(tg.contentSafeAreaInset?.bottom || 0);
+  const isFullscreen = Boolean(tg.isFullscreen);
+
+  const rawTop = Math.max(0, Math.round((Number.isFinite(safeTop) ? safeTop : 0) + (Number.isFinite(contentTop) ? contentTop : 0)));
+  // Fallback if Telegram flags isFullscreen before emitting non-zero insets on initial mount
+  const top = isFullscreen ? rawTop || 92 : rawTop;
+  const bottom = Math.max(
+    0,
+    Math.round((Number.isFinite(safeBottom) ? safeBottom : 0) + (Number.isFinite(contentBottom) ? contentBottom : 0))
+  );
+
+  return { top, bottom, isFullscreen };
+}
+
+/**
+ * Apply Telegram safe-area CSS custom properties and body shell classes
+ * strictly when running inside a Telegram Mini App.
+ */
+export function syncTelegramSafeArea(
+  tg = typeof window !== "undefined" ? window.Telegram?.WebApp : null,
+  doc = typeof document !== "undefined" ? document : null
+) {
+  if (!doc) return { top: 0, bottom: 0, isFullscreen: false };
+  const inTg = Boolean(tg && typeof tg.initData === "string" && tg.initData.trim().length > 0);
+  const metrics = inTg ? computeTelegramSafeArea(tg) : { top: 0, bottom: 0, isFullscreen: false };
+
+  doc.documentElement.style.setProperty("--tg-safe-top", `${metrics.top}px`);
+  doc.documentElement.style.setProperty("--tg-safe-bottom", `${metrics.bottom}px`);
+  if (doc.body) {
+    doc.body.classList.toggle("is-tg-webapp", inTg);
+    doc.body.classList.toggle("is-tg-fullscreen", inTg && metrics.isFullscreen);
+  }
+  return metrics;
+}
+
+/**
+ * Initialize modern Telegram Mini App shell: ready, expand, safe fullscreen (8.0+),
+ * disableVerticalSwipes, theme chrome sync, and reactive safe-area inset listeners.
+ * Returns a cleanup callback to detach event listeners cleanly on unmount.
+ */
+export function setupTelegramMiniAppShell(
+  tg = typeof window !== "undefined" ? window.Telegram?.WebApp : null,
+  theme = "dark"
+) {
+  if (!tg) return () => {};
+
+  const hasInitData = typeof tg.initData === "string" && tg.initData.trim().length > 0;
+
+  try {
+    if (typeof tg.ready === "function") tg.ready();
+    if (typeof tg.expand === "function") tg.expand();
+  } catch {
+    // Ignore outside strict Telegram containers
+  }
+
+  if (!hasInitData) {
+    syncTelegramSafeArea(null);
+    return () => {};
+  }
+
+  try {
+    if (
+      typeof tg.requestFullscreen === "function" &&
+      typeof tg.isVersionAtLeast === "function" &&
+      tg.isVersionAtLeast("8.0")
+    ) {
+      tg.requestFullscreen();
+    }
+  } catch {
+    // Gracefully fall back to expand() on older/unsupported Telegram clients
+  }
+
+  try {
+    if (typeof tg.disableVerticalSwipes === "function") {
+      tg.disableVerticalSwipes();
+    }
+  } catch {
+    // Ignore if unsupported
+  }
+
+  applyAppTheme(theme);
+  syncTelegramSafeArea(tg);
+
+  const onInsetChange = () => {
+    syncTelegramSafeArea(tg);
+  };
+
+  const events = [
+    "fullscreenChanged",
+    "safeAreaChanged",
+    "contentSafeAreaChanged",
+    "viewportChanged"
+  ];
+
+  if (typeof tg.onEvent === "function") {
+    for (const ev of events) {
+      try {
+        tg.onEvent(ev, onInsetChange);
+      } catch {
+        // Ignore unsupported events on older Telegram versions
+      }
+    }
+  }
+
+  return () => {
+    if (typeof tg.offEvent === "function") {
+      for (const ev of events) {
+        try {
+          tg.offEvent(ev, onInsetChange);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    }
+  };
 }
 
 /**

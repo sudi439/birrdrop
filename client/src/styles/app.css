@@ -7216,6 +7216,11 @@ input[type="search"]::-ms-reveal {
 }
 
 /* Safe-area fallbacks for Capacitor Android WebView & iOS notch */
+:root {
+  --tg-safe-top: 0px;
+  --tg-safe-bottom: 0px;
+}
+
 .topbar,
 .topbar.topbar--compact,
 .pdp-top,
@@ -7225,6 +7230,43 @@ input[type="search"]::-ms-reveal {
 
 .bottom-nav {
   padding-bottom: max(env(safe-area-inset-bottom, 0px), 4px);
+}
+
+/* Telegram Mini App Fullscreen & safe-area shell (strictly scoped to Telegram WebView) */
+body.is-tg-fullscreen .topbar,
+body.is-tg-fullscreen .topbar.topbar--compact,
+body.is-tg-fullscreen .pdp-top,
+body.is-tg-fullscreen .legal-header,
+body.is-tg-fullscreen .redeem-top {
+  padding-top: calc(var(--tg-safe-top, 0px) + 6px);
+}
+
+body.is-tg-webapp .app-shell {
+  padding-bottom: calc(80px + max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+}
+
+body.is-tg-webapp .bottom-nav {
+  padding-bottom: max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px), 4px);
+}
+
+body.is-tg-webapp .pdp-sticky-bar {
+  bottom: calc(59px + max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+}
+
+body.is-tg-webapp .pdp-body {
+  padding-bottom: calc(152px + max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+}
+
+body.is-tg-webapp .toast {
+  bottom: calc(80px + max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+}
+
+body.is-tg-webapp .app-shell.pdp-open .toast {
+  bottom: calc(154px + max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+}
+
+body.is-tg-webapp .support-fab {
+  bottom: calc(76px + max(var(--tg-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
 }
 
 /* Desktop-only elements stay completely hidden below 1024px */

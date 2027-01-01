@@ -26,7 +26,7 @@ import {
   sanitizeZoneId,
   validateUidInputs
 } from "./gameUidConfig.js";
-import { isTelegramMiniApp } from "./telegram.js";
+import { computeTelegramSafeArea, hasTelegramBackButton, isTelegramMiniApp } from "./telegram.js";
 
 test("1. Subscriptions: strips NW/FW/CDK/Promo/PIX/WxxD/Slot-, normalizes brands, uses accurate non-Instant delivery labels", () => {
   const cases = [
@@ -569,6 +569,45 @@ test("10. isTelegramMiniApp detects real Telegram WebView vs standalone web brow
   assert.equal(isTelegramMiniApp({ Telegram: { WebApp: { initData: "user=%7B%7D&hash=abc", platform: "unknown" } } }), true);
   assert.equal(isTelegramMiniApp({ Telegram: { WebApp: { initData: "", platform: "ios" } } }), true);
   assert.equal(isTelegramMiniApp({ Telegram: { WebApp: { initData: "", platform: "android" } } }), true);
+
+  // Native BackButton requires real initData + BackButton API + Bot API >= 6.1
+  assert.equal(hasTelegramBackButton(null), false);
+  assert.equal(hasTelegramBackButton({ initData: "", BackButton: { show() {} } }), false);
+  assert.equal(
+    hasTelegramBackButton({
+      initData: "user=1&hash=abc",
+      BackButton: { show() {} },
+      isVersionAtLeast: (v) => Number(v) <= 6.0
+    }),
+    false
+  );
+  assert.equal(
+    hasTelegramBackButton({
+      initData: "user=1&hash=abc",
+      BackButton: { show() {} },
+      isVersionAtLeast: (v) => Number(v) <= 8.0
+    }),
+    true
+  );
+
+  // Safe-area inset calculation sums safeAreaInset + contentSafeAreaInset cleanly
+  assert.deepEqual(computeTelegramSafeArea(null), { top: 0, bottom: 0, isFullscreen: false });
+  assert.deepEqual(
+    computeTelegramSafeArea({
+      isFullscreen: true,
+      safeAreaInset: { top: 54, bottom: 34 },
+      contentSafeAreaInset: { top: 46, bottom: 0 }
+    }),
+    { top: 100, bottom: 34, isFullscreen: true }
+  );
+  assert.deepEqual(
+    computeTelegramSafeArea({
+      isFullscreen: true,
+      safeAreaInset: { top: 0, bottom: 0 },
+      contentSafeAreaInset: { top: 0, bottom: 0 }
+    }),
+    { top: 92, bottom: 0, isFullscreen: true }
+  );
 });
 
 test("11. Product Details sanitizer strips HTML & supplier names, fixes punctuation spacing, and builds clean metadata fallback", async () => {

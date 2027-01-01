@@ -1,9 +1,30 @@
+import { useEffect } from "react";
 import { ArrowLeft, FileText, Send, ShieldCheck } from "lucide-react";
+import { useTelegram } from "../context/TelegramContext.jsx";
 import BrandWordmark from "./BrandWordmark.jsx";
 import { openSupportChat, SUPPORT_TELEGRAM_URL, SUPPORT_USERNAME } from "./SupportFab.jsx";
 
 export default function LegalPage({ mode = "privacy" }) {
   const isTerms = mode === "terms";
+  const { tg, hasNativeBackButton } = useTelegram();
+
+  useEffect(() => {
+    const backBtn = hasNativeBackButton ? tg?.BackButton : null;
+    if (!backBtn) return undefined;
+    const goBack = () => {
+      if (window.history.length > 1 && document.referrer.startsWith(window.location.origin)) {
+        window.history.back();
+      } else {
+        window.location.assign("/");
+      }
+    };
+    backBtn.show();
+    backBtn.onClick(goBack);
+    return () => {
+      backBtn.offClick(goBack);
+      backBtn.hide();
+    };
+  }, [tg, hasNativeBackButton]);
 
   return (
     <div className="legal-shell" data-testid={isTerms ? "terms-page" : "privacy-page"}>
@@ -19,10 +40,12 @@ export default function LegalPage({ mode = "privacy" }) {
             >
               {isTerms ? "Privacy Policy" : "Terms & Refunds"}
             </a>
-            <a href="/" className="legal-back-btn" data-testid="legal-back-store">
-              <ArrowLeft size={14} strokeWidth={2.2} aria-hidden="true" />
-              <span>Back to Store</span>
-            </a>
+            {!hasNativeBackButton && (
+              <a href="/" className="legal-back-btn" data-testid="legal-back-store">
+                <ArrowLeft size={14} strokeWidth={2.2} aria-hidden="true" />
+                <span>Back to Store</span>
+              </a>
+            )}
           </div>
         </div>
       </header>

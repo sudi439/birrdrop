@@ -48,16 +48,20 @@ function Root() {
   }
   if (route === "redeem") {
     return (
-      <Suspense fallback={<RouteFallback />}>
-        <RedeemPortal />
-      </Suspense>
+      <TelegramProvider>
+        <Suspense fallback={<RouteFallback />}>
+          <RedeemPortal />
+        </Suspense>
+      </TelegramProvider>
     );
   }
   if (route === "privacy" || route === "terms") {
     return (
-      <Suspense fallback={<RouteFallback />}>
-        <LegalPage mode={route} />
-      </Suspense>
+      <TelegramProvider>
+        <Suspense fallback={<RouteFallback />}>
+          <LegalPage mode={route} />
+        </Suspense>
+      </TelegramProvider>
     );
   }
 

@@ -14,6 +14,7 @@ import {
   Sparkles
 } from "lucide-react";
 import { fetchRedeemStatus, submitRedeemRequest } from "../utils/api.js";
+import { useTelegram } from "../context/TelegramContext.jsx";
 import BrandWordmark from "./BrandWordmark.jsx";
 
 function extractInitialCodeFromUrl() {
@@ -56,6 +57,7 @@ function statusDisplayMeta(status) {
 }
 
 export default function RedeemPortal() {
+  const { tg, hasNativeBackButton } = useTelegram();
   const [code, setCode] = useState(() => extractInitialCodeFromUrl());
   const [checkingCode, setCheckingCode] = useState(false);
   const [codeCheckError, setCodeCheckError] = useState("");
@@ -80,6 +82,24 @@ export default function RedeemPortal() {
     document.documentElement.dataset.theme = "dark";
     document.title = "BirrDrop — Redeem SDK Activation Code";
   }, []);
+
+  useEffect(() => {
+    const backBtn = hasNativeBackButton ? tg?.BackButton : null;
+    if (!backBtn) return undefined;
+    const goBack = () => {
+      if (window.history.length > 1 && document.referrer.startsWith(window.location.origin)) {
+        window.history.back();
+      } else {
+        window.location.assign("/");
+      }
+    };
+    backBtn.show();
+    backBtn.onClick(goBack);
+    return () => {
+      backBtn.offClick(goBack);
+      backBtn.hide();
+    };
+  }, [tg, hasNativeBackButton]);
 
   const checkCodeStatus = useCallback(async (targetCode, { silent = false } = {}) => {
     const clean = String(targetCode || "").trim();
@@ -228,10 +248,12 @@ export default function RedeemPortal() {
     <div className="redeem-shell" data-testid="redeem-portal-page">
       <div className="redeem-app">
         <header className="redeem-top">
-          <a href="/" className="pdp-back" data-testid="redeem-back-store">
-            <ArrowLeft size={15} strokeWidth={2.4} aria-hidden="true" />
-            <span>Store</span>
-          </a>
+          {!hasNativeBackButton && (
+            <a href="/" className="pdp-back" data-testid="redeem-back-store">
+              <ArrowLeft size={15} strokeWidth={2.4} aria-hidden="true" />
+              <span>Store</span>
+            </a>
+          )}
           <BrandWordmark />
           <span className="redeem-secure-pill">
             <ShieldCheck size={13} aria-hidden="true" />
